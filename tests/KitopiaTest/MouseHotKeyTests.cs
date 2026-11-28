@@ -83,6 +83,28 @@ public sealed class MouseHotKeyTests
         });
 
     [TestMethod]
+    public Task Register_MenuKeyboardShortcut_RejectsExplorerPreviewChordButAcceptsDifferentModifiers() => RunAsync(service =>
+    {
+        var config = new KitopiaConfig();
+        ConfigManger.Configs[config.Name] = config;
+        Assert.IsTrue(service.Register(config.mouseHotkey, _ => { }));
+        var menu = config.quickMenuHotKey;
+        menu.Type = HotKeyType.Keyboard;
+        menu.SelectKey = EKey.空格;
+        menu.IsEnabled = true;
+        Assert.IsFalse(service.Register(menu, _ => { }));
+        Assert.IsFalse(service.IsActive(menu.UUID));
+        Assert.IsTrue(service.IsActive(config.mouseHotkey.UUID));
+
+        Assert.IsTrue(service.Modify(new HotKeyModel(menu) { IsEnabled = true, IsSelectCtrl = true }));
+        Assert.IsTrue(service.IsActive(menu.UUID));
+        Assert.IsFalse(service.Modify(new HotKeyModel(config.mouseHotkey) { IsSelectCtrl = true }));
+        Assert.IsTrue(service.IsActive(config.mouseHotkey.UUID));
+        Assert.IsFalse(config.mouseHotkey.IsSelectCtrl);
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
     public Task Modify_MouseHoldDuration_ReplacesPendingTimer() => RunAsync(service =>
     {
         var model = new HotKeyModel

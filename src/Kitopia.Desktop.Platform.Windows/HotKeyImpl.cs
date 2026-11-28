@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia;
@@ -150,24 +148,18 @@ public class HotKeyImpl : IHotKetImpl
         return length > 0 && !char.IsControl(text[0]) ? text.ToString(0, length) : null;
     }
 
-    private static bool CanExecuteInWindow(HotKeyModel model, HWND window)
+    internal static bool CanExecuteInWindow(HotKeyModel model, HWND window)
     {
-        if (model.UUID == ConfigManger.Config?.explorerSearchHotKey.UUID &&
+        var config = ConfigManger.Config;
+        ApplyQuickMenuScope(model, config);
+        if (model.UUID == config?.quickMenuHotKey.UUID &&
+            ServiceManager.Services?.GetService<IQuickMenuService>()?.OwnsWindow((nint)window) == true)
+            return true; // This invocation only closes the open palette; scope applies when opening it.
+        if (model.UUID == config?.explorerSearchHotKey.UUID &&
             !ExplorerFileSelection.IsFileListFocused(window)) return false;
         if (!model.AllowInFullScreen && WindowFullScreenDetector.IsFullScreenWindow(window)) return false;
-        if (model.ProcessScope != HotKeyProcessScope.All)
-        {
-            User32.GetWindowThreadProcessId(window, out var processId);
-            try
-            {
-                using var process = Process.GetProcessById((int)processId);
-                if (!model.CanExecuteInProcess(process.ProcessName)) return false;
-            }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
-            {
-                return false;
-            }
-        }
+        if (model.ProcessScope != HotKeyProcessScope.All &&
+            !model.CanExecuteInProcess(WindowToolServiceWindow.GetProcessName(window))) return false;
         if (model.IgnoreTextInput)
         {
             var info = new User32.GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<User32.GUITHREADINFO>() };
@@ -317,8 +309,17 @@ public class HotKeyImpl : IHotKetImpl
         return registered;
     }
 
+    private static void ApplyQuickMenuScope(HotKeyModel model, KitopiaConfig? config = null)
+    {
+        config ??= ConfigManger.Config;
+        if (config is null || model.UUID != config.quickMenuHotKey.UUID) return;
+        model.ProcessScope = HotKeyProcessScope.Include;
+        model.ProcessNames = config.quickMenuLayout.GetConfiguredProcesses();
+    }
+
     private static bool TryRegister(HotKeyModel model, out int id)
     {
+        ApplyQuickMenuScope(model);
         id = -1;
         if (!model.IsEnabled) return true;
         if (model.Type == HotKeyType.Mouse)
@@ -329,6 +330,13 @@ public class HotKeyImpl : IHotKetImpl
             return true;
         }
         if (model.SelectKey is EKey.未设置 or 0) return false;
+        if (ConfigManger.Config?.quickMenuHotKey.UUID is { } quickMenuId && HotKeys.Any(entry =>
+                entry.Value is { Id: not -1, HotKeyModel: { IsEnabled: true, Type: HotKeyType.Keyboard } registered } &&
+                model.UUID != registered.UUID && (model.UUID == quickMenuId || registered.UUID == quickMenuId) &&
+                model.SelectKey == registered.SelectKey && model.IsSelectCtrl == registered.IsSelectCtrl &&
+                model.IsSelectAlt == registered.IsSelectAlt && model.IsSelectShift == registered.IsSelectShift &&
+                model.IsSelectWin == registered.IsSelectWin))
+            return false;
         if (model.SelectKey == EKey.任意键 || model.ProcessScope != HotKeyProcessScope.All || model.IgnoreTextInput ||
             !model.AllowInFullScreen || model.UUID == ConfigManger.Config?.explorerSearchHotKey.UUID)
         {

@@ -21,12 +21,14 @@ public sealed class ExplorerFileSelection
         return name.ToString() is "DirectUIHWND" or "SysListView32";
     }
 
-    public (IReadOnlyList<string> Paths, PixelRect? Bounds) GetSelection(bool directoryOnly = false)
+    public (IReadOnlyList<string> Paths, PixelRect? Bounds) GetSelection(bool directoryOnly = false) =>
+        GetSelection(User32.GetForegroundWindow(), directoryOnly);
+
+    public (IReadOnlyList<string> Paths, PixelRect? Bounds) GetSelection(HWND windowHandle, bool directoryOnly = false)
     {
-        var foreground = User32.GetForegroundWindow();
-        if (directoryOnly && !IsFileListFocused(foreground)) return (Array.Empty<string>(), null);
+        if (directoryOnly && !IsFileListFocused(windowHandle)) return (Array.Empty<string>(), null);
         var name = new StringBuilder(128);
-        User32.GetClassName(foreground, name, name.Capacity);
+        User32.GetClassName(windowHandle, name, name.Capacity);
         if (name.ToString() is not ("CabinetWClass" or "ExploreWClass" or "Progman" or "WorkerW"))
             return (Array.Empty<string>(), null);
         var windows = (IShellWindows)new ShellWindows();
@@ -48,7 +50,7 @@ public sealed class ExplorerFileSelection
                 if (window is null) continue;
                 try
                 {
-                    if ((nint)(long)((dynamic)window).HWND != (nint)foreground) continue;
+                    if ((nint)(long)((dynamic)window).HWND != (nint)windowHandle) continue;
                     var selection = ReadSelection(window, directoryOnly);
                     if (selection.Paths.Count > 0) return selection;
                 }

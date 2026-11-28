@@ -1,12 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using Avalonia.Controls.Notifications;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.Plugin;
-using PluginCore;
 
 namespace Kitopia.Desktop.Features.ViewModel.Pages;
 
@@ -29,28 +26,8 @@ public partial class HomePageViewModel : ObservableRecipient
     }
 
     [RelayCommand]
-    private async Task ExecuteFeatureAsync(FeatureInfo? feature)
-    {
-        if (feature is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await feature.ExecuteAsync(CancellationToken.None);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception exception)
-        {
-            _ = GetToastService()?.Show(
-                Lang.Get("lang.kitopia.action_failed"),
-                exception.InnerException?.Message ?? exception.Message,
-                NotificationType.Error);
-        }
-    }
+    private Task ExecuteFeatureAsync(FeatureInfo? feature) =>
+        feature?.ExecuteWithFeedbackAsync() ?? Task.CompletedTask;
 
     private void OnFeaturesChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs)
     {
@@ -85,10 +62,4 @@ public partial class HomePageViewModel : ObservableRecipient
             FeatureCategories.Add(category);
         }
     }
-
-    private static IToastService? GetToastService()
-    {
-        return ServiceManager.Services?.GetService(typeof(IToastService)) as IToastService;
-    }
-    
 }

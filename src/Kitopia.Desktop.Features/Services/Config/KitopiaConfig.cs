@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 using Avalonia.Controls.Notifications;
 using Avalonia.Threading;
 using DeviceDiscoverySignature = Kitopia.Feature.DeviceCommunication.Discovery.DeviceDiscoverySignature;
+using Kitopia.Desktop.Features.QuickMenu;
+using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Translation;
@@ -447,6 +449,35 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.check_companion_installation", "lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration", 0xE9EA, ConfigFieldType.布尔)]
     public bool checkKitopiaCompanion = true;
 
+    [ConfigFieldCategory("lang.kitopia.mouse_quick_menu", 0xF37A)]
+    [ConfigField("lang.kitopia.quick_menu.hotkey", "lang.kitopia.quick_menu.hotkey_description", 0xF37A,
+        ConfigFieldType.快捷键, actionName: "quickMenuHotKeyAction")]
+    public HotKeyModel quickMenuHotKey = new()
+    {
+        IsEnabled = false,
+        MainName = "Kitopia",
+        Name = "激活鼠标快捷菜单",
+        Type = HotKeyType.Mouse,
+        MouseButton = (ushort)MouseHookType.MiddleButton,
+        PressTimeMillis = 250,
+        ProcessScope = HotKeyProcessScope.Include,
+        ProcessNames = ["explorer"],
+        AllowInFullScreen = false
+    };
+
+    public QuickMenuLayout quickMenuLayout = new();
+
+    [ConfigFieldCategory("lang.kitopia.mouse_quick_menu", 0xF37A)]
+    [ConfigField("lang.kitopia.quick_menu.edit", "lang.kitopia.quick_menu.edit_description", 0xF6AA, ConfigFieldType.按钮)]
+    public void EditQuickMenu()
+    {
+        if (ServiceManager.Services.GetService<IQuickMenuService>() is { } service)
+            service.EditLayout();
+        else if (ServiceManager.Services.GetService<IToastService>() is { } toast)
+            _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
+                Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform"), NotificationType.Warning);
+    }
+
     [ConfigFieldCategory("lang.kitopia.device_sharing", 0xF5EB)]
     [ConfigField("lang.kitopia.device_display_name", "lang.kitopia.leave_empty_to_use_the_computer_name", 0xF4C4, ConfigFieldType.字符串)]
     public string deviceBroadcastName = string.Empty;
@@ -500,6 +531,10 @@ public class KitopiaConfig : ConfigBase
         invokes.Add("mouseHotkeyAction", new Action<HotKeyModel>(e =>
         {
             ServiceManager.Services.GetService<IMouseQuickWindowService>()!.Open();
+        }));
+        invokes.Add("quickMenuHotKeyAction", new Action<HotKeyModel>(trigger =>
+        {
+            ServiceManager.Services.GetService<IQuickMenuService>()?.Toggle(trigger);
         }));
         invokes.Add("selectionTranslationHotKeyAction", new Action<HotKeyModel>(e =>
         {

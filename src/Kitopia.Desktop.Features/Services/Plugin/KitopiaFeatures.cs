@@ -10,7 +10,7 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 
 public static class KitopiaFeatures
 {
-    [Feature("search", "lang.kitopia.quick_search", "lang.kitopia.find_and_launch_apps_files_and_actions", "lang.kitopia.search_and_windows", 0xf4b8, 10)]
+    [Feature("search", "lang.kitopia.quick_search", "lang.kitopia.find_and_launch_apps_files_and_actions", "lang.kitopia.search_and_windows", 0xf690, 10)]
     private static Task OpenSearchWindowAsync()
     {
         var searchWindowService = ServiceManager.Services?.GetService<ISearchWindowService>();
@@ -50,8 +50,10 @@ public static class KitopiaFeatures
         return Task.CompletedTask;
     }
 
-    [Feature("mouse-quick", "lang.kitopia.file_preview", "lang.kitopia.preview_images_documents_and_media_selected_in_explorer", "lang.kitopia.search_and_windows", 0xf4b8, 50)]
-    private static Task OpenMouseQuickMenuAsync()
+    internal const string FilePreviewFeatureId = "mouse-quick";
+
+    [Feature(FilePreviewFeatureId, "lang.kitopia.file_preview", "lang.kitopia.preview_images_documents_and_media_selected_in_explorer", "lang.kitopia.search_and_windows", 0xe5f3, 50)]
+    private static Task OpenFilePreviewAsync()
     {
         var mouseQuickWindowService = ServiceManager.Services?.GetService<IMouseQuickWindowService>();
         if (mouseQuickWindowService is null)
@@ -64,7 +66,7 @@ public static class KitopiaFeatures
         return Task.CompletedTask;
     }
 
-    [Feature("screen-capture", "lang.kitopia.screenshot", "lang.kitopia.capture_and_annotate_screens_including_scrolling_areas", "lang.kitopia.screenshots_and_images", 0xf4b8, 100)]
+    [Feature("screen-capture", "lang.kitopia.screenshot", "lang.kitopia.capture_and_annotate_screens_including_scrolling_areas", "lang.kitopia.screenshots_and_images", 0xf255, 100)]
     private static Task CaptureScreenAsync()
     {
         var screenCaptureWindow = ServiceManager.Services?.GetService<IScreenCaptureWindow>();

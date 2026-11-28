@@ -1,3 +1,8 @@
+using Avalonia.Controls.Notifications;
+using Kitopia.Feature.Localization;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
+
 namespace Kitopia.Desktop.Features.Services.Plugin;
 
 public sealed class FeatureInfo
@@ -12,4 +17,22 @@ public sealed class FeatureInfo
     public required Func<CancellationToken, Task> ExecuteAsync { get; init; }
 
     public string IconGlyph => char.ConvertFromUtf32(IconSymbol);
+
+    public async Task ExecuteWithFeedbackAsync()
+    {
+        try
+        {
+            await ExecuteAsync(CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            _ = ServiceManager.Services?.GetService<IToastService>()?.Show(
+                Lang.Get("lang.kitopia.action_failed"),
+                exception.InnerException?.Message ?? exception.Message,
+                NotificationType.Error);
+        }
+    }
 }

@@ -180,6 +180,7 @@ internal class Program {
         services.AddSingleton<ITranslationService>(provider => provider.GetRequiredService<TranslationService>());
         services.AddSingleton<ISelectionTextTranslator>(provider => provider.GetRequiredService<TranslationService>());
 #if WINDOWS
+        services.AddSingleton<IQuickMenuService, QuickMenuService>();
         services.AddSingleton<ExplorerFileSelection>();
         services.AddSingleton<SimpleGlobalHook>();
         services.AddSingleton<SharpHook.IEventSimulator, SharpHook.EventSimulator>();

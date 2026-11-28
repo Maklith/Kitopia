@@ -15,7 +15,7 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 
 public class PluginOverall
 {
-    private const string BuiltInFeatureSource = "Kitopia";
+    internal const string BuiltInFeatureSource = "Kitopia";
 
     public static readonly Dictionary<string, List<ScreenCaptureExMethod>> ScreenCaptureExMethods = new();
     public static readonly Dictionary<string, List<OnnxModelInfoWrapper>> OnnxModelInfos = new();

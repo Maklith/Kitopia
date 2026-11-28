@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -221,17 +222,7 @@ public class WindowToolServiceWindow : IWindowTool
 
             if (hwnd == User32.GetShellWindow()) return true;
 
-            User32.GetWindowThreadProcessId(hwnd, out var processId);
-            string? moduleName = null;
-            try
-            {
-                using var process = Process.GetProcessById((int)processId);
-                moduleName = process.ProcessName;
-            }
-            catch
-            {
-                // Ignore windows from processes we can't access
-            }
+            var moduleName = GetProcessName(hwnd);
             
             User32.GetWindowRect(hwnd, out var rect);
 
@@ -247,6 +238,20 @@ public class WindowToolServiceWindow : IWindowTool
         }, IntPtr.Zero);
         return list;
     }
+    public static string? GetProcessName(HWND window)
+    {
+        if (User32.GetWindowThreadProcessId(window, out var processId) == 0 || processId == 0) return null;
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            return process.ProcessName;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
     public Bitmap? GetWindowIcon(IntPtr hWnd)
     {
         try

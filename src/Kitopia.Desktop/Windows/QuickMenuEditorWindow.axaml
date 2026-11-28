@@ -1,0 +1,114 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Kitopia.Desktop.Controls"
+        xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+        xmlns:vm="using:Kitopia.Desktop.ViewModels"
+        x:Class="Kitopia.Desktop.Windows.QuickMenuEditorWindow"
+        x:DataType="vm:QuickMenuEditorViewModel"
+        Title="{DynamicResource lang.kitopia.quick_menu.edit}" Classes="acrylic"
+        Width="660" Height="560" MinWidth="520" MinHeight="480"
+        WindowStartupLocation="CenterScreen">
+    <Window.Styles>
+        <Style Selector="Button, TextBox, ComboBox">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
+        <Style Selector="Border.editor-card">
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </Window.Styles>
+    <Grid Margin="20,16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12" IsEnabled="{Binding !IsSaving}">
+        <StackPanel Spacing="3">
+            <TextBlock Text="{DynamicResource lang.kitopia.mouse_quick_menu}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.edit}" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.edit_description}" FontSize="12"
+                       Foreground="{DynamicResource SemiColorText2}" TextWrapping="Wrap" />
+        </StackPanel>
+        <Border Grid.Row="1" Classes="editor-card">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.hotkey}" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.hotkey_immediate}"
+                               FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                </StackPanel>
+                <controls:HotKeyShow Grid.Column="1" HotKeyModel="{Binding HotKey}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+        <Border Grid.Row="2" Classes="editor-card">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                    <ComboBox ItemsSource="{Binding Scopes}" SelectedItem="{Binding SelectedScope, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" AutomationProperties.Name="{DynamicResource lang.kitopia.quick_menu.scope}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:QuickMenuEditorViewModel+Scope">
+                                <TextBlock Text="{Binding ProcessName}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <TextBox Grid.Column="1" Text="{Binding ApplicationName, Mode=TwoWay}"
+                             PlaceholderText="{DynamicResource lang.kitopia.quick_menu.process_hint}"
+                             AutomationProperties.Name="{DynamicResource lang.kitopia.quick_menu.application}" />
+                    <Button Grid.Column="2" Command="{Binding AddApplicationCommand}"
+                            Content="{DynamicResource lang.kitopia.quick_menu.add_application}" />
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <ListBox x:Name="ActionList" ItemsSource="{Binding OrderedActions}"
+                             SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
+                             AutomationProperties.Name="{DynamicResource lang.kitopia.quick_menu.action_order}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:QuickMenuTile">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <controls:FontIcon FontSize="16" Glyph="{Binding IconGlyph}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{lang:Lang Value={Binding Name}}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{DynamicResource lang.kitopia.quick_menu.unavailable}"
+                                               IsVisible="{Binding !IsAvailable}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock IsVisible="{Binding !OrderedActions.Count}" IsHitTestVisible="False"
+                               Text="{DynamicResource lang.kitopia.quick_menu.empty}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <Button Command="{Binding MoveUpCommand}" Content="{DynamicResource lang.kitopia.quick_menu.move_up}"
+                                HorizontalAlignment="Stretch" />
+                        <Button Command="{Binding MoveDownCommand}" Content="{DynamicResource lang.kitopia.quick_menu.move_down}"
+                                HorizontalAlignment="Stretch" />
+                        <Button Command="{Binding RemoveActionCommand}" Content="{DynamicResource lang.kitopia.remove}"
+                                HorizontalAlignment="Stretch" />
+                    </StackPanel>
+                </Grid>
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <ComboBox ItemsSource="{Binding AvailableActions}" SelectedItem="{Binding SelectedAvailableAction, Mode=TwoWay}"
+                              PlaceholderText="{DynamicResource lang.kitopia.quick_menu.choose_action}"
+                              AutomationProperties.Name="{DynamicResource lang.kitopia.quick_menu.choose_action}"
+                              HorizontalAlignment="Stretch">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:QuickMenuTile">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock Text="{lang:Lang Value={Binding Name}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Action.Source}" MaxWidth="112"
+                                               Foreground="{DynamicResource SemiColorText2}" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1" Command="{Binding AddActionCommand}" Content="{DynamicResource lang.kitopia.add}" />
+                    <Button Grid.Column="2" Command="{Binding ReplaceActionCommand}"
+                            Content="{DynamicResource lang.kitopia.quick_menu.replace}" />
+                </Grid>
+            </Grid>
+        </Border>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Click="Cancel_OnClick" Content="{DynamicResource lang.kitopia.cancel}" />
+            <Button Click="Save_OnClick" Content="{DynamicResource lang.kitopia.save}" MinWidth="78"
+                    Theme="{DynamicResource SolidButton}" Classes="Primary" />
+        </StackPanel>
+    </Grid>
+</Window>

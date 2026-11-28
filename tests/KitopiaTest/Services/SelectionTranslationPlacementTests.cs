@@ -134,7 +134,7 @@ public sealed class SelectionTranslationPlacementTests
         double dipWidth, double dipHeight)
     {
         var workingArea = new PixelRect(areaX, areaY, areaWidth, areaHeight);
-        var pos = SelectionTranslationWindow.CalculateWindowPosition(
+        var pos = WindowPlacement.BesidePoint(
             new PixelPoint(anchorX, anchorY),
             workingArea,
             targetScaling,

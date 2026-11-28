@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Avalonia;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services;
@@ -18,7 +19,7 @@ public sealed class MouseQuickWindowService : IMouseQuickWindowService
 {
     private MouseQuickWindow? _window;
 
-    public void Open()
+    public void Open(nint? sourceWindow = null, IReadOnlyList<string>? selectedFiles = null)
     {
         Dispatcher.UIThread.Post(async () =>
         {
@@ -30,9 +31,18 @@ public sealed class MouseQuickWindowService : IMouseQuickWindowService
                     return;
                 }
 #if WINDOWS
-                var originalWindowHandle = (nint)User32.GetForegroundWindow();
-                var selection = ServiceManager.Services.GetRequiredService<ExplorerFileSelection>().GetSelection();
-                var files = selection.Paths;
+                var originalWindowHandle = sourceWindow ?? (nint)User32.GetForegroundWindow();
+                IReadOnlyList<string> files;
+                PixelRect? anchorBounds = null;
+                if (selectedFiles is not null)
+                    files = selectedFiles;
+                else
+                {
+                    var selection = ServiceManager.Services.GetRequiredService<ExplorerFileSelection>()
+                        .GetSelection((HWND)originalWindowHandle);
+                    files = selection.Paths;
+                    anchorBounds = selection.Bounds;
+                }
 #else
                 IReadOnlyList<string> files = Array.Empty<string>();
 #endif
@@ -41,7 +51,7 @@ public sealed class MouseQuickWindowService : IMouseQuickWindowService
                 _window = window;
                 window.Closed += (_, _) => { if (ReferenceEquals(_window, window)) _window = null; };
 #if WINDOWS
-                window.AnchorBounds = selection.Bounds;
+                window.AnchorBounds = anchorBounds;
                 window.OriginalWindowHandle = originalWindowHandle;
 #endif
                 window.Show();

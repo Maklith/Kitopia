@@ -1,0 +1,125 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:icons="using:Kitopia.Desktop.Controls"
+        xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+        xmlns:vm="using:Kitopia.Desktop.ViewModels"
+        xmlns:windows="using:Kitopia.Desktop.Windows"
+        x:Class="Kitopia.Desktop.Windows.QuickMenuWindow"
+        x:DataType="windows:QuickMenuWindow"
+        Title="{DynamicResource lang.kitopia.mouse_quick_menu}"
+        Width="410" SizeToContent="Height" CanResize="False" Focusable="True"
+        WindowDecorations="None" WindowStartupLocation="Manual"
+        ShowInTaskbar="False" ShowActivated="True" Topmost="True"
+        TransparencyLevelHint="Transparent" Background="Transparent">
+    <Window.Styles>
+        <Style Selector="Button.quick-menu-button">
+            <Setter Property="Theme" Value="{StaticResource BorderlessButton}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.quick-menu-button /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="Button.quick-menu-button:pointerover /template/ ContentPresenter, Button.quick-menu-button:focus-visible /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.quick-menu-button:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeTagHoverBackground}" />
+        </Style>
+    </Window.Styles>
+    <Window.Resources>
+        <DataTemplate x:Key="ActionSection" x:DataType="vm:QuickMenuSectionViewModel">
+            <Grid Background="Transparent" RowDefinitions="Auto,Auto" RowSpacing="4"
+                  PointerWheelChanged="Section_OnPointerWheelChanged">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" MinHeight="28">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.application}" FontSize="12" FontWeight="Medium"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
+                        <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}" CornerRadius="4" Padding="6,2"
+                                ToolTip.Tip="{Binding ProcessName}">
+                            <TextBlock Text="{Binding ProcessName}" Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
+                                       FontSize="11" MaxWidth="110" TextTrimming="CharacterEllipsis" />
+                        </Border>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasPages}">
+                        <Button Classes="quick-menu-button" Width="26" Height="28" Command="{Binding PreviousPageCommand}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.previous_page}"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.previous_page}">
+                            <PathIcon Width="6" Height="10" Data="M 5,0 L 6,1 2,5 6,9 5,10 0,5 Z" />
+                        </Button>
+                        <TextBlock Text="{Binding PageLabel}" FontSize="11" MinWidth="32" TextAlignment="Center"
+                                   Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Center" />
+                        <Button Classes="quick-menu-button" Width="26" Height="28" Command="{Binding NextPageCommand}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.next_page}"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.next_page}">
+                            <PathIcon Width="6" Height="10" Data="M 1,0 L 6,5 1,10 0,9 4,5 0,1 Z" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <ItemsControl Grid.Row="1" Height="66" ItemsSource="{Binding Tiles}" IsVisible="{Binding !IsEmpty}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="4" Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:QuickMenuTile">
+                            <Button Classes="quick-menu-button action" Margin="2,0" HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch" Click="Run_OnClick" IsEnabled="{Binding IsAvailable}"
+                                    Tag="{Binding $parent[ItemsControl].((vm:QuickMenuSectionViewModel)DataContext)}"
+                                    ToolTip.Tip="{lang:Lang Value={Binding Name}}" ToolTip.ShowOnDisabled="True"
+                                    AutomationProperties.Name="{lang:Lang Value={Binding Name}}">
+                                <Grid RowDefinitions="Auto,Auto" RowSpacing="4">
+                                    <icons:FontIcon FontSize="18" Glyph="{Binding IconGlyph}" HorizontalAlignment="Center" />
+                                    <TextBlock Grid.Row="1" Text="{lang:Lang Value={Binding Name}}" FontSize="12"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2" LineHeight="15"
+                                               TextAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Grid.Row="1" Classes="quick-menu-button" Height="66" HorizontalAlignment="Stretch"
+                        BorderThickness="1" BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                        IsVisible="{Binding IsEmpty}" Click="Edit_OnClick"
+                        Content="{DynamicResource lang.kitopia.quick_menu.add_action}" />
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+    <Border Margin="12" Padding="12" CornerRadius="12" Background="{DynamicResource QuickMenuSurfaceBrush}"
+            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
+            BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+        <Border.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Default">
+                        <SolidColorBrush x:Key="QuickMenuSurfaceBrush" Color="#FFFFFF" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                        <SolidColorBrush x:Key="QuickMenuSurfaceBrush" Color="#2C2C2C" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+        </Border.Resources>
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{DynamicResource lang.kitopia.mouse_quick_menu}" FontSize="16" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" Classes="quick-menu-button" Width="32" Height="30" Click="Edit_OnClick"
+                            AutomationProperties.Name="{DynamicResource lang.kitopia.quick_menu.edit}"
+                            ToolTip.Tip="{DynamicResource lang.kitopia.quick_menu.edit}">
+                        <icons:FontIcon FontSize="16" Glyph="&#xF6AA;" />
+                    </Button>
+                </Grid>
+                <ContentControl Content="{Binding ApplicationSection}" ContentTemplate="{StaticResource ActionSection}" />
+                <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.hint}" FontSize="11"
+                           Foreground="{DynamicResource SemiColorText2}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </ScrollViewer>
+    </Border>
+</Window>
