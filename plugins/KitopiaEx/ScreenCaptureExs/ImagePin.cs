@@ -52,8 +52,8 @@ public class ImagePin
             }
             else
             {
-                imagePin.Width = src.Width/imagePin.DesktopScaling;
-                imagePin.Height = src.Height/imagePin.DesktopScaling;
+                imagePin.Width = aWriteableBitmap.PixelSize.Width/imagePin.DesktopScaling;
+                imagePin.Height = aWriteableBitmap.PixelSize.Height/imagePin.DesktopScaling;
             }
             
             imagePin.Show();

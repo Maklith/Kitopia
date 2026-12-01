@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:inputData="clr-namespace:PluginCore.SearchWindow.InputData;assembly=PluginCore"
+             xmlns:vm="clr-namespace:Kitopia.Desktop.Features.Search.ViewModels;assembly=Kitopia.Desktop.Features"
+             x:Class="Kitopia.Desktop.Controls.SearchInputChip"
+             x:DataType="inputData:InputData">
+    <UserControl.Styles>
+        <Style Selector="Border#ChipSurface">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Grid#ChipRoot:pointerover Border#ChipSurface">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton controls|FontIcon">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaKeycapHoverBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton:pointerover controls|FontIcon">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        </Style>
+        <Style Selector="Button#RemoveInputButton:pressed controls|FontIcon">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        </Style>
+    </UserControl.Styles>
+    <Grid Name="ChipRoot" Width="36" Height="36" Margin="4,0,0,0" VerticalAlignment="Center">
+        <Border Name="ChipSurface" Width="32" Height="32"
+                HorizontalAlignment="Left" VerticalAlignment="Center"
+                CornerRadius="6">
+            <Grid Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <controls:FontIcon Name="ContentIcon" FontSize="17" VerticalAlignment="Center"
+                                   HorizontalAlignment="Center" FontFamily="{StaticResource FluentFont}"
+                                   Foreground="{DynamicResource SemiColorText1}" />
+                <Image Name="FileIcon" Width="22" Height="22" Stretch="Uniform"
+                       VerticalAlignment="Center" HorizontalAlignment="Center" />
+                <Border CornerRadius="4" ClipToBounds="True">
+                    <Image Name="Thumbnail" Width="24" Height="24" Stretch="Uniform"
+                           VerticalAlignment="Center" HorizontalAlignment="Center" />
+                </Border>
+            </Grid>
+        </Border>
+        <Button Name="RemoveInputButton" Padding="0" Width="14" Height="14"
+                MinWidth="0" MinHeight="0" CornerRadius="9999"
+                BorderThickness="0" Background="Transparent"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                ToolTip.Tip="{DynamicResource lang.kitopia.remove}"
+                AutomationProperties.Name="{DynamicResource lang.kitopia.remove}"
+                Command="{Binding $parent[Window].((vm:SearchWindowViewModel)DataContext).RemoveInputCommand}"
+                CommandParameter="{Binding}">
+            <controls:FontIcon FontSize="8" FontFamily="{StaticResource FluentFont}" Glyph="&#xf36a;"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Button>
+    </Grid>
+</UserControl>

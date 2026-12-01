@@ -1,6 +1,4 @@
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 using PluginCore.SearchWindow.InputData;
 using PluginCore.SearchWindow.InputDataAnalyzer;
 
@@ -12,18 +10,6 @@ public partial class UrlIdentifier : IInputDataIdentifier
         InputDataAnalyzeTimeFlags analyzeTimeFlags, string? s)
     {
         foreach (var inputData in MatchAndReturnUrlData(s)) yield return inputData;
-        if (analyzeTimeFlags.HasFlag(InputDataAnalyzeTimeFlags.WindowShow) ||
-            analyzeTimeFlags.HasFlag(InputDataAnalyzeTimeFlags.InputEmpty))
-        {
-            var data = ServiceManager.Services.GetService<IClipboardService>()!
-                .HasText();
-            if (data)
-            {
-                var text2 = ServiceManager.Services.GetService<IClipboardService>()!
-                    .GetText();
-                foreach (var inputData in MatchAndReturnUrlData(text2)) yield return inputData;
-            }
-        }
     }
 
     private static IEnumerable<PluginCore.SearchWindow.InputData.InputData> MatchAndReturnUrlData(string? s)

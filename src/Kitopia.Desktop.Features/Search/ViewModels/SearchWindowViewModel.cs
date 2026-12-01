@@ -16,6 +16,7 @@ using Kitopia.Desktop.Features.Search.ProcessUsage;
 using Kitopia.Desktop.Features.Indexing;
 using Microsoft.Extensions.DependencyInjection;
 using ObservableCollections;
+using OpenCvSharp;
 using PluginCore;
 using PluginCore.SearchWindow.InputData;
 using PluginCore.SearchWindow.InputDataAnalyzer;
@@ -77,6 +78,8 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     [ObservableProperty] private ObservableCollection<FileTypeFilter> _fileTypes = new();
 
     [ObservableProperty] private ObservableCollection<InputData> _inputDatas = new();
+    [ObservableProperty] private ObservableCollection<InputData> _pastedInputs = new();
+    private readonly List<List<InputData>> _pastedInputBatches = [];
     [ObservableProperty] private ObservableList<SearchViewItem> _items = new(100);
     [ObservableProperty] private ObservableCollection<SearchViewItem> _pinnedItems = new();
     [ObservableProperty] private ISynchronizedView<SearchViewItem, SearchViewItem> _itemsView;
@@ -453,6 +456,89 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         UpdateDisplayMode();
     }
 
+
+    public bool PasteClipboardInput()
+    {
+        if (IsDirectorySearch) return false;
+        var clipboard = ServiceManager.Services.GetService<IClipboardService>();
+        if (clipboard is null) return false;
+
+        var inputs = new List<InputData>();
+        // Prefer file objects over other clipboard representations of those same files.
+        if (clipboard.HasFiles())
+        {
+            foreach (var path in clipboard.GetFiles().Distinct(
+                         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+            {
+                if (File.Exists(path)) inputs.Add(new InputData { InputType = InputType.文件, Data = path });
+                else if (Directory.Exists(path)) inputs.Add(new InputData { InputType = InputType.目录, Data = path });
+            }
+        }
+        else if (clipboard.HasImage())
+        {
+            var image = clipboard.GetImage();
+            if (image is not null && !image.Empty())
+            {
+                inputs.Add(new InputData
+                {
+                    InputType = InputType.图像,
+                    Data = image,
+                    DisposeAction = input => ((Mat)input.Data).Dispose()
+                });
+            }
+            else image?.Dispose();
+        }
+        if (inputs.Count == 0) return false;
+
+        _pastedInputBatches.Add(inputs);
+        foreach (var input in inputs)
+            PastedInputs.Add(input);
+        ToSearch(Search);
+        return true;
+    }
+
+    private void ClearPastedInputsCore()
+    {
+        _pastedInputBatches.Clear();
+        PastedInputs.Clear();
+    }
+
+    public void ClearPastedInputs()
+    {
+        if (PastedInputs.Count == 0) return;
+        ClearPastedInputsCore();
+        ToSearch(Search);
+    }
+
+    public void RemoveLastPastedInputBatch()
+    {
+        if (_pastedInputBatches.Count == 0) return;
+
+        var batch = _pastedInputBatches[^1];
+        _pastedInputBatches.RemoveAt(_pastedInputBatches.Count - 1);
+        foreach (var input in batch)
+            PastedInputs.Remove(input);
+        ToSearch(Search);
+    }
+
+    [RelayCommand]
+    private void RemoveInput(InputData input)
+    {
+        if (!PastedInputs.Remove(input))
+        {
+            Search = string.Empty;
+            return;
+        }
+
+        for (var i = _pastedInputBatches.Count - 1; i >= 0; i--)
+        {
+            if (!_pastedInputBatches[i].Remove(input)) continue;
+            if (_pastedInputBatches[i].Count == 0) _pastedInputBatches.RemoveAt(i);
+            break;
+        }
+        ToSearch(Search);
+    }
+
     private readonly List<SearchViewItem> _lastSearchItems = new();
     public void ProcessInputData(string? value, InputDataAnalyzeTimeFlags nowTimeFlags)
     {
@@ -468,7 +554,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             Items.Remove(lastSearchItem);
         }
         _lastSearchItems.Clear();
-        List<InputData> inputDatas = new List<InputData>();
+        List<InputData> inputDatas = new(PastedInputs);
 
         foreach (var (_, funcs) in PluginOverall.SearchWindowInputDataIdentifies)
         foreach (var func in funcs)
@@ -1024,6 +1110,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             return;
         }
         var search = Search;
+        var inputs = PastedInputs.ToArray();
         if (!NowInSelectMode)
             WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
 
@@ -1037,7 +1124,14 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 return;
             }
 
-            ServiceManager.Services.GetService<ISearchItemTool>()!.OpenFile(item, search);
+            try
+            {
+                ServiceManager.Services.GetService<ISearchItemTool>()!.OpenFile(item, search);
+            }
+            finally
+            {
+                GC.KeepAlive(inputs);
+            }
         });
         
         Search = "";

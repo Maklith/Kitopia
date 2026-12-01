@@ -17,13 +17,11 @@ internal static class BuiltInSearchInputs
                 var urlIdentifier = new UrlIdentifier();
                 var knowCommandIdentifier = new KnowCommandIdentifier();
                 var mathIdentifier = new MathIdentifier();
-                var imageIdentifier = new ImageIdentifier();
                 var pathIdentifier = new PathIdentifier();
 
                 PluginOverall.SearchWindowInputDataIdentifies[Owner] =
                 [
                     (flags, value) => pathIdentifier.IdentifyInputData(flags, value),
-                    (flags, value) => imageIdentifier.IdentifyInputData(flags, value),
                     (flags, value) => mathIdentifier.IdentifyInputData(flags, value),
                     (flags, value) => knowCommandIdentifier.IdentifyInputData(flags, value),
                     (flags, value) => urlIdentifier.IdentifyInputData(flags, value),

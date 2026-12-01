@@ -1,5 +1,6 @@
 using System.Reflection;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -74,7 +75,7 @@ public sealed class SearchWindowKeyboardTests
     [TestMethod]
     [DataRow("Light")]
     [DataRow("Dark")]
-    public async Task SearchHeader_LanguageChanges_RefreshesBadgesAndPreservesFilters(string themeName)
+    public async Task SearchHeader_LanguageChanges_PreservesFilters(string themeName)
     {
         var screenshots = new List<string>();
         await RunAsync(async (window, model, _) =>
@@ -85,7 +86,6 @@ public sealed class SearchWindowKeyboardTests
                 var theme = themeName == "Light" ? ThemeVariant.Light : ThemeVariant.Dark;
                 Application.Current!.RequestedThemeVariant = theme;
                 window.RequestedThemeVariant = theme;
-                model.InputDatas.Add(new InputData { InputType = InputType.文本, Data = "design" });
                 var types = new[] { FileType.应用程序, FileType.PDF文档, FileType.Word文档, FileType.PPT文档,
                     FileType.文件, FileType.图像, FileType.窗口, FileType.Excel文档 };
                 foreach (var type in types)
@@ -95,12 +95,8 @@ public sealed class SearchWindowKeyboardTests
                 }
                 model.ShowFileTypeFilter = true;
                 Dispatcher.UIThread.RunJobs();
-                var badges = window.FindControl<ItemsControl>("InputTypeBadges")!;
                 var filters = window.FindControl<ItemsControl>("FileTypeFilters")!;
                 var buttons = filters.GetVisualDescendants().OfType<ToggleButton>().ToArray();
-                var badge = badges.GetVisualDescendants().OfType<TextBlock>().Single();
-                Assert.AreEqual(12, badge.FontSize);
-                Assert.AreEqual(FontWeight.Normal, badge.FontWeight);
                 Assert.HasCount(types.Length, buttons);
                 Assert.IsTrue(buttons.All(button => button.FontWeight == FontWeight.Normal && button.Height == 28));
                 Assert.IsTrue(buttons.All(button => ((ISolidColorBrush)button.Background!).Color == Colors.Transparent));
@@ -124,7 +120,6 @@ public sealed class SearchWindowKeyboardTests
                 {
                     Lang.Current.UseLanguage(language);
                     Dispatcher.UIThread.RunJobs();
-                    Assert.AreEqual(language == "en-US" ? "Text" : "文本", badge.Text);
                     Assert.AreEqual(language == "en-US" ? "Applications" : "应用程序", buttons[0].Content);
                     Assert.AreEqual(true, buttons[0].IsChecked);
                     for (var i = 0; i < types.Length; i++)
@@ -143,14 +138,10 @@ public sealed class SearchWindowKeyboardTests
                     if (!screenshots.Contains(path)) screenshots.Add(path);
                 }
 
-                foreach (var type in Enum.GetValues<InputType>().Where(type => type != InputType.文本))
-                    model.InputDatas.Add(new InputData { InputType = type });
                 foreach (var type in Enum.GetValues<FileType>().Except(types))
                     model.FileTypes.Add(new FileTypeFilter { FileType = type });
                 Lang.Current.UseLanguage("en-US");
                 Dispatcher.UIThread.RunJobs();
-                CollectionAssert.AreEquivalent(Enum.GetValues<InputType>().Select(type => Lang.Get(type)).ToArray(),
-                    badges.GetVisualDescendants().OfType<TextBlock>().Select(label => label.Text).ToArray());
                 CollectionAssert.AreEquivalent(Enum.GetValues<FileType>().Select(type => Lang.Get(type)).ToArray(),
                     filters.GetVisualDescendants().OfType<ToggleButton>().Select(button => (string)button.Content!).ToArray());
                 var scroll = filters.GetVisualAncestors().OfType<ScrollViewer>().First();
@@ -159,15 +150,9 @@ public sealed class SearchWindowKeyboardTests
                 scroll.Offset = new Vector(scroll.Extent.Width, 0);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsGreaterThan(0, scroll.Offset.X);
-                var badgeScroll = badges.GetVisualAncestors().OfType<ScrollViewer>().First();
-                Assert.IsLessThanOrEqualTo(240, badgeScroll.Bounds.Width);
-                Assert.IsGreaterThan(badgeScroll.Viewport.Width, badgeScroll.Extent.Width);
-                badgeScroll.Offset = new Vector(badgeScroll.Extent.Width, 0);
-                Dispatcher.UIThread.RunJobs();
-                Assert.IsGreaterThan(0, badgeScroll.Offset.X);
                 model.DirectorySearchPath = "C:\\Documents";
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsFalse(badges.IsEffectivelyVisible);
+                Assert.IsFalse(window.FindControl<ItemsControl>("InputContentChips")!.IsEffectivelyVisible);
             }
             finally
             {
@@ -1024,49 +1009,297 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
-    public async Task ClipboardImage_InputChanges_KeepsSaveShortcutVisibleUntilImageIsRemoved()
+    [DataRow("Light")]
+    [DataRow("Dark")]
+    public async Task ClipboardImage_ExplicitPaste_ShowsContentAndSurvivesTypingWithoutRereading(string themeName)
     {
+        using var image = new Mat(40, 80, MatType.CV_8UC4, new OpenCvSharp.Scalar(48, 140, 220, 255));
+        var clipboard = new SearchClipboard { Image = image };
         await RunAsync((window, model, _) =>
         {
-            using var image = new Mat(1, 1, MatType.CV_8UC4);
-            var hasImage = true;
-            PluginOverall.SearchWindowInputDataIdentifies["Kitopia"] =
-            [
-                (_, _) => hasImage ? [new InputData { InputType = InputType.图像, Data = image }] : []
-            ];
+            var theme = themeName == "Light" ? ThemeVariant.Light : ThemeVariant.Dark;
+            Application.Current!.RequestedThemeVariant = theme;
+            window.RequestedThemeVariant = theme;
             var analyzer = new ImageAnalyzer();
             PluginOverall.SearchWindowInputDataAnalyzers["KitopiaEx"] =
             [
                 (() => analyzer.AnalyzeTimeFlags, inputs => analyzer.AnalyzeInputData(inputs))
             ];
+            Assert.AreEqual(0, clipboard.Reads, "Opening search must not inspect the clipboard.");
+            model.Search = "query";
+            model.Search = string.Empty;
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual(0, clipboard.Reads);
+            Assert.IsEmpty(model.InputDatas);
 
-            foreach (var flags in new[]
-                     {
-                         InputDataAnalyzeTimeFlags.WindowShow, InputDataAnalyzeTimeFlags.InputEmpty,
-                         InputDataAnalyzeTimeFlags.InputChanged, InputDataAnalyzeTimeFlags.InputChanged
-                     })
+            var input = window.FindControl<TextBox>("tx")!;
+            input.Focus();
+            window.KeyPress(Key.V, RawInputModifiers.Control, PhysicalKey.V, "v");
+            Dispatcher.UIThread.RunJobs();
+            var pasted = model.InputDatas.Single();
+            Assert.AreEqual(InputType.图像, pasted.InputType);
+            Assert.HasCount(4, model.PinnedItems);
+            var reads = clipboard.Reads;
+            clipboard.Image = null;
+            model.Search = "query";
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreSame(pasted, model.InputDatas.Single(item => item.InputType == InputType.图像));
+            Assert.AreEqual(reads, clipboard.Reads);
+
+            var chips = window.FindControl<ItemsControl>("InputContentChips")!;
+            var chip = chips.GetVisualDescendants().OfType<SearchInputChip>().First();
+            var surface = chip.FindControl<Border>("ChipSurface")!;
+            var thumbnail = chip.FindControl<Image>("Thumbnail")!;
+            var removeChip = chip.FindControl<Button>("RemoveInputButton")!;
+            Assert.AreEqual(32, surface.Bounds.Width);
+            Assert.AreEqual(32, surface.Bounds.Height);
+            Assert.IsNotNull(thumbnail.Source);
+            Assert.IsNull(chip.FindControl<TextBlock>("ContentName"));
+            Assert.IsNull(ToolTip.GetTip(surface));
+            var removePosition = removeChip.TranslatePoint(default, chip)!.Value;
+            Assert.IsTrue(removePosition.X >= 0
+                          && removePosition.Y >= 0
+                          && removePosition.X + removeChip.Bounds.Width <= chip.Bounds.Width
+                          && removePosition.Y + removeChip.Bounds.Height <= chip.Bounds.Height,
+                "Corner remove badge must remain inside the chip bounds without clipping.");
+            Assert.IsTrue(chips.Bounds.Width <= 240);
+            var chipBounds = chip.TranslatePoint(default, input)!.Value;
+            Assert.IsTrue(chipBounds.X >= 0 && chipBounds.X + chip.Bounds.Width < input.Bounds.Width);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            using var frame = window.CaptureRenderedFrame();
+            Assert.IsNotNull(frame);
+            var directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/search-keyboard"));
+            Directory.CreateDirectory(directory);
+            var screenshot = Path.Combine(directory, $"search-pasted-image-{themeName}.png");
+            frame.Save(screenshot, PngBitmapEncoderOptions.Default);
+            TestContext.AddResultFile(screenshot);
+
+            input.Focus();
+            input.CaretIndex = input.Text!.Length;
+            window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual("quer", input.Text, "Backspace with text must edit the query, not remove an attachment.");
+            Assert.AreSame(pasted, model.PastedInputs.Single());
+            Assert.AreEqual(reads, clipboard.Reads);
+
+            model.Search = string.Empty;
+            Dispatcher.UIThread.RunJobs();
+            input.Focus();
+            Assert.IsTrue(input.IsFocused);
+            Assert.AreEqual(string.Empty, input.Text);
+            window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsEmpty(model.InputDatas.Where(item => item.InputType == InputType.图像));
+            Assert.IsEmpty(model.PastedInputs);
+            Assert.AreEqual(reads, clipboard.Reads);
+            Assert.IsEmpty(model.PinnedItems);
+
+            clipboard.Image = image;
+            input.Paste();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(model.InputDatas.Any(item => item.InputType == InputType.图像));
+            window.Hide();
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(model.InputDatas.Any(item => item.InputType == InputType.图像));
+            return Task.CompletedTask;
+        }, clipboard: clipboard, registerBuiltIns: true);
+    }
+
+    [TestMethod]
+    public async Task ClipboardImage_PinQueuedBeforeRemoval_OpensAfterOriginalImageIsReleased()
+    {
+        using var image = new Mat(40, 80, MatType.CV_8UC4, new OpenCvSharp.Scalar(48, 140, 220, 255));
+        var clipboard = new SearchClipboard { Image = image };
+        await RunAsync((window, model, _) =>
+        {
+            var originalServices = global::KitopiaEx.KitopiaEx.ServiceProvider;
+            using var services = new ServiceCollection().AddSingleton<global::KitopiaEx.ScreenCaptureExs.ImagePin>().BuildServiceProvider();
+            global::KitopiaEx.KitopiaEx.ServiceProvider = services;
+            global::KitopiaEx.ImagePin.ImagePin? pin = null;
+            using var opened = Window.WindowOpenedEvent.AddClassHandler<Window>((sender, _) =>
             {
-                model.ProcessInputData(flags == InputDataAnalyzeTimeFlags.InputChanged ? "query" : null, flags);
+                if (sender is global::KitopiaEx.ImagePin.ImagePin pinned) pin = pinned;
+            });
+            try
+            {
+                Assert.IsTrue(model.PasteClipboardInput());
+                Dispatcher.UIThread.RunJobs();
+                var pasted = model.InputDatas.Single();
+                var action = new ImageAnalyzer().AnalyzeInputData([pasted]).Single(item => item.IconSymbol == 0xf602);
+                // Keep the UI dispatcher busy until the worker has queued (but not run) PinBase's callback.
+                Task.Run(() => action.Action!(action, null)).GetAwaiter().GetResult();
+                Assert.IsNull(pin);
+                window.Hide();
+                pasted.Dispose();
+                Assert.IsTrue(((Mat)pasted.Data).IsDisposed);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNotNull(pin);
+                Assert.AreEqual(80 / pin.DesktopScaling, pin.Width);
+                Assert.AreEqual(40 / pin.DesktopScaling, pin.Height);
+                Assert.AreEqual(new PixelSize(80, 40), ((Bitmap)pin.FindControl<Image>("Image")!.Source!).PixelSize);
+            }
+            finally
+            {
+                pin?.Close();
+                global::KitopiaEx.KitopiaEx.ServiceProvider = originalServices;
+            }
+            return Task.CompletedTask;
+        }, clipboard: clipboard);
+    }
+
+    [TestMethod]
+    public async Task ClipboardFiles_Backspace_RemovesWholePasteBatchesInFiloOrder()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"kitopia-search-paste-batches-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var first = Path.Combine(directory, "first.txt");
+        var second = Path.Combine(directory, "second.txt");
+        var third = Path.Combine(directory, "third.txt");
+        File.WriteAllText(first, "first");
+        File.WriteAllText(second, "second");
+        File.WriteAllText(third, "third");
+        var clipboard = new SearchClipboard { Files = [first, second] };
+        try
+        {
+            await RunAsync((window, model, _) =>
+            {
+                var input = window.FindControl<TextBox>("tx")!;
+                input.Paste();
+                Dispatcher.UIThread.RunJobs();
+                CollectionAssert.AreEqual(new[] { first, second }, model.PastedInputs.Select(item => item.Data).ToArray());
+
+                clipboard.Files = [third];
+                input.Paste();
+                Dispatcher.UIThread.RunJobs();
+                CollectionAssert.AreEqual(new[] { first, second, third }, model.PastedInputs.Select(item => item.Data).ToArray());
+
+                input.Focus();
+                Assert.IsTrue(input.IsFocused);
+                window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+                Dispatcher.UIThread.RunJobs();
+                CollectionAssert.AreEqual(new[] { first, second }, model.PastedInputs.Select(item => item.Data).ToArray(),
+                    "Backspace must remove every item from the most recent paste batch together.");
+
+                window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsEmpty(model.PastedInputs, "A second Backspace must remove the preceding paste batch.");
+                Assert.IsEmpty(model.InputDatas);
+                return Task.CompletedTask;
+            }, clipboard: clipboard);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public async Task ClipboardFiles_Paste_ShowsShellIconsAndPreservesDirectoryTextPaste()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"kitopia-search-paste-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var first = Path.Combine(directory, "report.txt");
+        var second = Path.Combine(directory, "README");
+        var extraFiles = Enumerable.Range(0, 7).Select(index => Path.Combine(directory, $"extra-{index}.txt")).ToArray();
+        File.WriteAllText(first, "first");
+        File.WriteAllText(second, "second");
+        foreach (var path in extraFiles) File.WriteAllText(path, "extra");
+        using var image = new Mat(2, 2, MatType.CV_8UC4);
+        var clipboard = new SearchClipboard { Image = image };
+        try
+        {
+            await RunAsync(async (window, model, _) =>
+            {
+                PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] = [];
+                var iconService = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IAppToolService>();
+                iconService.CreateFileIcon = _ => new WriteableBitmap(new PixelSize(16, 16), new Vector(96, 96),
+                    PixelFormat.Bgra8888, AlphaFormat.Premul);
+                var input = window.FindControl<TextBox>("tx")!;
+                clipboard.Files = [first, first, second, directory, Path.Combine(directory, "missing"), .. extraFiles];
+                input.Paste();
+                Dispatcher.UIThread.RunJobs();
+                var expectedPaths = new[] { first, second, directory }.Concat(extraFiles).ToArray();
+                CollectionAssert.AreEqual(expectedPaths, model.InputDatas.Select(item => item.Data).ToArray());
+                var chips = window.FindControl<ItemsControl>("InputContentChips")!;
+                Assert.HasCount(expectedPaths.Length, chips.GetVisualDescendants().OfType<SearchInputChip>());
+                var files = chips.GetVisualDescendants().OfType<SearchInputChip>().ToArray();
+                CollectionAssert.AreEqual(expectedPaths, files.Select(file => ToolTip.GetTip(file.FindControl<Border>("ChipSurface")!)).ToArray());
+                Assert.IsTrue(files.All(file => file.FindControl<Image>("FileIcon")!.Source is WriteableBitmap));
+                Assert.IsNull(files[0].FindControl<TextBlock>("ContentName"));
+                var firstSurface = files[0].FindControl<Border>("ChipSurface")!;
+                var secondSurface = files[1].FindControl<Border>("ChipSurface")!;
+                Assert.IsTrue(secondSurface.TranslatePoint(default, firstSurface)!.Value.X >= firstSurface.Bounds.Width,
+                    "Attachment chips must not overlap each other.");
+                var firstRemove = files[0].FindControl<Button>("RemoveInputButton")!;
+                var removePos = firstRemove.TranslatePoint(default, files[0])!.Value;
+                Assert.IsTrue(removePos.X >= 0
+                              && removePos.Y >= 0
+                              && removePos.X + firstRemove.Bounds.Width <= files[0].Bounds.Width
+                              && removePos.Y + firstRemove.Bounds.Height <= files[0].Bounds.Height,
+                    "Corner remove badge must remain inside the chip bounds without clipping.");
+                var secondSurfacePos = secondSurface.TranslatePoint(default, files[0])!.Value;
+                Assert.IsTrue(removePos.X + firstRemove.Bounds.Width <= secondSurfacePos.X,
+                    "Corner remove badge must not overlap the adjacent chip.");
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                using (var frame = window.CaptureRenderedFrame())
+                {
+                    Assert.IsNotNull(frame);
+                    var screenshotDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/search-keyboard"));
+                    Directory.CreateDirectory(screenshotDir);
+                    var screenshotPath = Path.Combine(screenshotDir, "search-pasted-files.png");
+                    frame.Save(screenshotPath, PngBitmapEncoderOptions.Default);
+                    TestContext.AddResultFile(screenshotPath);
+                }
+                var scroll = chips.GetVisualAncestors().OfType<ScrollViewer>().Single();
+                scroll.Offset = new Vector(scroll.Extent.Width, 0);
+                Dispatcher.UIThread.RunJobs();
+                var lastSurface = files[^1].FindControl<Border>("ChipSurface")!;
+                var lastRight = lastSurface.TranslatePoint(default, scroll)!.Value.X + lastSurface.Bounds.Width;
+                Assert.IsTrue(scroll.Extent.Width > scroll.Viewport.Width, "The fixture must exercise horizontal scrolling.");
+                Assert.IsTrue(lastRight <= scroll.Viewport.Width, "The last icon must remain visible at the scroll end.");
+
+                scroll.Offset = new Vector(0, 0);
                 Dispatcher.UIThread.RunJobs();
 
-                Assert.IsTrue(model.InputDatas.Any(input => input.InputType == InputType.图像));
-                Assert.HasCount(4, model.PinnedItems);
-                Assert.IsNotNull(model.PinnedItems.Single(item => item.IconSymbol == 0xE357).Action);
-                Assert.IsTrue(window.FindControl<ListBox>("PinnedList")!.IsEffectivelyVisible);
-            }
+                var removeButtons = chips.GetVisualDescendants().OfType<Button>().Where(button => button.Name == "RemoveInputButton").ToArray();
+                Assert.HasCount(expectedPaths.Length, removeButtons);
+                Assert.IsTrue(removeButtons.All(button => button.Focusable));
+                Assert.IsTrue(AutomationProperties.GetName(removeButtons[0])!.Contains(first));
+                Assert.IsFalse(string.Equals(AutomationProperties.GetName(removeButtons[0]), AutomationProperties.GetName(removeButtons[1]), StringComparison.Ordinal));
+                var remove = removeButtons[0];
+                remove.Focus();
+                Assert.IsTrue(remove.IsFocused);
+                window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                Dispatcher.UIThread.RunJobs();
+                Assert.HasCount(expectedPaths.Length - 1, model.InputDatas);
+                Assert.HasCount(expectedPaths.Length - 1, chips.GetVisualDescendants().OfType<SearchInputChip>());
+                var reads = clipboard.Reads;
+                model.Search = "query";
+                model.Search = string.Empty;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(reads, clipboard.Reads);
+                Assert.HasCount(expectedPaths.Length - 1, model.InputDatas);
+                clipboard.Files = [];
+                clipboard.Image = null;
+                await window.Clipboard!.SetTextAsync("https://example.com");
+                input.Paste();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("https://example.com", input.Text);
+                Assert.IsTrue(model.InputDatas.Any(item => item.InputType == InputType.网址));
+                Assert.HasCount(expectedPaths.Length - 1, chips.GetVisualDescendants().OfType<SearchInputChip>());
 
-            hasImage = false;
-            model.ProcessInputData("query", InputDataAnalyzeTimeFlags.InputChanged);
-            Assert.IsEmpty(model.PinnedItems);
-            Assert.IsFalse(model.ShowPinnedItems);
-
-            hasImage = true;
-            PluginOverall.SearchWindowInputDataAnalyzers.TryRemove("KitopiaEx", out var _);
-            model.ProcessInputData("query", InputDataAnalyzeTimeFlags.InputChanged);
-            Assert.IsTrue(model.ShowInputData);
-            Assert.IsEmpty(model.PinnedItems);
-            return Task.CompletedTask;
-        });
+                window.ShowDirectorySearch(directory, string.Empty, new PixelRect(0, 0, 1200, 800));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(chips.IsEffectivelyVisible);
+                clipboard.Files = [first];
+                reads = clipboard.Reads;
+                await window.Clipboard!.SetTextAsync("folder query");
+                input.Paste();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("folder query", input.Text);
+                Assert.AreEqual(reads, clipboard.Reads, "Directory search must keep ordinary text-paste semantics.");
+            }, clipboard: clipboard, registerBuiltIns: true);
+        }
+        finally { Directory.Delete(directory, true); }
     }
 
     [TestMethod]
@@ -1517,7 +1750,7 @@ public sealed class SearchWindowKeyboardTests
     }
 
     private static async Task RunAsync(Func<SearchWindow, SearchWindowViewModel, SearchServicesProxy, Task> test,
-        bool initiallyBorderless = false, bool initiallyVerticalEmptyResults = false)
+        bool initiallyBorderless = false, bool initiallyVerticalEmptyResults = false, SearchClipboard? clipboard = null, bool registerBuiltIns = false)
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowKeyboardTests));
@@ -1540,13 +1773,17 @@ public sealed class SearchWindowKeyboardTests
             };
             PluginOverall.SearchWindowInputDataIdentifies.Clear();
             PluginOverall.SearchWindowInputDataAnalyzers.Clear();
-            PluginOverall.SearchWindowInputDataIdentifies["Kitopia"] = [];
-            PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] = [];
+            if (!registerBuiltIns)
+            {
+                PluginOverall.SearchWindowInputDataIdentifies["Kitopia"] = [];
+                PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] = [];
+            }
             var itemTool = DispatchProxy.Create<ISearchItemTool, SearchServicesProxy>();
             using var services = new ServiceCollection()
                 .AddSingleton(DispatchProxy.Create<IWindowTool, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IIndexService, SearchServicesProxy>())
+                .AddSingleton<IClipboardService>(clipboard ?? new SearchClipboard())
                 .AddSingleton(itemTool).BuildServiceProvider();
             ServiceManager.Services = services;
             var model = new SearchWindowViewModel();
@@ -1564,6 +1801,7 @@ public sealed class SearchWindowKeyboardTests
                 model.Search = string.Empty;
                 Dispatcher.UIThread.RunJobs();
                 window.Close();
+                Dispatcher.UIThread.RunJobs();
                 WeakReferenceMessenger.Default.UnregisterAll(window);
                 model.FilePreview.Dispose();
                 Application.Current!.RequestedThemeVariant = originalTheme;
@@ -1576,6 +1814,21 @@ public sealed class SearchWindowKeyboardTests
             }
             return true;
         }, CancellationToken.None);
+    }
+
+    private sealed class SearchClipboard : IClipboardService
+    {
+        public int Reads { get; private set; }
+        public Mat? Image { get; set; }
+        public IReadOnlyList<string> Files { get; set; } = [];
+        public bool HasText() { Reads++; return false; }
+        public string? GetText() { Reads++; return null; }
+        public bool SetText(string text) => throw new NotSupportedException();
+        public bool HasFiles() { Reads++; return Files.Count > 0; }
+        public IReadOnlyList<string> GetFiles() { Reads++; return Files; }
+        public bool HasImage() { Reads++; return Image is not null; }
+        public Mat? GetImage() { Reads++; return Image?.Clone(); }
+        public Task<bool> SetImageAsync(ScreenCaptureResult result) => throw new NotSupportedException();
     }
 
     private sealed class SubtitleUsageService : IProcessUsageService
@@ -1595,9 +1848,15 @@ public sealed class SearchWindowKeyboardTests
     {
         public TaskCompletionSource<SearchViewItem> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<SearchIndexResult> Results { get; set; } = [];
+        public Func<string, Bitmap?>? CreateFileIcon { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
+            if (targetMethod!.Name == nameof(IAppToolService.LoadIcon) && args?.Length == 2)
+            {
+                ((Action<Bitmap?>)args[1]!)(CreateFileIcon?.Invoke((string)args[0]!));
+                return null;
+            }
             if (targetMethod!.Name == nameof(IIndexService.TryGetValue))
             {
                 var entry = Results.Select(result => result.Source).FirstOrDefault(entry => entry.OnlyKey == (string)args![0]!);

@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Search.ViewModels;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -31,6 +32,7 @@ public partial class SearchWindow : Window
     public SearchWindow()
     {
         InitializeComponent();
+        AddHandler(KeyDownEvent, tx_BackspaceKeyDown, RoutingStrategies.Tunnel);
         var config = ConfigManger.Config;
         if (config is not null)
         {
@@ -172,7 +174,11 @@ public partial class SearchWindow : Window
             {
                 model.SetProcessUsageEnabled(visible);
                 if (visible) _ = model.CheckEverythingAvailabilityAsync();
-                else model.CancelEverythingAvailabilityCheck();
+                else
+                {
+                    model.CancelEverythingAvailabilityCheck();
+                    model.ClearPastedInputs();
+                }
             }
             if (!visible) EverythingStatusIndicator.Flyout?.Hide();
         });
@@ -230,6 +236,7 @@ public partial class SearchWindow : Window
         }
         if (DataContext is SearchWindowViewModel model)
         {
+            model.ClearPastedInputs();
             model.NowInSelectMode = false;
             model.DirectorySearchPath = directory;
             if (model.Search == text) model.ToSearch(text);
@@ -291,6 +298,30 @@ public partial class SearchWindow : Window
         if (_isShellOperationActive) return;
         Focus();
         tx.Focus();
+    }
+
+    private void OnPastingFromClipboard(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (DataContext is SearchWindowViewModel model && model.PasteClipboardInput())
+                e.Handled = true;
+        }
+        catch (Exception exception)
+        {
+            LogManager.Logger.Warning(exception, "Could not paste search input");
+        }
+    }
+
+    private void tx_BackspaceKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Back || e.KeyModifiers != KeyModifiers.None
+            || !ReferenceEquals(FocusManager?.GetFocusedElement(), tx)
+            || !string.IsNullOrEmpty(tx.Text) || DataContext is not SearchWindowViewModel searchModel
+            || searchModel.PastedInputs.Count == 0) return;
+
+        searchModel.RemoveLastPastedInputBatch();
+        e.Handled = true;
     }
 
     private void tx_KeyDown(object? sender, KeyEventArgs e)

@@ -218,7 +218,7 @@
                 <StackPanel Spacing="8">
                     <TextBox VerticalContentAlignment="Center" VerticalAlignment="Center"
                              PlaceholderText="{DynamicResource 'lang.kitopia.search'}" AcceptsReturn="False" KeyDown="tx_KeyDown"
-                             Name="tx"
+                             Name="tx" PastingFromClipboard="OnPastingFromClipboard"
                              MinHeight="52" Padding="12,8" CornerRadius="0"
                              BorderThickness="0" Background="Transparent" FocusAdorner="{x:Null}"
                              AcceptsTab="False" FontSize="24" ClearSelectionOnLostFocus="False"
@@ -230,15 +230,10 @@
                                 <ScrollViewer MaxWidth="240" IsVisible="{Binding !IsDirectorySearch}"
                                               PointerWheelChanged="HorizonScroll" HorizontalScrollBarVisibility="Hidden"
                                               VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
-                                    <ItemsControl Name="InputTypeBadges" ItemsSource="{Binding InputDatas}">
+                                    <ItemsControl Name="InputContentChips" ItemsSource="{Binding PastedInputs}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate DataType="inputData:InputData">
-                                                <Border Margin="8,0,0,0" Padding="8,3" CornerRadius="4"
-                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}">
-                                                    <TextBlock Text="{lang:Lang Value={Binding InputType}}"
-                                                               FontSize="12" FontWeight="Normal"
-                                                               Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
-                                                </Border>
+                                                <controls1:SearchInputChip />
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                         <ItemsControl.ItemsPanel>
