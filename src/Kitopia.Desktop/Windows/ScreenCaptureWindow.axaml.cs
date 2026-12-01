@@ -77,6 +77,7 @@ public partial class ScreenCaptureWindow : Window
     public ScreenCaptureWindow(IEnumerable<ScreenCaptureResult> screenCaptureResults)
     {
         InitializeComponent();
+        AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         _magnifierBmp = new WriteableBitmap(new PixelSize(MagnifierSize, MagnifierSize), new Vector(96, 96), PixelFormat.Bgra8888);
         MagnifierImage.Source = _magnifierBmp;
 
@@ -517,6 +518,22 @@ public partial class ScreenCaptureWindow : Window
     {
         UpdateSelectBox();
         UpdateToolBar();
+    }
+
+    private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
+        if (_isFinished || _isLongCapturing || _isWaitingForLongCaptureClick) return;
+        if (_currentSelectionState is not (SelectionState.Selected or SelectionState.WindowSelecting)) return;
+        if (!SelectBox.IsVisible || !TryGetSelectedBitmapRect(out _, out _)) return;
+
+        if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null) return;
+        if (FocusManager?.GetFocusedElement() is Visual focused
+            && (focused.FindAncestorOfType<TextBox>(includeSelf: true) is not null || TopLevel.GetTopLevel(focused) != this))
+            return;
+
+        e.Handled = true;
+        CompleteCapture();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -1398,11 +1415,16 @@ public partial class ScreenCaptureWindow : Window
         ColorInspector.IsVisible = true;
     }
 
-    private void SaveToClipboard_Click(object? sender, RoutedEventArgs e)
+    private void CompleteCapture()
     {
         FinnishCapture();
 
         Close();
+    }
+
+    private void SaveToClipboard_Click(object? sender, RoutedEventArgs e)
+    {
+        CompleteCapture();
     }
 
     private bool TryGetSelectedBitmapRect(out PixelRect cropRect, out PluginCore.Rect absoluteRect)

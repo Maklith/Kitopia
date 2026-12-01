@@ -316,6 +316,107 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
+    public Task EnterKey_SelectedRegionAndFocusedToolbarButton_FinishesCapture()
+    {
+        return RunSelectionTestAsync(async window =>
+        {
+            ConfigManger.Config.截图直接复制到剪贴板 = false;
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var rectToolButton = window.GetVisualDescendants().OfType<Button>()
+                .First(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.rectangle")));
+            rectToolButton.Focus();
+            Assert.IsTrue(rectToolButton.IsFocused);
+
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+
+            var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var output = result.Source;
+            Assert.IsNotNull(output);
+            Assert.AreEqual(200, output.Width);
+            Assert.AreEqual(100, output.Height);
+            Assert.IsFalse(window.IsVisible);
+        });
+    }
+
+    [TestMethod]
+    public Task EnterKey_WindowHoverSelection_CapturesHoveredWindow()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            ScreenCaptureInfo? selected = null;
+            window.SetToSelectMode(info => selected = info);
+            window.MouseMove(new Point(100, 100));
+            Dispatcher.UIThread.RunJobs();
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(selected.HasValue);
+            Assert.AreEqual(ScreenCaptureType.窗口, selected.Value.ScreenCaptureType);
+            Assert.AreEqual(new PluginCore.Rect(30, 40, 600, 500), selected.Value.RequestRect);
+            Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task EnterKey_WithoutSelection_DoesNotCloseWindow()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(completion.Task.IsCompleted);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task EnterKey_EditingTextAnnotation_InsertsNewlineWithoutFinishingCapture()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            ConfigManger.Config.截图直接复制到剪贴板 = false;
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var textTool = new TextCaptureTool { Text = "abc", IsSelected = true };
+            window.FindControl<Canvas>("Canvas")!.Children.Add(textTool);
+            Dispatcher.UIThread.RunJobs();
+            var editor = textTool.GetVisualDescendants().OfType<TextBox>().Single();
+            editor.Focus();
+            editor.CaretIndex = editor.Text!.Length;
+            Assert.IsTrue(editor.IsFocused);
+
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(completion.Task.IsCompleted);
+            Assert.IsTrue(editor.Text.Contains('\n') || editor.Text.Contains('\r'));
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public async Task RequestUserSelectScreenBytesAsync_Cancelled_ClosesPickerWindow()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenCaptureSelectionInteractionTests));
