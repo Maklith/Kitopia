@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia;
@@ -9,6 +10,10 @@ namespace Kitopia.Desktop.Platform.Windows;
 
 public sealed class ExplorerFileSelection
 {
+    private const int ErrorNotFound = 1168;
+
+    internal static bool IsNoSelectionError(Win32Exception exception) => exception.NativeErrorCode == ErrorNotFound;
+
     internal static bool IsFileListFocused(HWND window)
     {
         var name = new StringBuilder(128);
@@ -88,19 +93,15 @@ public sealed class ExplorerFileSelection
                 User32.GetWindowRect((HWND)(nint)(long)((dynamic)window).HWND, out var bounds);
                 return ([path], new PixelRect(bounds.left, bounds.top, bounds.Width, bounds.Height));
             }
-            ((IFolderView2)view).GetSelection(false, out selection).ThrowIfFailed();
-            var files = new List<string>();
-            for (uint index = 0; index < selection.GetCount(); index++)
+            try
             {
-                var item = selection.GetItemAt(index);
-                try
-                {
-                    var path = item.GetDisplayName(SIGDN.SIGDN_FILESYSPATH);
-                    if (File.Exists(path) || Directory.Exists(path)) files.Add(path);
-                }
-                catch (COMException) { }
-                finally { Marshal.ReleaseComObject(item); }
+                ((IFolderView2)view).GetSelection(false, out selection).ThrowIfFailed();
             }
+            catch (Win32Exception exception) when (IsNoSelectionError(exception))
+            {
+                return (Array.Empty<string>(), null);
+            }
+            var files = GetSelectedPaths(selection);
             return (files, files.Count > 0 ? GetSelectedBounds((IFolderView2)view, viewWindow) : null);
         }
         finally
@@ -109,6 +110,24 @@ public sealed class ExplorerFileSelection
             if (view is not null) Marshal.ReleaseComObject(view);
             Marshal.ReleaseComObject(browser);
         }
+    }
+
+    internal static IReadOnlyList<string> GetSelectedPaths(IShellItemArray? selection)
+    {
+        if (selection is null) return Array.Empty<string>();
+        var files = new List<string>();
+        for (uint index = 0; index < selection.GetCount(); index++)
+        {
+            var item = selection.GetItemAt(index);
+            try
+            {
+                var path = item.GetDisplayName(SIGDN.SIGDN_FILESYSPATH);
+                if (File.Exists(path) || Directory.Exists(path)) files.Add(path);
+            }
+            catch (COMException) { }
+            finally { Marshal.ReleaseComObject(item); }
+        }
+        return files;
     }
 
     private static string? ReadDirectory(IFolderView2 view)

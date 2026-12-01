@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Kitopia.Desktop.Platform.Windows;
@@ -8,6 +9,19 @@ namespace KitopiaTest.Search;
 [TestClass]
 public sealed class ExplorerFileSelectionTests
 {
+    [TestMethod]
+    public void IsNoSelectionError_MatchesOnlyElementNotFound()
+    {
+        Assert.IsTrue(ExplorerFileSelection.IsNoSelectionError(new Win32Exception(1168)));
+        Assert.IsFalse(ExplorerFileSelection.IsNoSelectionError(new Win32Exception(5)));
+    }
+
+    [TestMethod]
+    public void GetSelectedPaths_NoShellSelection_ReturnsEmpty()
+    {
+        Assert.IsEmpty(ExplorerFileSelection.GetSelectedPaths(null));
+    }
+
     [TestMethod]
     [DataRow("directory")]
     [DataRow("root")]
