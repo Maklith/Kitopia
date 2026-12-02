@@ -3,8 +3,8 @@ using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.QuickMenu;
-using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Feature.Localization;
+using PluginCore;
 
 namespace Kitopia.Desktop.ViewModels;
 
@@ -13,13 +13,16 @@ internal sealed partial class QuickMenuSectionViewModel : ObservableObject
     private const int PageSize = 4;
     private readonly IReadOnlyList<QuickMenuAction> _actions;
     private readonly bool _hasSelectedFiles;
+    private readonly IActionRegistry _actionRegistry;
     private int _pageIndex;
 
-    internal QuickMenuSectionViewModel(string processName, IReadOnlyList<QuickMenuAction> actions, bool hasSelectedFiles)
+    internal QuickMenuSectionViewModel(string processName, IReadOnlyList<QuickMenuAction> actions,
+        bool hasSelectedFiles, IActionRegistry actionRegistry)
     {
         ProcessName = processName;
         _actions = actions;
         _hasSelectedFiles = hasSelectedFiles;
+        _actionRegistry = actionRegistry;
         RefreshTiles();
     }
 
@@ -48,9 +51,8 @@ internal sealed partial class QuickMenuSectionViewModel : ObservableObject
 
     private void RefreshTiles()
     {
-        var features = PluginOverall.AllFeatures;
         Tiles = _actions.Skip(_pageIndex * PageSize).Take(PageSize)
-            .Select(action => new QuickMenuTile(action, action.Resolve(features), _hasSelectedFiles))
+            .Select(action => new QuickMenuTile(action, _actionRegistry.Find(action.ActionId), _hasSelectedFiles))
             .ToArray();
     }
 }

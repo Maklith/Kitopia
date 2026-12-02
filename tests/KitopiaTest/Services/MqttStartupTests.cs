@@ -1,8 +1,12 @@
 using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using Kitopia.Desktop.Features.Services.MQTT;
+using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Utils;
+using Microsoft.Extensions.DependencyInjection;
 using MQTTnet.Server;
 using Newtonsoft.Json.Linq;
 using PluginCore;
@@ -10,6 +14,7 @@ using PluginCore;
 namespace KitopiaTest.Services;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class MqttStartupTests
 {
     private string _directory = null!;
@@ -77,9 +82,11 @@ public sealed class MqttStartupTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AcquirePortFileAsync_ExistingOwner_ForwardsArgumentsAfterBrokerStarts(bool delayedStartup)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task AcquirePortFileAsync_ExistingOwner_ForwardsArgumentsAfterBrokerStarts(bool delayedStartup, bool useActionId)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -100,7 +107,8 @@ public sealed class MqttStartupTests
         using var owner = await MqttManager.AcquirePortFileAsync(_portFilePath, []);
         Assert.IsNotNull(owner);
         string[] paths = [@"C:\Downloads\first document.png", @"C:\Downloads\第二个文件.png"];
-        string[] arguments = ["-action:BatchRename", "-value:" + paths[0], paths[1]];
+        string[] arguments = [useActionId ? "-action-id:kitopiaex/batch-rename" : "-action:BatchRename",
+            "-value:" + paths[0], paths[1]];
         Task<FileStream?>? pending = null;
         if (delayedStartup)
         {
@@ -117,7 +125,8 @@ public sealed class MqttStartupTests
             using var acquired = await pending.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.IsNull(acquired);
             var payload = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.AreEqual((int)StartupAction.BatchRename, payload["type"]!.Value<int>());
+            Assert.AreEqual((int)(useActionId ? StartupAction.None : StartupAction.BatchRename), payload["type"]!.Value<int>());
+            if (useActionId) Assert.AreEqual("kitopiaex/batch-rename", payload["actionId"]!.Value<string>());
             Assert.AreEqual(paths[0], payload["value"]!.Value<string>());
             CollectionAssert.AreEqual(paths, payload["values"]!.ToObject<string[]>()!);
         }
@@ -128,9 +137,61 @@ public sealed class MqttStartupTests
     }
 
     [TestMethod]
+    public async Task HandleAction_ActionIdBeforePluginRegistration_WaitsForReadinessAndPreservesFiles()
+    {
+        var previousServices = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
+        ServiceManager.Services = services;
+        try
+        {
+            Assert.IsFalse(MqttManager.PluginsReady.Task.IsCompleted);
+            var action = new RecordingExplorerAction();
+            string[] paths = [@"C:\Downloads\first document.png", @"C:\Downloads\第二个文件.png"];
+            var payload = new JObject
+            {
+                ["actionId"] = action.Definition.Id,
+                ["value"] = paths[0],
+                ["values"] = JArray.FromObject(paths)
+            };
+            var pending = (Task)typeof(MqttManager).GetMethod("HandleAction", BindingFlags.NonPublic | BindingFlags.Static)!
+                .Invoke(null, [StartupAction.None, payload])!;
+            Assert.IsFalse(pending.IsCompleted, "A request arriving before plugin registration must remain pending.");
+            Assert.IsNull(action.Context);
+            using var registration = services.GetRequiredService<IActionRegistry>().Register(action);
+            Assert.IsFalse(pending.IsCompleted, "Registration alone must not release the startup gate.");
+            MqttManager.PluginsReady.TrySetResult();
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsNotNull(action.Context);
+            Assert.AreEqual(ActionOrigin.Explorer, action.Context.Origin);
+            CollectionAssert.AreEqual(paths, action.Context.GetValue<IReadOnlyList<string>>("files")!.ToArray());
+        }
+        finally
+        {
+            MqttManager.PluginsReady.TrySetResult();
+            ServiceManager.Services = previousServices;
+        }
+    }
+
+    private sealed class RecordingExplorerAction : IAction
+    {
+        public ActionDefinition Definition { get; } = new()
+        {
+            Id = "test/startup-action", Name = "Startup action", Description = "Startup action",
+            Category = "Test", IconSymbol = 0, Order = 0, Surfaces = ActionSurface.Explorer,
+            Inputs = [new ActionInputDefinition("files", ActionInputType.Files, Required: true, Multiple: true)]
+        };
+        public ActionContext? Context { get; private set; }
+        public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+        {
+            Context = context;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [TestMethod]
     public async Task AcquirePortFileAsync_LegacyExclusiveOwnerExits_AcquiresReleasedFile()
     {
-        using var legacyOwner = new FileStream(_portFilePath, FileMode.CreateNew);
+        using var legacyOwner = new FileStream(_portFilePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         legacyOwner.Write(Encoding.UTF8.GetBytes("6600"));
         legacyOwner.Flush();
         var pending = MqttManager.AcquirePortFileAsync(_portFilePath, []);

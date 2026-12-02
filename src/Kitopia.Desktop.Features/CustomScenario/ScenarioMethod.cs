@@ -276,6 +276,59 @@ public class ScenarioMethod
         {
             switch (Type)
             {
+                case ScenarioMethodType.Action:
+                {
+                    pointItem.Title = "执行统一动作";
+                    pointItem.Input =
+                    [
+                        new ConnectorItem
+                        {
+                            Source = pointItem,
+                            InputObject = new CustomScenarioValue
+                            {
+                                SerializeType = typeof(NodeConnectorClass)
+                            },
+                            Title = "lang.kitopia.stream_input"
+                        },
+                        new ConnectorItem
+                        {
+                            Source = pointItem,
+                            InputObject = new CustomScenarioValue
+                            {
+                                SerializeType = typeof(string),
+                                Value = string.Empty,
+                                IsSelf = true
+                            },
+                            Title = "actionId"
+                        },
+                        new ConnectorItem
+                        {
+                            Source = pointItem,
+                            InputObject = new CustomScenarioValue
+                            {
+                                SerializeType = typeof(Dictionary<string, object?>),
+                                ShowType = typeof(string),
+                                Value = "{}",
+                                IsSelf = true
+                            },
+                            Title = "inputs JSON"
+                        }
+                    ];
+                    pointItem.Output =
+                    [
+                        new ConnectorItem
+                        {
+                            Source = pointItem,
+                            ConnectorType = ConnectorType.Output,
+                            InputObject = new CustomScenarioValue
+                            {
+                                SerializeType = typeof(NodeConnectorClass)
+                            },
+                            Title = "lang.kitopia.stream_output"
+                        }
+                    ];
+                    break;
+                }
                 case ScenarioMethodType.PluginMethod:
                     break;
                 case ScenarioMethodType.Condition:

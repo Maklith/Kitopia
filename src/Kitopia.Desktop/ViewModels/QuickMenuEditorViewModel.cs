@@ -29,15 +29,16 @@ internal sealed partial class QuickMenuEditorViewModel : ObservableObject
     private int _selectedIndex = -1;
     [ObservableProperty] private bool _isSaving;
 
-    internal QuickMenuEditorViewModel(QuickMenuLayout layout, HotKeyModel hotKey, string? processName)
+    internal QuickMenuEditorViewModel(QuickMenuLayout layout, HotKeyModel hotKey, string? processName,
+        IActionRegistry actionRegistry)
     {
         HotKey = hotKey;
         Draft = layout with
         {
             Applications = CanonicalizeApplications(layout.Applications)
         };
-        AvailableActions = PluginOverall.AllFeatures
-            .Select(feature => new QuickMenuTile(new QuickMenuAction(feature.Source, feature.Id), feature)).ToArray();
+        AvailableActions = actionRegistry.GetActions(ActionSurface.QuickMenu)
+            .Select(action => new QuickMenuTile(new QuickMenuAction(action.Definition.Id), action)).ToArray();
         foreach (var name in Draft.Applications.Keys.Order(StringComparer.OrdinalIgnoreCase))
             Scopes.Add(new Scope(name));
         if (!string.IsNullOrWhiteSpace(processName))

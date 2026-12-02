@@ -16,7 +16,11 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 
 public class CustomScenarioManger
 {
+    private sealed record ActionRegistration(CustomScenario Scenario, ActionDefinition Definition,
+        IDisposable Token);
+
     public static ObservableCollection<CustomScenario> CustomScenarios = new();
+    private static readonly Dictionary<string, ActionRegistration> ActionRegistrations = new(StringComparer.Ordinal);
     private static ILogger Logger = LogManager.Logger.ForContext<CustomScenarioManger>();
 
 
@@ -76,6 +80,45 @@ public class CustomScenarioManger
     internal static string? ResolveTriggerKey(Type type) =>
         CustomScenarioGlobe.Triggers.FirstOrDefault(pair => pair.Value.TriggerType == type).Key;
 
+    private static void RegisterAction(CustomScenario scenario)
+    {
+        var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+        var definition = scenario.Definition;
+        if (ActionRegistrations.TryGetValue(scenario.Uuid, out var current) &&
+            ReferenceEquals(current.Scenario, scenario) && DefinitionsEqual(current.Definition, definition))
+            return;
+
+        UnregisterAction(scenario.Uuid);
+        ActionRegistrations[scenario.Uuid] = new ActionRegistration(scenario, definition,
+            registry.Register(scenario));
+    }
+
+    private static void ReplaceScenarioInstance(CustomScenario scenario)
+    {
+        foreach (var previous in CustomScenarios.Where(existing => existing.Uuid == scenario.Uuid &&
+                     !ReferenceEquals(existing, scenario)).ToArray())
+        {
+            UnregisterAction(previous.Uuid);
+            previous.UnRegisterHotKey();
+            previous.Dispose();
+            CustomScenarios.Remove(previous);
+        }
+
+        if (!CustomScenarios.Contains(scenario)) CustomScenarios.Add(scenario);
+        RegisterAction(scenario);
+    }
+
+    private static bool DefinitionsEqual(ActionDefinition left, ActionDefinition right) =>
+        left.Id == right.Id && left.Name == right.Name && left.Description == right.Description &&
+        left.Category == right.Category && left.IconSymbol == right.IconSymbol && left.Order == right.Order &&
+        left.Surfaces == right.Surfaces && left.Inputs.SequenceEqual(right.Inputs);
+
+    private static void UnregisterAction(string uuid)
+    {
+        if (!ActionRegistrations.Remove(uuid, out var registration)) return;
+        registration.Token.Dispose();
+    }
+
     private static void LoadAll()
     {
         Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
@@ -95,6 +138,8 @@ public class CustomScenarioManger
 
     public static async Task UnloadAllAsync()
     {
+        foreach (var registration in ActionRegistrations.Values) registration.Token.Dispose();
+        ActionRegistrations.Clear();
         foreach (var customScenario in CustomScenarios) {
             customScenario.UnRegisterHotKey();
             await customScenario.DisposeAsync();
@@ -128,7 +173,7 @@ public class CustomScenarioManger
 
             foreach (var deserializeObjectNode in deserializeObject.Nodes) deserializeObjectNode.ConnectorInit();
             if (deserializeObject.VerifyGraph()) deserializeObject.InitHotKey();
-            CustomScenarios.Add(deserializeObject);
+            ReplaceScenarioInstance(deserializeObject);
         }
         catch (CustomScenarioLoadFromJsonException e1)
         {
@@ -293,9 +338,10 @@ public class CustomScenarioManger
             var j = JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions);
             File.WriteAllText(temporaryPath, j);
             File.Move(temporaryPath, path, true);
-            if (!CustomScenarios.Contains(scenario))
+            var wasRegistered = CustomScenarios.Contains(scenario);
+            ReplaceScenarioInstance(scenario);
+            if (!wasRegistered)
             {
-                CustomScenarios.Add(scenario);
                 try { scenario.InitHotKey(); }
                 catch (Exception e)
                 {
@@ -354,6 +400,8 @@ public class CustomScenarioManger
 
     public static void Remove(CustomScenario scenario, bool deleteFile = true)
     {
+        var isCurrentInstance = CustomScenarios.Any(current => ReferenceEquals(current, scenario));
+        if (isCurrentInstance) UnregisterAction(scenario.Uuid);
         if (scenario.RunHotKey?.UUID != null)
             ServiceManager.Services.GetService<IHotKetImpl>()!.Remove(scenario.RunHotKey.UUID);
         if (scenario.StopHotKey?.UUID != null)
@@ -377,6 +425,7 @@ public class CustomScenarioManger
             if (CustomScenarios[i].IsUseThePlugin(plugStr))
             {
                 var customScenario = CustomScenarios[i];
+                UnregisterAction(customScenario.Uuid);
                 customScenario.UnRegisterHotKey();
                 await customScenario.DisposeAsync();
                 CustomScenarios.RemoveAt(i);

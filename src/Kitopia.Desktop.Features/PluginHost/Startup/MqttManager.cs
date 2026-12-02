@@ -122,6 +122,8 @@ public class MqttManager
                         {
                             var result = StartupArgumentManager.Parse(args);
                             var payload = BuildActionPayload(result);
+                            if (!string.IsNullOrWhiteSpace(result.ActionId))
+                                payload["actionId"] = result.ActionId;
                             payload["type"] = (int)result.Action;
                             await client.PublishAsync(new MqttApplicationMessage
                             {
@@ -166,13 +168,33 @@ public class MqttManager
     public static async Task ProcessLocalArgs(string[] args)
     {
         var result = StartupArgumentManager.Parse(args);
-        if (result.Action == StartupAction.None || result.Action == StartupAction.RepeatStartup) return;
+        if (!string.IsNullOrWhiteSpace(result.ActionId))
+        {
+            var registry = ServiceManager.Services.GetService<IActionRegistry>();
+            var values = result.Values.Count > 0 ? result.Values : string.IsNullOrEmpty(result.Value)
+                ? [] : [result.Value];
+            await registry!.ExecuteAsync(result.ActionId, new ActionContext(ActionOrigin.Explorer,
+                new Dictionary<string, object?> { ["files"] = values }));
+            return;
+        }
 
+        if (result.Action == StartupAction.None || result.Action == StartupAction.RepeatStartup) return;
         await HandleAction(result.Action, BuildActionPayload(result));
     }
 
     private static async Task HandleAction(StartupAction action, JObject jObject)
     {
+        var actionId = jObject["actionId"]?.ToString();
+        if (!string.IsNullOrWhiteSpace(actionId))
+        {
+            await PluginsReady.Task;
+            var inputValues = ExtractActionValues(jObject, jObject["value"]?.ToString() ?? string.Empty);
+            await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
+                new ActionContext(ActionOrigin.Explorer,
+                    new Dictionary<string, object?> { ["files"] = inputValues }));
+            return;
+        }
+
         var searchFeature = ServiceManager.Services.GetService<ISearchFeatureService>()!;
         var toast = ServiceManager.Services.GetService<IToastService>();
         var value = jObject["value"]?.ToString() ?? string.Empty;

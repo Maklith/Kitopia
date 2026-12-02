@@ -10,7 +10,6 @@ using Avalonia.Threading;
 using Kitopia.Desktop.Features.QuickMenu;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
-using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.ViewModels;
 using Kitopia.Desktop.Windows;
@@ -23,7 +22,7 @@ using Vanara.PInvoke;
 namespace Kitopia.Desktop.Services;
 
 public sealed class QuickMenuService(IConfigService configService, IWindowTool windowTool, IToastService toast,
-    IMouseQuickWindowService filePreview, SimpleGlobalHook inputHook, IHotKetImpl hotkeys) : IQuickMenuService
+    SimpleGlobalHook inputHook, IHotKetImpl hotkeys, IActionRegistry actionRegistry) : IQuickMenuService
 {
     private QuickMenuWindow? _window;
     private QuickMenuEditorWindow? _editor;
@@ -58,14 +57,15 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
 
         IReadOnlyList<string> selectedFiles = [];
         if (string.Equals(HotKeyModel.NormalizeProcessName(process), "explorer", StringComparison.OrdinalIgnoreCase) &&
-            actions.Any(action => action.RequiresSelectedFiles))
+            actions.Any(action => actionRegistry.Find(action.ActionId) is { } registered &&
+                                  RequiresSelectedFiles(registered)))
         {
             selectedFiles = ServiceManager.Services.GetRequiredService<ExplorerFileSelection>()
                 .GetSelection(source).Paths;
         }
 
         var window = new QuickMenuWindow(layout, process, selectedFiles.Count > 0,
-            (action, wasActive) => RunAsync(action, source, selectedFiles, wasActive), EditLayout);
+            actionRegistry, (action, wasActive) => RunAsync(action, source, selectedFiles, wasActive), EditLayout);
         window.Closed += (_, _) =>
         {
             inputHook.MousePressed -= OnMousePressed;
@@ -110,28 +110,24 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
 
     internal async Task DispatchActionAsync(QuickMenuAction action, HWND source, IReadOnlyList<string> selectedFiles)
     {
-        if (action.RequiresSelectedFiles && selectedFiles.Count == 0)
-        {
-            _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
-                Lang.Get("lang.kitopia.quick_menu.select_files"), NotificationType.Warning);
-            return;
-        }
-        if (action.Resolve(PluginOverall.AllFeatures) is not { } feature)
+        if (actionRegistry.Find(action.ActionId) is null)
         {
             _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
                 Lang.Get("lang.kitopia.quick_menu.unavailable"), NotificationType.Warning);
             return;
         }
 
-        if (action == QuickMenuAction.FilePreview)
-            filePreview.Open((nint)source, selectedFiles);
-        else if (action == QuickMenuAction.FileLocksmith)
-            ServiceManager.Services.GetRequiredService<IFileLocksmithWindow>().ShowForScope(null, selectedFiles);
-        else if (action == QuickMenuAction.LanFileShare)
-            ServiceManager.Services.GetRequiredService<ILanFileShareWindow>().Show(selectedFiles);
-        else
-            await feature.ExecuteWithFeedbackAsync();
+        var values = new Dictionary<string, object?>
+        {
+            ["files"] = selectedFiles,
+            ["sourceWindow"] = (nint)source
+        };
+        await actionRegistry.ExecuteAsync(action.ActionId,
+            new ActionContext(ActionOrigin.QuickMenu, values));
     }
+
+    private static bool RequiresSelectedFiles(IAction action) => action.Definition.Inputs.Any(input =>
+        input.Type == ActionInputType.Files && (input.Required || input.RequestIfMissing));
 
     public void EditLayout() => EditLayout(null);
 
@@ -149,7 +145,8 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
         }
 
         var config = configService.Config;
-        var viewModel = new QuickMenuEditorViewModel(config.quickMenuLayout, config.quickMenuHotKey, processName);
+        var viewModel = new QuickMenuEditorViewModel(config.quickMenuLayout, config.quickMenuHotKey,
+            processName, actionRegistry);
         _editor = new QuickMenuEditorWindow(viewModel, async layout =>
         {
             var originalLayout = config.quickMenuLayout;

@@ -1,30 +1,40 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using KitopiaEx.Actions;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
-public class SaveImageToFile
+public sealed class SaveImageToFile : IAction
 {
-    [Feature(
-        "save-captured-image",
-        "lang.kitopiaex.save_image_locally",
-        "lang.kitopiaex.select_a_screen_region_save_it_to_downloads_and_open_its_location",
-        "lang.kitopia.screenshots_and_images",
-        0xE357,
-        150,
-        Activation = FeatureActivationMode.ScreenCapture)]
-    [Capture("lang.kitopiaex.save_image_locally",0xE357)]
-    public void SaveImageToFileM(ScreenCaptureResult dResult)
+    public ActionDefinition Definition { get; } = new()
     {
-        if (dResult.Source == null)
+        Id = "kitopiaex/save-captured-image", Name = "lang.kitopiaex.save_image_locally",
+        Description = "lang.kitopiaex.select_a_screen_region_save_it_to_downloads_and_open_its_location",
+        Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xE357, Order = 150,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
+            new("capture", ActionInputType.ScreenCapture)]
+    };
+
+    public ActionAvailability GetAvailability(ActionContext context) => ActionAvailability.Available;
+
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context) => ActionInputs.Images(Definition, context);
+
+    public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
         {
-            return;
+            Kitopia.ServiceProvider.GetRequiredService<IImageTool>()
+                .SaveImageAndOpenTheFolder(ActionInputs.Image(context), GetSavePath());
+            return ValueTask.CompletedTask;
         }
-        Kitopia.ServiceProvider.GetRequiredService<IImageTool>()
-            .SaveImageAndOpenTheFolder(dResult.Source, GetSavePath());
+        finally { GC.KeepAlive(context); }
     }
 
     internal static string GetSavePath()

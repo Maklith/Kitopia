@@ -93,7 +93,7 @@
                             <DataTemplate x:DataType="vm:QuickMenuTile">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock Text="{lang:Lang Value={Binding Name}}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Action.Source}" MaxWidth="112"
+                                    <TextBlock Grid.Column="1" Text="{Binding Action.ActionId}" MaxWidth="112"
                                                Foreground="{DynamicResource SemiColorText2}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </DataTemplate>

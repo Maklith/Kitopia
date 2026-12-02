@@ -1,20 +1,18 @@
-using PluginCore.Localization;
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using Avalonia.Threading;
+using KitopiaEx.Actions;
 using KitopiaEx.BatchRename;
 using KitopiaEx.ImageCompression;
 using KitopiaEx.CustomScenarioMethods;
 using KitopiaEx.CustomScenarioValueSerializer;
 using KitopiaEx.INodeInputConnector.ScreenCaptureInfoSelfConnector;
 using KitopiaEx.Ocr;
-using KitopiaEx.Translate;
 using KitopiaEx.VideoCompression;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Media;
+using PluginCore.Localization;
 
 namespace KitopiaEx;
 
@@ -23,13 +21,8 @@ public class KitopiaEx : IPlugin
     public static IServiceProvider ServiceProvider;
     public static Ffmpeg? Ffmpeg { get; private set; }
 
-    private IPlugin _pluginImplementation;
-    private readonly List<ContextMenuItem> _fileToolMenuItems = [];
-
-    
     public void OnEnabled(IServiceProvider serviceProvider, Dictionary<string, IServiceProvider> dependencyServiceProviders)
     {
-        //MessageBox.Show("OnEnabled");
         Kitopia.TypeNames.TryAdd("System.Windows.Media.Imaging.BitmapSource", "lang.kitopiaex.bitmapsource_image");
         Kitopia.TypeNames.TryAdd(typeof(ScreenCaptureInfoSelfConnector).FullName!, "lang.kitopiaex.screen_capture_information");
         Kitopia.TypeNames.TryAdd(typeof(ScreenCaptureInfo).FullName!, "lang.kitopiaex.screen_capture_information");
@@ -70,43 +63,12 @@ public class KitopiaEx : IPlugin
             
         });
         Kitopia.JsonConverters.TryAdd(typeof(ScreenCaptureInfo), new ScreenCaptureInfoCustomScenarioValueSerializer());
-        StartupArgumentManager.Handlers[StartupAction.ImageCompression] = paths => ImageCompressionWindow.OpenFilesAsync(paths);
-        StartupArgumentManager.Handlers[StartupAction.VideoCompression] = VideoCompressionWindow.OpenFilesAsync;
-        StartupArgumentManager.Handlers[StartupAction.BatchRename] = BatchRenameWindow.OpenFilesAsync;
-        if (Kitopia.ServiceProvider.GetService<IExplorerContextMenuConfiger>() is { } contextMenu)
-        {
-            var executable = Path.Combine(AppContext.BaseDirectory, "Kitopia.Desktop.exe");
-            foreach (var (action, title) in new[]
-            {
-                (StartupAction.ImageCompression, "lang.kitopiaex.compression.title"),
-                (StartupAction.VideoCompression, "lang.kitopiaex.video_compression.title"),
-                (StartupAction.BatchRename, "lang.kitopiaex.batch_rename.title")
-            })
-            {
-                var menuItem = new ContextMenuItem
-                {
-                    Title = Lang.Get(title), Icon = executable, Command = executable,
-                    Arguments = StartupArgumentManager.GenerateCmd(action, "{all}")
-                };
-                foreach (var item in contextMenu.GetAllMenuItems().Where(item =>
-                             item.Command == executable && item.Arguments == menuItem.Arguments))
-                    contextMenu.RemoveMenuItem(item);
-                contextMenu.AddMenuItem(menuItem);
-                _fileToolMenuItems.Add(menuItem);
-            }
-        }
     }
 
     public void OnDisabled()
     {
         Ffmpeg = null;
-        StartupArgumentManager.Handlers.TryRemove(StartupAction.ImageCompression, out _);
-        StartupArgumentManager.Handlers.TryRemove(StartupAction.VideoCompression, out _);
-        StartupArgumentManager.Handlers.TryRemove(StartupAction.BatchRename, out _);
-        if (Kitopia.ServiceProvider.GetService<IExplorerContextMenuConfiger>() is { } contextMenu)
-            foreach (var item in _fileToolMenuItems) contextMenu.RemoveMenuItem(item);
-        _fileToolMenuItems.Clear();
-        Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Invoke(() =>
         {
             ImageCompressionWindow.Current?.Close();
             VideoCompressionWindow.Current?.Close();
@@ -134,28 +96,25 @@ public class KitopiaEx : IPlugin
     {
         var services = new ServiceCollection();
         services.AddSingleton<KitopiaEx>();
+        services.AddSingleton<ImageCompressionAction>();
+        services.AddSingleton<VideoCompressionAction>();
+        services.AddSingleton<BatchRenameAction>();
+        services.AddSingleton<TextTranslateAction>();
+        services.AddSingleton<WindowSwitcherAction>();
+        services.AddSingleton<ScreenCaptureExs.ImagePin>();
+        services.AddSingleton<ScreenCaptureExs.QRCode>();
+        services.AddSingleton<ScreenCaptureExs.SaveImageToFile>();
+        services.AddSingleton<ScreenCaptureExs.Translate>();
+        services.AddSingleton<CustomScenarioMethods.Ocr>();
+        services.AddSingleton<QrCoder>();
+
         services.AddSingleton<SearchItemScenarioMethod>();
         services.AddTransient<ScreenCaptureInfoSelfConnector>();
         services.AddSingleton<KeyboardSimulation>();
         services.AddSingleton<ScreenCaptureNode>();
-        services.AddTransient<CustomScenarioMethods.Ocr>();
-        services.AddTransient<ImagePin.ImagePin>();
-        services.AddTransient<CustomScenarioMethods.Translate>();
-        services.AddTransient<TranslateInputDataAnalyzer>();
-        services.AddTransient<QrCoder>();
+        services.AddSingleton<CustomScenarioMethods.Translate>();
         services.AddTransient<Image>();
-        
-        services.AddTransient<ScreenCaptureExs.ImagePin>();
-        services.AddTransient<ScreenCaptureExs.QRCode>();
-        services.AddTransient<ScreenCaptureExs.Translate>();
-        services.AddTransient<ScreenCaptureExs.SaveImageToFile>();
-
-        services.AddTransient<SearchWindow.InputDataAnalyzer.ImageAnalyzer>();
-        services.AddTransient<SearchWindow.InputDataAnalyzer.VideoAnalyzer>();
-        services.AddTransient<SearchWindow.InputDataAnalyzer.BatchRenameAnalyzer>();
-        services.AddTransient<SearchWindow.InputDataAnalyzer.SetTopmostWindowAnalyzer>();
-        services.AddTransient<SearchWindow.InputDataAnalyzer.WindowSwitcherAnalyzer>();
-        
+        services.AddTransient<ImagePin.ImagePin>();
         services.AddTransient<ImagePinScenarioMethod>();
         
         var buildServiceProvider = services.BuildServiceProvider();

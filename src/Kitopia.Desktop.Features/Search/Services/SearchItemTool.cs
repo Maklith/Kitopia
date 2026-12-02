@@ -21,6 +21,14 @@ public class SearchItemTool : ISearchItemTool
     public void OpenFile(SearchViewItem? searchViewItem, params object[] inputValues)
     {
         if (searchViewItem is null) return;
+        if (searchViewItem.ActionId is { Length: > 0 } actionId)
+        {
+            ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
+                new ActionContext(ActionOrigin.Search, searchViewItem.ActionValues,
+                    searchViewItem.ItemDisplayName)).AsTask().GetAwaiter().GetResult();
+            return;
+        }
+
         Logger.Debug(
             $"打开指定内容{searchViewItem.OnlyKey}_{searchViewItem.Arguments}_{searchViewItem.StartDirectory}");
         switch (searchViewItem.OnlyKey)
@@ -45,8 +53,7 @@ public class SearchItemTool : ISearchItemTool
                         break;
                     case FileType.自定义:
                     case FileType.窗口:
-                        searchViewItem.Action?.Invoke(searchViewItem, inputValues.Length > 0 ? inputValues[0] as string : null);
-                        break;
+                        throw new InvalidOperationException("搜索项未绑定统一动作。");
                     case FileType.命令:
                     {
                         Process.Start(new ProcessStartInfo

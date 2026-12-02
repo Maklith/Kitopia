@@ -488,11 +488,28 @@ public sealed class IndexService : IIndexService, IDisposable
     public IReadOnlyList<SearchIndexResult> SearchPinyin(
         string query,
         int maximumResults,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<SearchEntry>? transientEntries = null)
     {
         if (string.IsNullOrWhiteSpace(query) || maximumResults <= 0) return [];
         cancellationToken.ThrowIfCancellationRequested();
-        return SearchPinyinResults(query, maximumResults, cancellationToken);
+        return SearchPinyinResults(query, maximumResults, cancellationToken, transientEntries);
+    }
+
+    /// <summary>
+    /// Matches transient labels with the same pinyin rules used by the persistent search index.
+    /// </summary>
+    public static bool MatchesPinyinText(string text, string query)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(query)) return false;
+        var keywords = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (keywords.Length == 0) return false;
+
+        var queryContext = CreateQueryContext(keywords);
+        var candidate = BuildSearchCandidate(text);
+        return MatchesPrefilter(in candidate, in queryContext)
+               && TryMatchPinyin(candidate.DisplayName, in queryContext, candidate.HasComplexChars,
+                   null, double.NegativeInfinity, out _);
     }
 
     public async Task<IReadOnlyList<SearchIndexResult>> SearchAsync(
@@ -545,7 +562,8 @@ public sealed class IndexService : IIndexService, IDisposable
     private IReadOnlyList<SearchIndexResult> SearchPinyinResults(
         string query,
         int maximumResults,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<SearchEntry>? transientEntries = null)
     {
         var ignoredPaths = GetIgnoredPathSnapshot();
         var candidateLimit = maximumResults > int.MaxValue / 4
@@ -561,6 +579,31 @@ public sealed class IndexService : IIndexService, IDisposable
         var queryContext = CreateQueryContext(keywords);
         var merged = new PriorityQueue<MergedCandidateMatch, MergedCandidateMatch>(Math.Min(candidateLimit, 64));
         var explicitKeys = GetExplicitKeysSnapshot();
+
+        if (transientEntries is { Count: > 0 })
+        {
+            var candidates = new SearchCandidate[transientEntries.Count];
+            var paths = new string[transientEntries.Count];
+            var entries = new SearchEntry[transientEntries.Count];
+            for (var index = 0; index < transientEntries.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = transientEntries[index];
+                candidates[index] = BuildSearchCandidate(entry.DisplayName);
+                paths[index] = entry.OnlyKey;
+                entries[index] = entry;
+            }
+            SearchCandidates(
+                new CandidateSnapshot(candidates, paths, entries),
+                queryContext,
+                new HashSet<string>(StringComparer.Ordinal),
+                [],
+                isExplicit: false,
+                merged,
+                candidateLimit,
+                double.NegativeInfinity,
+                cancellationToken);
+        }
 
         var explicitSnapshot = Volatile.Read(ref _explicitPinyinSnapshot);
         if (explicitSnapshot is { Count: > 0 })

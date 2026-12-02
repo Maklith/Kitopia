@@ -32,8 +32,8 @@ public static class CustomScenarioGlobe
         { typeof(bool), new BoolCustomScenarioValueSerializer() },
         { typeof(NodeConnectorClass), new NodeConnectorClassCustomScenarioValueSerializer() },
         { typeof(int), new Int32CustomScenarioValueSerializer() },
-        { typeof(double), new DoubleCustomScenarioValueSerializer() }
-       
+        { typeof(double), new DoubleCustomScenarioValueSerializer() },
+        { typeof(Dictionary<string, object?>), new ActionInputDictionaryCustomScenarioValueSerializer() }
     };
 
     public static IEnumerable<CustomScenarioValueTuple> GetAllCouldUseTypeInValue
@@ -42,7 +42,7 @@ public static class CustomScenarioGlobe
         {
             foreach (var type in JsonConverters.Keys.Prepend(typeof(string)).Distinct())
             {
-                if (type == typeof(NodeConnectorClass)) continue;
+                if (type == typeof(NodeConnectorClass) || type == typeof(Dictionary<string, object?>)) continue;
                 yield return new CustomScenarioValueTuple
                 {
                     Type = type,

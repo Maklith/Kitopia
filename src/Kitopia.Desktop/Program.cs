@@ -110,15 +110,6 @@ internal class Program {
             .WithPlatformServices()
             .BuildApp();
         ServiceManager.Services = ConfigureServices();
-        PluginOverall.ScreenCaptureExMethods["Kitopia"] =
-        [
-            new ScreenCaptureExMethod
-            {
-                Description = Lang.Get("lang.kitopia.extract_text"),
-                Symbol = 0xea72,
-                Action = OcrResultShowWindow.ShowForCapture
-            }
-        ];
         try {
             TaskScheduler.UnobservedTaskException += (_, eventArgs) => { Logger.Error(eventArgs.Exception, "错误"); };
 
@@ -284,7 +275,7 @@ internal class Program {
         services.AddTransient<MouseQuickWindowViewModel>();
         services.AddTransient<MouseQuickWindow>(e => new MouseQuickWindow
             { DataContext = e.GetService<MouseQuickWindowViewModel>() });
-        services.AddSingleton<HomePageViewModel>(e => new HomePageViewModel { IsActive = true });
+        services.AddSingleton<HomePageViewModel>(e => new HomePageViewModel(e.GetRequiredService<IActionRegistry>()) { IsActive = true });
         services.AddKeyedSingleton<UserControl, HomePage>("HomePage",
             (e, _) => new HomePage { DataContext = e.GetService<HomePageViewModel>() });
         services.AddSingleton<CustomScenariosManagerPageViewModel>(e => new CustomScenariosManagerPageViewModel

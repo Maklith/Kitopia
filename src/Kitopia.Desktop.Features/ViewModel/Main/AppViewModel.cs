@@ -1,6 +1,3 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -36,12 +33,6 @@ public partial class AppViewModel : ObservableObject
             toastService.ClearUnreadSuppressedNotifications();
         }
 
-        if (Application.Current!.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            desktop.MainWindow!.Show();
-            desktop.MainWindow.WindowState = WindowState.Normal;
-            ServiceManager.Services.GetService<IWindowTool>()
-                .SetForegroundWindow(desktop.MainWindow.TryGetPlatformHandle().Handle);
-        }
+        ServiceManager.Services.GetService<INavigationService>()?.Open("window/main");
     }
 }

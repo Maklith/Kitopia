@@ -25,13 +25,6 @@ public partial class ImageCompressionWindow : UrsaWindow
         InitializeComponent();
     }
 
-    [Feature("image-compression", "lang.kitopiaex.compression.title", "lang.kitopiaex.compression.description",
-        "lang.kitopia.screenshots_and_images", 0xEA14, 160)]
-    public static void Open()
-    {
-        _ = OpenFilesAsync([]);
-    }
-
     public static async Task OpenFilesAsync(IReadOnlyList<string> paths, byte[]? clipboardImage = null)
     {
         await Dispatcher.UIThread.InvokeAsync(async () =>

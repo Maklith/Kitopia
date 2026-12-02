@@ -22,7 +22,7 @@ using Serilog;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
 
-public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDisposable {
+public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDisposable, IAction {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<CustomScenario>();
 
     [JsonIgnore] [ObservableProperty] private ObservableCollection<string> _autoTriggers = new();
@@ -35,6 +35,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     private readonly object _runGate = new();
     private Task? _runTask;
+    private bool _disposed;
     private ObservableCollection<ScenarioNodeBase> _nodes = new();
     private readonly HashSet<ScenarioNodeBase> _attachedNodes = new();
 
@@ -89,6 +90,43 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     public string Uuid { get; init; } = Guid.NewGuid()
         .ToString();
+
+    [JsonIgnore]
+    public ActionDefinition Definition => new()
+    {
+        Id = $"scenario/{Uuid}",
+        Name = Name,
+        Description = Description,
+        Category = "lang.kitopia.scenarios",
+        IconSymbol = 0xe065,
+        Order = 500,
+        Surfaces = ActionSurface.Home | ActionSurface.Search | ActionSurface.QuickMenu | ActionSurface.Scenario,
+        Inputs = IsHaveInputValue
+            ? InputValue.Select(pair => new ActionInputDefinition(pair.Key, ActionInputType.Value,
+                Required: true, RequestIfMissing: true)).ToArray()
+            : []
+    };
+
+    public ActionAvailability GetAvailability(ActionContext context) =>
+        _disposed ? ActionAvailability.Unavailable("情景已卸载。") :
+        !HasInit ? ActionAvailability.Unavailable(InitError ?? "情景无法执行。") :
+        IsRunning ? ActionAvailability.Unavailable("情景已在运行中。") : ActionAvailability.Available;
+
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
+    {
+        var idQuery = context.Query;
+        var matchesId = idQuery is { } value && value.Contains('/') &&
+                        Definition.Id.Contains(value, StringComparison.OrdinalIgnoreCase);
+        return context.MatchesQuery(Name) || matchesId
+            ? [new ActionSuggestion(Name, context.Values, Description, Definition.IconSymbol)]
+            : [];
+    }
+
+    public async ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await RunAsync(context.Values, cancellationToken).ConfigureAwait(false);
+    }
 
 
     public ObservableCollection<ScenarioNodeBase> Nodes {
@@ -274,15 +312,25 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     public async ValueTask DisposeAsync() {
         Task? runTask;
         lock (_runGate) {
+            if (_disposed) return;
+            _disposed = true;
             if (IsRunning) _cancellationTokenSource.Cancel();
-            runTask = _runTask is { IsCompleted: false } task ? task : null;
-            if (runTask is null) _cancellationTokenSource.Dispose();
+            runTask = _runTask;
         }
 
-        if (runTask is not null) await runTask.ConfigureAwait(false);
-        DetachNodesCollection(Nodes);
-        PropertyChanged -= CustomScenarioPropertyChangedEventHandler;
-        WeakReferenceMessenger.Default.UnregisterAll(this);
+        try {
+            if (runTask is not null) await runTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) {
+            Logger.Warning(exception, "释放情景 {Name} 时其运行任务失败", Name);
+        }
+        finally {
+            _cancellationTokenSource.Dispose();
+            DetachNodesCollection(Nodes);
+            PropertyChanged -= CustomScenarioPropertyChangedEventHandler;
+            WeakReferenceMessenger.Default.UnregisterAll(this);
+        }
     }
 
     public void Dispose() {
@@ -296,7 +344,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     public void Run(bool realTime = false, bool onExit = false, params object[] inputValues) {
         lock (_runGate) {
-            if (_runTask is { IsCompleted: false } || IsRunning) return;
+            if (_disposed || _runTask is { IsCompleted: false } || IsRunning) return;
             if (!VerifyGraph()) return;
             if (realTime) return;
             if (!TryCreateRunInputs(inputValues, out var inputs)) {
@@ -304,15 +352,42 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 return;
             }
 
-            _cancellationTokenSource.Dispose();
-            _cancellationTokenSource = new CancellationTokenSource();
-            var cancellation = _cancellationTokenSource;
-            foreach (var node in Nodes) node.ResetData();
-            LastRun = DateTime.Now;
-            CustomScenarioManger.Save(this);
-            IsRunning = true;
-            _runTask = Task.Run(() => RunCoreAsync(inputs, onExit, cancellation));
+            StartRun(inputs, onExit, CancellationToken.None, false);
         }
+    }
+
+    public Task RunAsync(IReadOnlyDictionary<string, object?>? inputValues = null,
+        CancellationToken cancellationToken = default) {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_runGate) {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_runTask is { IsCompleted: false } || IsRunning)
+                throw new InvalidOperationException($"情景 '{Name}' 已在运行中。");
+            if (!VerifyGraph())
+                throw new InvalidOperationException(InitError ?? $"情景 '{Name}' 无法执行。");
+
+            var runValues = IsHaveInputValue
+                ? InputValue.Select(pair => inputValues is not null && inputValues.TryGetValue(pair.Key, out var value)
+                    ? value
+                    : throw new ArgumentException($"情景缺少输入 '{pair.Key}'。", nameof(inputValues))).ToArray()
+                : Array.Empty<object?>();
+            if (!TryCreateRunInputs(runValues, out var inputs))
+                throw new ArgumentException("情景输入数量或类型不匹配。", nameof(inputValues));
+
+            return StartRun(inputs, false, cancellationToken, true);
+        }
+    }
+
+    private Task StartRun(ObservableDictionary<string, CustomScenarioValue> inputs, bool onExit,
+        CancellationToken cancellationToken, bool propagateErrors) {
+        foreach (var node in Nodes) node.ResetData();
+        LastRun = DateTime.Now;
+        CustomScenarioManger.Save(this);
+        _cancellationTokenSource.Dispose();
+        _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var cancellation = _cancellationTokenSource;
+        IsRunning = true;
+        return _runTask = Task.Run(() => RunCoreAsync(inputs, onExit, cancellation, propagateErrors));
     }
 
     internal bool VerifyGraph() {
@@ -381,7 +456,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     private async Task RunCoreAsync(ObservableDictionary<string, CustomScenarioValue> inputs,
-        bool onExit, CancellationTokenSource cancellation) {
+        bool onExit, CancellationTokenSource cancellation, bool propagateErrors) {
         var token = cancellation.Token;
         try {
             var initialized = await ExecutePhaseAsync(Nodes[0], inputs, token);
@@ -395,21 +470,25 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 } while (await timer.WaitForNextTickAsync(token));
             }
 
-            if (!token.IsCancellationRequested) {
-                ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
-                    Lang.Format("lang.kitopia.messages.scenario_value_completed", Name));
-                Logger.Debug("情景运行完成:{Name}", Name);
-            }
+            token.ThrowIfCancellationRequested();
+            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
+                Lang.Format("lang.kitopia.messages.scenario_value_completed", Name));
+            Logger.Debug("情景运行完成:{Name}", Name);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            if (propagateErrors) throw;
+        }
         catch (Exception e) {
             Logger.Error(e, "情景运行失败:{Name}", Name);
             ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
                 Lang.Format("lang.kitopia.messages.scenario_value_failed_value", Name, e.InnerException?.Message ?? e.Message));
+            if (propagateErrors) throw;
         }
         finally {
-            lock (_runGate) IsRunning = false;
-            cancellation.Dispose();
+            lock (_runGate) {
+                IsRunning = false;
+                cancellation.Dispose();
+            }
         }
     }
 

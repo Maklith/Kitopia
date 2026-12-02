@@ -22,10 +22,6 @@ public partial class BatchRenameWindow : UrsaWindow
 
     public BatchRenameWindow() => InitializeComponent();
 
-    [Feature("batch-rename", "lang.kitopiaex.batch_rename.title", "lang.kitopiaex.batch_rename.description",
-        "lang.kitopia.files_and_devices", 0xf66a, 230)]
-    public static void Open() => _ = OpenFilesAsync([]);
-
     public static async Task OpenFilesAsync(IReadOnlyList<string> paths)
     {
         await Dispatcher.UIThread.InvokeAsync(async () =>

@@ -540,6 +540,8 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     }
 
     private readonly List<SearchViewItem> _lastSearchItems = new();
+    private readonly List<SearchEntry> _lastTransientSearchEntries = new();
+    private readonly Dictionary<string, SearchViewItem> _lastTransientSearchItems = new(StringComparer.Ordinal);
     public void ProcessInputData(string? value, InputDataAnalyzeTimeFlags nowTimeFlags)
     {
         if (!Dispatcher.UIThread.CheckAccess())
@@ -554,6 +556,8 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             Items.Remove(lastSearchItem);
         }
         _lastSearchItems.Clear();
+        _lastTransientSearchEntries.Clear();
+        _lastTransientSearchItems.Clear();
         List<InputData> inputDatas = new(PastedInputs);
 
         foreach (var (_, funcs) in PluginOverall.SearchWindowInputDataIdentifies)
@@ -593,16 +597,77 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             _lastSearchItems.AddRange(enumerable);
             foreach (var searchViewItem in enumerable)
             {
-                if (searchViewItem.ShowAsMiniApp && !IsVerticalEmptySearch)
-                {
+                if (searchViewItem.ShowAsMiniApp && IsQuickAccessContext(value) && !IsVerticalEmptySearch)
                     PinnedItems.Insert(0, searchViewItem);
-                }else
+                else
                     Items.Insert(0, searchViewItem);
             }
         }
+
+        var actionValues = new Dictionary<string, object?>
+        {
+            ["inputs"] = InputDatas.ToArray(),
+            ["text"] = value
+        };
+        var actionContext = new ActionContext(ActionOrigin.Search, actionValues, value,
+            text => IndexService.MatchesPinyinText(text, value ?? string.Empty));
+        var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
+        if (actionRegistry is not null)
+        {
+            foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
+            foreach (var suggestion in action.GetSuggestions(actionContext))
+            {
+                var item = new SearchViewItem
+                {
+                    ItemDisplayName = suggestion.DisplayName,
+                    FileType = suggestion.FileType,
+                    GetIconAction = suggestion.GetIconAction,
+                    OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
+                    IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
+                    IsVisible = true,
+                    ShowAsMiniApp = suggestion.ShowAsMiniApp,
+                    ActionId = action.Definition.Id,
+                    ActionValues = suggestion.Values ?? actionValues,
+                    Arguments = suggestion.Description
+                };
+                _lastSearchItems.Add(item);
+                if (item.ShowAsMiniApp && IsQuickAccessContext(value) && !IsVerticalEmptySearch)
+                    PinnedItems.Insert(0, item);
+                else
+                    Items.Insert(0, item);
+            }
+        }
+
+        var transientKeys = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < _lastSearchItems.Count; index++)
+        {
+            var item = _lastSearchItems[index];
+            if (item.ActionId is null && !item.ShowAsMiniApp) continue;
+
+            var key = item.OnlyKey;
+            if (string.IsNullOrWhiteSpace(key) || !transientKeys.Add(key))
+            {
+                key = $"\u0001query-suggestion:{index}";
+                transientKeys.Add(key);
+            }
+
+            _lastTransientSearchEntries.Add(new SearchEntry
+            {
+                OnlyKey = key,
+                DisplayName = Lang.Get(item.ItemDisplayName),
+                FileType = item.FileType,
+                Arguments = item.Arguments,
+                IconSymbol = item.IconSymbol
+            });
+            _lastTransientSearchItems.Add(key, item);
+        }
+
         ShowPinnedItems = PinnedItems.Count > 0;
         UpdateSelection();
     }
+
+    private bool IsQuickAccessContext(string? value) =>
+        string.IsNullOrEmpty(value) && InputDatas.Count == 0;
 
     public void ToSearch(string? value)
     {
@@ -703,11 +768,19 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             IsEverythingMode = false;
             var cancellation = new CancellationTokenSource();
             Interlocked.Exchange(ref _searchCancellation, cancellation)?.Cancel();
+            var transientEntries = _lastTransientSearchEntries.ToArray();
+            var transientItems = new Dictionary<string, SearchViewItem>(_lastTransientSearchItems, StringComparer.Ordinal);
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    await SearchPinyinInBackgroundAsync(value, originalValue, version, cancellation.Token);
+                    await SearchPinyinInBackgroundAsync(
+                        value,
+                        originalValue,
+                        version,
+                        transientEntries,
+                        transientItems,
+                        cancellation.Token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -819,12 +892,18 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         string value,
         string originalValue,
         int version,
+        IReadOnlyList<SearchEntry> transientEntries,
+        IReadOnlyDictionary<string, SearchViewItem> transientItems,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var pinyinResults = Index.SearchPinyin(value, 100, cancellationToken);
+        var pinyinResults = Index.SearchPinyin(
+            value,
+            100,
+            cancellationToken,
+            transientEntries);
         cancellationToken.ThrowIfCancellationRequested();
-        var pinyinItems = CreateSearchItems(pinyinResults);
+        var pinyinItems = CreateSearchItems(pinyinResults, transientItems);
         if (pinyinItems.Count == 0)
         {
             pinyinItems.AddRange([
@@ -852,7 +931,9 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             _resultContexts.Clear();
             PreviewModeOverride = null;
             SelectedItem = null;
-            var analyzerItems = _lastSearchItems.Where(item => !item.ShowAsMiniApp || IsVerticalEmptySearch).ToList();
+            var analyzerItems = _lastSearchItems
+                .Where(item => item.ActionId is null && !item.ShowAsMiniApp)
+                .ToList();
             Items.Clear();
             if (analyzerItems.Count > 0)
             {

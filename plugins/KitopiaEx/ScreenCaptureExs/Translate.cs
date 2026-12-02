@@ -1,38 +1,53 @@
+using System;
+using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+using KitopiaEx.Actions;
 using KitopiaEx.Translate;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
+using PluginCore.Localization;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
-/// <summary>
-/// 翻译功能类，提供屏幕截图的OCR和翻译功能
-/// Translation class that provides OCR and translation functionality for screen captures
-/// </summary>
-public class Translate
+public sealed class Translate : IAction
 {
-    /// <summary>
-    /// 翻译图像捕获结果，对截图进行OCR识别并翻译文本
-    /// Translate image capture result by performing OCR and translating the text
-    /// </summary>
-    /// <param name="dResult">屏幕截图结果 / Screen capture result</param>
-    [Feature(
-        "translate",
-        "lang.kitopiaex.translate",
-        "lang.kitopiaex.select_a_screen_region_recognize_its_text_and_translate_to_simplified_chinese",
-        "lang.kitopia.screenshots_and_images",
-        0xf834,
-        120,
-        Activation = FeatureActivationMode.ScreenCapture)]
-    [Capture("lang.kitopiaex.translate", 0xf834)]
-    public void TranslateImgCapture(ScreenCaptureResult dResult)
+    public ActionDefinition Definition { get; } = new()
     {
-        var service = KitopiaEx.ServiceProvider.GetService<global::KitopiaEx.CustomScenarioMethods.Ocr>()!;
-        var ocrResults = service.OcrImg(dResult, CancellationToken.None);
-        var service2 = KitopiaEx.ServiceProvider.GetService<global::KitopiaEx.CustomScenarioMethods.Translate>()!;
-        ocrResults = service2.TranslateOcrResults(ocrResults, SourceTranslateLang.自动检测, TargetTranslateLang.简体中文,
-            CancellationToken.None).GetAwaiter().GetResult();
-        service.OcrResultShow(dResult, ocrResults, CancellationToken.None);
+        Id = "kitopiaex/screenshot-translate", Name = "lang.kitopiaex.translate",
+        Description = "lang.kitopiaex.select_a_screen_region_recognize_its_text_and_translate_to_simplified_chinese",
+        Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xf834, Order = 120,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
+            new("capture", ActionInputType.ScreenCapture)]
+    };
+
+    public ActionAvailability GetAvailability(ActionContext context) =>
+        Kitopia.ServiceProvider.GetService<IOcrService>() is { IsAvailable: true }
+            ? ActionAvailability.Available
+            : ActionAvailability.Unavailable(Lang.Get("lang.kitopiaex.the_host_local_ocr_model_is_unavailable"));
+
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context) => ActionInputs.Images(Definition, context);
+
+    public async ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            var image = ActionInputs.Image(context);
+            var service = KitopiaEx.ServiceProvider.GetRequiredService<CustomScenarioMethods.Ocr>();
+            var results = await service.OcrImgBaseAsync(image, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var translator = KitopiaEx.ServiceProvider.GetRequiredService<CustomScenarioMethods.Translate>();
+            var translated = await translator.TranslateOcrResults(results, SourceTranslateLang.自动检测,
+                TargetTranslateLang.简体中文, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                service.OcrResultShowBase(image, translated, cancellationToken);
+            });
+        }
+        finally { GC.KeepAlive(context); }
     }
 }

@@ -67,6 +67,53 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
+    public void MatchesPinyinText_UsesIndexRulesForTransientActionAndWindowLabels()
+    {
+        Assert.IsTrue(IndexService.MatchesPinyinText("置顶任意窗口", "zd"));
+        Assert.IsTrue(IndexService.MatchesPinyinText("编辑窗口", "bjck"));
+        Assert.IsTrue(IndexService.MatchesPinyinText("Editor - first", "EDITOR"));
+        Assert.IsFalse(IndexService.MatchesPinyinText("设备聊天", "d"));
+        Assert.IsFalse(IndexService.MatchesPinyinText("置顶任意窗口", " "));
+    }
+
+    [TestMethod]
+    public async Task SearchPinyin_TransientEntries_AreRankedWithIndexedEntriesWithoutPersistence()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"kitopia-transient-pinyin-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(index, new IndexVectorStore(Path.Combine(directory, "index.db")));
+        const string windowKey = "kitopiaex/window-switcher/44";
+        try
+        {
+            index.TryAdd(new SearchEntry
+            {
+                OnlyKey = "app:xeditor",
+                DisplayName = "XEditor",
+                FileType = FileType.应用程序
+            });
+            await index.RebuildPinyinSearcherAsync();
+
+            var results = index.SearchPinyin("editor", 100, CancellationToken.None,
+                [new SearchEntry
+                {
+                    OnlyKey = windowKey,
+                    DisplayName = "Editor",
+                    FileType = FileType.窗口
+                }]);
+
+            Assert.AreEqual(windowKey, results[0].Source.OnlyKey,
+                "The exact transient match should be ranked with, not prepended to, indexed results.");
+            Assert.IsFalse(index.SearchPinyin("editor", 100, CancellationToken.None)
+                .Any(result => result.Source.OnlyKey == windowKey));
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+    [TestMethod]
     public async Task SearchPinyin_EverythingApplication_AppearsAfterOrdinaryIndexBuild()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"kitopia-ordinary-search-{Guid.NewGuid():N}");

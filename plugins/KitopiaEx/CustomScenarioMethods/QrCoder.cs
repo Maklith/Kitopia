@@ -10,13 +10,15 @@ public class QrCoder
     [ScenarioMethod("lang.kitopiaex.decode_qr_code", $"{nameof(captureResult)}=lang.kitopiaex.image_data","return=lang.kitopiaex.qr_code_result", Id = "识别QRCode")]
     public string QRCodeDecode(ScreenCaptureResult captureResult, CancellationToken ct)
     {
-        var qrCodeDetector = new QRCodeDetector();
+        ct.ThrowIfCancellationRequested();
+        using var qrCodeDetector = new QRCodeDetector();
         if (captureResult.Source == null)
         {
             return string.Empty;
         }
 
         var detectAndDecode = qrCodeDetector.DetectAndDecode(captureResult.Source, out var result);
+        ct.ThrowIfCancellationRequested();
         if (result.Length == 0)
         {
             return string.Empty;

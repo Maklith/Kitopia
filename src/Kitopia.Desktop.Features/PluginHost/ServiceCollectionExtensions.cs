@@ -1,4 +1,5 @@
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
 using Kitopia.Desktop.Features.PluginHost.Services;
@@ -13,6 +14,12 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddSingleton<IActionRegistry>(provider =>
+        {
+            var registry = new ActionRegistry(provider);
+            foreach (var action in KitopiaActions.Create()) registry.Register(action);
+            return registry;
+        });
         services.AddSingleton<IPluginManger, PluginMangerService>();
         services.AddTransient<IPluginToolService, PluginToolService>();
         services.AddSingleton<ICustomScenarioPluginIntegration, CustomScenarioPluginIntegration>();

@@ -1,7 +1,8 @@
 using System.Security.Cryptography;
 using KitopiaEx.BatchRename;
 using KitopiaEx.ImageCompression;
-using KitopiaEx.SearchWindow.InputDataAnalyzer;
+using KitopiaEx.Actions;
+using PluginCore;
 using PluginCore.Media;
 using PluginCore.SearchWindow.InputData;
 using SkiaSharp;
@@ -505,16 +506,25 @@ public sealed class BatchRenameTests
     }
 
     [TestMethod]
-    public void AnalyzeInputData_FilesAndFolders_OffersOneBatchAction()
+    public void GetSuggestions_FilesAndFolders_OffersOneBatchAction()
     {
         var source = CreateFile("file.txt");
-        var analyzer = new BatchRenameAnalyzer();
-        var actions = analyzer.AnalyzeInputData(new[] { source, source, _directory, Path.Combine(_directory, "missing") }
-            .Select(path => new InputData { InputType = InputType.文件, Data = path })).ToArray();
-        Assert.AreEqual(1, actions.Length);
-        Assert.IsTrue(actions[0].ShowAsMiniApp);
-        Assert.IsNotNull(actions[0].Action);
-        Assert.AreEqual(0, analyzer.AnalyzeInputData([]).Count());
+        var action = new BatchRenameAction();
+        var suggestions = action.GetSuggestions(new ActionContext(ActionOrigin.Search, new Dictionary<string, object?>
+        {
+            ["inputs"] = new[]
+            {
+                new InputData { InputType = InputType.文件, Data = source },
+                new InputData { InputType = InputType.文件, Data = source },
+                new InputData { InputType = InputType.目录, Data = _directory },
+                new InputData { InputType = InputType.文件, Data = Path.Combine(_directory, "missing") }
+            }
+        })).ToArray();
+        Assert.AreEqual(1, suggestions.Length);
+        Assert.IsTrue(suggestions[0].ShowAsMiniApp);
+        CollectionAssert.AreEqual(new[] { source, _directory },
+            ((IReadOnlyList<string>)suggestions[0].Values!["files"]!).ToArray());
+        Assert.IsEmpty(action.GetSuggestions(new ActionContext(ActionOrigin.Search)));
     }
 
     private string CreateFile(string name, string content = "content")

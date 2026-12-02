@@ -180,6 +180,21 @@
             <Setter Property="Height" Value="48" />
             <Setter Property="FontSize" Value="48" />
         </Style>
+        <Style Selector="ListBox#dataGrid Button#Item.mini">
+            <Setter Property="Padding" Value="6,2" />
+        </Style>
+        <Style Selector="ListBox#dataGrid Button#Item.mini Image.search-item-icon">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+        </Style>
+        <Style Selector="ListBox#dataGrid Button#Item.mini controls1|FontIcon.search-item-icon">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="FontSize" Value="32" />
+        </Style>
+        <Style Selector="ListBox#dataGrid Button#Item.mini TextBlock.search-item-title">
+            <Setter Property="FontSize" Value="14" />
+        </Style>
         <Style Selector="Window.preview ListBox#dataGrid Image.search-item-icon">
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
@@ -479,6 +494,7 @@
                             <Button HorizontalAlignment="Stretch"
                                     Focusable="False" IsTabStop="False"
                                     Name="Item"
+                                    Classes.mini="{Binding ShowAsMiniApp}"
                                     Theme="{StaticResource SearchItemButton}"
                                     Click="SearchItem_OnClick"
                                     CommandParameter="{Binding .}">

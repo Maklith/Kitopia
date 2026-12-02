@@ -45,10 +45,15 @@ public interface IIndexService : ISearchEntryIndex
 
     Task RebuildPinyinSearcherAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Ranks indexed names together with query-local candidates. Transient entries are never
+    /// registered in the index or persisted; callers retain their execution bindings.
+    /// </summary>
     IReadOnlyList<SearchIndexResult> SearchPinyin(
         string query,
         int maximumResults,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        IReadOnlyList<SearchEntry>? transientEntries = null);
 
     /// <summary>
     /// Adds semantic fallback to lexical matches. Prepared pinyin results must belong to the

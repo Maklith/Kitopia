@@ -25,7 +25,8 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Services;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Windows;
-using KitopiaEx.SearchWindow.InputDataAnalyzer;
+using KitopiaEx.Actions;
+using KitopiaEx.ScreenCaptureExs;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using ObservableCollections;
@@ -398,8 +399,8 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync(async (window, model, services) =>
         {
-            var pinned1 = new SearchViewItem { ItemDisplayName = "Pinned 1", IconSymbol = 0xF6EC, ShowAsMiniApp = true };
-            var pinned2 = new SearchViewItem { ItemDisplayName = "Pinned 2", IconSymbol = 0xF6EC, ShowAsMiniApp = true };
+            var pinned1 = new SearchViewItem { ItemDisplayName = mode == "empty" ? "Pinned 1" : "query Pinned 1", IconSymbol = 0xF6EC, ShowAsMiniApp = true };
+            var pinned2 = new SearchViewItem { ItemDisplayName = mode == "empty" ? "Pinned 2" : "query Pinned 2", IconSymbol = 0xF6EC, ShowAsMiniApp = true };
             var first = new SearchViewItem { ItemDisplayName = "First", IconSymbol = 0xF6EC };
             var second = new SearchViewItem { ItemDisplayName = "Second", IconSymbol = 0xF6EC };
             PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] =
@@ -420,7 +421,7 @@ public sealed class SearchWindowKeyboardTests
                     FileType = mode == "preview" ? FileType.Word文档 : FileType.URL
                 }, 1, null)).ToArray();
                 model.Search = "query";
-                for (var i = 0; i < 100 && model.Items.Count != 2; i++)
+                for (var i = 0; i < 100 && model.Items.Count != (hasPinnedItems ? 4 : 2); i++)
                 {
                     await Task.Delay(20);
                     Dispatcher.UIThread.RunJobs();
@@ -428,12 +429,13 @@ public sealed class SearchWindowKeyboardTests
                 if (mode == "preview") model.TogglePreviewModeCommand.Execute(null);
             }
             Dispatcher.UIThread.RunJobs();
-            Assert.HasCount(2, model.ItemsViewList);
+            var hasQuickAccess = mode == "empty" && hasPinnedItems;
+            Assert.HasCount(hasQuickAccess ? 2 : (hasPinnedItems ? 4 : 2), model.ItemsViewList);
             Assert.AreEqual(mode == "preview", model.IsPreviewMode);
             var input = window.FindControl<TextBox>("tx")!;
             var results = window.FindControl<ListBox>("dataGrid")!;
             var shortcuts = window.FindControl<ListBox>("PinnedList")!;
-            var defaultItem = hasPinnedItems ? pinned1 : model.ItemsViewList[0];
+            var defaultItem = hasQuickAccess ? pinned1 : model.ItemsViewList[0];
             Assert.IsTrue(input.IsFocused);
             Assert.AreSame(defaultItem, model.SelectedPinnedItem ?? model.SelectedItem);
 
@@ -443,12 +445,12 @@ public sealed class SearchWindowKeyboardTests
             input.Focus();
             Assert.IsTrue(input.IsFocused);
             Assert.AreSame(defaultItem, model.SelectedPinnedItem ?? model.SelectedItem);
-            Assert.AreEqual(hasPinnedItems ? -1 : 0, results.SelectedIndex);
-            Assert.AreEqual(hasPinnedItems ? 0 : -1, shortcuts.SelectedIndex);
+            Assert.AreEqual(hasQuickAccess ? -1 : 0, results.SelectedIndex);
+            Assert.AreEqual(hasQuickAccess ? 0 : -1, shortcuts.SelectedIndex);
 
             window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
-            Assert.AreSame(hasPinnedItems ? pinned2 : model.ItemsViewList[1], model.SelectedPinnedItem ?? model.SelectedItem);
-            Assert.IsTrue((hasPinnedItems ? shortcuts : results).IsKeyboardFocusWithin);
+            Assert.AreSame(hasQuickAccess ? pinned2 : model.ItemsViewList[1], model.SelectedPinnedItem ?? model.SelectedItem);
+            Assert.IsTrue((hasQuickAccess ? shortcuts : results).IsKeyboardFocusWithin);
             window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
             window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
             Assert.IsTrue(input.IsFocused);
@@ -890,7 +892,7 @@ public sealed class SearchWindowKeyboardTests
         await RunAsync((window, model, _) =>
         {
             var previousLanguage = Lang.Current.Language;
-            var assembly = typeof(ImageAnalyzer).Assembly;
+            var assembly = typeof(ImagePin).Assembly;
             var needsRegistration = !Lang.Current.Keys.Contains("lang.kitopiaex.extract_text");
             try
             {
@@ -900,11 +902,19 @@ public sealed class SearchWindowKeyboardTests
                 Application.Current!.RequestedThemeVariant = theme;
                 window.RequestedThemeVariant = theme;
                 using var image = new Mat(1, 1, MatType.CV_8UC4);
-                var analyzer = new ImageAnalyzer();
-                foreach (var item in analyzer.AnalyzeInputData([new InputData { InputType = InputType.图像, Data = image }]))
-                    model.PinnedItems.Add(item);
-                var shortcuts = model.PinnedItems.ToArray();
-                model.PinnedItems.Add(new SearchViewItem { ItemDisplayName = "My 文档", IconSymbol = 0xF6EC });
+                PluginOverall.SearchWindowInputDataIdentifies["Kitopia"] =
+                [
+                    (_, _) => [new InputData { InputType = InputType.图像, Data = image }]
+                ];
+                // OCR is suggested by name; the three plugin actions are suggested by the image input.
+                model.ProcessInputData("kitopia/ocr", InputDataAnalyzeTimeFlags.InputChanged);
+                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var actions = model.Items.Where(item => item.ActionId is not null).ToArray();
+                CollectionAssert.AreEquivalent(new[] { "kitopia/ocr", "kitopiaex/image-pin",
+                    "kitopiaex/save-captured-image", "kitopiaex/image-compression" },
+                    actions.Select(item => item.ActionId).ToArray());
+                var quickAccess = new SearchViewItem { ItemDisplayName = "My 文档", IconSymbol = 0xF6EC };
+                model.PinnedItems.Add(quickAccess);
                 model.ShowPinnedItems = true;
                 var types = new[] { FileType.数学运算, FileType.PDF文档, FileType.Word文档, FileType.图像 };
                 var names = new[] { "=103", "English document.pdf", "我的文档.docx", "Photo.png" };
@@ -915,26 +925,43 @@ public sealed class SearchWindowKeyboardTests
                     .OfType<Button>().Where(button => button.Name == "PinnedItem").ToArray();
                 var labels = buttons.Select(button => button.GetVisualDescendants().OfType<TextBlock>()
                     .Single(label => label.FontSize == 12)).ToArray();
+                var resultButtons = window.FindControl<ListBox>("dataGrid")!.GetVisualDescendants()
+                    .OfType<Button>().Where(button => button.Name == "Item").ToArray();
+                var actionLabels = actions.Select(item => resultButtons
+                    .Single(button => ReferenceEquals(button.CommandParameter, item))
+                    .GetVisualDescendants().OfType<TextBlock>().Single(label => label.Classes.Contains("search-item-title")))
+                    .ToArray();
                 var subtitles = window.FindControl<ListBox>("dataGrid")!.GetVisualDescendants()
                     .OfType<SearchItemSubtitle>().ToArray();
-                Assert.HasCount(5, labels);
-                Assert.HasCount(4, subtitles);
+                Assert.HasCount(1, labels);
+                Assert.HasCount(4, actionLabels);
+                Assert.HasCount(8, subtitles);
                 foreach (var language in new[] { "zh-CN", "en-US", "zh-CN" })
                 {
                     Lang.Current.UseLanguage(language);
                     Dispatcher.UIThread.RunJobs();
-                    for (var i = 0; i < shortcuts.Length; i++)
+                    Assert.AreSame(quickAccess, model.PinnedItems.Single());
+                    Assert.AreEqual("My 文档", labels[0].Text);
+                    for (var i = 0; i < actions.Length; i++)
                     {
-                        Assert.AreSame(shortcuts[i], model.PinnedItems[i]);
-                        Assert.AreEqual(Lang.Get(shortcuts[i].ItemDisplayName), labels[i].Text);
-                        Assert.AreEqual(labels[i].Text, ToolTip.GetTip(buttons[i]));
-                        Assert.IsNotNull(shortcuts[i].Action);
+                        var action = registry.Find(actions[i].ActionId!)!;
+                        Assert.AreEqual(Lang.Get(action.Definition.Name), string.Concat(actionLabels[i].Inlines!.OfType<Run>().Select(run => run.Text)));
+                        Assert.IsNotNull(actions[i].ActionValues);
                     }
-                    Assert.AreEqual(language == "en-US" ? "Save image" : "保存图片", labels[0].Text);
-                    Assert.AreEqual("My 文档", labels[4].Text);
-                    Assert.AreEqual(language == "en-US" ? "Calculations" : "数学运算", subtitles[0].Text);
-                    for (var i = 0; i < types.Length; i++) Assert.AreEqual(Lang.Get(types[i]), subtitles[i].Text);
-                    CollectionAssert.AreEqual(names, model.Items.Select(item => item.ItemDisplayName).ToArray());
+                    var saveIndex = Array.FindIndex(actions, item => item.ActionId == "kitopiaex/save-captured-image");
+                    var saveAction = registry.Find(actions[saveIndex].ActionId!)!;
+                    Assert.AreEqual(language == "en-US" ? "Save image locally" : "保存图像到本地",
+                        Lang.Get(saveAction.Definition.Name));
+                    var calculation = model.Items.Single(item => item.ItemDisplayName == names[0]);
+                    Assert.AreEqual(language == "en-US" ? "Calculations" : "数学运算",
+                        subtitles.Single(label => ReferenceEquals(label.DataContext, calculation)).Text);
+                    for (var i = 0; i < types.Length; i++)
+                    {
+                        var item = model.Items.Single(candidate => candidate.ItemDisplayName == names[i]);
+                        Assert.AreEqual(Lang.Get(types[i]),
+                            subtitles.Single(label => ReferenceEquals(label.DataContext, item)).Text);
+                    }
+                    CollectionAssert.IsSubsetOf(names, model.Items.Select(item => item.ItemDisplayName).ToArray());
                     AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                     using var frame = window.CaptureRenderedFrame();
                     Assert.IsNotNull(frame);
@@ -951,7 +978,7 @@ public sealed class SearchWindowKeyboardTests
                 Lang.Current.UseLanguage(previousLanguage);
             }
             return Task.CompletedTask;
-        });
+        }, registerImageActions: true);
         foreach (var screenshot in screenshots) TestContext.AddResultFile(screenshot);
     }
 
@@ -1020,11 +1047,6 @@ public sealed class SearchWindowKeyboardTests
             var theme = themeName == "Light" ? ThemeVariant.Light : ThemeVariant.Dark;
             Application.Current!.RequestedThemeVariant = theme;
             window.RequestedThemeVariant = theme;
-            var analyzer = new ImageAnalyzer();
-            PluginOverall.SearchWindowInputDataAnalyzers["KitopiaEx"] =
-            [
-                (() => analyzer.AnalyzeTimeFlags, inputs => analyzer.AnalyzeInputData(inputs))
-            ];
             Assert.AreEqual(0, clipboard.Reads, "Opening search must not inspect the clipboard.");
             model.Search = "query";
             model.Search = string.Empty;
@@ -1038,7 +1060,15 @@ public sealed class SearchWindowKeyboardTests
             Dispatcher.UIThread.RunJobs();
             var pasted = model.InputDatas.Single();
             Assert.AreEqual(InputType.图像, pasted.InputType);
-            Assert.HasCount(4, model.PinnedItems);
+            Assert.HasCount(3, model.Items);
+            CollectionAssert.AreEquivalent(new[] { "kitopiaex/image-pin", "kitopiaex/save-captured-image",
+                "kitopiaex/image-compression" }, model.Items.Select(item => item.ActionId).ToArray());
+            Assert.IsEmpty(model.PinnedItems);
+            foreach (var action in model.Items)
+            {
+                Assert.AreSame(pasted.Data, action.ActionValues!["image"]);
+                Assert.AreSame(pasted, ((IReadOnlyList<InputData>)action.ActionValues["inputs"]!).Single());
+            }
             var reads = clipboard.Reads;
             clipboard.Image = null;
             model.Search = "query";
@@ -1103,19 +1133,17 @@ public sealed class SearchWindowKeyboardTests
             Dispatcher.UIThread.RunJobs();
             Assert.IsFalse(model.InputDatas.Any(item => item.InputType == InputType.图像));
             return Task.CompletedTask;
-        }, clipboard: clipboard, registerBuiltIns: true);
+        }, clipboard: clipboard, registerBuiltIns: true, registerImageActions: true);
     }
 
     [TestMethod]
-    public async Task ClipboardImage_PinQueuedBeforeRemoval_OpensAfterOriginalImageIsReleased()
+    public async Task ClipboardImage_PinQueuedBeforeRemoval_ContextRetainsInputUntilExecutionCompletes()
     {
         using var image = new Mat(40, 80, MatType.CV_8UC4, new OpenCvSharp.Scalar(48, 140, 220, 255));
         var clipboard = new SearchClipboard { Image = image };
-        await RunAsync((window, model, _) =>
+        await RunAsync(async (window, model, _) =>
         {
-            var originalServices = global::KitopiaEx.KitopiaEx.ServiceProvider;
-            using var services = new ServiceCollection().AddSingleton<global::KitopiaEx.ScreenCaptureExs.ImagePin>().BuildServiceProvider();
-            global::KitopiaEx.KitopiaEx.ServiceProvider = services;
+            var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
             global::KitopiaEx.ImagePin.ImagePin? pin = null;
             using var opened = Window.WindowOpenedEvent.AddClassHandler<Window>((sender, _) =>
             {
@@ -1126,15 +1154,25 @@ public sealed class SearchWindowKeyboardTests
                 Assert.IsTrue(model.PasteClipboardInput());
                 Dispatcher.UIThread.RunJobs();
                 var pasted = model.InputDatas.Single();
-                var action = new ImageAnalyzer().AnalyzeInputData([pasted]).Single(item => item.IconSymbol == 0xf602);
-                // Keep the UI dispatcher busy until the worker has queued (but not run) PinBase's callback.
-                Task.Run(() => action.Action!(action, null)).GetAwaiter().GetResult();
+                var action = model.Items.Single(item => item.ActionId == "kitopiaex/image-pin");
+                var context = new ActionContext(ActionOrigin.Search, action.ActionValues);
+                var execution = registry.ExecuteAsync(action.ActionId!, context);
+                Assert.IsFalse(execution.IsCompleted);
                 Assert.IsNull(pin);
                 window.Hide();
+                Assert.IsEmpty(model.PastedInputs);
+                // Empty-query input refresh is normally queued; flush the model without running the pin callback.
+                model.LoadLastImmediately();
+                Assert.IsEmpty(model.InputDatas);
+                Assert.AreSame(pasted, context.GetValue<IReadOnlyList<InputData>>("inputs")!.Single(),
+                    "The queued context must retain the input owner, not only its borrowed Mat.");
+                Assert.IsFalse(((Mat)pasted.Data).IsDisposed,
+                    "Removing an input must not dispose an image still owned by an executing context.");
+                Dispatcher.UIThread.RunJobs();
+                await execution;
+                Assert.IsNotNull(pin);
                 pasted.Dispose();
                 Assert.IsTrue(((Mat)pasted.Data).IsDisposed);
-                Dispatcher.UIThread.RunJobs();
-                Assert.IsNotNull(pin);
                 Assert.AreEqual(80 / pin.DesktopScaling, pin.Width);
                 Assert.AreEqual(40 / pin.DesktopScaling, pin.Height);
                 Assert.AreEqual(new PixelSize(80, 40), ((Bitmap)pin.FindControl<Image>("Image")!.Source!).PixelSize);
@@ -1142,10 +1180,8 @@ public sealed class SearchWindowKeyboardTests
             finally
             {
                 pin?.Close();
-                global::KitopiaEx.KitopiaEx.ServiceProvider = originalServices;
             }
-            return Task.CompletedTask;
-        }, clipboard: clipboard);
+        }, clipboard: clipboard, registerImageActions: true);
     }
 
     [TestMethod]
@@ -1517,9 +1553,10 @@ public sealed class SearchWindowKeyboardTests
             model.Search = "history";
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Dispatcher.UIThread.RunJobs();
-            CollectionAssert.AreEqual(new[] { mini }, model.PinnedItems.ToArray());
-            Assert.IsTrue(shortcuts.IsEffectivelyVisible);
-            Assert.AreEqual(path, model.Items.Single().OnlyKey);
+            Assert.IsFalse(model.Items.Contains(mini), "Nonmatching Mini suggestions must not bypass search ranking.");
+            Assert.IsEmpty(model.PinnedItems);
+            Assert.IsFalse(shortcuts.IsEffectivelyVisible);
+            Assert.IsTrue(model.Items.Any(item => item.OnlyKey == path));
 
             model.Search = string.Empty;
             Dispatcher.UIThread.RunJobs();
@@ -1535,6 +1572,15 @@ public sealed class SearchWindowKeyboardTests
             Assert.HasCount(2, model.PinnedItems);
             Assert.IsTrue(shortcuts.IsEffectivelyVisible);
             Assert.AreSame(mini, model.SelectedPinnedItem);
+
+            model.Search = " ";
+            for (var i = 0; i < 100 && !model.Items.Contains(mini); i++)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.IsEmpty(model.PinnedItems, "Whitespace is a non-empty search context, not quick access.");
+            Assert.IsTrue(model.Items.Contains(mini));
         });
     }
 
@@ -1547,7 +1593,7 @@ public sealed class SearchWindowKeyboardTests
         await RunAsync((window, model, _) =>
         {
             var previousLanguage = Lang.Current.Language;
-            var assembly = typeof(ImageAnalyzer).Assembly;
+            var assembly = typeof(ImagePin).Assembly;
             var needsRegistration = !Lang.Current.Keys.Contains("lang.kitopiaex.extract_text");
             try
             {
@@ -1570,16 +1616,11 @@ public sealed class SearchWindowKeyboardTests
                 [
                     (_, _) => [new InputData { InputType = InputType.图像, Data = image }]
                 ];
-                var analyzer = new ImageAnalyzer();
-                PluginOverall.SearchWindowInputDataAnalyzers["KitopiaEx"] =
-                [
-                    (() => analyzer.AnalyzeTimeFlags, inputs => analyzer.AnalyzeInputData(inputs))
-                ];
                 model.LoadLast();
                 Dispatcher.UIThread.RunJobs();
                 var results = window.FindControl<ListBox>("dataGrid")!;
                 var scroll = results.GetVisualDescendants().OfType<ScrollViewer>().First();
-                Assert.HasCount(34, model.Items);
+                Assert.HasCount(33, model.Items);
                 Assert.IsEmpty(model.PinnedItems);
                 Assert.IsFalse(window.FindControl<ListBox>("PinnedList")!.IsEffectivelyVisible);
                 Assert.IsTrue(scroll.Extent.Height > scroll.Viewport.Height);
@@ -1587,15 +1628,23 @@ public sealed class SearchWindowKeyboardTests
                 var first = results.ContainerFromIndex(0)!;
                 var second = results.ContainerFromIndex(1)!;
                 Assert.IsTrue(second.Bounds.Y >= first.Bounds.Bottom);
-                Assert.IsTrue(model.Items.Take(4).All(item => item.OnlyKey.Length == 0));
-                for (var i = 0; i < 4; i++)
+                var actionKeys = model.Items.Take(3).Select(item => item.OnlyKey).ToArray();
+                CollectionAssert.AreEquivalent(new[] { "kitopiaex/image-pin/0", "kitopiaex/save-captured-image/0",
+                    "kitopiaex/image-compression/0" }, actionKeys);
+                for (var i = 0; i < actionKeys.Length; i++)
                 {
+                    var item = model.Items[i];
+                    Assert.AreEqual(item.ActionId + "/0", item.OnlyKey);
+                    Assert.AreSame(image, item.ActionValues!["image"]);
                     var action = results.ContainerFromIndex(i)!;
-                    Assert.IsFalse(action.GetVisualDescendants().OfType<PinButton>().Single().IsVisible);
-                    model.PinCommand.Execute(model.Items[i]);
+                    Assert.IsTrue(action.GetVisualDescendants().OfType<PinButton>().Single().IsVisible);
+                    model.PinCommand.Execute(item);
+                    Dispatcher.UIThread.RunJobs();
                 }
-                Assert.IsEmpty(config.alwayShows, "Inline actions without a stable key cannot be pinned.");
-                Assert.IsTrue(results.ContainerFromIndex(4)!.GetVisualDescendants().OfType<PinButton>().Single().IsVisible);
+                CollectionAssert.AreEquivalent(actionKeys, config.alwayShows,
+                    "Action suggestions now have stable keys and support pinning.");
+                Assert.IsTrue(results.ContainerFromIndex(3)!.GetVisualDescendants().OfType<PinButton>().Single().IsVisible);
+                first = results.ContainerFromIndex(0)!;
 
                 foreach (var language in new[] { "zh-CN", "en-US" })
                 {
@@ -1603,7 +1652,8 @@ public sealed class SearchWindowKeyboardTests
                     Dispatcher.UIThread.RunJobs();
                     var title = first.GetVisualDescendants().OfType<TextBlock>()
                         .Single(label => label.Classes.Contains("search-item-title"));
-                    Assert.AreEqual(Lang.Get(model.Items[0].ItemDisplayName),
+                    var action = ServiceManager.Services.GetRequiredService<IActionRegistry>().Find(model.Items[0].ActionId!)!;
+                    Assert.AreEqual(Lang.Get(action.Definition.Name),
                         string.Concat(title.Inlines!.OfType<Run>().Select(run => run.Text)));
                     AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                     using var frame = window.CaptureRenderedFrame();
@@ -1633,7 +1683,7 @@ public sealed class SearchWindowKeyboardTests
                 Lang.Current.UseLanguage(previousLanguage);
             }
             return Task.CompletedTask;
-        }, initiallyVerticalEmptyResults: true);
+        }, initiallyVerticalEmptyResults: true, registerImageActions: true);
         foreach (var screenshot in screenshots) TestContext.AddResultFile(screenshot);
     }
 
@@ -1719,6 +1769,142 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WindowSuggestions_KeepWindowTypeAndIcon_AndStayOutOfEmptyHistory(bool verticalHistory)
+    {
+        await RunAsync(async (window, model, _) =>
+        {
+            var previousPluginServices = PluginCore.Kitopia.ServiceProvider;
+            PluginCore.Kitopia.ServiceProvider = ServiceManager.Services;
+            try
+            {
+                ServiceManager.Services.GetRequiredService<IActionRegistry>().Register(new WindowSwitcherAction());
+                var windowTool = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IWindowTool>();
+                windowTool.Windows =
+                [
+                    new WindowInfo { Title = "Editor - first", Hwnd = (nint)11, ModuleFileName = "editor.exe" },
+                    new WindowInfo { Title = "Editor - second", Hwnd = (nint)22, ModuleFileName = "editor.exe" },
+                    new WindowInfo { Title = "Browser", Hwnd = (nint)33, ModuleFileName = "browser.exe" },
+                    new WindowInfo { Title = "置顶窗口", Hwnd = (nint)44, ModuleFileName = "pin.exe" },
+                    new WindowInfo { Title = "", Hwnd = (nint)55, ModuleFileName = "hidden.exe" }
+                ];
+                using var icon = new WriteableBitmap(new PixelSize(16, 16), new Vector(96, 96),
+                    PixelFormat.Bgra8888, AlphaFormat.Premul);
+                windowTool.WindowIcon = icon;
+                var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+                index.Results = [new SearchIndexResult(new SearchEntry
+                {
+                    OnlyKey = "C:/history.exe", DisplayName = "History app", FileType = FileType.应用程序
+                }, 1, null)];
+                ConfigManger.Config!.lastOpens["C:/history.exe"] = new HistoryItem { AccessTimes = [DateTime.Now] };
+
+                model.LoadLast();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0, windowTool.WindowEnumerationCount,
+                    "Loading history must not enumerate live window suggestions.");
+                Assert.IsFalse(model.Items.Concat(model.PinnedItems).Any(item => item.ActionId == "kitopiaex/window-switcher"));
+                CollectionAssert.AreEqual(new[] { "C:/history.exe" },
+                    model.Items.Concat(model.PinnedItems).Select(item => item.OnlyKey).ToArray());
+                model.ProcessInputData("  ", InputDataAnalyzeTimeFlags.InputChanged);
+                Assert.AreEqual(0, windowTool.WindowEnumerationCount);
+
+                model.Search = "EDITOR";
+                for (var i = 0; i < 100 && !model.Items.Any(item => item.ActionId == "kitopiaex/window-switcher"); i++)
+                {
+                    await Task.Delay(20);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                var windows = model.Items.Where(item => item.ActionId == "kitopiaex/window-switcher").ToArray();
+                Assert.HasCount(2, windows);
+                CollectionAssert.AreEquivalent(new[] { "kitopiaex/window-switcher/11", "kitopiaex/window-switcher/22" },
+                    windows.Select(item => item.OnlyKey).ToArray());
+                foreach (var item in windows)
+                {
+                    Assert.AreEqual(FileType.窗口, item.FileType);
+                    Assert.AreEqual(0, item.IconSymbol, "Window results must show HWND icons, not the action glyph.");
+                    Assert.IsFalse(item.ShowAsMiniApp);
+                    Assert.IsNotNull(item.GetIconAction);
+                    Assert.AreSame(icon, item.GetIconAction(item));
+                    Assert.AreEqual(item.ActionValues!["sourceWindow"], windowTool.LastIconWindow);
+                }
+                ConfigManger.Config!.showProcessUsageInSearch = false;
+                var subtitle = new SearchItemSubtitle { DataContext = windows[0] };
+                Assert.AreEqual(Lang.Get(FileType.窗口), subtitle.Text,
+                    "Window rows must show the localized window subtitle.");
+
+                var selected = windows[0];
+                new Kitopia.Desktop.Features.Search.Services.SearchItemTool().OpenFile(selected);
+                Assert.AreEqual(selected.ActionValues!["sourceWindow"], windowTool.ActivatedWindow);
+                // Presentation type must never override the action's execution binding.
+                selected.FileType = FileType.应用程序;
+                new Kitopia.Desktop.Features.Search.Services.SearchItemTool().OpenFile(selected);
+                Assert.AreEqual(selected.ActionValues["sourceWindow"], windowTool.ActivatedWindow);
+                CollectionAssert.AreEqual(new[] { "C:/history.exe" }, ConfigManger.Config.lastOpens.Keys.ToArray());
+
+                model.Search = "zd";
+                Dispatcher.UIThread.RunJobs();
+                var pinyinWindow = model.Items.Single(item => item.ActionId == "kitopiaex/window-switcher");
+                Assert.AreEqual("kitopiaex/window-switcher/44", pinyinWindow.OnlyKey);
+                Assert.AreEqual("置顶窗口", pinyinWindow.ItemDisplayName);
+                Assert.AreEqual(FileType.窗口, pinyinWindow.FileType);
+
+                model.Search = string.Empty;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(model.Items.Concat(model.PinnedItems).Any(item => item.ActionId == "kitopiaex/window-switcher"));
+                CollectionAssert.AreEqual(new[] { "C:/history.exe" },
+                    model.Items.Concat(model.PinnedItems).Select(item => item.OnlyKey).ToArray());
+            }
+            finally
+            {
+                PluginCore.Kitopia.ServiceProvider = previousPluginServices;
+            }
+        }, initiallyVerticalEmptyResults: verticalHistory);
+    }
+
+    [TestMethod]
+    public async Task WindowTopmostSuggestion_UsesBuiltInMiniAction()
+    {
+        await RunAsync((window, model, _) =>
+        {
+            var previousLanguage = Lang.Current.Language;
+            Lang.Current.UseLanguage("zh-CN");
+            try
+            {
+                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                using var registration = registry.Register(KitopiaActions.Create()
+                    .Single(action => action.Definition.Id == "kitopia/window-topmost"));
+
+                foreach (var query in new[] { "窗口置顶", "ck", "zd" })
+                {
+                    model.ProcessInputData(query, InputDataAnalyzeTimeFlags.InputChanged);
+                    Dispatcher.UIThread.RunJobs();
+                    var topmostItems = model.Items.Concat(model.PinnedItems)
+                        .Where(item => item.ActionId is "kitopia/window-topmost" or "kitopiaex/window-topmost")
+                        .ToArray();
+                    Assert.HasCount(1, topmostItems, $"Query '{query}' should return exactly one topmost action.");
+                    Assert.AreEqual("kitopia/window-topmost", topmostItems[0].ActionId);
+                    Assert.IsTrue(topmostItems[0].ShowAsMiniApp);
+                    Assert.IsTrue(model.Items.Contains(topmostItems[0]),
+                        "The matched mini action shares the ranked result list.");
+                    Assert.IsFalse(model.PinnedItems.Contains(topmostItems[0]));
+                    var results = window.FindControl<ListBox>("dataGrid")!;
+                    var row = results.ContainerFromIndex(model.Items.IndexOf(topmostItems[0]))!;
+                    Assert.IsTrue(row.GetVisualDescendants().OfType<Button>()
+                        .Any(button => button.Name == "Item" && button.Classes.Contains("mini")),
+                        "Mini actions retain compact-row styling in the unified list.");
+                }
+            }
+            finally
+            {
+                Lang.Current.UseLanguage(previousLanguage);
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public async Task SearchWindowService_ShowOrHiddenSearchWindow_HidesOpenWindowWhenTriggeredAgain()
     {
         await RunAsync((window, _, itemTool) =>
@@ -1750,7 +1936,8 @@ public sealed class SearchWindowKeyboardTests
     }
 
     private static async Task RunAsync(Func<SearchWindow, SearchWindowViewModel, SearchServicesProxy, Task> test,
-        bool initiallyBorderless = false, bool initiallyVerticalEmptyResults = false, SearchClipboard? clipboard = null, bool registerBuiltIns = false)
+        bool initiallyBorderless = false, bool initiallyVerticalEmptyResults = false, SearchClipboard? clipboard = null,
+        bool registerBuiltIns = false, bool registerImageActions = false)
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowKeyboardTests));
@@ -1784,8 +1971,18 @@ public sealed class SearchWindowKeyboardTests
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IIndexService, SearchServicesProxy>())
                 .AddSingleton<IClipboardService>(clipboard ?? new SearchClipboard())
+                .AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton(itemTool).BuildServiceProvider();
             ServiceManager.Services = services;
+            if (registerImageActions)
+            {
+                var registry = services.GetRequiredService<IActionRegistry>();
+                registry.Register(new ImagePin());
+                registry.Register(new SaveImageToFile());
+                registry.Register(new ImageCompressionAction());
+                // OcrAction is private; the built-in factory is the supported internal access point.
+                registry.Register(KitopiaActions.Create().Single(action => action.Definition.Id == "kitopia/ocr"));
+            }
             var model = new SearchWindowViewModel();
             var window = new SearchWindow { DataContext = model };
             window.Closing -= typeof(SearchWindow).GetMethod("Window_OnClosing", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -1849,10 +2046,30 @@ public sealed class SearchWindowKeyboardTests
         public TaskCompletionSource<SearchViewItem> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<SearchIndexResult> Results { get; set; } = [];
         public Func<string, Bitmap?>? CreateFileIcon { get; set; }
+        public IReadOnlyList<WindowInfo> Windows { get; set; } = [];
+        public int WindowEnumerationCount { get; private set; }
+        public Bitmap? WindowIcon { get; set; }
+        public nint LastIconWindow { get; private set; }
+        public nint ActivatedWindow { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(IAppToolService.LoadIcon) && args?.Length == 2)
+            if (targetMethod!.Name == nameof(IWindowTool.GetAllWindows))
+            {
+                WindowEnumerationCount++;
+                return Windows;
+            }
+            if (targetMethod.Name == nameof(IWindowTool.GetWindowIcon))
+            {
+                LastIconWindow = (nint)args![0]!;
+                return WindowIcon;
+            }
+            if (targetMethod.Name == nameof(IWindowTool.SetForegroundWindow))
+            {
+                ActivatedWindow = (nint)args![0]!;
+                return null;
+            }
+            if (targetMethod.Name == nameof(IAppToolService.LoadIcon) && args?.Length == 2)
             {
                 ((Action<Bitmap?>)args[1]!)(CreateFileIcon?.Invoke((string)args[0]!));
                 return null;
@@ -1870,6 +2087,15 @@ public sealed class SearchWindowKeyboardTests
                 if (item.IsPined) ConfigManger.Config.alwayShows.Insert(0, item.OnlyKey);
                 else ConfigManger.Config.alwayShows.Remove(item.OnlyKey);
                 return null;
+            }
+            if (targetMethod.Name == nameof(IIndexService.SearchPinyin) && args?.Length >= 4)
+            {
+                var query = args[0] as string ?? string.Empty;
+                var transientEntries = args[3] as IReadOnlyList<SearchEntry> ?? [];
+                var transientResults = transientEntries
+                    .Where(entry => IndexService.MatchesPinyinText(entry.DisplayName, query))
+                    .Select((entry, index) => new SearchIndexResult(entry, 1d / (61 + index), null));
+                return Results.Concat(transientResults).ToArray();
             }
             return targetMethod.Name switch
             {

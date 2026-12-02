@@ -38,7 +38,8 @@ public sealed class PluginLifecycleTests
             File.WriteAllText(configPath, JsonSerializer.Serialize(new { FailureStage = "optional", EventsFile = events }));
             var previousServices = ServiceManager.Services;
             var previousPluginServices = PluginCore.Kitopia.ServiceProvider;
-            using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl())
+            using var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton<IHotKetImpl>(new HotKeyImpl())
                 .AddSingleton<IConfigProvider, ConfigManger>().BuildServiceProvider();
             ServiceManager.Services = services;
             PluginCore.Kitopia.ServiceProvider = services;
@@ -93,7 +94,7 @@ public sealed class PluginLifecycleTests
         await session.Dispatch<bool>(async () =>
         {
             var previousServices = ServiceManager.Services;
-            using var provider = new ServiceCollection().BuildServiceProvider();
+            using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
             ServiceManager.Services = provider;
             var page = new SettingPage();
             var window = new Window { Content = page };
@@ -173,7 +174,8 @@ public sealed class PluginLifecycleTests
         {
             var name = "test-unload-" + Guid.NewGuid().ToString("N");
             var previousServices = ServiceManager.Services;
-            using var provider = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl()).BuildServiceProvider();
+            using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton<IHotKetImpl>(new HotKeyImpl()).BuildServiceProvider();
             ServiceManager.Services = provider;
             var info = new PluginLocalInfo
             {
@@ -234,7 +236,8 @@ public sealed class PluginLifecycleTests
         var json = JsonSerializer.Serialize(new { FailureStage = failureStage, EventsFile = events });
         File.WriteAllText(configPath, json);
         var hotkeys = new HotKeyImpl();
-        using var provider = new ServiceCollection().AddSingleton<IHotKetImpl>(hotkeys)
+        using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
+            .AddSingleton<IHotKetImpl>(hotkeys)
             .AddSingleton<IPluginManger, PluginMangerService>()
             .AddSingleton<ICustomScenarioPluginIntegration, CustomScenarioPluginIntegration>()
             .AddSingleton<IConfigProvider, ConfigManger>().BuildServiceProvider();
@@ -376,7 +379,7 @@ public sealed class PluginLifecycleTests
             Assert.IsFalse(Kitopia.Feature.Localization.Lang.Current.Keys.Contains("lang.pluginlifecycle.title"));
             Assert.IsEmpty(hotkeys.GetAllRegistered());
             Assert.IsFalse(CustomScenarioManger.CustomScenarios.Contains(triggerScenario));
-            Assert.IsFalse(PluginOverall.Features.ContainsKey(name));
+            Assert.IsEmpty(provider.GetRequiredService<IActionRegistry>().GetActions());
             Assert.IsFalse(PluginOverall.SearchWindowInputDataAnalyzers.ContainsKey(name));
             Assert.IsFalse(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens.ContainsKey(name));
             Assert.IsFalse(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens.ContainsKey("LifecycleFixture"));

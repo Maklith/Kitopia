@@ -1,18 +1,23 @@
+using System.Collections;
 using System.Reflection;
+using Window = Avalonia.Controls.Window;
 using Avalonia.Headless;
+using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Utils;
+using Kitopia.Desktop.Platform.Windows;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services.MQTT;
-using KitopiaEx.BatchRename;
 using KitopiaEx.ImageCompression;
-using KitopiaEx.SearchWindow.InputDataAnalyzer;
-using KitopiaEx.VideoCompression;
+using KitopiaEx.Actions;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
+using PluginCore.Config;
 using PluginCore.CustomScenario;
 using PluginCore.Media;
 using PluginCore.SearchWindow.InputData;
-using PluginCore.SearchWindow.InputDataAnalyzer;
 using SkiaSharp;
 using HostKitopia = PluginCore.Kitopia;
 
@@ -36,6 +41,9 @@ public sealed class ImageCompressionIntegrationTests
         _originalHost = HostKitopia.ServiceProvider;
         _originalServices = ServiceManager.Services;
         _services = new ServiceCollection().AddSingleton(new Ffmpeg(FfmpegTestAssets.ToolDirectory))
+            .AddSingleton<IActionRegistry, ActionRegistry>()
+            .AddSingleton<IConfigProvider, ConfigManger>()
+            .AddSingleton<IHotKetImpl>(new HotKeyImpl())
             .AddSingleton<IExplorerContextMenuConfiger>(new MemoryContextMenu()).BuildServiceProvider();
         _originalFfmpeg = global::KitopiaEx.KitopiaEx.Ffmpeg;
         new global::KitopiaEx.KitopiaEx().OnOptionalDependenciesChanged(new() { ["kitopiaffmpeg"] = _services });
@@ -60,21 +68,27 @@ public sealed class ImageCompressionIntegrationTests
         var second = CreateImage("second photo.JPG");
         var text = Path.Combine(_directory, "document.txt");
         File.WriteAllText(text, "text");
-        var analyzer = new ImageAnalyzer();
-        Assert.IsTrue(analyzer.AnalyzeTimeFlags.HasFlag(InputDataAnalyzeTimeFlags.InputChanged));
-        Assert.AreEqual(0, analyzer.AnalyzeInputData([
-            new InputData { InputType = InputType.文件, Data = text },
-            new InputData { InputType = InputType.文件, Data = Path.Combine(_directory, "missing.png") }
-        ]).Count());
-        var actions = analyzer.AnalyzeInputData(new[] { first, second, first, text }.Select(path =>
-            new InputData { InputType = InputType.文件, Data = path })).ToArray();
-        Assert.AreEqual(1, actions.Length);
-        Assert.IsTrue(actions[0].ShowAsMiniApp);
+        var action = new ImageCompressionAction();
+        var context = new ActionContext(ActionOrigin.Search, new Dictionary<string, object?>
+        {
+            ["inputs"] = new[]
+            {
+                new InputData { InputType = InputType.文件, Data = text },
+                new InputData { InputType = InputType.文件, Data = Path.Combine(_directory, "missing.png") }
+            }
+        });
+        Assert.IsEmpty(action.GetSuggestions(context));
+        var suggestions = action.GetSuggestions(new ActionContext(ActionOrigin.Search, new Dictionary<string, object?>
+        {
+            ["files"] = new[] { first, second, first, text }
+        })).ToArray();
+        Assert.AreEqual(1, suggestions.Length);
+        Assert.AreEqual("kitopiaex/image-compression", action.Definition.Id);
 
         await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
         await session.Dispatch(async () =>
         {
-            actions[0].Action!(null, null);
+            await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestions[0].Values));
             await ImageCompressionWindow.OpenFilesAsync([]);
             var window = (ImageCompressionWindow)typeof(ImageCompressionWindow)
                 .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
@@ -100,12 +114,17 @@ public sealed class ImageCompressionIntegrationTests
         await session.Dispatch(async () =>
         {
             using var image = new Mat(48, 64, MatType.CV_8UC4, new Scalar(30, 80, 180, 255));
-            var actions = new ImageAnalyzer().AnalyzeInputData([
-                new InputData { InputType = InputType.图像, Data = "invalid" },
-                new InputData { InputType = InputType.图像, Data = image }
-            ]).ToArray();
-            Assert.AreEqual(4, actions.Length);
-            actions.Single(action => action.IconSymbol == 0xEA14).Action!(null, null);
+            var action = new ImageCompressionAction();
+            var suggestions = action.GetSuggestions(new ActionContext(ActionOrigin.Search, new Dictionary<string, object?>
+            {
+                ["inputs"] = new[]
+                {
+                    new InputData { InputType = InputType.图像, Data = "invalid" },
+                    new InputData { InputType = InputType.图像, Data = image }
+                }
+            })).ToArray();
+            Assert.AreEqual(1, suggestions.Length);
+            await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestions[0].Values));
             image.Dispose();
             await ImageCompressionWindow.OpenFilesAsync([]);
             var window = (ImageCompressionWindow)typeof(ImageCompressionWindow)
@@ -166,105 +185,102 @@ public sealed class ImageCompressionIntegrationTests
     }
 
     [TestMethod]
-    public async Task PluginLifecycle_ContextMenuAndStartupHandler_RegistersRoutesBatchAndRemovesEntries()
+    public async Task PluginLifecycle_ActionIdMenus_RouteBatchesAndDisappearOnHostUnload()
     {
-        var originalTypes = HostKitopia.TypeNames;
-        var originalTooltips = HostKitopia.ToolTipConverters;
-        var originalConverters = HostKitopia.JsonConverters;
-        var originalPluginServices = global::KitopiaEx.KitopiaEx.ServiceProvider;
-        StartupArgumentManager.Handlers.TryGetValue(StartupAction.ImageCompression, out var originalHandler);
-        StartupArgumentManager.Handlers.TryGetValue(StartupAction.VideoCompression, out var originalVideoHandler);
-        StartupArgumentManager.Handlers.TryGetValue(StartupAction.BatchRename, out var originalRenameHandler);
-        HostKitopia.TypeNames = new Dictionary<string, string>();
-        HostKitopia.ToolTipConverters = new Dictionary<Type, Func<object, string>>();
-        HostKitopia.JsonConverters = new Dictionary<Type, ICustomScenarioValueSerializer>();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        var routed = await session.Dispatch(async () =>
+        await session.Dispatch(async () =>
         {
-            var plugin = new global::KitopiaEx.KitopiaEx();
+            var assemblyPath = typeof(ImageCompressionAction).Assembly.Location;
+            var info = new PluginLocalInfo
+            {
+                PluginBaseInfo = new PluginBaseInfo
+                {
+                    Name = "Action entry test", NameSign = "action-entry-" + Guid.NewGuid().ToString("N"),
+                    Version = "1.0.0", Main = Path.GetFileName(assemblyPath), Dependencies = []
+                },
+                Path = Path.GetDirectoryName(assemblyPath)! + Path.DirectorySeparatorChar, FullPath = assemblyPath
+            };
+            var plugin = new Plugin(info);
+            var registry = _services.GetRequiredService<IActionRegistry>();
             var menu = _services.GetRequiredService<IExplorerContextMenuConfiger>();
-            var unrelated = new ContextMenuItem { Title = "Other action" };
-            menu.AddMenuItem(unrelated);
-            menu.AddMenuItem(new ContextMenuItem
-            {
-                Title = "Old language title",
-                Command = Path.Combine(AppContext.BaseDirectory, "Kitopia.Desktop.exe"),
-                Arguments = StartupArgumentManager.GenerateCmd(StartupAction.ImageCompression, "{all}")
-            });
-            menu.AddMenuItem(new ContextMenuItem
-            {
-                Title = "Old rename title",
-                Command = Path.Combine(AppContext.BaseDirectory, "Kitopia.Desktop.exe"),
-                Arguments = StartupArgumentManager.GenerateCmd(StartupAction.BatchRename, "{all}")
-            });
+            var configPath = KitopiaPaths.GetConfigFilePath(info.ToPlgString() + "#KitopiaEx.Config");
+            var previousTypeNames = HostKitopia.TypeNames;
+            var previousToolTips = HostKitopia.ToolTipConverters;
+            var previousConverters = HostKitopia.JsonConverters;
+            HostKitopia.TypeNames = new Dictionary<string, string>();
+            HostKitopia.ToolTipConverters = new Dictionary<Type, Func<object, string>>();
+            HostKitopia.JsonConverters = new Dictionary<Type, ICustomScenarioValueSerializer>();
+            PluginOverall.InitializeContextMenu();
             try
             {
-                plugin.OnEnabled(_services, new() { ["kitopiaffmpeg"] = _services });
-                var entry = menu.GetAllMenuItems().Single(item => item.Arguments ==
-                    StartupArgumentManager.GenerateCmd(StartupAction.ImageCompression, "{all}"));
-                Assert.AreEqual(4, menu.GetAllMenuItems().Count);
-                Assert.AreEqual(1, menu.GetAllMenuItems().Count(item => item.Arguments ==
-                    StartupArgumentManager.GenerateCmd(StartupAction.VideoCompression, "{all}")));
-                StringAssert.Contains(entry.Arguments, "{all}");
-                Assert.IsTrue(StartupArgumentManager.Handlers.ContainsKey(StartupAction.ImageCompression));
-                var paths = new[] { CreateImage("first photo.png"), CreateImage("第二张图片.png") };
-                var routing = MqttManager.ProcessLocalArgs(["-action:ImageCompression", "-value:" + paths[0], paths[1]]);
-                if (!MqttManager.PluginsReady.Task.IsCompleted)
+                plugin.Load();
+                plugin.Enable();
+                var assembly = plugin.AssemblyLoadContext.Assembly;
+                ((IPlugin)plugin.ServiceProvider!.GetRequiredService(assembly.GetType("KitopiaEx.KitopiaEx")!))
+                    .OnOptionalDependenciesChanged(new() { ["kitopiaffmpeg"] = _services });
+                var ids = new[] { "kitopiaex/image-compression", "kitopiaex/video-compression", "kitopiaex/batch-rename" };
+                CollectionAssert.AreEquivalent(ids, registry.GetActions(ActionSurface.Explorer)
+                    .Select(action => action.Definition.Id).ToArray());
+                CollectionAssert.AreEquivalent(ids.Select(id => StartupArgumentManager.GenerateActionCmd(id, "{all}")).ToArray(),
+                    menu.GetAllMenuItems().Select(item => item.Arguments).ToArray());
+                foreach (var entry in menu.GetAllMenuItems())
                 {
-                    Assert.IsFalse(routing.IsCompleted);
-                    MqttManager.PluginsReady.TrySetResult();
+                    Assert.AreEqual(Path.Combine(AppContext.BaseDirectory, "Kitopia.Desktop.exe"), entry.Command);
+                    Assert.AreEqual(entry.Command, entry.Icon);
                 }
-                await routing;
-                var window = (ImageCompressionWindow)typeof(ImageCompressionWindow)
-                    .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-                CollectionAssert.AreEquivalent(paths, ((ImageCompressionViewModel)window.DataContext!).Items
-                    .Select(item => item.SourcePath).ToArray());
-                Assert.IsTrue(StartupArgumentManager.Handlers.ContainsKey(StartupAction.VideoCompression));
+
+                // These windows belong to the collectible plugin, not the test assembly's KitopiaEx copy.
+                Window? Current(string typeName) => (Window?)assembly.GetType(typeName)!
+                    .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
+                string[] Paths(Window window) => ((IEnumerable)window.DataContext!.GetType()
+                    .GetProperty("Items")!.GetValue(window.DataContext)!).Cast<object>()
+                    .Select(item => (string)item.GetType().GetProperty("SourcePath")!.GetValue(item)!).ToArray();
+
+                var paths = new[] { CreateImage("first photo.png"), CreateImage("第二张图片.png") };
+                await MqttManager.ProcessLocalArgs(["-action-id:" + ids[0], "-value:" + paths[0], paths[1]]);
+                var imageWindow = Current("KitopiaEx.ImageCompression.ImageCompressionWindow");
+                Assert.IsNotNull(imageWindow);
+                CollectionAssert.AreEquivalent(paths, Paths(imageWindow));
+
                 var videoPath = Path.Combine(_directory, "sample video.mp4");
                 File.WriteAllBytes(videoPath, [0]);
-                await MqttManager.ProcessLocalArgs(["-action:VideoCompression", "-value:" + videoPath]);
-                var videoWindow = (VideoCompressionWindow)typeof(VideoCompressionWindow)
-                    .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-                Assert.AreEqual(videoPath, ((VideoCompressionViewModel)videoWindow.DataContext!).Items.Single().SourcePath);
-                var renameEntry = menu.GetAllMenuItems().Single(item => item.Arguments ==
-                    StartupArgumentManager.GenerateCmd(StartupAction.BatchRename, "{all}"));
-                Assert.AreEqual(PluginCore.Localization.Lang.Get("lang.kitopiaex.batch_rename.title"), renameEntry.Title);
-                Assert.AreEqual(entry.Command, renameEntry.Command);
-                Assert.AreEqual(entry.Icon, renameEntry.Icon);
-                Assert.IsTrue(StartupArgumentManager.Handlers.ContainsKey(StartupAction.BatchRename));
+                await MqttManager.ProcessLocalArgs(["-action-id:" + ids[1], "-value:" + videoPath]);
+                var videoWindow = Current("KitopiaEx.VideoCompression.VideoCompressionWindow");
+                Assert.IsNotNull(videoWindow);
+                CollectionAssert.AreEqual(new[] { videoPath }, Paths(videoWindow));
+
                 var document = Path.Combine(_directory, "第二个文件 with spaces.html");
                 await File.WriteAllTextAsync(document, "document");
-                await MqttManager.ProcessLocalArgs(["-action:BatchRename", "-value:" + paths[0], document]);
-                var renameWindow = (BatchRenameWindow)typeof(BatchRenameWindow)
-                    .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-                CollectionAssert.AreEquivalent(new[] { paths[0], document },
-                    ((BatchRenameViewModel)renameWindow.DataContext!).Items.Select(item => item.SourcePath).ToArray());
-                await MqttManager.ProcessLocalArgs(["-action:BatchRename", "-value:" + document]);
-                Assert.AreSame(renameWindow, typeof(BatchRenameWindow)
-                    .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
-                Assert.AreEqual(2, ((BatchRenameViewModel)renameWindow.DataContext!).Items.Count);
+                await MqttManager.ProcessLocalArgs(["-action-id:" + ids[2], "-value:" + paths[0], document]);
+                var renameWindow = Current("KitopiaEx.BatchRename.BatchRenameWindow");
+                Assert.IsNotNull(renameWindow);
+                CollectionAssert.AreEquivalent(new[] { paths[0], document }, Paths(renameWindow));
+                await MqttManager.ProcessLocalArgs(["-action-id:" + ids[2], "-value:" + document]);
+                Assert.AreSame(renameWindow, Current("KitopiaEx.BatchRename.BatchRenameWindow"));
+                Assert.HasCount(2, Paths(renameWindow));
+
+                var unload = await plugin.UnloadAsync();
+                Assert.IsTrue(unload.Succeeded);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsEmpty(registry.GetActions());
+                Assert.IsEmpty(menu.GetAllMenuItems());
+                Assert.IsNull(Current("KitopiaEx.ImageCompression.ImageCompressionWindow"));
+                Assert.IsNull(Current("KitopiaEx.VideoCompression.VideoCompressionWindow"));
+                Assert.IsNull(Current("KitopiaEx.BatchRename.BatchRenameWindow"));
+                await Assert.ThrowsExactlyAsync<KeyNotFoundException>(() =>
+                    MqttManager.ProcessLocalArgs(["-action-id:" + ids[0], "-value:" + paths[0]]));
             }
             finally
             {
-                plugin.OnDisabled();
-                Dispatcher.UIThread.RunJobs();
-                Assert.IsFalse(StartupArgumentManager.Handlers.ContainsKey(StartupAction.ImageCompression));
-                Assert.IsFalse(StartupArgumentManager.Handlers.ContainsKey(StartupAction.VideoCompression));
-                Assert.IsFalse(StartupArgumentManager.Handlers.ContainsKey(StartupAction.BatchRename));
-                Assert.IsNull(typeof(VideoCompressionWindow).GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
-                Assert.IsNull(typeof(BatchRenameWindow).GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
-                CollectionAssert.AreEqual(new[] { unrelated }, menu.GetAllMenuItems());
-                HostKitopia.TypeNames = originalTypes;
-                HostKitopia.ToolTipConverters = originalTooltips;
-                HostKitopia.JsonConverters = originalConverters;
-                global::KitopiaEx.KitopiaEx.ServiceProvider = originalPluginServices;
-                if (originalHandler != null) StartupArgumentManager.Handlers[StartupAction.ImageCompression] = originalHandler;
-                if (originalVideoHandler != null) StartupArgumentManager.Handlers[StartupAction.VideoCompression] = originalVideoHandler;
-                if (originalRenameHandler != null) StartupArgumentManager.Handlers[StartupAction.BatchRename] = originalRenameHandler;
+                await plugin.UnloadAsync();
+                HostKitopia.TypeNames = previousTypeNames;
+                HostKitopia.ToolTipConverters = previousToolTips;
+                HostKitopia.JsonConverters = previousConverters;
+                File.Delete(configPath);
+                File.Delete(configPath + ".bak");
             }
             return true;
         }, CancellationToken.None);
-        Assert.IsTrue(routed);
     }
 
     private string CreateImage(string name)

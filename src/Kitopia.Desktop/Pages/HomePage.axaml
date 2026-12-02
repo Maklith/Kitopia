@@ -6,6 +6,7 @@
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.Services.Plugin;assembly=Kitopia.Desktop.Features"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
              mc:Ignorable="d"
              d:DesignWidth="800"
              d:DesignHeight="450"
@@ -67,24 +68,24 @@
         </Grid>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,16,0,0">
-            <ItemsControl ItemsSource="{Binding FeatureCategories}">
+            <ItemsControl ItemsSource="{Binding ActionCategories}">
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="plugin:FeatureCategory">
+                    <DataTemplate x:DataType="plugin:ActionCategory">
                         <StackPanel Margin="0,0,0,24" Spacing="12">
                             <TextBlock Theme="{DynamicResource SectionHeaderText}" Text="{lang:Lang Value={Binding Name}}" />
-                            <ItemsControl ItemsSource="{Binding Features}">
+                            <ItemsControl ItemsSource="{Binding Actions}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <WrapPanel />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="plugin:FeatureInfo">
+                                    <DataTemplate x:DataType="pluginCore:IAction">
                                         <Button Classes="CardButton"
                                                 Width="240"
                                                 Height="156"
                                                 Margin="0,0,12,12"
-                                                Command="{Binding $parent[UserControl].((pages:HomePageViewModel)DataContext).ExecuteFeatureCommand}"
+                                                Command="{Binding $parent[UserControl].((pages:HomePageViewModel)DataContext).ExecuteActionCommand}"
                                                 CommandParameter="{Binding .}">
                                             <Border Classes="interactive" Theme="{DynamicResource KitopiaPluginCard}" Padding="14">
                                                 <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
@@ -101,14 +102,14 @@
                                                                                HorizontalAlignment="Center"
                                                                                VerticalAlignment="Center"
                                                                                Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                                               Glyph="{Binding IconGlyph}" />
+                                                                               Glyph="{Binding Definition.IconGlyph}" />
                                                         </Border>
                                                         <Border Grid.Column="1"
                                                                 HorizontalAlignment="Right"
                                                                 VerticalAlignment="Center"
                                                                 Background="{DynamicResource KitopiaBadgeNeutralBackground}"
                                                                 CornerRadius="4" Padding="6,2">
-                                                            <TextBlock Text="{Binding Source}"
+                                                            <TextBlock Text="{Binding Definition.Id}"
                                                                        FontSize="11"
                                                                        Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
                                                                        TextTrimming="CharacterEllipsis"
@@ -121,7 +122,7 @@
                                                                FontSize="15"
                                                                FontWeight="SemiBold"
                                                                Foreground="{DynamicResource SemiColorText0}"
-                                                               Text="{lang:Lang Value={Binding Name}}"
+                                                               Text="{lang:Lang Value={Binding Definition.Name}}"
                                                                TextTrimming="CharacterEllipsis" />
 
                                                     <!-- Description -->
@@ -130,7 +131,7 @@
                                                                FontSize="12"
                                                                LineHeight="18"
                                                                MaxHeight="54"
-                                                               Text="{lang:Lang Value={Binding Description}}"
+                                                               Text="{lang:Lang Value={Binding Definition.Description}}"
                                                                TextWrapping="Wrap"
                                                                TextTrimming="CharacterEllipsis" />
 
@@ -138,7 +139,7 @@
                                                     <TextBlock Grid.Row="3"
                                                                Foreground="{DynamicResource SemiColorText2}"
                                                                FontSize="11"
-                                                               Text="{lang:Lang Value={Binding Category}}"
+                                                               Text="{lang:Lang Value={Binding Definition.Category}}"
                                                                TextTrimming="CharacterEllipsis" />
                                                 </Grid>
                                             </Border>

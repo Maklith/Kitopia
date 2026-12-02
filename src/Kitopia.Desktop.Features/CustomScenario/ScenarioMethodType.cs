@@ -38,5 +38,8 @@ public enum ScenarioMethodType
     OpenRunLocalProject,
 
     /// <summary>默认操作 / Default operation</summary>
-    Default
+    Default,
+
+    /// <summary>调用统一动作 / Invoke a registered action</summary>
+    Action
 }

@@ -32,7 +32,7 @@ public partial class UrlIdentifier : IInputDataIdentifier
             yield return new PluginCore.SearchWindow.InputData.InputData
             {
                 InputType = InputType.网址,
-                Data = s
+                Data = UrlAnalyzer.NormalizeUrl(s)
             };
             yield break;
         }

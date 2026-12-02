@@ -27,7 +27,7 @@ public sealed class PluginScenarioNodeTests
     [DataRow("capture", true)]
     [DataRow("scenario", false)]
     [DataRow("scenario", true)]
-    public void DefaultImageSave_EntryPoint_UsesConfiguredDirectoryAndCreatesIt(string entryPoint, bool customDirectory)
+    public async Task DefaultImageSave_EntryPoint_UsesConfiguredDirectoryAndCreatesIt(string entryPoint, bool customDirectory)
     {
         var previousServices = PluginHost.ServiceProvider;
         var previousConfig = KitopiaEx.Config.INSTANCE;
@@ -42,29 +42,23 @@ public sealed class PluginScenarioNodeTests
             PluginHost.ServiceProvider = services;
             var config = new KitopiaEx.Config();
             config.AfterLoad();
-            Action save;
+            config.ImageSaveDirectory = customDirectory ? directory : " ";
+            var action = new KitopiaEx.ScreenCaptureExs.SaveImageToFile();
             if (entryPoint == "search")
             {
-                var action = new KitopiaEx.SearchWindow.InputDataAnalyzer.ImageAnalyzer().AnalyzeInputData([
-                    new PluginCore.SearchWindow.InputData.InputData
-                    {
-                        InputType = PluginCore.SearchWindow.InputData.InputType.图像, Data = image
-                    }
-                ]).Single(item => item.IconSymbol == 0xE357);
-                save = () => action.Action!(action, null);
+                var context = new ActionContext(ActionOrigin.Search,
+                    new Dictionary<string, object?> { ["image"] = image });
+                var suggestion = action.GetSuggestions(context).Single();
+                await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestion.Values));
             }
             else if (entryPoint == "capture")
-                save = () => new KitopiaEx.ScreenCaptureExs.SaveImageToFile()
-                    .SaveImageToFileM(new ScreenCaptureResult { Source = image });
+                await action.ExecuteAsync(new ActionContext(ActionOrigin.ScreenCapture,
+                    new Dictionary<string, object?> { ["capture"] = new ScreenCaptureResult { Source = image } }));
             else
-                save = () =>
-                {
-                    var path = new ScreenCaptureNode().SaveImage(new ScreenCaptureResult { Source = image });
-                    Assert.AreEqual(imageTool.Path, path);
-                };
-
-            config.ImageSaveDirectory = customDirectory ? directory : " ";
-            save();
+            {
+                var path = new ScreenCaptureNode().SaveImage(new ScreenCaptureResult { Source = image });
+                Assert.AreEqual(imageTool.Path, path);
+            }
 
             Assert.AreEqual(entryPoint == "scenario" ? 1 : 0, imageTool.SaveCalls);
             Assert.AreEqual(entryPoint == "scenario" ? 0 : 1, imageTool.SaveAndOpenCalls);

@@ -1,62 +1,56 @@
-using PluginCore.Localization;
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Threading;
-using OpenCvSharp;
+using KitopiaEx.Actions;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
 using PluginCore.ExMethod;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
-public class ImagePin
+public sealed class ImagePin : IAction
 {
-    [Feature(
-        "image-pin",
-        "lang.kitopiaex.pin_captured_image",
-        "lang.kitopiaex.select_a_screen_region_and_pin_it_in_a_movable_window",
-        "lang.kitopia.screenshots_and_images",
-        0xf602,
-        140,
-        Activation = FeatureActivationMode.ScreenCapture)]
-    [Capture("lang.kitopiaex.pin_captured_image", 0xf602)]
-    public void Pin(ScreenCaptureResult dResult)
+    public ActionDefinition Definition { get; } = new()
     {
-        if (dResult.Source is null)
-        {
-            throw new Exception(Lang.Get("lang.kitopiaex.no_image_data"));
-        }
-        PinBase(dResult.Source,dResult.Info);
-    }
+        Id = "kitopiaex/image-pin", Name = "lang.kitopiaex.pin_captured_image",
+        Description = "lang.kitopiaex.select_a_screen_region_and_pin_it_in_a_movable_window",
+        Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xf602, Order = 140,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
+            new("capture", ActionInputType.ScreenCapture)]
+    };
 
-    internal void PinBase(Mat src,ScreenCaptureInfo? info=null)
+    public ActionAvailability GetAvailability(ActionContext context) => ActionInputs.ImageAvailability(context);
+
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context) => ActionInputs.Images(Definition, context);
+
+    public async ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
     {
-        var aWriteableBitmap = src.ToAWriteableBitmap();
-        Dispatcher.UIThread.InvokeAsync(() =>
+        cancellationToken.ThrowIfCancellationRequested();
+        try
         {
-            var imagePin = new global::KitopiaEx.ImagePin.ImagePin
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                Image =
+                cancellationToken.ThrowIfCancellationRequested();
+                var bitmap = ActionInputs.Image(context).ToAWriteableBitmap();
+                var imagePin = new global::KitopiaEx.ImagePin.ImagePin { Image = { Source = bitmap } };
+                if (context.GetValue("capture") is ScreenCaptureResult capture && capture.Source != null &&
+                    capture.Info.RequestRect is { } rect)
                 {
-                    Source = aWriteableBitmap
+                    imagePin.Position = new PixelPoint(rect.X, rect.Y);
+                    imagePin.Width = rect.Width / imagePin.DesktopScaling;
+                    imagePin.Height = rect.Height / imagePin.DesktopScaling;
                 }
-            };
-            if (info != null)
-            {
-                if (info.Value.RequestRect != null) {
-                    imagePin.Position =
-                        (new PixelPoint(info.Value.RequestRect.Value.X, info.Value.RequestRect.Value.Y));
-                    imagePin.Width = info.Value.RequestRect.Value.Width / imagePin.DesktopScaling;
-                    imagePin.Height = info.Value.RequestRect.Value.Height / imagePin.DesktopScaling;
+                else
+                {
+                    imagePin.Width = bitmap.PixelSize.Width / imagePin.DesktopScaling;
+                    imagePin.Height = bitmap.PixelSize.Height / imagePin.DesktopScaling;
                 }
-            }
-            else
-            {
-                imagePin.Width = aWriteableBitmap.PixelSize.Width/imagePin.DesktopScaling;
-                imagePin.Height = aWriteableBitmap.PixelSize.Height/imagePin.DesktopScaling;
-            }
-            
-            imagePin.Show();
-        });
+                imagePin.Show();
+            });
+        }
+        finally { GC.KeepAlive(context); }
     }
 }

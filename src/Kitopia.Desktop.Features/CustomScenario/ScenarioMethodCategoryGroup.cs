@@ -83,6 +83,15 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         var scenarioMethodNode5 = new ScenarioMethod(ScenarioMethodType.OpenRunLocalProject).GenerateNode();
         controlScenarioMethodCategoryGroup.Methods.Add("OpenRunLocalProject", scenarioMethodNode5);
 
+        var actionScenarioMethodCategoryGroup = new ScenarioMethodCategoryGroup
+        {
+            Name = "动作",
+            DisplayName = "动作",
+            Parent = scenarioMethodCategoryGroup
+        };
+        scenarioMethodCategoryGroup.Childrens.Add("动作", actionScenarioMethodCategoryGroup);
+        actionScenarioMethodCategoryGroup.Methods.Add("Action",
+            new ScenarioMethod(ScenarioMethodType.Action).GenerateNode());
 
         return rootScenarioMethodCategoryGroup;
     }

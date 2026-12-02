@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -133,9 +132,9 @@ public sealed class VideoCompressionWindowTests
                 Assert.IsFalse(viewModel.ConvertHdrToSdr);
                 viewModel.ClearCommand.Execute(null);
                 Assert.IsFalse(start.IsEffectivelyEnabled);
-                var feature = typeof(VideoCompressionWindow).GetMethod(nameof(VideoCompressionWindow.Open))!.GetCustomAttribute<FeatureAttribute>();
-                Assert.AreEqual("video-compression", feature!.Id);
-                Assert.AreEqual(FeatureActivationMode.Direct, feature.Activation);
+                var action = new KitopiaEx.Actions.VideoCompressionAction();
+                Assert.AreEqual("kitopiaex/video-compression", action.Definition.Id);
+                Assert.IsTrue(action.Definition.Surfaces.HasFlag(ActionSurface.Home));
             }
             finally
             {

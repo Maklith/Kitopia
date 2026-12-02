@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Services.Plugin;
+using PluginCore;
 
 namespace Kitopia.Desktop.Features.ViewModel.Pages;
 
@@ -17,49 +18,55 @@ public partial class HomePageViewModel : ObservableRecipient
         ["lang.kitopia.automation_and_management"] = 3
     };
 
-    public ObservableCollection<FeatureCategory> FeatureCategories { get; } = [];
+    private readonly IActionRegistry _actions;
 
-    public HomePageViewModel()
+    public ObservableCollection<ActionCategory> ActionCategories { get; } = [];
+
+    public HomePageViewModel(IActionRegistry actions)
     {
-        PluginOverall.Features.CollectionChanged += OnFeaturesChanged;
-        RefreshFeatures();
+        _actions = actions;
+        _actions.ActionsChanged += OnActionsChanged;
+        RefreshActions();
     }
 
     [RelayCommand]
-    private Task ExecuteFeatureAsync(FeatureInfo? feature) =>
-        feature?.ExecuteWithFeedbackAsync() ?? Task.CompletedTask;
+    private async Task ExecuteActionAsync(IAction? action)
+    {
+        if (action is not null)
+            await _actions.ExecuteAsync(action.Definition.Id, new ActionContext(ActionOrigin.Home));
+    }
 
-    private void OnFeaturesChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs)
+    private void OnActionsChanged(object? sender, EventArgs eventArgs)
     {
         if (Dispatcher.UIThread.CheckAccess())
         {
-            RefreshFeatures();
+            RefreshActions();
             return;
         }
 
-        Dispatcher.UIThread.Post(RefreshFeatures);
+        Dispatcher.UIThread.Post(RefreshActions);
     }
 
-    private void RefreshFeatures()
+    private void RefreshActions()
     {
-        var categories = PluginOverall.AllFeatures
-            .GroupBy(feature => feature.Category)
+        var categories = _actions.GetActions(ActionSurface.Home)
+            .GroupBy(action => action.Definition.Category)
             .OrderBy(group => CategoryOrders.GetValueOrDefault(group.Key, int.MaxValue))
             .ThenBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group => new FeatureCategory
+            .Select(group => new ActionCategory
             {
                 Name = group.Key,
-                Features = group
-                    .OrderBy(feature => feature.Order)
-                    .ThenBy(feature => feature.Name, StringComparer.Ordinal)
+                Actions = group
+                    .OrderBy(action => action.Definition.Order)
+                    .ThenBy(action => action.Definition.Name, StringComparer.Ordinal)
                     .ToList()
             })
             .ToList();
 
-        FeatureCategories.Clear();
+        ActionCategories.Clear();
         foreach (var category in categories)
         {
-            FeatureCategories.Add(category);
+            ActionCategories.Add(category);
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -172,11 +171,9 @@ public sealed class ImageCompressionWindowTests
             Assert.AreSame(typeof(FFmpeg.AutoGen.ffmpeg).Assembly,
                 context.LoadFromAssemblyName(typeof(FFmpeg.AutoGen.ffmpeg).Assembly.GetName()));
             Assert.AreEqual("PluginCore", typeof(Ffmpeg).Assembly.GetName().Name);
-            var feature = typeof(ImageCompressionWindow).GetMethod(nameof(ImageCompressionWindow.Open))!
-                .GetCustomAttribute<FeatureAttribute>();
-            Assert.IsNotNull(feature);
-            Assert.AreEqual("image-compression", feature.Id);
-            Assert.AreEqual(FeatureActivationMode.Direct, feature.Activation);
+            var action = new KitopiaEx.Actions.ImageCompressionAction();
+            Assert.AreEqual("kitopiaex/image-compression", action.Definition.Id);
+            Assert.IsTrue(action.Definition.Surfaces.HasFlag(ActionSurface.Home));
         }
         finally { context.Unload(); }
     }

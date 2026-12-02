@@ -1,53 +1,99 @@
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.Services;
+using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.SearchWindow.InputData;
-using PluginCore.SearchWindow.InputDataAnalyzer;
 using Math = Kitopia.Desktop.Features.Search.Utilities.Math;
 
 namespace Kitopia.Desktop.Features.Search.InputProcessing;
 
-public class MathAnalyzer : IInputDataAnalyzer
+public sealed class MathAnalyzer : IAction
 {
-    public InputDataAnalyzeTimeFlags AnalyzeTimeFlags => InputDataAnalyzeTimeFlags.InputChanged;
+    private const string ActionId = "kitopia/search/math";
+    private const int Icon = 61547;
 
-    public IEnumerable<SearchViewItem> AnalyzeInputData(
-        IEnumerable<PluginCore.SearchWindow.InputData.InputData> inputDatas)
+    public ActionDefinition Definition { get; } = new()
     {
-        foreach (var inputData in inputDatas)
-            if (inputData.InputType == InputType.数学表达式)
-            {
-                SearchViewItem? item;
-                var value = (string)inputData.Data;
-                value = value.Trim('=');
-                try
-                {
-                    var e = Math.Evaluate(value);
-                    item = new SearchViewItem
-                    {
-                        ItemDisplayName = "=" + e,
-                        FileType = FileType.数学运算,
-                        OnlyKey = value,
-                        Icon = null,
-                        IconSymbol = 61547,
-                        IsVisible = true
-                    };
-                }
-                catch (Exception)
-                {
-                    item = new SearchViewItem
-                    {
-                        ItemDisplayName = Lang.Get("lang.kitopia.invalid_expression"),
-                        FileType = FileType.数学运算,
-                        OnlyKey = value,
-                        Icon = null,
-                        IconSymbol = 61547,
-                        IsVisible = true
-                    };
-                }
+        Id = ActionId,
+        Name = "lang.kitopia.search.type.math",
+        Description = "lang.kitopia.search.type.math_expression",
+        Category = "lang.kitopia.search_and_windows",
+        IconSymbol = Icon,
+        Order = 2,
+        Surfaces = ActionSurface.Search
+    };
 
-                yield return item;
-            }
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
+    {
+        var inputs = BuiltInSearchInputs.GetInputs(context);
+        foreach (var input in inputs)
+        {
+            if (input.InputType != InputType.数学表达式 || input.Data is not string inputValue)
+                continue;
 
-        yield break;
+            var expression = inputValue.Trim('=');
+            var displayValue = EvaluateDisplayValue(expression);
+            var values = BuiltInSearchInputs.Bind(context);
+            values["expression"] = expression;
+            values["result"] = displayValue[0] == '=' ? displayValue[1..] : displayValue;
+            values["isValid"] = displayValue.StartsWith('=');
+            yield return new ActionSuggestion(
+                displayValue,
+                values,
+                null,
+                Icon,
+                false,
+                expression);
+        }
+    }
+
+    public async ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context.GetValue<bool>("isValid") is false)
+            return;
+
+        var result = context.GetValue<string>("result");
+        if (result is null)
+        {
+            var expression = context.GetValue<string>("expression");
+            if (expression is null)
+                expression = BuiltInSearchInputs.GetInputs(context)
+                    .FirstOrDefault(input => input.InputType == InputType.数学表达式)?.Data as string;
+            if (string.IsNullOrWhiteSpace(expression))
+                throw new ArgumentException("数学动作缺少表达式输入。", nameof(context));
+            result = EvaluateResult(expression);
+            if (result is null)
+                return;
+        }
+
+        ServiceManager.Services.GetRequiredService<IClipboardService>().SetText(result);
+        await ServiceManager.Services.GetRequiredService<IToastService>().Show(
+            "Kitopia",
+            Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", result));
+    }
+
+    private static string EvaluateDisplayValue(string expression)
+    {
+        try
+        {
+            return "=" + Math.Evaluate(expression);
+        }
+        catch (Exception)
+        {
+            return Lang.Get("lang.kitopia.invalid_expression");
+        }
+    }
+
+    private static string? EvaluateResult(string expression)
+    {
+        try
+        {
+            return Math.Evaluate(expression).ToString();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }

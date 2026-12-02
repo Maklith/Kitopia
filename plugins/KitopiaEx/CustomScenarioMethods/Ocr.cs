@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using KitopiaEx.Ocr;
@@ -30,15 +31,19 @@ public class Ocr
         return OcrImgBase(dResult.Source, ct);
     }
 
-    internal IEnumerable<OcrResult> OcrImgBase(Mat image, CancellationToken ct)
+    internal IEnumerable<OcrResult> OcrImgBase(Mat image, CancellationToken ct) =>
+        OcrImgBaseAsync(image, ct).GetAwaiter().GetResult();
+
+    internal async Task<IEnumerable<OcrResult>> OcrImgBaseAsync(Mat image, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var service = Kitopia.ServiceProvider.GetService<IOcrService>();
         if (service is null || !service.IsAvailable)
         {
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.the_host_local_ocr_model_is_unavailable"));
         }
 
-        return service.RecognizeAsync(image, ct).GetAwaiter().GetResult()
+        return (await service.RecognizeAsync(image, ct).ConfigureAwait(false))
             .Select(region => new OcrResult
             {
                 SPoint = new Point(region.Left, region.Top),
@@ -79,8 +84,10 @@ public class Ocr
 
     internal void OcrResultShowBase(Mat img, IEnumerable<OcrResult> ocrResults, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         Dispatcher.UIThread.Invoke((() =>
         {
+            ct.ThrowIfCancellationRequested();
             var ocrResultShowWindow = new OcrResultShowWindow();
             ocrResultShowWindow.Image.Source = img.ToAWriteableBitmap();
             ocrResultShowWindow.ItemsControl.ItemsSource = ocrResults;

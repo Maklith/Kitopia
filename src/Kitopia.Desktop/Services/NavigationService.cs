@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
 using Serilog;
 
 namespace Kitopia.Desktop.Services;
@@ -52,18 +55,43 @@ public sealed class NavigationService : INavigationService
     {
         if (string.Equals(route, "window/main", StringComparison.Ordinal))
         {
-            if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            NavigationResult OpenMainWindow()
             {
-                desktop.MainWindow?.Show();
-                desktop.MainWindow!.WindowState = Avalonia.Controls.WindowState.Normal;
-                return NavigationResult.Ok();
+                if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop
+                    || desktop.MainWindow is not { } mainWindow)
+                {
+                    return NavigationResult.Fail("window_unavailable", "Main window is unavailable.");
+                }
+
+                return ShowMainWindow(mainWindow);
             }
 
-            return NavigationResult.Fail("window_unavailable", "Main window is unavailable.");
+            return Dispatcher.UIThread.CheckAccess()
+                ? OpenMainWindow()
+                : Dispatcher.UIThread.Invoke(OpenMainWindow);
         }
 
         Logger.Warning("Window route not found. Route={Route}", route);
         return NavigationResult.Fail("route_not_found", $"Window route '{route}' is not registered.");
+    }
+
+    internal NavigationResult ShowMainWindow(Window mainWindow)
+    {
+        NavigationResult Show()
+        {
+            mainWindow.Show();
+            mainWindow.WindowState = WindowState.Normal;
+            mainWindow.Activate();
+            if (mainWindow.TryGetPlatformHandle() is { } handle)
+            {
+                ServiceManager.Services?.GetService<IWindowTool>()?.SetForegroundWindow(handle.Handle);
+            }
+            return NavigationResult.Ok();
+        }
+
+        return Dispatcher.UIThread.CheckAccess()
+            ? Show()
+            : Dispatcher.UIThread.Invoke(Show);
     }
 
     public NavigationResult GoBack()

@@ -3,10 +3,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia.Headless;
 using KitopiaEx.ImageCompression;
-using KitopiaEx.SearchWindow.InputDataAnalyzer;
+using KitopiaEx.Actions;
 using KitopiaEx.VideoCompression;
+using PluginCore;
 using PluginCore.Media;
-using PluginCore.SearchWindow.InputData;
 
 namespace KitopiaTest.Services;
 
@@ -573,14 +573,17 @@ public sealed class VideoCompressionTests
     }
 
     [TestMethod]
-    public void Analyzer_MixedFiles_OffersSingleVideoBatch()
+    public void GetSuggestions_MixedFiles_OffersSingleVideoBatch()
     {
-        var analyzer = new VideoAnalyzer();
-        var actions = analyzer.AnalyzeInputData(new[] { _source, _source, "missing.mp4", "image.png" }
-            .Select(path => new InputData { InputType = InputType.文件, Data = path })).ToArray();
-        Assert.AreEqual(1, actions.Length);
-        Assert.IsTrue(actions[0].ShowAsMiniApp);
-        Assert.AreEqual(0, analyzer.AnalyzeInputData([new InputData { InputType = InputType.文件, Data = "missing.mp4" }]).Count());
+        var action = new VideoCompressionAction();
+        var suggestions = action.GetSuggestions(new ActionContext(ActionOrigin.Search, new Dictionary<string, object?>
+        {
+            ["files"] = new[] { _source, _source, "missing.mp4", "image.png" }
+        })).ToArray();
+        Assert.AreEqual(1, suggestions.Length);
+        CollectionAssert.AreEqual(new[] { _source }, ((IReadOnlyList<string>)suggestions[0].Values!["files"]!).ToArray());
+        Assert.IsEmpty(action.GetSuggestions(new ActionContext(ActionOrigin.Search,
+            new Dictionary<string, object?> { ["files"] = new[] { "missing.mp4" } })));
     }
 
     private static async Task<JsonDocument> ProbeAsync(string path) => JsonDocument.Parse(await RunToolAsync("ffprobe",

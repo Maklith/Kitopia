@@ -1566,13 +1566,10 @@ public partial class ScreenCaptureWindow : Window
                         ((cropRect.Width * PixelFormat.Rgba8888.BitsPerPixel + 31) & ~31) >> 3
                     );
                     if (_selectBytesMode)
-                        Task.Run(() =>
+                        _selectBytesModeAction?.Invoke(new ScreenCaptureResult
                         {
-                            _selectBytesModeAction?.Invoke(new ScreenCaptureResult
-                            {
-                                Info = info,
-                                Source = mat
-                            });
+                            Info = info,
+                            Source = mat
                         });
                     else
                     {
@@ -1836,15 +1833,30 @@ public partial class ScreenCaptureWindow : Window
     private void ExButton_OnClick(object? sender, RoutedEventArgs e)
     {
         _selectBytesMode = true;
-        if (sender is Control { DataContext: ScreenCaptureExMethod screenCaptureExMethod })
+        if (sender is Control { DataContext: IAction action })
         {
-            _selectBytesModeAction = result =>
-            {
-                screenCaptureExMethod.Action.Invoke(result);
-                result.Source?.Dispose();
-            };
+            _selectBytesModeAction = result => _ = ExecuteCaptureActionAsync(action, result);
         }
         FinnishCapture();
+    }
+
+    private static async Task ExecuteCaptureActionAsync(IAction action, ScreenCaptureResult result)
+    {
+        try
+        {
+            var values = new Dictionary<string, object?> { ["capture"] = result, ["image"] = result.Source };
+            await ServiceManager.Services.GetRequiredService<IActionRegistry>()
+                .ExecuteAsync(action.Definition.Id, new ActionContext(ActionOrigin.ScreenCapture, values));
+        }
+        catch (Exception exception)
+        {
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
+                Lang.Format("lang.kitopia.messages.an_error_occurred_value", exception.Message), NotificationType.Error);
+        }
+        finally
+        {
+            result.Source?.Dispose();
+        }
     }
 
     private enum SelectionState

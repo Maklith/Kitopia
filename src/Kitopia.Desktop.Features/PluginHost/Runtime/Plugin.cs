@@ -33,6 +33,7 @@ public class Plugin
     public IServiceProvider? ServiceProvider { get; private set; }
     internal AssemblyLoadContextH AssemblyLoadContext => _plugin!;
     private readonly List<string> _hotKeyIds = new();
+    private readonly List<IDisposable> _actionRegistrations = new();
 
     private void AddConfig(string key, ConfigBase defaults)
     {
@@ -52,7 +53,6 @@ public class Plugin
         }
     }
 
-    private readonly List<SearchViewItem> _searchViewItems = new();
     public Plugin(PluginLocalInfo pluginInfo)
     {
         PluginInfo = pluginInfo;
@@ -72,16 +72,9 @@ public class Plugin
         ScenarioMethodCategoryGroup pluginMainScenarioMethodCategoryGroup = new();
 
 
-        List<ScreenCaptureExMethod> captureActions = new();
-        List<FeatureInfo> pluginFeatures = new();
         List<OnnxModelInfoWrapper> onnxModelInfos = new();
         List<Func<InputDataAnalyzeTimeFlags, string?, IEnumerable<InputData>>> inputDataIdentifier = new();
-        List<(Func<InputDataAnalyzeTimeFlags>, Func<IEnumerable<InputData>, IEnumerable<SearchViewItem>>)>
-            inputDataAnalyzerActions = new();
         Dictionary<string, Func<IInferenceSession>> onnxRuntimes = new();
-        var featureSource = string.IsNullOrWhiteSpace(PluginInfo.PluginBaseInfo.Name)
-            ? PluginInfo.ToPlgString()
-            : PluginInfo.PluginBaseInfo.Name;
         var entryTypes = t.Where(type => type.IsClass && !type.IsAbstract &&
             typeof(IPlugin).IsAssignableFrom(type)).ToArray();
         if (entryTypes.Length != 1)
@@ -127,14 +120,6 @@ public class Plugin
                 onnxRuntimes.Add(inferenceSession.Device, () => (IInferenceSession)ServiceProvider.GetService(type));
             }
 
-            if (typeof(IInputDataAnalyzer).IsAssignableFrom(type))
-            {
-                var inferenceSession = (IInputDataAnalyzer)ServiceProvider.GetService(type);
-                inputDataAnalyzerActions.Add(
-                    (() => inferenceSession.AnalyzeTimeFlags,
-                        inputData => inferenceSession.AnalyzeInputData(inputData)));
-            }
-
             if (typeof(IInputDataIdentifier).IsAssignableFrom(type))
             {
                 var inferenceSession = (IInputDataIdentifier)ServiceProvider.GetService(type);
@@ -170,40 +155,6 @@ public class Plugin
                     hasScenarioMethods = true;
                 }
 
-                if (methodInfo.GetCustomAttribute<FeatureAttribute>() is { } featureAttribute)
-                {
-                    pluginFeatures.Add(PluginOverall.CreateFeature(
-                        featureSource,
-                        methodInfo,
-                        featureAttribute,
-                        ServiceProvider));
-                }
-
-                if (methodInfo.GetCustomAttribute<CaptureAttribute>() is { } captureAttribute)
-                {
-                    var captureAction = new ScreenCaptureExMethod
-                    {
-                        Action = e =>
-                        {
-                            try
-                            {
-                                methodInfo.Invoke(
-                                    ServiceProvider!.GetService(methodInfo.DeclaringType!),
-                                    new object?[] { e });
-                            }
-                            catch (Exception exception)
-                            {
-                                ServiceManager.Services.GetService<IToastService>().Show(Lang.Get("lang.kitopia.screen_capture_extension_failed"),
-                                    exception.InnerException?.Message ?? exception.Message);
-                                Logger.Error(exception, "错误");
-                            }
-                        },
-                        Description = captureAttribute.Description,
-                        Symbol = captureAttribute.Symbol
-                    };
-                    captureActions.Add(captureAction);
-                }
-
             }
 
             foreach (var propertyInfo in type.GetProperties())
@@ -227,28 +178,10 @@ public class Plugin
         }
 
 
-        PluginOverall.ScreenCaptureExMethods.Add(PluginInfo.ToPlgString(), captureActions);
-        lock (PluginOverall.Features)
-        {
-            PluginOverall.Features.Add(PluginInfo.ToPlgString(), pluginFeatures);
-        }
-
         PluginOverall.OnnxModelInfos.Add(PluginInfo.ToPlgString(), onnxModelInfos);
         PluginOverall.OnnxRuntimes.Add(PluginInfo.ToPlgString(), onnxRuntimes);
         if (!PluginOverall.SearchWindowInputDataIdentifies.TryAdd(PluginInfo.ToPlgString(), inputDataIdentifier))
             throw new InvalidOperationException($"Input data identifiers are already registered for {PluginInfo.ToPlgString()}.");
-        if (!PluginOverall.SearchWindowInputDataAnalyzers.TryAdd(PluginInfo.ToPlgString(), inputDataAnalyzerActions))
-            throw new InvalidOperationException($"Input data analyzers are already registered for {PluginInfo.ToPlgString()}.");
-        
-        foreach (var func in inputDataAnalyzerActions)
-        {
-            var inputDataAnalyzeTimeFlags = func.Item1.Invoke();
-            if ((inputDataAnalyzeTimeFlags & InputDataAnalyzeTimeFlags.PluginLoad) == 0) continue; // 如果当前时间标志不匹配，则跳过
-            var enumerable = func.Item2.Invoke([new InputData()]).ToList();
-            _searchViewItems.AddRange(enumerable);
-        }
-        ServiceManager.Services.GetService<ISearchFeatureService>()?.AddPluginItems(_searchViewItems);
-        
 
         if (pluginMainScenarioMethodCategoryGroup.Methods.Count != 0 ||
             pluginMainScenarioMethodCategoryGroup.Childrens.Count != 0)
@@ -286,6 +219,13 @@ public class Plugin
         // Treat a partially completed callback as enabled so the unload path can still clean it up.
         _enabled = true;
         _pluginService!.OnEnabled(ServiceProvider!, dependencyServiceProviders);
+        var actionRegistry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+        foreach (var actionType in _dll.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
+                     !type.ContainsGenericParameters && typeof(IAction).IsAssignableFrom(type)))
+        {
+            var action = (IAction)ServiceProvider!.GetRequiredService(actionType);
+            _actionRegistrations.Add(actionRegistry.Register(action));
+        }
     }
 
     internal void RefreshOptionalDependencies(string changedDependency, bool removing = false)
@@ -424,23 +364,15 @@ public class Plugin
             });
         _hotKeyIds.Clear();
         await CleanupAsync(() => CustomScenarioManger.UnloadWhichUseThePluginAsync(name));
-        PluginOverall.ScreenCaptureExMethods.Remove(name);
-        lock (PluginOverall.Features) PluginOverall.Features.Remove(name);
         PluginOverall.OnnxModelInfos.Remove(name);
         PluginOverall.OnnxRuntimes.Remove(name);
         PluginOverall.SearchWindowInputDataIdentifies.TryRemove(name, out _);
-        if (PluginOverall.SearchWindowInputDataAnalyzers.TryRemove(name, out var analyzers))
-        {
-            foreach (var analyzer in analyzers)
-                Cleanup(() => ServiceManager.Services.GetService<ISearchFeatureService>()?.RemoveAnalyzerIndex(analyzer));
-        }
         Cleanup(() => ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.RemoveMethodsByPluginName(name));
         foreach (var trigger in CustomScenarioGlobe.Triggers.Where(pair => pair.Value.PluginInfo == name)
                      .Select(pair => pair.Key).ToArray())
             CustomScenarioGlobe.Triggers.Remove(trigger);
-        Cleanup(() => ServiceManager.Services.GetService<ISearchFeatureService>()?.RemovePluginItems(_searchViewItems));
-        _searchViewItems.Clear();
-
+        _actionRegistrations.ForEach(registration => Cleanup(registration.Dispose));
+        _actionRegistrations.Clear();
         if (_enabled && _pluginService is not null)
         {
             try { await _pluginService.OnDisabledAsync(cancellationToken); }

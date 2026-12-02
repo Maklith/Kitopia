@@ -8,11 +8,10 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using KitopiaEx.BatchRename;
 using KitopiaEx.ImageCompression;
-using KitopiaEx.SearchWindow.InputDataAnalyzer;
+using KitopiaEx.Actions;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Media;
-using PluginCore.SearchWindow.InputData;
 using HostKitopia = PluginCore.Kitopia;
 using HostLang = Kitopia.Feature.Localization.Lang;
 
@@ -218,17 +217,15 @@ public sealed class BatchRenameWindowTests
             var second = Path.Combine(directory, "second.txt");
             File.WriteAllText(first, "first");
             File.WriteAllText(second, "second");
-            var action = new BatchRenameAnalyzer().AnalyzeInputData([
-                new InputData { InputType = InputType.文件, Data = first }
-            ]).Single();
-            var feature = typeof(BatchRenameWindow).GetMethod(nameof(BatchRenameWindow.Open))!.GetCustomAttribute<FeatureAttribute>();
-            Assert.IsNotNull(feature);
-            Assert.AreEqual("batch-rename", feature.Id);
-            Assert.AreEqual(FeatureActivationMode.Direct, feature.Activation);
+            var action = new BatchRenameAction();
+            var suggestions = action.GetSuggestions(new ActionContext(ActionOrigin.Search,
+                new Dictionary<string, object?> { ["files"] = new[] { first } })).ToArray();
+            Assert.AreEqual("kitopiaex/batch-rename", action.Definition.Id);
+            Assert.AreEqual(1, suggestions.Length);
             await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
             var opened = await session.Dispatch(async () =>
             {
-                action.Action!(null, null);
+                await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestions[0].Values));
                 await BatchRenameWindow.OpenFilesAsync([first, second]);
                 var window = (BatchRenameWindow)typeof(BatchRenameWindow)
                     .GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;

@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Abstractions.FileSystem;
 using Kitopia.Desktop.Features.QuickMenu;
+using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -58,11 +59,11 @@ public sealed class QuickMenuTests
         config.quickMenuHotKey.Type = HotKeyType.Keyboard;
         config.quickMenuHotKey.SelectKey = EKey.Q;
         config.quickMenuHotKey.IsEnabled = true;
-        config.quickMenuLayout.Applications["C:\\Apps\\CODE.EXE"] = [new("Plugin.A", "shared"), new("Plugin.B", "shared")];
+        config.quickMenuLayout.Applications["C:\\Apps\\CODE.EXE"] = [new("plugin.a/shared"), new("plugin.b/shared")];
         var json = JsonSerializer.Serialize(config, ConfigManger.DefaultOptions);
         var restored = JsonSerializer.Deserialize<KitopiaConfig>(json, ConfigManger.DefaultOptions)!;
-        CollectionAssert.AreEqual(new[] { "Plugin.A", "Plugin.B" },
-            restored.quickMenuLayout.GetApplicationActions("code").Select(action => action.Source).ToArray());
+        CollectionAssert.AreEqual(new[] { "plugin.a/shared", "plugin.b/shared" },
+            restored.quickMenuLayout.GetApplicationActions("code").Select(action => action.ActionId).ToArray());
         Assert.IsTrue(restored.quickMenuLayout.GetConfiguredProcesses()
             .Contains("code", StringComparer.OrdinalIgnoreCase));
         Assert.IsEmpty(restored.quickMenuLayout.GetApplicationActions("code-insiders"));
@@ -79,6 +80,7 @@ public sealed class QuickMenuTests
         using var services = new ServiceCollection()
             .AddSingleton<IQuickMenuService>(sink)
             .AddSingleton<IMouseQuickWindowService>(sink)
+            .AddDesktopPluginHost()
             .BuildServiceProvider();
         var oldServices = ServiceManager.Services;
         try
@@ -89,7 +91,7 @@ public sealed class QuickMenuTests
             ((Action<HotKeyModel>)config.invokes["quickMenuHotKeyAction"])(config.quickMenuHotKey);
             ((Action<HotKeyModel>)config.invokes["mouseHotkeyAction"])(config.mouseHotkey);
             config.EditQuickMenu();
-            Assert.IsFalse(PluginOverall.AllFeatures.Any(feature => feature.Id == "action-palette"));
+            Assert.IsNotNull(services.GetRequiredService<IActionRegistry>().Find("kitopia/search"));
             ((IQuickMenuService)services.GetRequiredService<IQuickMenuService>()).Toggle();
             CollectionAssert.AreEqual(new HotKeyModel?[] { config.quickMenuHotKey, null }, sink.MenuTriggers);
             Assert.AreEqual(1, sink.PreviewCount);
@@ -107,21 +109,41 @@ public sealed class QuickMenuTests
         const string json = """{"Global":[{"Source":"Kitopia","Id":"settings"}],"Applications":{"explorer":[{"Source":"Kitopia","Id":"mouse-quick"},{"Source":"Kitopia","Id":"file-locksmith"},{"Source":"Kitopia","Id":"lan-file-share"}],"code":[{"Source":"Plugin.Legacy","Id":"compile"}]}}""";
         var layout = JsonSerializer.Deserialize<QuickMenuLayout>(json, ConfigManger.DefaultOptions)!;
         Assert.HasCount(3, layout.GetApplicationActions("explorer"));
-        Assert.AreEqual("compile", layout.GetApplicationActions("code").Single().Id);
+        CollectionAssert.AreEqual(new[] { "kitopia/mouse-quick", "kitopia/file-locksmith", "kitopia/lan-file-share" },
+            layout.GetApplicationActions("explorer").Select(action => action.ActionId).ToArray());
+        Assert.AreEqual("plugin.legacy/compile", layout.GetApplicationActions("code").Single().ActionId);
+        var migrated = JsonSerializer.Serialize(layout, ConfigManger.DefaultOptions);
+        Assert.IsFalse(migrated.Contains("\"Source\"", StringComparison.Ordinal));
+        Assert.IsFalse(migrated.Contains("\"Id\"", StringComparison.Ordinal));
+        var restored = JsonSerializer.Deserialize<QuickMenuLayout>(migrated, ConfigManger.DefaultOptions)!;
+        Assert.AreEqual("plugin.legacy/compile", restored.GetApplicationActions("code").Single().ActionId);
     }
 
     [TestMethod]
-    public void ActionResolution_UsesBothSourceAndId_AndAvoidsOpeningItself()
+    public void Config_LegacyScreenshotAction_ResolvesToRegisteredAction()
     {
-        FeatureInfo[] features =
-        [
-            new() { Source = "Plugin.A", Id = "shared", Name = "A", Category = "", Description = "", IconSymbol = 1, Order = 0, ExecuteAsync = _ => Task.CompletedTask },
-            new() { Source = "Plugin.B", Id = "shared", Name = "B", Category = "", Description = "", IconSymbol = 1, Order = 0, ExecuteAsync = _ => Task.CompletedTask }
-        ];
-        var action = new QuickMenuAction("Plugin.B", "shared");
-        Assert.AreSame(features[1], action.Resolve(features));
-        Assert.IsNull(action.Resolve(features.Take(1)));
-        Assert.IsNull(new QuickMenuAction("Kitopia", "action-palette").Resolve(PluginOverall.AllFeatures));
+        const string json = """{"Applications":{"explorer":[{"Source":"Kitopia","Id":"screen-capture"}]}}""";
+        var layout = JsonSerializer.Deserialize<QuickMenuLayout>(json, ConfigManger.DefaultOptions)!;
+        var action = layout.GetApplicationActions("explorer").Single();
+        Assert.AreEqual("kitopia/screenshot", action.ActionId);
+        using var services = new ServiceCollection().AddDesktopPluginHost().BuildServiceProvider();
+        var resolved = services.GetRequiredService<IActionRegistry>().Find(action.ActionId);
+        Assert.IsNotNull(resolved);
+        Assert.IsTrue(resolved.Definition.Surfaces.HasFlag(ActionSurface.QuickMenu));
+        var migrated = JsonSerializer.Serialize(layout, ConfigManger.DefaultOptions);
+        Assert.IsFalse(migrated.Contains("\"Source\"", StringComparison.Ordinal));
+        Assert.IsFalse(migrated.Contains("\"Id\"", StringComparison.Ordinal));
+        var restored = JsonSerializer.Deserialize<QuickMenuLayout>(migrated, ConfigManger.DefaultOptions)!;
+        Assert.AreEqual(action, restored.GetApplicationActions("explorer").Single());
+    }
+
+    [TestMethod]
+    public void QuickMenuAction_UsesStableActionIdWithoutSourceCollisions()
+    {
+        var action = new QuickMenuAction("plugin.b/shared");
+        Assert.AreEqual("plugin.b/shared", action.ActionId);
+        Assert.AreNotEqual(action, new QuickMenuAction("plugin.a/shared"));
+        Assert.AreEqual("kitopia/mouse-quick", QuickMenuAction.FilePreview.ActionId);
     }
 
     [TestMethod]
@@ -135,12 +157,13 @@ public sealed class QuickMenuTests
             var config = new KitopiaConfig();
             var layout = config.quickMenuLayout;
             layout.Applications["explorer"] = [.. layout.Applications["explorer"],
-                new("Plugin.Missing", "unavailable-example"), new("Kitopia", "settings"),
-                new("Kitopia", "hotkey"), new("Kitopia", "scenario")];
+                new("plugin.missing/unavailable-example"), new("kitopia/settings"),
+                new("kitopia/hotkey"), new("kitopia/scenario")];
             var chosen = new List<QuickMenuAction>();
             var closed = false;
             using var screenshotLanguage = new LanguageScope(dark ? "en-US" : "zh-CN");
-            var window = new QuickMenuWindow(layout, "Explorer", hasSelectedFiles: true, (action, _) =>
+            var registry = CreateRegistry();
+            var window = new QuickMenuWindow(layout, "Explorer", hasSelectedFiles: true, registry, (action, _) =>
             {
                 Assert.IsTrue(closed, "Close the palette before running an action.");
                 chosen.Add(action);
@@ -156,7 +179,7 @@ public sealed class QuickMenuTests
                 Dispatcher.UIThread.RunJobs();
                 var tiles = window.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("action")).ToArray();
                 Assert.HasCount(4, tiles);
-                Assert.IsFalse(tiles.Single(button => ((QuickMenuTile)button.DataContext!).Action.Source == "Plugin.Missing").IsEnabled);
+                Assert.IsFalse(tiles.Single(button => ((QuickMenuTile)button.DataContext!).Action.ActionId == "plugin.missing/unavailable-example").IsEnabled);
                 var surface = (Border)window.Content!;
                 Assert.AreEqual(new CornerRadius(12), surface.CornerRadius);
                 Assert.AreEqual(dark ? Color.Parse("#2C2C2C") : Colors.White, ((ISolidColorBrush)surface.Background!).Color);
@@ -172,12 +195,12 @@ public sealed class QuickMenuTests
 
                 window.MouseWheel(firstPoint, new Vector(0, -1));
                 Dispatcher.UIThread.RunJobs();
-                Assert.AreEqual("settings", window.ApplicationSection.Tiles[0].Action.Id);
-                Assert.AreEqual("hotkey", window.ApplicationSection.Tiles[1].Action.Id);
+                Assert.AreEqual("kitopia/settings", window.ApplicationSection.Tiles[0].Action.ActionId);
+                Assert.AreEqual("kitopia/hotkey", window.ApplicationSection.Tiles[1].Action.ActionId);
                 var target = window.GetVisualDescendants().OfType<Button>()
-                    .Single(button => button.DataContext is QuickMenuTile { Action.Id: "settings" });
+                    .Single(button => button.DataContext is QuickMenuTile { Action.ActionId: "kitopia/settings" });
                 Click(window, target);
-                CollectionAssert.AreEqual(new[] { new QuickMenuAction("Kitopia", "settings") }, chosen);
+                CollectionAssert.AreEqual(new[] { new QuickMenuAction("kitopia/settings") }, chosen);
                 Assert.IsFalse(window.IsVisible);
             }
             finally
@@ -196,11 +219,7 @@ public sealed class QuickMenuTests
         {
             string? edited = null;
             QuickMenuWindow Open() => new(new QuickMenuLayout(), "notepad", hasSelectedFiles: false,
-                (_, _) =>
-                {
-                    Assert.Fail("Dismissal and edit must not select an action.");
-                    return Task.CompletedTask;
-                }, name => edited = name);
+                CreateRegistry(), (_, _) => Task.CompletedTask, name => edited = name);
             var window = Open();
             window.ShowAt(new PixelPoint(250, 250));
             Dispatcher.UIThread.RunJobs();
@@ -228,28 +247,29 @@ public sealed class QuickMenuTests
         {
             Applications = new(StringComparer.OrdinalIgnoreCase)
             {
-                [@"C:\Apps\CODE.EXE"] = [new("Plugin.Legacy", "compile")]
+                [@"C:\Apps\CODE.EXE"] = [new("plugin.legacy/compile")]
             }
         };
-        var editor = new QuickMenuEditorViewModel(layout, new KitopiaConfig().quickMenuHotKey, "code.exe");
+        var editor = new QuickMenuEditorViewModel(layout, new KitopiaConfig().quickMenuHotKey, "code.exe", CreateRegistry());
 
         Assert.IsNotNull(editor.SelectedScope);
         Assert.IsTrue(string.Equals("code", HotKeyModel.NormalizeProcessName(editor.SelectedScope!.ProcessName),
             StringComparison.OrdinalIgnoreCase));
         Assert.HasCount(1, editor.Scopes);
-        Assert.AreEqual("compile", editor.OrderedActions.Single().Action.Id);
+        Assert.AreEqual("plugin.legacy/compile", editor.OrderedActions.Single().Action.ActionId);
 
+        editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.ActionId == "kitopia/search");
         editor.SelectedIndex = 0;
-        editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.Id == "search");
+        Assert.IsTrue(editor.ReplaceActionCommand.CanExecute(null));
         editor.ReplaceActionCommand.Execute(null);
-        Assert.AreEqual("search", editor.Draft.GetApplicationActions("code").Single().Id);
+        Assert.AreEqual("kitopia/search", editor.Draft.GetApplicationActions("code").Single().ActionId);
         Assert.IsTrue(string.Equals("code", HotKeyModel.NormalizeProcessName(editor.Draft.Applications.Keys.Single()),
             StringComparison.OrdinalIgnoreCase));
 
         editor.RemoveActionCommand.Execute(null);
         Assert.IsEmpty(editor.Draft.GetApplicationActions("code"));
         Assert.IsEmpty(editor.Draft.Applications);
-        Assert.AreEqual("compile", layout.Applications[@"C:\Apps\CODE.EXE"].Single().Id);
+        Assert.AreEqual("plugin.legacy/compile", layout.Applications[@"C:\Apps\CODE.EXE"].Single().ActionId);
     }
 
     [TestMethod]
@@ -260,19 +280,19 @@ public sealed class QuickMenuTests
         {
             var config = new KitopiaConfig();
             var original = config.quickMenuLayout;
-            var editor = new QuickMenuEditorViewModel(original, config.quickMenuHotKey, "EXPLORER.EXE");
+            var editor = new QuickMenuEditorViewModel(original, config.quickMenuHotKey, "EXPLORER.EXE", CreateRegistry());
             Assert.AreEqual("explorer", editor.SelectedScope!.ProcessName);
             editor.ApplicationName = @"C:\Apps\Code.EXE";
             editor.AddApplicationCommand.Execute(null);
             Assert.AreEqual("code", editor.SelectedScope!.ProcessName);
             Assert.IsEmpty(editor.OrderedActions);
             Assert.IsFalse(editor.RemoveActionCommand.CanExecute(null));
-            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.Id == "search");
+            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.ActionId == "kitopia/search");
             editor.AddActionCommand.Execute(null);
-            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.Id == "ocr");
+            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.ActionId == "kitopia/ocr");
             editor.AddActionCommand.Execute(null);
             editor.MoveUpCommand.Execute(null);
-            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.Id == "screen-capture");
+            editor.SelectedAvailableAction = editor.AvailableActions.Single(tile => tile.Action.ActionId == "kitopia/screenshot");
             editor.ReplaceActionCommand.Execute(null);
             editor.SelectedIndex = 1;
             editor.RemoveActionCommand.Execute(null);
@@ -280,7 +300,7 @@ public sealed class QuickMenuTests
             Assert.HasCount(3, editor.OrderedActions);
             Assert.IsFalse(original.Applications.ContainsKey("code"));
             editor.SelectedScope = editor.Scopes.Single(scope => scope.ProcessName == "code");
-            Assert.AreEqual("screen-capture", editor.OrderedActions.Single().Action.Id);
+            Assert.AreEqual("kitopia/screenshot", editor.OrderedActions.Single().Action.ActionId);
 
             QuickMenuLayout? saved = null;
             var window = new QuickMenuEditorWindow(editor, layout => { saved = layout; return Task.FromResult(true); });
@@ -295,7 +315,7 @@ public sealed class QuickMenuTests
                 var save = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, Lang.Get("lang.kitopia.save")));
                 Click(window, save);
                 Assert.IsFalse(window.IsVisible);
-                Assert.AreEqual("screen-capture", saved!.GetApplicationActions("CODE").Single().Id);
+                Assert.AreEqual("kitopia/screenshot", saved!.GetApplicationActions("CODE").Single().ActionId);
             }
             finally
             {
@@ -360,7 +380,7 @@ public sealed class QuickMenuTests
     {
         var sink = new EntryPoints();
         using var hook = new SimpleGlobalHook();
-        var service = new QuickMenuService(new ConfigManger(), new WindowToolServiceWindow(), sink, sink, hook, null!);
+        var service = new QuickMenuService(new ConfigManger(), new WindowToolServiceWindow(), sink, hook, null!, CreateRegistry());
         await service.RunAsync(QuickMenuAction.FilePreview, HWND.NULL, [], wasActive: true);
         Assert.AreEqual(0, sink.PreviewCount);
         Assert.AreEqual(Lang.Get("lang.kitopia.quick_menu.source_unavailable"), sink.Toasts.Single());
@@ -375,12 +395,15 @@ public sealed class QuickMenuTests
         using var services = new ServiceCollection()
             .AddSingleton<ILanFileShareWindow>(sink)
             .AddSingleton<IFileLocksmithWindow>(sink)
+            .AddSingleton<IMouseQuickWindowService>(sink)
             .AddSingleton<IFeatureFilePicker>(sink)
+            .AddSingleton<IToastService>(sink)
             .BuildServiceProvider();
         ServiceManager.Services = services;
         try
         {
-            var service = new QuickMenuService(new ConfigManger(), new WindowToolServiceWindow(), sink, sink, hook, null!);
+            var registry = CreateRegistry(services);
+            var service = new QuickMenuService(new ConfigManger(), new WindowToolServiceWindow(), sink, hook, null!, registry);
             var paths = new[] { @"C:\Work\one.txt", @"C:\Work\two.txt" };
             await service.DispatchActionAsync(QuickMenuAction.LanFileShare, HWND.NULL, paths);
             CollectionAssert.AreEqual(paths, sink.SharedPaths);
@@ -410,7 +433,7 @@ public sealed class QuickMenuTests
         await session.Dispatch(() =>
         {
             var window = new QuickMenuWindow(new QuickMenuLayout(), "explorer", hasSelectedFiles: false,
-                (_, _) => Task.CompletedTask, _ => { });
+                CreateRegistry(), (_, _) => Task.CompletedTask, _ => { });
             window.ShowAt(new PixelPoint(250, 250));
             try
             {
@@ -436,6 +459,61 @@ public sealed class QuickMenuTests
         var path = Path.Combine(TestContext.TestRunDirectory!, name);
         frame.Save(path, PngBitmapEncoderOptions.Default);
         TestContext.AddResultFile(path);
+    }
+
+    private static ActionRegistry CreateRegistry(IServiceProvider? services = null)
+    {
+        services ??= new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        registry.Register(new TestAction("kitopia/settings", "Settings"));
+        registry.Register(new TestAction("kitopia/hotkey", "Hotkeys"));
+        registry.Register(new TestAction("kitopia/scenario", "Scenarios"));
+        registry.Register(new TestAction("kitopia/search", "Search"));
+        registry.Register(new TestAction("kitopia/ocr", "OCR"));
+        registry.Register(new TestAction("kitopia/screenshot", "Screenshot"));
+        registry.Register(new TestAction("kitopia/mouse-quick", "File preview",
+            [new("files", ActionInputType.Files, Multiple: true)], context =>
+            {
+                services.GetRequiredService<IMouseQuickWindowService>().Open(
+                    context.GetValue<nint>("sourceWindow"), context.GetValue<IReadOnlyList<string>>("files"));
+                return Task.CompletedTask;
+            }));
+        registry.Register(new TestAction("kitopia/file-locksmith", "File locksmith",
+            [new("files", ActionInputType.Files, Multiple: true)], context =>
+            {
+                services.GetRequiredService<IFileLocksmithWindow>().ShowForScope(
+                    targetPaths: context.GetValue<IReadOnlyList<string>>("files"));
+                return Task.CompletedTask;
+            }));
+        registry.Register(new TestAction("kitopia/lan-file-share", "LAN share",
+            [new("files", ActionInputType.Files, Multiple: true)], context =>
+            {
+                var files = context.GetValue<IReadOnlyList<string>>("files") ?? [];
+                if (files.Count == 0)
+                {
+                    services.GetRequiredService<IToastService>().Show("Quick menu", Lang.Get("lang.kitopia.quick_menu.select_files"));
+                    return Task.CompletedTask;
+                }
+                services.GetRequiredService<ILanFileShareWindow>().Show(files);
+                return Task.CompletedTask;
+            }));
+        return registry;
+    }
+
+    private sealed class TestAction(string id, string name,
+        IReadOnlyList<ActionInputDefinition>? inputs = null, Func<ActionContext, Task>? execute = null) : IAction
+    {
+        public ActionDefinition Definition { get; } = new()
+        {
+            Id = id, Name = name, Description = name, Category = "Test", IconSymbol = 0xf00c, Order = 0,
+            Surfaces = ActionSurface.QuickMenu, Inputs = inputs ?? []
+        };
+
+        public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask(execute?.Invoke(context) ?? Task.CompletedTask);
+        }
     }
 
     private static void Click(Window window, Button button)

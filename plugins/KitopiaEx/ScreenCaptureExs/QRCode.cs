@@ -1,35 +1,44 @@
-using PluginCore.Localization;
+using System;
+using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+using KitopiaEx.Actions;
 using KitopiaEx.CustomScenarioMethods;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
+using PluginCore.Localization;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
-public class QRCode
+public sealed class QRCode : IAction
 {
-    [Feature(
-        "qr-code",
-        "lang.kitopiaex.read_qr_code",
-        "lang.kitopiaex.select_a_screen_region_read_its_qr_code_and_copy_the_content",
-        "lang.kitopia.screenshots_and_images",
-        0xf635,
-        130,
-        Activation = FeatureActivationMode.ScreenCapture)]
-    [Capture("lang.kitopiaex.read_qr_code",0xf635)]
-    public void QRCodeImgCapture(ScreenCaptureResult dResult)
+    public ActionDefinition Definition { get; } = new()
     {
-        var service = KitopiaEx.ServiceProvider.GetService<QrCoder>();
-        var qrCodeDecode = service.QRCodeDecode(dResult,CancellationToken.None);
-        if (qrCodeDecode==string.Empty)
+        Id = "kitopiaex/qr-code", Name = "lang.kitopiaex.read_qr_code",
+        Description = "lang.kitopiaex.select_a_screen_region_read_its_qr_code_and_copy_the_content",
+        Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xf635, Order = 130,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
+            new("capture", ActionInputType.ScreenCapture)]
+    };
+
+    public ActionAvailability GetAvailability(ActionContext context) => ActionAvailability.Available;
+
+    public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context) => ActionInputs.Images(Definition, context);
+
+    public async ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var capture = new ScreenCaptureResult { Source = ActionInputs.Image(context) };
+        var qrCode = await Task.Run(() => KitopiaEx.ServiceProvider.GetRequiredService<QrCoder>()
+            .QRCodeDecode(capture, cancellationToken), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (qrCode.Length == 0)
         {
-            Kitopia.IToastService.Show("QRCode",Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"));
+            await Kitopia.IToastService.Show("QRCode", Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"));
             return;
         }
-        Kitopia.IToastService.Show("QRCode",Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCodeDecode));
-        Kitopia.IClipboardService.SetText(qrCodeDecode);
-        
-        return;
+        Kitopia.IClipboardService.SetText(qrCode);
+        await Kitopia.IToastService.Show("QRCode", Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCode));
     }
 }

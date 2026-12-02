@@ -1,52 +1,43 @@
 using Kitopia.Desktop.Features.Services.Plugin;
+using PluginCore;
+using PluginCore.SearchWindow.InputData;
 
 namespace Kitopia.Desktop.Features.Search.InputProcessing;
 
-internal static class BuiltInSearchInputs
+public static class BuiltInSearchInputs
 {
     private const string Owner = "Kitopia";
-    private static readonly object SyncRoot = new();
+
+    public static IReadOnlyList<IAction> CreateActions() =>
+    [
+        new PathAnalyzer(),
+        new MathAnalyzer(),
+        new KnowCommandAnalyzer(),
+        new UrlAnalyzer()
+    ];
+
+    internal static IReadOnlyList<InputData> GetInputs(ActionContext context) =>
+        context.GetValue<IReadOnlyList<InputData>>("inputs") ?? Array.Empty<InputData>();
+
+    internal static Dictionary<string, object?> Bind(ActionContext context) =>
+        new(context.Values)
+        {
+            ["query"] = context.Query
+        };
 
     public static void EnsureRegistered()
     {
-        lock (SyncRoot)
-        {
-            if (!PluginOverall.SearchWindowInputDataIdentifies.ContainsKey(Owner))
-            {
-                var customScenarioIdentifier = new CustomScenarioIdentifier();
-                var urlIdentifier = new UrlIdentifier();
-                var knowCommandIdentifier = new KnowCommandIdentifier();
-                var mathIdentifier = new MathIdentifier();
-                var pathIdentifier = new PathIdentifier();
+        var pathIdentifier = new PathIdentifier();
+        var mathIdentifier = new MathIdentifier();
+        var knowCommandIdentifier = new KnowCommandIdentifier();
+        var urlIdentifier = new UrlIdentifier();
 
-                PluginOverall.SearchWindowInputDataIdentifies[Owner] =
-                [
-                    (flags, value) => pathIdentifier.IdentifyInputData(flags, value),
-                    (flags, value) => mathIdentifier.IdentifyInputData(flags, value),
-                    (flags, value) => knowCommandIdentifier.IdentifyInputData(flags, value),
-                    (flags, value) => urlIdentifier.IdentifyInputData(flags, value),
-                    (flags, value) => customScenarioIdentifier.IdentifyInputData(flags, value)
-                ];
-            }
-
-            if (!PluginOverall.SearchWindowInputDataAnalyzers.ContainsKey(Owner))
-            {
-                var pathAnalyzer = new PathAnalyzer();
-                var mathAnalyzer = new MathAnalyzer();
-                var knowCommandAnalyzer = new KnowCommandAnalyzer();
-                var urlAnalyzer = new UrlAnalyzer();
-                var customScenarioAnalyzer = new CustomScenarioAnalyzer();
-
-                PluginOverall.SearchWindowInputDataAnalyzers[Owner] =
-                [
-                    (() => pathAnalyzer.AnalyzeTimeFlags, input => pathAnalyzer.AnalyzeInputData(input)),
-                    (() => mathAnalyzer.AnalyzeTimeFlags, input => mathAnalyzer.AnalyzeInputData(input)),
-                    (() => knowCommandAnalyzer.AnalyzeTimeFlags, input => knowCommandAnalyzer.AnalyzeInputData(input)),
-                    (() => urlAnalyzer.AnalyzeTimeFlags, input => urlAnalyzer.AnalyzeInputData(input)),
-                    (() => customScenarioAnalyzer.AnalyzeTimeFlags,
-                        input => customScenarioAnalyzer.AnalyzeInputData(input))
-                ];
-            }
-        }
+        PluginOverall.SearchWindowInputDataIdentifies.TryAdd(Owner,
+        [
+            pathIdentifier.IdentifyInputData,
+            mathIdentifier.IdentifyInputData,
+            knowCommandIdentifier.IdentifyInputData,
+            urlIdentifier.IdentifyInputData
+        ]);
     }
 }

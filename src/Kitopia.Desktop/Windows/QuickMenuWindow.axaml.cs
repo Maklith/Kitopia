@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Kitopia.Desktop.Features.QuickMenu;
 using Kitopia.Desktop.ViewModels;
+using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
 
@@ -18,12 +19,12 @@ public partial class QuickMenuWindow : Window
     private readonly double _preferredWidth;
 
     internal QuickMenuWindow(QuickMenuLayout layout, string processName, bool hasSelectedFiles,
-        Func<QuickMenuAction, bool, Task> run, Action<string?> edit)
+        IActionRegistry actionRegistry, Func<QuickMenuAction, bool, Task> run, Action<string?> edit)
     {
         _run = run;
         _edit = edit;
         ApplicationSection = new QuickMenuSectionViewModel(
-            processName, layout.GetApplicationActions(processName), hasSelectedFiles);
+            processName, layout.GetApplicationActions(processName), hasSelectedFiles, actionRegistry);
 
         InitializeComponent();
         _preferredWidth = Width;
@@ -67,7 +68,7 @@ public partial class QuickMenuWindow : Window
 
     internal void DismissOnOutsidePress(PixelPoint point)
     {
-        if (IsVisible && Content is Control surface && !new Rect(surface.Bounds.Size).Contains(surface.PointToClient(point)))
+        if (IsVisible && Content is Control surface && !new Avalonia.Rect(surface.Bounds.Size).Contains(surface.PointToClient(point)))
             Close();
     }
 

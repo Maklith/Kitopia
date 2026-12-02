@@ -39,9 +39,10 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     }
 
     [RelayCommand]
-    private void RunCustomScenario(Scenario scenario)
+    private async Task RunCustomScenario(Scenario scenario, CancellationToken cancellationToken)
     {
-        scenario.Run();
+        await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(
+            $"scenario/{scenario.Uuid}", new ActionContext(ActionOrigin.Home), cancellationToken);
     }
 
     [RelayCommand]

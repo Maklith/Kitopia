@@ -215,9 +215,11 @@ public partial class TaskEditorViewModel : ObservableRecipient
     }
 
     [RelayCommand]
-    private void VerifyNode()
+    private async Task VerifyNode(CancellationToken cancellationToken)
     {
-        Scenario.Run();
+        if (!CustomScenarioManger.Save(Scenario)) return;
+        await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(
+            $"scenario/{Scenario.Uuid}", new ActionContext(ActionOrigin.Home), cancellationToken);
     }
 
     [RelayCommand]

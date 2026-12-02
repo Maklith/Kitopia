@@ -23,7 +23,8 @@ public sealed class PluginUiUnloadTests
         await session.Dispatch(async () =>
         {
             var previous = ServiceManager.Services;
-            using var provider = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl()).BuildServiceProvider();
+            using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton<IHotKetImpl>(new HotKeyImpl()).BuildServiceProvider();
             ServiceManager.Services = provider;
             var info = new PluginLocalInfo
             {

@@ -11,13 +11,13 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Controls.Capture;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Windows;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
 using Point = Avalonia.Point;
 using Rect = Avalonia.Rect;
 using Size = Avalonia.Size;
@@ -41,20 +41,23 @@ public sealed class ScreenCaptureSelectionInteractionTests
             var assembly = typeof(KitopiaEx.Config).Assembly;
             var needsRegistration = !Lang.Current.Keys.Contains("lang.kitopiaex.save_image_locally");
             var items = window.GetLogicalDescendants().OfType<ItemsControl>()
-                .Single(control => control.ItemsSource is IEnumerable<ScreenCaptureExMethod>);
+                .Single(control => control.ItemsSource is IEnumerable<IAction>);
             var previousItems = items.ItemsSource;
             try
             {
                 if (needsRegistration) Lang.Current.RegisterAssembly(assembly);
-                var actions = assembly.GetExportedTypes().SelectMany(type => type.GetMethods())
-                    .Select(method => method.GetCustomAttribute<CaptureAttribute>())
-                    .OfType<CaptureAttribute>()
-                    .Select(attribute => new ScreenCaptureExMethod
-                    {
-                        Description = attribute.Description, Symbol = attribute.Symbol, Action = _ => { }
-                    }).ToList();
-                Assert.HasCount(4, actions);
-                actions.Add(new ScreenCaptureExMethod { Description = "Custom plugin action", Action = _ => { } });
+                var actions = assembly.GetExportedTypes().Where(type => !type.IsAbstract &&
+                        typeof(IAction).IsAssignableFrom(type))
+                    .Select(type => (IAction)Activator.CreateInstance(type)!)
+                    .Where(action => action.Definition.Surfaces.HasFlag(ActionSurface.ScreenCapture)).ToList();
+                CollectionAssert.AreEquivalent(new[] { "kitopiaex/image-pin", "kitopiaex/save-captured-image",
+                    "kitopiaex/qr-code", "kitopiaex/screenshot-translate", "kitopiaex/image-compression" },
+                    actions.Select(action => action.Definition.Id).ToArray());
+                var ocrType = typeof(KitopiaEx.CustomScenarioMethods.Ocr);
+                Assert.IsFalse(typeof(IAction).IsAssignableFrom(ocrType));
+                Assert.IsTrue(ocrType.GetMethod(nameof(KitopiaEx.CustomScenarioMethods.Ocr.OcrImg))!
+                    .IsDefined(typeof(PluginCore.CustomScenario.Attribute.Scenario.ScenarioMethodAttribute), false));
+                actions.Add(new TestCaptureAction());
                 items.ItemsSource = actions;
                 window.FindControl<Border>("ToolBar")!.IsVisible = true;
                 Dispatcher.UIThread.RunJobs();
@@ -67,12 +70,12 @@ public sealed class ScreenCaptureSelectionInteractionTests
                     Dispatcher.UIThread.RunJobs();
                     foreach (var button in buttons)
                     {
-                        var action = (ScreenCaptureExMethod)button.DataContext!;
-                        Assert.AreEqual(Lang.Get(action.Description), ToolTip.GetTip(button));
+                        var action = (IAction)button.DataContext!;
+                        Assert.AreEqual(Lang.Get(action.Definition.Description), ToolTip.GetTip(button));
                     }
                     var saveButton = buttons.Single(button =>
-                        ((ScreenCaptureExMethod)button.DataContext!).Description == "lang.kitopiaex.save_image_locally");
-                    Assert.AreEqual(language == "en-US" ? "Save image locally" : "保存图像到本地", ToolTip.GetTip(saveButton));
+                        ((IAction)button.DataContext!).Definition.Id == "kitopiaex/save-captured-image");
+                    Assert.AreEqual(Lang.Get(((IAction)saveButton.DataContext!).Definition.Description), ToolTip.GetTip(saveButton));
                     Assert.AreEqual("Custom plugin action", ToolTip.GetTip(buttons[^1]));
                 }
             }
@@ -504,6 +507,68 @@ public sealed class ScreenCaptureSelectionInteractionTests
             }
             return true;
         }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task CaptureAction_AsyncCompletionOrFailure_ReleasesImageAfterExecution(bool fail)
+    {
+        return RunSelectionTestAsync(async _ =>
+        {
+            var previousServices = ServiceManager.Services;
+            using var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
+            ServiceManager.Services = services;
+            using var image = new Mat(1, 1, MatType.CV_8UC4, Scalar.All(255));
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            ActionContext? received = null;
+            var imageAliveOnUiThread = false;
+            var action = new TestCaptureAction
+            {
+                Run = async context =>
+                {
+                    received = context;
+                    await completion.Task;
+                    await Dispatcher.UIThread.InvokeAsync(() => imageAliveOnUiThread = !image.IsDisposed);
+                    if (fail) throw new InvalidOperationException("capture action failed");
+                }
+            };
+            using var registration = services.GetRequiredService<IActionRegistry>().Register(action);
+            try
+            {
+                var execution = (Task)typeof(ScreenCaptureWindow).GetMethod("ExecuteCaptureActionAsync",
+                    BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
+                    [action, new ScreenCaptureResult { Source = image }])!;
+                Assert.IsFalse(execution.IsCompleted);
+                Assert.IsFalse(image.IsDisposed);
+                completion.SetResult();
+                await execution;
+                Assert.IsTrue(image.IsDisposed);
+                Assert.IsTrue(imageAliveOnUiThread);
+                Assert.IsNotNull(received);
+                Assert.AreSame(image, received.GetValue<Mat>("image"));
+                Assert.AreSame(image, received.GetValue<ScreenCaptureResult>("capture").Source);
+                Assert.AreEqual(1, action.Executions);
+            }
+            finally { ServiceManager.Services = previousServices; }
+        });
+    }
+
+    private sealed class TestCaptureAction : IAction
+    {
+        public ActionDefinition Definition { get; } = new()
+        {
+            Id = "test/capture", Name = "Custom action", Description = "Custom plugin action",
+            Category = "Tests", Order = 0, IconSymbol = 1, Surfaces = ActionSurface.ScreenCapture,
+            Inputs = [new("image", ActionInputType.Image, Required: true), new("capture", ActionInputType.ScreenCapture, Required: true)]
+        };
+        public Func<ActionContext, Task>? Run { get; init; }
+        public int Executions { get; private set; }
+        public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
+        {
+            Executions++;
+            return new ValueTask(Run?.Invoke(context) ?? Task.CompletedTask);
+        }
     }
 
     private sealed class TestCaptureManager : IScreenCaptureManager

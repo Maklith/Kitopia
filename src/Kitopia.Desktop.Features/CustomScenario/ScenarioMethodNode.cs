@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -272,6 +273,48 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         //生成本节点所有数据
         switch (ScenarioMethod.Type)
         {
+            case ScenarioMethodType.Action:
+            {
+                var actionId = Input.Count > 1 ? Input[1].InputObject.Value as string : null;
+                if (string.IsNullOrWhiteSpace(actionId))
+                    throw new InvalidOperationException("情景动作节点缺少 actionId。");
+
+                var configuredInput = Input.Count > 2 ? Input[2].InputObject.Value : null;
+                var configuredInputs = configuredInput switch
+                {
+                    string json => ParseActionInputs(json),
+                    IReadOnlyDictionary<string, object?> inputs => inputs,
+                    IDictionary<string, object?> inputs => new Dictionary<string, object?>(inputs, StringComparer.Ordinal),
+                    null => null,
+                    _ => throw new InvalidOperationException("情景动作输入必须是 JSON 对象或字符串键的字典.")
+                };
+
+                var actionRegistry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var action = actionRegistry.Find(actionId) ??
+                             throw new KeyNotFoundException($"统一动作 '{actionId}' 未注册。");
+                var actionInputs = configuredInputs is null
+                    ? new Dictionary<string, object?>(StringComparer.Ordinal)
+                    : new Dictionary<string, object?>(StringComparer.Ordinal);
+                var ownedImages = new List<OpenCvSharp.Mat>();
+                try
+                {
+                    foreach (var pair in configuredInputs ?? new Dictionary<string, object?>())
+                    {
+                        var definition = action.Definition.Inputs.FirstOrDefault(input => input.Name == pair.Key);
+                        actionInputs[pair.Key] = pair.Value is JsonElement json
+                            ? ConvertActionInput(json, definition?.Type, ownedImages)
+                            : pair.Value;
+                    }
+
+                    await actionRegistry.ExecuteAsync(actionId,
+                        new ActionContext(ActionOrigin.Scenario, actionInputs), cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    foreach (var image in ownedImages) image.Dispose();
+                }
+                break;
+            }
             case ScenarioMethodType.PluginMethod:
             {
                 List<object?> list = new();
@@ -481,6 +524,69 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
         InvokeTime = DateTime.Now - start;
         return true;
+    }
+
+    private static IReadOnlyDictionary<string, object?> ParseActionInputs(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            throw new JsonException("情景动作输入必须是 JSON 对象。");
+
+        return document.RootElement.EnumerateObject().ToDictionary(
+            property => property.Name,
+            property => (object?)property.Value.Clone(),
+            StringComparer.Ordinal);
+    }
+
+    private static object? ConvertActionInput(JsonElement value, ActionInputType? inputType,
+        ICollection<OpenCvSharp.Mat> ownedImages)
+    {
+        return inputType switch
+        {
+            ActionInputType.Text => value.GetString(),
+            ActionInputType.Files => value.Deserialize<string[]>(),
+            ActionInputType.Image => DecodeImage(value, ownedImages),
+            ActionInputType.Window => new IntPtr(value.GetInt64()),
+            ActionInputType.SearchItem => value.Deserialize<SearchViewItem>(),
+            ActionInputType.ScreenCapture => value.Deserialize<ScreenCaptureResult>(new JsonSerializerOptions
+            {
+                IncludeFields = true
+            }),
+            _ => ConvertJsonValue(value)
+        };
+    }
+
+    private static OpenCvSharp.Mat DecodeImage(JsonElement value, ICollection<OpenCvSharp.Mat> ownedImages)
+    {
+        var bytes = value.ValueKind == JsonValueKind.String
+            ? value.GetBytesFromBase64()
+            : value.Deserialize<byte[]>() ?? throw new JsonException("情景图片输入不能为空。");
+        var image = OpenCvSharp.Cv2.ImDecode(bytes, OpenCvSharp.ImreadModes.Unchanged);
+        if (image.Empty())
+        {
+            image.Dispose();
+            throw new JsonException("情景图片输入不是有效图像。");
+        }
+        ownedImages.Add(image);
+        return image;
+    }
+
+    private static object? ConvertJsonValue(JsonElement value)
+    {
+        return value.ValueKind switch
+        {
+            JsonValueKind.Object => value.EnumerateObject().ToDictionary(property => property.Name,
+                property => ConvertJsonValue(property.Value), StringComparer.Ordinal),
+            JsonValueKind.Array => value.EnumerateArray().Select(ConvertJsonValue).ToArray(),
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when value.TryGetInt32(out var intValue) => intValue,
+            JsonValueKind.Number when value.TryGetInt64(out var longValue) => longValue,
+            JsonValueKind.Number => value.GetDouble(),
+            JsonValueKind.Null => null,
+            _ => throw new JsonException("情景动作输入包含不支持的 JSON 值。")
+        };
     }
 
     private static async ValueTask<object?> AwaitInvocationResultAsync(object? invocationResult)

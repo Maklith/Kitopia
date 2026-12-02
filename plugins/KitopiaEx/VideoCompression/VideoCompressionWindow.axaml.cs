@@ -22,10 +22,6 @@ public partial class VideoCompressionWindow : UrsaWindow
 
     public VideoCompressionWindow() => InitializeComponent();
 
-    [Feature("video-compression", "lang.kitopiaex.video_compression.title", "lang.kitopiaex.video_compression.description",
-        "lang.kitopia.screenshots_and_images", 0xF850, 170)]
-    public static void Open() => _ = OpenFilesAsync([]);
-
     public static async Task OpenFilesAsync(IReadOnlyList<string> paths)
     {
         await Dispatcher.UIThread.InvokeAsync(async () =>

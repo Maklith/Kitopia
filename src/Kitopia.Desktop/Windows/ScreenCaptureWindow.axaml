@@ -6,6 +6,7 @@
         xmlns:controls1="clr-namespace:Kitopia.Desktop.Controls"
         xmlns:capture="clr-namespace:Kitopia.Desktop.Controls.Capture"
         xmlns:plugin1="clr-namespace:Kitopia.Desktop.Features.Services.Plugin;assembly=Kitopia.Desktop.Features"
+        xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
         xmlns:utils="clr-namespace:Kitopia.Desktop.Features.Utils;assembly=Kitopia.Desktop.Features"
         xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
         xmlns:u="https://irihi.tech/ursa"
@@ -113,11 +114,11 @@
                         <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" Glyph="&#xf8e6;" FontSize="20" />
                     </Button>
                     
-                    <ItemsControl ItemsSource="{Binding Source={x:Static plugin1:PluginOverall.AllScreenCaptureExMethods}}">
+                    <ItemsControl ItemsSource="{Binding Source={x:Static plugin1:PluginOverall.AllScreenCaptureActions}}">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="utils:ScreenCaptureExMethod" x:DataType="utils:ScreenCaptureExMethod">
-                                <Button ToolTip.Tip="{lang:Lang Value={Binding Description}}" Width="36" Height="36" Click="ExButton_OnClick">
-                                    <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" Glyph="{Binding Symbol,Converter={StaticResource IntToIconSymbol}}" FontSize="20" />
+                            <DataTemplate DataType="pluginCore:IAction" x:DataType="pluginCore:IAction">
+                                <Button ToolTip.Tip="{lang:Lang Value={Binding Definition.Description}}" Width="36" Height="36" Click="ExButton_OnClick">
+                                    <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" Glyph="{Binding Definition.IconSymbol,Converter={StaticResource IntToIconSymbol}}" FontSize="20" />
                                 </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
