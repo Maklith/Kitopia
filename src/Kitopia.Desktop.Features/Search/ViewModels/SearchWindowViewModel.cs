@@ -542,11 +542,17 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     private readonly List<SearchViewItem> _lastSearchItems = new();
     private readonly List<SearchEntry> _lastTransientSearchEntries = new();
     private readonly Dictionary<string, SearchViewItem> _lastTransientSearchItems = new(StringComparer.Ordinal);
-    public void ProcessInputData(string? value, InputDataAnalyzeTimeFlags nowTimeFlags)
+    public void ProcessInputData(string? value, InputDataAnalyzeTimeFlags nowTimeFlags) =>
+        ProcessInputData(value, nowTimeFlags, deferActionSuggestions: false);
+
+    private void ProcessInputData(
+        string? value,
+        InputDataAnalyzeTimeFlags nowTimeFlags,
+        bool deferActionSuggestions)
     {
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Post(() => ProcessInputData(value, nowTimeFlags));
+            Dispatcher.UIThread.Post(() => ProcessInputData(value, nowTimeFlags, deferActionSuggestions));
             return;
         }
 
@@ -604,37 +610,40 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             }
         }
 
-        var actionValues = new Dictionary<string, object?>
+        if (!deferActionSuggestions)
         {
-            ["inputs"] = InputDatas.ToArray(),
-            ["text"] = value
-        };
-        var actionContext = new ActionContext(ActionOrigin.Search, actionValues, value,
-            text => IndexService.MatchesPinyinText(text, value ?? string.Empty));
-        var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
-        if (actionRegistry is not null)
-        {
-            foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
-            foreach (var suggestion in action.GetSuggestions(actionContext))
+            var actionValues = new Dictionary<string, object?>
             {
-                var item = new SearchViewItem
+                ["inputs"] = InputDatas.ToArray(),
+                ["text"] = value
+            };
+            var actionContext = new ActionContext(ActionOrigin.Search, actionValues, value,
+                text => IndexService.MatchesPinyinText(text, value ?? string.Empty));
+            var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
+            if (actionRegistry is not null)
+            {
+                foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
+                foreach (var suggestion in action.GetSuggestions(actionContext))
                 {
-                    ItemDisplayName = suggestion.DisplayName,
-                    FileType = suggestion.FileType,
-                    GetIconAction = suggestion.GetIconAction,
-                    OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
-                    IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
-                    IsVisible = true,
-                    ShowAsMiniApp = suggestion.ShowAsMiniApp,
-                    ActionId = action.Definition.Id,
-                    ActionValues = suggestion.Values ?? actionValues,
-                    Arguments = suggestion.Description
-                };
-                _lastSearchItems.Add(item);
-                if (item.ShowAsMiniApp && IsQuickAccessContext(value) && !IsVerticalEmptySearch)
-                    PinnedItems.Insert(0, item);
-                else
-                    Items.Insert(0, item);
+                    var item = new SearchViewItem
+                    {
+                        ItemDisplayName = suggestion.DisplayName,
+                        FileType = suggestion.FileType,
+                        GetIconAction = suggestion.GetIconAction,
+                        OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
+                        IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
+                        IsVisible = true,
+                        ShowAsMiniApp = suggestion.ShowAsMiniApp,
+                        ActionId = action.Definition.Id,
+                        ActionValues = suggestion.Values ?? actionValues,
+                        Arguments = suggestion.Description
+                    };
+                    _lastSearchItems.Add(item);
+                    if (item.ShowAsMiniApp && IsQuickAccessContext(value) && !IsVerticalEmptySearch)
+                        PinnedItems.Insert(0, item);
+                    else
+                        Items.Insert(0, item);
+                }
             }
         }
 
@@ -716,7 +725,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             PinnedItems.Clear();
         }
 
-        if (!IsDirectorySearch) ProcessInputData(originalValue, InputDataAnalyzeTimeFlags.InputChanged);
+        if (!IsDirectorySearch) ProcessInputData(originalValue, InputDataAnalyzeTimeFlags.InputChanged, deferActionSuggestions: true);
         else InputDatas.Clear();
 
         if (isEverything)
@@ -768,7 +777,14 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             IsEverythingMode = false;
             var cancellation = new CancellationTokenSource();
             Interlocked.Exchange(ref _searchCancellation, cancellation)?.Cancel();
-            var transientEntries = _lastTransientSearchEntries.ToArray();
+            var actionValues = new Dictionary<string, object?>
+            {
+                ["inputs"] = InputDatas.ToArray(),
+                ["text"] = originalValue
+            };
+            var actionContext = new ActionContext(ActionOrigin.Search, actionValues, originalValue,
+                text => IndexService.MatchesPinyinText(text, originalValue));
+            var transientEntries = new List<SearchEntry>(_lastTransientSearchEntries);
             var transientItems = new Dictionary<string, SearchViewItem>(_lastTransientSearchItems, StringComparer.Ordinal);
             _ = Task.Run(async () =>
             {
@@ -780,6 +796,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                         version,
                         transientEntries,
                         transientItems,
+                        actionContext,
                         cancellation.Token);
                 }
                 catch (OperationCanceledException)
@@ -892,10 +909,59 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         string value,
         string originalValue,
         int version,
-        IReadOnlyList<SearchEntry> transientEntries,
-        IReadOnlyDictionary<string, SearchViewItem> transientItems,
+        List<SearchEntry> transientEntries,
+        Dictionary<string, SearchViewItem> transientItems,
+        ActionContext actionContext,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        HashSet<string>? transientKeys = null;
+        var suggestionIndex = transientEntries.Count;
+        var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
+        if (actionRegistry is not null)
+        {
+            foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
+            foreach (var suggestion in action.GetSuggestions(actionContext))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                transientKeys ??= new HashSet<string>(transientItems.Keys, StringComparer.Ordinal);
+                var item = new SearchViewItem
+                {
+                    ItemDisplayName = suggestion.DisplayName,
+                    FileType = suggestion.FileType,
+                    GetIconAction = suggestion.GetIconAction,
+                    OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
+                    IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
+                    IsVisible = true,
+                    ShowAsMiniApp = suggestion.ShowAsMiniApp,
+                    ActionId = action.Definition.Id,
+                    ActionValues = suggestion.Values ?? actionContext.Values,
+                    Arguments = suggestion.Description
+                };
+                var key = item.OnlyKey;
+                if (string.IsNullOrWhiteSpace(key) || !transientKeys.Add(key))
+                {
+                    do
+                    {
+                        key = $"\u0001query-suggestion:{suggestionIndex++}";
+                    } while (!transientKeys.Add(key));
+                }
+                else
+                {
+                    suggestionIndex++;
+                }
+                transientEntries.Add(new SearchEntry
+                {
+                    OnlyKey = key,
+                    DisplayName = Lang.Get(item.ItemDisplayName),
+                    FileType = item.FileType,
+                    Arguments = item.Arguments,
+                    IconSymbol = item.IconSymbol
+                });
+                transientItems.Add(key, item);
+            }
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         var pinyinResults = Index.SearchPinyin(
             value,
@@ -935,6 +1001,11 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 .Where(item => item.ActionId is null && !item.ShowAsMiniApp)
                 .ToList();
             Items.Clear();
+            foreach (var item in pinyinItems)
+            {
+                if (item.ActionId is not null && !_lastSearchItems.Contains(item))
+                    _lastSearchItems.Add(item);
+            }
             if (analyzerItems.Count > 0)
             {
                 analyzerItems.AddRange(pinyinItems);

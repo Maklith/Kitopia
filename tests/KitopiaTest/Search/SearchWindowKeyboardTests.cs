@@ -1779,7 +1779,10 @@ public sealed class SearchWindowKeyboardTests
             PluginCore.Kitopia.ServiceProvider = ServiceManager.Services;
             try
             {
-                ServiceManager.Services.GetRequiredService<IActionRegistry>().Register(new WindowSwitcherAction());
+                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                registry.Register(new WindowSwitcherAction());
+                Assert.IsTrue(registry.GetActions(ActionSurface.Search).Any(action => action.Definition.Id == "kitopiaex/window-switcher"));
+                Assert.IsTrue(IndexService.MatchesPinyinText("Editor - first", "editor"));
                 var windowTool = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IWindowTool>();
                 windowTool.Windows =
                 [
@@ -1810,13 +1813,18 @@ public sealed class SearchWindowKeyboardTests
                 Assert.AreEqual(0, windowTool.WindowEnumerationCount);
 
                 model.Search = "EDITOR";
-                for (var i = 0; i < 100 && !model.Items.Any(item => item.ActionId == "kitopiaex/window-switcher"); i++)
+                for (var i = 0; i < 100 && model.Items.Count(item => item.ActionId == "kitopiaex/window-switcher") < 2; i++)
                 {
                     await Task.Delay(20);
                     Dispatcher.UIThread.RunJobs();
                 }
+                Assert.AreEqual(1, windowTool.WindowEnumerationCount, "Search suggestions should enumerate live windows once.");
+                Assert.AreEqual(2, index.LastTransientSearchDisplayNames.Count,
+                    string.Join(" | ", index.LastTransientSearchDisplayNames));
                 var windows = model.Items.Where(item => item.ActionId == "kitopiaex/window-switcher").ToArray();
                 Assert.HasCount(2, windows);
+                Assert.IsFalse(windowTool.WindowEnumerationOnUiThread,
+                    "Live window enumeration must not run on the UI thread during query suggestions.");
                 CollectionAssert.AreEquivalent(new[] { "kitopiaex/window-switcher/11", "kitopiaex/window-switcher/22" },
                     windows.Select(item => item.OnlyKey).ToArray());
                 foreach (var item in windows)
@@ -1842,8 +1850,34 @@ public sealed class SearchWindowKeyboardTests
                 Assert.AreEqual(selected.ActionValues["sourceWindow"], windowTool.ActivatedWindow);
                 CollectionAssert.AreEqual(new[] { "C:/history.exe" }, ConfigManger.Config.lastOpens.Keys.ToArray());
 
-                model.Search = "zd";
-                Dispatcher.UIThread.RunJobs();
+                var enumerationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var releaseEnumeration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                windowTool.BeforeWindowEnumeration = () =>
+                {
+                    enumerationStarted.TrySetResult();
+                    releaseEnumeration.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                };
+                model.SelectedItem = selected;
+                try
+                {
+                    model.Search = "zd";
+                    await enumerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsFalse(model.Items.Concat(model.PinnedItems).Any(item => item.ActionId == "kitopiaex/window-switcher"),
+                        "Old dynamic actions must be removed before the next query's suggestions are ready.");
+                    Assert.AreNotSame(selected, model.SelectedItem,
+                        "A pending query must not leave the old window action selected for execution.");
+                }
+                finally
+                {
+                    releaseEnumeration.TrySetResult();
+                    windowTool.BeforeWindowEnumeration = null;
+                }
+                for (var i = 0; i < 100 && !model.Items.Any(item => item.OnlyKey == "kitopiaex/window-switcher/44"); i++)
+                {
+                    await Task.Delay(20);
+                    Dispatcher.UIThread.RunJobs();
+                }
                 var pinyinWindow = model.Items.Single(item => item.ActionId == "kitopiaex/window-switcher");
                 Assert.AreEqual("kitopiaex/window-switcher/44", pinyinWindow.OnlyKey);
                 Assert.AreEqual("置顶窗口", pinyinWindow.ItemDisplayName);
@@ -2045,9 +2079,12 @@ public sealed class SearchWindowKeyboardTests
     {
         public TaskCompletionSource<SearchViewItem> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<SearchIndexResult> Results { get; set; } = [];
+        public IReadOnlyList<string> LastTransientSearchDisplayNames { get; private set; } = [];
         public Func<string, Bitmap?>? CreateFileIcon { get; set; }
         public IReadOnlyList<WindowInfo> Windows { get; set; } = [];
+        public Action? BeforeWindowEnumeration { get; set; }
         public int WindowEnumerationCount { get; private set; }
+        public bool WindowEnumerationOnUiThread { get; private set; }
         public Bitmap? WindowIcon { get; set; }
         public nint LastIconWindow { get; private set; }
         public nint ActivatedWindow { get; private set; }
@@ -2057,6 +2094,8 @@ public sealed class SearchWindowKeyboardTests
             if (targetMethod!.Name == nameof(IWindowTool.GetAllWindows))
             {
                 WindowEnumerationCount++;
+                WindowEnumerationOnUiThread |= Dispatcher.UIThread.CheckAccess();
+                BeforeWindowEnumeration?.Invoke();
                 return Windows;
             }
             if (targetMethod.Name == nameof(IWindowTool.GetWindowIcon))
@@ -2092,17 +2131,22 @@ public sealed class SearchWindowKeyboardTests
             {
                 var query = args[0] as string ?? string.Empty;
                 var transientEntries = args[3] as IReadOnlyList<SearchEntry> ?? [];
+                LastTransientSearchDisplayNames = transientEntries.Select(entry => entry.DisplayName).ToArray();
                 var transientResults = transientEntries
                     .Where(entry => IndexService.MatchesPinyinText(entry.DisplayName, query))
                     .Select((entry, index) => new SearchIndexResult(entry, 1d / (61 + index), null));
                 return Results.Concat(transientResults).ToArray();
+            }
+            if (targetMethod.Name == nameof(IIndexService.SearchAsync))
+            {
+                var pinyinResults = args?.Length >= 4 ? args[3] as IReadOnlyList<SearchIndexResult> : null;
+                return Task.FromResult(pinyinResults is { Count: > 0 } ? pinyinResults : Results);
             }
             return targetMethod.Name switch
             {
                 nameof(IWindowTool.MoveWindowToMouseScreenCenter) or nameof(IWindowTool.SetForegroundWindow)
                     or nameof(IAppToolService.LoadIcon) or nameof(IIndexMaintenanceService.RefreshWindowOpenEntries) => null,
                 nameof(IIndexService.SearchPinyin) => Results,
-                nameof(IIndexService.SearchAsync) => Task.FromResult(Results),
                 nameof(ISearchItemTool.OpenFile) => Opened.TrySetResult((SearchViewItem)args![0]!),
                 _ => throw new NotSupportedException(targetMethod.Name)
             };

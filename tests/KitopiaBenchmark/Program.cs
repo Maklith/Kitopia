@@ -4,8 +4,14 @@ namespace KitopiaBenchmark;
 
 internal class Program
 {
-    private static void Main(string[] args)
+    private static async Task Main(string[] args)
     {
+        if (args.FirstOrDefault()?.Equals("search-latency", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await SearchLatencyProbe.RunAsync(args.Skip(1).ToArray());
+            return;
+        }
+
         if (args.FirstOrDefault()?.Equals("ocr", StringComparison.OrdinalIgnoreCase) == true)
         {
             BenchmarkSwitcher.FromTypes([typeof(OcrPreprocessingBenchmark)]).Run(args.Skip(1).ToArray());
