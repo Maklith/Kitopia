@@ -70,7 +70,7 @@ Use `./build/build.cmd --help` to inspect targets. Shell equivalents are `./buil
 | `Clean` | Full Windows, ONNX/asset plugin, Android and installer packaging/publishing dependency chain. This is not a cleanup command. |
 | `CompileWindowsX64`, `BuildNativeInstaller` | Compatibility aliases for `PackWindowsX64` and `PackInstallerX64`; not standalone local compile commands. |
 
-Package targets depend on `CreateRelease`, which requires `GitHubToken` and creates a public release/tag when the version does not already exist. The release is marked as a prerelease only when its NuGet version has a prerelease label, such as `-beta.1` or `-rc.1`. An existing tag causes those release package targets to be skipped.
+Package targets depend on `CreateRelease`, which requires `GitHubToken` and creates a public release/tag when the version does not already exist. The release is marked as a prerelease only when its NuGet version has a prerelease label, such as `-beta.1` or `-rc.1`. Set `KitopiaVersion` in `KitopiaVersion.props` to a valid NuGet version, for example `1.7.0-rc.1`, not `1.7.0.rc1`. With SDK 10.0.404, the invalid dotted suffix reproduces `MSB4181: RestoreTask returned false but did not log an error` during desktop restore; check the version format before changing feeds or clearing caches. An existing tag causes those release package targets to be skipped.
 
 The default entrypoint selects `Clean` when a GitHub token is supplied and `LocalTest` otherwise. Standalone plugin publication uses configured API keys and defaults to a local API for local runs. Treat default/package targets as publishing workflows; use `dotnet build` and `dotnet test` for ordinary verification.
 
