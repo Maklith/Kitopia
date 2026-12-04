@@ -10,6 +10,7 @@
              d:DesignWidth="1200"
              d:DesignHeight="800"
               x:Class="Kitopia.Feature.Avalonia.DeviceCommunication.Views.DeviceCommunicationPage"
+              x:Name="DeviceCommunicationPageRoot"
               x:DataType="vm:DeviceCommunicationPageViewModel">
     <UserControl.Resources>
         <ResourceDictionary>
@@ -107,37 +108,6 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    ToolTip.Tip="{Binding DisplayName}"
                                                    VerticalAlignment="Center" />
-                                        <sharedControls:HoverFlyoutButton Grid.Column="3" Name="LegacyDeviceWarning"
-                                                Theme="{DynamicResource KitopiaWarningIndicatorButton}"
-                                                IsVisible="{Binding IsLegacyDevice}"
-                                                AutomationProperties.Name="{DynamicResource lang.kitopia.legacy_device}">
-                                            <Button.Flyout>
-                                                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Transient"
-                                                        FlyoutPresenterTheme="{DynamicResource KitopiaWarningFlyoutPresenter}">
-                                                    <HeaderedContentControl MaxWidth="360" Theme="{DynamicResource KitopiaWarningCard}"
-                                                                            Header="{DynamicResource lang.kitopia.legacy_device}">
-                                                        <StackPanel Spacing="4">
-                                                            <TextBlock Text="{Binding LegacyDeviceDetails}" TextWrapping="Wrap"
-                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
-                                                            <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_required}"
-                                                                       IsVisible="{Binding !IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
-                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
-                                                            <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_enabled}"
-                                                                       IsVisible="{Binding IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
-                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
-                                                            <Button Name="EnableLegacyCompatibilityButton"
-                                                                    Content="{DynamicResource lang.kitopia.enable_legacy_device_compatibility_action}"
-                                                                    Command="{Binding EnableLegacyCompatibilityCommand}"
-                                                                    IsVisible="{Binding CanEnableLegacyCompatibility}"
-                                                                    HorizontalAlignment="Left" Margin="0,4,0,0"
-                                                                    Classes="Primary" Theme="{DynamicResource KitopiaWarningActionButton}" />
-                                                        </StackPanel>
-                                                    </HeaderedContentControl>
-                                                </Flyout>
-                                            </Button.Flyout>
-                                            <PathIcon Data="{DynamicResource NotificationCardWarningIconPathData}"
-                                                      Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
-                                        </sharedControls:HoverFlyoutButton>
                                     </Grid>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -182,18 +152,98 @@
                                         </StackPanel>
                                     </StackPanel>
 
-                                    <TextBlock Grid.Row="2" Grid.Column="1"
-                                               Text="{Binding LastMessageTimeText}"
-                                               Foreground="{DynamicResource SemiColorText2}"
-                                               FontSize="11"
-                                               VerticalAlignment="Bottom" />
+                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                                VerticalAlignment="Bottom">
+                                        <TextBlock Text="{Binding LastMessageTimeText}"
+                                                   Foreground="{DynamicResource SemiColorText2}"
+                                                   FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                        <sharedControls:HoverFlyoutButton Name="LegacyDeviceWarning"
+                                                Theme="{DynamicResource KitopiaWarningIndicatorButton}"
+                                                IsVisible="{Binding IsLegacyDevice}"
+                                                AutomationProperties.Name="{DynamicResource lang.kitopia.legacy_device}">
+                                            <Button.Flyout>
+                                                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Transient"
+                                                        FlyoutPresenterTheme="{DynamicResource KitopiaWarningFlyoutPresenter}">
+                                                    <HeaderedContentControl MaxWidth="360" Theme="{DynamicResource KitopiaWarningCard}"
+                                                                            Header="{DynamicResource lang.kitopia.legacy_device}">
+                                                        <StackPanel Spacing="4">
+                                                            <TextBlock Text="{Binding LegacyDeviceDetails}" TextWrapping="Wrap"
+                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                                            <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_required}"
+                                                                       IsVisible="{Binding !IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
+                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                                            <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_enabled}"
+                                                                       IsVisible="{Binding IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
+                                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                                            <Button Name="EnableLegacyCompatibilityButton"
+                                                                    Content="{DynamicResource lang.kitopia.enable_legacy_device_compatibility_action}"
+                                                                    Command="{Binding EnableLegacyCompatibilityCommand}"
+                                                                    IsVisible="{Binding CanEnableLegacyCompatibility}"
+                                                                    HorizontalAlignment="Left" Margin="0,4,0,0"
+                                                                    Classes="Primary" Theme="{DynamicResource KitopiaWarningActionButton}" />
+                                                        </StackPanel>
+                                                    </HeaderedContentControl>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                            <PathIcon Data="{DynamicResource NotificationCardWarningIconPathData}"
+                                                      Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                        </sharedControls:HoverFlyoutButton>
+                                    </StackPanel>
+
                                 </Grid>
                             </Border>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <TextBlock Text="{DynamicResource 'lang.kitopia.no_online_devices'}"
+                <StackPanel Grid.Row="2" Spacing="6">
+                    <sharedControls:HoverFlyoutButton Name="MissingDevicesCompatibilityHint"
+                                                       IsVisible="{Binding ShowMissingDevicesCompatibilityHint}"
+                                                       HorizontalAlignment="Left"
+                                                       Padding="4,2"
+                                                       Cursor="Hand"
+                                                       Background="Transparent">
+                        <TextBlock Text="{DynamicResource lang.kitopia.search_for_devices_no_results}"
+                                   Foreground="{DynamicResource SemiColorText1}"
+                                   FontSize="{DynamicResource SemiFontSizeSmall}" />
+                        <Button.Flyout>
+                            <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Transient"
+                                    FlyoutPresenterTheme="{DynamicResource KitopiaWarningFlyoutPresenter}">
+                                <HeaderedContentControl MaxWidth="360" Theme="{DynamicResource KitopiaWarningCard}"
+                                                        DataContext="{Binding #DeviceCommunicationPageRoot.DataContext}"
+                                                        Header="{DynamicResource lang.kitopia.legacy_device}">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_required}"
+                                                   IsVisible="{Binding !IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
+                                                   FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                        <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_enabled}"
+                                                   IsVisible="{Binding IsLegacyCompatibilityEnabled}" TextWrapping="Wrap"
+                                                   FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                        <Button Name="EnableLegacyCompatibilityHintButton"
+                                                Content="{DynamicResource lang.kitopia.enable_legacy_device_compatibility_action}"
+                                                Command="{Binding EnableLegacyCompatibilityCommand}"
+                                                IsVisible="{Binding CanEnableLegacyDeviceCompatibility}"
+                                                HorizontalAlignment="Left" Margin="0,4,0,0"
+                                                Classes="Primary" Theme="{DynamicResource KitopiaWarningActionButton}" />
+                                    </StackPanel>
+                                </HeaderedContentControl>
+                            </Flyout>
+                        </Button.Flyout>
+                    </sharedControls:HoverFlyoutButton>
+                    <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_prompt}"
+                               IsVisible="{Binding ShowLegacyCompatibilityRequiredPrompt}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource SemiColorText1}"
+                               FontSize="{DynamicResource SemiFontSizeSmall}" />
+                    <Button Name="EnableLegacyCompatibilityFooterButton"
+                            Content="{DynamicResource lang.kitopia.enable_legacy_device_compatibility_action}"
+                            Command="{Binding EnableLegacyCompatibilityCommand}"
+                            IsVisible="{Binding ShowLegacyCompatibilityRequiredPrompt}"
+                            HorizontalAlignment="Left"
+                            Classes="Primary" Theme="{DynamicResource KitopiaWarningActionButton}" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1" Text="{DynamicResource 'lang.kitopia.no_online_devices'}"
                            IsVisible="{Binding HasNoConversations}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"

@@ -14,7 +14,8 @@ namespace Kitopia.Feature.DeviceCommunication.Discovery;
 public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 {
     private const string LogCategory = "DiscoveryService";
-    private const int DiscoveryPort = 49526;
+    private const int DiscoveryPort = 30512;
+    private const int LegacyDiscoveryPort = 49526;
     private const string MulticastAddressV4 = "239.255.255.250";
     private const string MulticastAddressV6 = "ff02::1";
     private const int DiscoveryMulticastHopLimit = 1;
@@ -23,7 +24,8 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     private const string DiscoveryMessageTypeAuthRequest = "auth.request";
     private const string DiscoveryMessageTypeAuthResponse = "auth.response";
     private const string LegacyDiscoveryProtocolVersion = "0.1";
-    private const string DiscoveryProtocolVersion = "0.2";
+    private const string PreviousDiscoveryProtocolVersion = "0.2";
+    private const string DiscoveryProtocolVersion = "0.3";
     public static Version CurrentProtocolVersion { get; } = Version.Parse(DiscoveryProtocolVersion);
     private readonly TimeSpan _discoveryBroadcastInterval = TimeSpan.FromSeconds(8);
     private readonly TimeSpan _discoveryCleanupInterval = TimeSpan.FromSeconds(5);
@@ -49,6 +51,8 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     private CancellationTokenSource? _cts;
     private UdpClient? _udpClientV4;
     private UdpClient? _udpClientV6;
+    private UdpClient? _legacyUdpClientV4;
+    private UdpClient? _legacyUdpClientV6;
 
     private readonly record struct PendingAuthRequest(
         string Nonce,
@@ -127,6 +131,8 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
         CloseUdpClient(ref _udpClientV4);
         CloseUdpClient(ref _udpClientV6);
+        CloseUdpClient(ref _legacyUdpClientV4);
+        CloseUdpClient(ref _legacyUdpClientV6);
         _pendingAuthRequests.Clear();
         _verifiedEndpoints.Clear();
         _devicesSource.Clear();
@@ -207,6 +213,19 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
         try
         {
+            _legacyUdpClientV4 = new UdpClient(AddressFamily.InterNetwork);
+            _legacyUdpClientV4.ExclusiveAddressUse = true;
+            _legacyUdpClientV4.Client.Bind(new IPEndPoint(IPAddress.Any, LegacyDiscoveryPort));
+            DeviceCommunicationDiagnostics.Info(LogCategory, $"Bound legacy IPv4 discovery socket on {LegacyDiscoveryPort}.");
+        }
+        catch (Exception exception)
+        {
+            CloseUdpClient(ref _legacyUdpClientV4);
+            DeviceCommunicationDiagnostics.Warning(LogCategory, $"Legacy IPv4 discovery socket unavailable: {exception.Message}");
+        }
+
+        try
+        {
             _udpClientV6 = new UdpClient(AddressFamily.InterNetworkV6);
             _udpClientV6.ExclusiveAddressUse = true;
             _udpClientV6.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.IPv6Only, true);
@@ -215,14 +234,30 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         }
         catch (Exception exception)
         {
-            _udpClientV6 = null;
+            CloseUdpClient(ref _udpClientV6);
             DeviceCommunicationDiagnostics.Warning(LogCategory, $"IPv6 discovery socket unavailable: {exception.Message}");
+        }
+
+        try
+        {
+            _legacyUdpClientV6 = new UdpClient(AddressFamily.InterNetworkV6);
+            _legacyUdpClientV6.ExclusiveAddressUse = true;
+            _legacyUdpClientV6.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.IPv6Only, true);
+            _legacyUdpClientV6.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, LegacyDiscoveryPort));
+            DeviceCommunicationDiagnostics.Info(LogCategory, $"Bound legacy IPv6 discovery socket on {LegacyDiscoveryPort}.");
+        }
+        catch (Exception exception)
+        {
+            CloseUdpClient(ref _legacyUdpClientV6);
+            DeviceCommunicationDiagnostics.Warning(LogCategory, $"Legacy IPv6 discovery socket unavailable: {exception.Message}");
         }
 
         var multicastIpV4 = IPAddress.Parse(MulticastAddressV4);
         var multicastIpV6 = IPAddress.Parse(MulticastAddressV6);
         var joinedIpv4Interfaces = new HashSet<string>(StringComparer.Ordinal);
         var joinedIpv6Interfaces = new HashSet<int>();
+        var joinedLegacyIpv4Interfaces = new HashSet<string>(StringComparer.Ordinal);
+        var joinedLegacyIpv6Interfaces = new HashSet<int>();
 
         try
         {
@@ -236,28 +271,49 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 joinedIpv4Interfaces,
                 joinedIpv6Interfaces,
                 true);
+            _legacyUdpClientV4?.MulticastLoopback = true;
+            _legacyUdpClientV6?.MulticastLoopback = true;
+            if (_legacyUdpClientV4 is not null || _legacyUdpClientV6 is not null)
+            {
+                RefreshDiscoveryMulticastMembership(
+                    _legacyUdpClientV4,
+                    _legacyUdpClientV6,
+                    multicastIpV4,
+                    multicastIpV6,
+                    joinedLegacyIpv4Interfaces,
+                    joinedLegacyIpv6Interfaces,
+                    true);
+            }
             DeviceCommunicationDiagnostics.Info(
                 LogCategory,
-                $"Discovery multicast membership: {MulticastAddressV4} on {joinedIpv4Interfaces.Count} IPv4 interfaces, {MulticastAddressV6} on {joinedIpv6Interfaces.Count} IPv6 interfaces.");
+                $"Discovery multicast membership: {MulticastAddressV4} on {joinedIpv4Interfaces.Count + joinedLegacyIpv4Interfaces.Count} IPv4 interfaces, {MulticastAddressV6} on {joinedIpv6Interfaces.Count + joinedLegacyIpv6Interfaces.Count} IPv6 interfaces.");
         }
         catch (Exception exception)
         {
             DeviceCommunicationDiagnostics.Error(LogCategory, "Failed to join discovery multicast groups.", exception);
         }
 
-        var receiveTasks = new List<Task> { ReceiveLoopAsync(_udpClientV4, token) };
+        var receiveTasks = new List<Task> { ReceiveLoopAsync(_udpClientV4, DiscoveryPort, token) };
         if (_udpClientV6 is not null)
         {
-            receiveTasks.Add(ReceiveLoopAsync(_udpClientV6, token));
+            receiveTasks.Add(ReceiveLoopAsync(_udpClientV6, DiscoveryPort, token));
         }
+        if (_legacyUdpClientV4 is not null)
+            receiveTasks.Add(ReceiveLoopAsync(_legacyUdpClientV4, LegacyDiscoveryPort, token));
+        if (_legacyUdpClientV6 is not null)
+            receiveTasks.Add(ReceiveLoopAsync(_legacyUdpClientV6, LegacyDiscoveryPort, token));
 
         receiveTasks.Add(RefreshDiscoveryMulticastMembershipLoopAsync(
             _udpClientV4,
             _udpClientV6,
+            _legacyUdpClientV4,
+            _legacyUdpClientV6,
             multicastIpV4,
             multicastIpV6,
             joinedIpv4Interfaces,
             joinedIpv6Interfaces,
+            joinedLegacyIpv4Interfaces,
+            joinedLegacyIpv6Interfaces,
             token));
 
         await Task.WhenAll(receiveTasks);
@@ -266,10 +322,14 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     private async Task RefreshDiscoveryMulticastMembershipLoopAsync(
         UdpClient udpClientV4,
         UdpClient? udpClientV6,
+        UdpClient? legacyUdpClientV4,
+        UdpClient? legacyUdpClientV6,
         IPAddress multicastIpV4,
         IPAddress multicastIpV6,
         HashSet<string> joinedIpv4Interfaces,
         HashSet<int> joinedIpv6Interfaces,
+        HashSet<string> joinedLegacyIpv4Interfaces,
+        HashSet<int> joinedLegacyIpv6Interfaces,
         CancellationToken token)
     {
         while (!token.IsCancellationRequested)
@@ -291,11 +351,22 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 joinedIpv4Interfaces,
                 joinedIpv6Interfaces,
                 false);
+            if (legacyUdpClientV4 is not null || legacyUdpClientV6 is not null)
+            {
+                RefreshDiscoveryMulticastMembership(
+                    legacyUdpClientV4,
+                    legacyUdpClientV6,
+                    multicastIpV4,
+                    multicastIpV6,
+                    joinedLegacyIpv4Interfaces,
+                    joinedLegacyIpv6Interfaces,
+                    false);
+            }
         }
     }
 
     private void RefreshDiscoveryMulticastMembership(
-        UdpClient udpClientV4,
+        UdpClient? udpClientV4,
         UdpClient? udpClientV6,
         IPAddress multicastIpV4,
         IPAddress multicastIpV6,
@@ -324,7 +395,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 .Where(IsUsableDiscoveryAddress)
                 .Select(unicast => unicast.Address)
                 .FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork);
-            if (ipv4Address is not null && joinedIpv4Interfaces.Add(networkInterface.Id))
+            if (udpClientV4 is not null && ipv4Address is not null && joinedIpv4Interfaces.Add(networkInterface.Id))
             {
                 try
                 {
@@ -405,7 +476,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                unicast.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred;
     }
 
-    private async Task ReceiveLoopAsync(UdpClient client, CancellationToken token)
+    private async Task ReceiveLoopAsync(UdpClient client, int discoveryPort, CancellationToken token)
     {
         var localEndPoint = client.Client.LocalEndPoint;
         DeviceCommunicationDiagnostics.Info(
@@ -455,10 +526,10 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 switch (messageType)
                 {
                     case DiscoveryMessageTypeAnnounce:
-                        await HandleAnnouncementAsync(info, endpointAddress, localIdentity.IdHash, token);
+                        await HandleAnnouncementAsync(info, endpointAddress, localIdentity.IdHash, discoveryPort, token);
                         break;
                     case DiscoveryMessageTypeAuthRequest:
-                        await HandleAuthRequestAsync(info, endpointAddress, localIdentity.IdHash, localIdentity.PublicKey, token);
+                        await HandleAuthRequestAsync(info, endpointAddress, localIdentity.IdHash, localIdentity.PublicKey, discoveryPort, token);
                         break;
                     case DiscoveryMessageTypeAuthResponse:
                         await HandleAuthResponseAsync(
@@ -489,7 +560,6 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     {
         var multicastIpV4 = IPAddress.Parse(MulticastAddressV4);
         var multicastIpV6 = IPAddress.Parse(MulticastAddressV6);
-        var multicastEndpointV4 = new IPEndPoint(multicastIpV4, DiscoveryPort);
 
         while (!token.IsCancellationRequested)
         {
@@ -506,103 +576,108 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 else
                 {
                     var announcements = CreateAnnouncementPayloads(identity, tcpPort);
+                    var broadcastTargets = GetBroadcastTargets(announcements);
 
-                    foreach (var networkInterface in NetworkInterface.GetAllNetworkInterfaces())
+                    foreach (var target in broadcastTargets)
                     {
-                        if (networkInterface.OperationalStatus != OperationalStatus.Up ||
-                            !networkInterface.SupportsMulticast ||
-                            networkInterface.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                        var multicastEndpointV4 = new IPEndPoint(multicastIpV4, target.Port);
+                        foreach (var networkInterface in NetworkInterface.GetAllNetworkInterfaces())
                         {
-                            continue;
-                        }
+                            if (networkInterface.OperationalStatus != OperationalStatus.Up ||
+                                !networkInterface.SupportsMulticast ||
+                                networkInterface.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                            {
+                                continue;
+                            }
 
-                        IPInterfaceProperties properties;
-                        try
-                        {
-                            properties = networkInterface.GetIPProperties();
-                        }
-                        catch (NetworkInformationException exception)
-                        {
-                            DeviceCommunicationDiagnostics.Debug(
-                                LogCategory,
-                                $"Interface {networkInterface.Name} unavailable during announce: {exception.Message}");
-                            continue;
-                        }
-
-                        var ipv4Address = properties.UnicastAddresses
-                            .Where(IsUsableDiscoveryAddress)
-                            .Select(unicast => unicast.Address)
-                            .FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork);
-                        if (ipv4Address is not null)
-                        {
+                            IPInterfaceProperties properties;
                             try
                             {
-                                using var client = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
-                                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface,
-                                    ipv4Address.GetAddressBytes());
-                                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive,
-                                    DiscoveryMulticastHopLimit);
-                                foreach (var announcement in announcements)
+                                properties = networkInterface.GetIPProperties();
+                            }
+                            catch (NetworkInformationException exception)
+                            {
+                                DeviceCommunicationDiagnostics.Debug(
+                                    LogCategory,
+                                    $"Interface {networkInterface.Name} unavailable during announce: {exception.Message}");
+                                continue;
+                            }
+
+                            var ipv4Address = properties.UnicastAddresses
+                                .Where(IsUsableDiscoveryAddress)
+                                .Select(unicast => unicast.Address)
+                                .FirstOrDefault(address => address.AddressFamily == AddressFamily.InterNetwork);
+                            if (ipv4Address is not null)
+                            {
+                                try
                                 {
-                                    await client.SendAsync(announcement, multicastEndpointV4, token);
+                                    using var client = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+                                    client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface,
+                                        ipv4Address.GetAddressBytes());
+                                    client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive,
+                                        DiscoveryMulticastHopLimit);
+                                    foreach (var announcement in target.Payloads)
+                                    {
+                                        await client.SendAsync(announcement, multicastEndpointV4, token);
+                                    }
                                 }
+                                catch (SocketException exception) when (exception.SocketErrorCode is
+                                           SocketError.AddressNotAvailable or SocketError.NetworkDown or SocketError.NetworkUnreachable)
+                                {
+                                    DeviceCommunicationDiagnostics.Debug(
+                                        LogCategory,
+                                        $"IPv4 announce skipped on unavailable interface {networkInterface.Name} {ipv4Address}: {exception.SocketErrorCode}.");
+                                }
+                                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                                catch (Exception exception)
+                                {
+                                    DeviceCommunicationDiagnostics.Warning(
+                                        LogCategory,
+                                        $"IPv4 announce send failed on {networkInterface.Name} {ipv4Address}: {exception.Message}");
+                                }
+                            }
+
+                            if (!properties.UnicastAddresses.Any(unicast =>
+                                    unicast.Address.AddressFamily == AddressFamily.InterNetworkV6 && IsUsableDiscoveryAddress(unicast)))
+                                continue;
+
+                            try
+                            {
+                                var interfaceIndex = properties.GetIPv6Properties()?.Index ?? 0;
+                                if (interfaceIndex <= 0) continue;
+                                using var client = new UdpClient(AddressFamily.InterNetworkV6);
+                                client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.IPv6Only, true);
+                                client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, 0));
+                                client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, interfaceIndex);
+                                client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastTimeToLive,
+                                    DiscoveryMulticastHopLimit);
+                                var multicastAddressV6WithScope = new IPAddress(multicastIpV6.GetAddressBytes(), interfaceIndex);
+                                var multicastEndpointV6 = new IPEndPoint(multicastAddressV6WithScope, target.Port);
+                                foreach (var announcement in target.Payloads)
+                                {
+                                    await client.SendAsync(announcement, multicastEndpointV6, token);
+                                }
+                            }
+                            catch (NetworkInformationException exception)
+                            {
+                                DeviceCommunicationDiagnostics.Debug(
+                                    LogCategory,
+                                    $"IPv6 announce skipped on unavailable interface {networkInterface.Name}: {exception.Message}");
                             }
                             catch (SocketException exception) when (exception.SocketErrorCode is
                                        SocketError.AddressNotAvailable or SocketError.NetworkDown or SocketError.NetworkUnreachable)
                             {
                                 DeviceCommunicationDiagnostics.Debug(
                                     LogCategory,
-                                    $"IPv4 announce skipped on unavailable interface {networkInterface.Name} {ipv4Address}: {exception.SocketErrorCode}.");
+                                    $"IPv6 announce skipped on unavailable interface {networkInterface.Name}: {exception.SocketErrorCode}.");
                             }
                             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                             catch (Exception exception)
                             {
                                 DeviceCommunicationDiagnostics.Warning(
                                     LogCategory,
-                                    $"IPv4 announce send failed on {networkInterface.Name} {ipv4Address}: {exception.Message}");
+                                    $"IPv6 announce send failed on {networkInterface.Name}: {exception.Message}");
                             }
-                        }
-
-                        if (!properties.UnicastAddresses.Any(unicast =>
-                                unicast.Address.AddressFamily == AddressFamily.InterNetworkV6 && IsUsableDiscoveryAddress(unicast)))
-                            continue;
-
-                        try
-                        {
-                            var interfaceIndex = properties.GetIPv6Properties()?.Index ?? 0;
-                            if (interfaceIndex <= 0) continue;
-                            using var client = new UdpClient(AddressFamily.InterNetworkV6);
-                            client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.IPv6Only, true);
-                            client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, 0));
-                            client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, interfaceIndex);
-                            client.Client.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastTimeToLive,
-                                DiscoveryMulticastHopLimit);
-                            var multicastAddressV6WithScope = new IPAddress(multicastIpV6.GetAddressBytes(), interfaceIndex);
-                            var multicastEndpointV6 = new IPEndPoint(multicastAddressV6WithScope, DiscoveryPort);
-                            foreach (var announcement in announcements)
-                            {
-                                await client.SendAsync(announcement, multicastEndpointV6, token);
-                            }
-                        }
-                        catch (NetworkInformationException exception)
-                        {
-                            DeviceCommunicationDiagnostics.Debug(
-                                LogCategory,
-                                $"IPv6 announce skipped on unavailable interface {networkInterface.Name}: {exception.Message}");
-                        }
-                        catch (SocketException exception) when (exception.SocketErrorCode is
-                                   SocketError.AddressNotAvailable or SocketError.NetworkDown or SocketError.NetworkUnreachable)
-                        {
-                            DeviceCommunicationDiagnostics.Debug(
-                                LogCategory,
-                                $"IPv6 announce skipped on unavailable interface {networkInterface.Name}: {exception.SocketErrorCode}.");
-                        }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                        catch (Exception exception)
-                        {
-                            DeviceCommunicationDiagnostics.Warning(
-                                LogCategory,
-                                $"IPv6 announce send failed on {networkInterface.Name}: {exception.Message}");
                         }
                     }
                 }
@@ -625,6 +700,20 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 break;
             }
         }
+    }
+
+    private (int Port, byte[][] Payloads)[] GetBroadcastTargets(byte[][] announcements)
+    {
+        var targets = new List<(int Port, byte[][] Payloads)>
+        {
+            (DiscoveryPort, [announcements[0]])
+        };
+        if (_settings.EnableLegacyDeviceCompatibility)
+        {
+            targets.Add((LegacyDiscoveryPort, announcements.Skip(1).ToArray()));
+        }
+
+        return targets.ToArray();
     }
 
     private byte[][] CreateAnnouncementPayloads(DeviceIdentity identity, int tcpPort)
@@ -653,19 +742,28 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
             return [current];
         }
 
-        // 0.1 peers reject 0.2 packets and need their nonce challenge before accepting our identity.
+        info.Version = PreviousDiscoveryProtocolVersion;
+        if (!DeviceDiscoverySignature.TrySign(info, identity.PrivateKey, out signature))
+        {
+            throw new InvalidOperationException("Failed to sign compatibility discovery announcement.");
+        }
+
+        info.Signature = signature;
+        var previous = JsonSerializer.SerializeToUtf8Bytes(
+            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
         info.Version = LegacyDiscoveryProtocolVersion;
         info.PublicKey = string.Empty;
         info.Signature = string.Empty;
         var legacy = JsonSerializer.SerializeToUtf8Bytes(
             info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
-        return [current, legacy];
+        return [current, previous, legacy];
     }
 
     private async Task HandleAnnouncementAsync(
         DiscoveryInfo info,
         IPAddress endpointAddress,
         string localIdHash,
+        int discoveryPort,
         CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(info.Id) ||
@@ -716,15 +814,13 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         var request = new DiscoveryInfo
         {
             MessageType = DiscoveryMessageTypeAuthRequest,
-            Version = string.Equals(info.Version, LegacyDiscoveryProtocolVersion, StringComparison.Ordinal)
-                ? LegacyDiscoveryProtocolVersion
-                : DiscoveryProtocolVersion,
+            Version = info.Version.Trim(),
             Id = info.Id,
             TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             Nonce = nonce
         };
 
-        await SendUnicastAsync(request, new IPEndPoint(endpointAddress, DiscoveryPort), token);
+        await SendUnicastAsync(request, new IPEndPoint(endpointAddress, discoveryPort), token);
     }
 
     private bool TryRefreshKnownDeviceFromAnnouncement(DiscoveryInfo info, IPAddress endpointAddress)
@@ -755,6 +851,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         IPAddress endpointAddress,
         string localIdHash,
         string localPublicKey,
+        int discoveryPort,
         CancellationToken token)
     {
         if (!string.Equals(info.Id, localIdHash, StringComparison.Ordinal))
@@ -787,9 +884,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         var response = new DiscoveryInfo
         {
             MessageType = DiscoveryMessageTypeAuthResponse,
-            Version = string.Equals(info.Version, LegacyDiscoveryProtocolVersion, StringComparison.Ordinal)
-                ? LegacyDiscoveryProtocolVersion
-                : DiscoveryProtocolVersion,
+            Version = info.Version.Trim(),
             Id = localIdHash,
             Name = ResolveDisplayName(),
             OperatingSystem = ResolveOperatingSystemName(),
@@ -809,7 +904,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         DeviceCommunicationDiagnostics.Info(
             LogCategory,
             $"Auth request matched for {endpointAddress}. Responding with TcpPort={tcpPort}.");
-        await SendUnicastAsync(response, new IPEndPoint(endpointAddress, DiscoveryPort), token);
+        await SendUnicastAsync(response, new IPEndPoint(endpointAddress, discoveryPort), token);
     }
 
     private Task HandleAuthResponseAsync(
@@ -843,7 +938,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         DeviceCommunicationDiagnostics.Info(
             LogCategory,
             $"Authenticated device {ShortId(info.PublicKey)} from {endpointAddress}:{info.TcpPort} " +
-            $"using nonce={ShortId(pending.Nonce)}.");
+            $"using nonce={ShortId(pending.Nonce)} protocol={info.Version}.");
         UpsertAuthenticatedDevice(info, endpointAddress);
         return Task.CompletedTask;
     }

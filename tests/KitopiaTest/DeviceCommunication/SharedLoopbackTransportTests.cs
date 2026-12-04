@@ -172,6 +172,9 @@ public sealed class SharedLoopbackTransportTests
 
         await senderHost.StartListeningAsync();
         await receiverHost.StartListeningAsync();
+        Assert.IsTrue(senderHost.TcpPort > 0);
+        Assert.IsTrue(receiverHost.TcpPort > 0);
+        Assert.AreNotEqual(senderHost.TcpPort, receiverHost.TcpPort);
 
         var sender = new ProtocolSender((reader, cancellationToken) =>
             senderHost.SendAsync(

@@ -143,6 +143,11 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     public bool IsListVisible => !IsCompact || !HasConversationSelected;
     public bool IsChatVisible => !IsCompact || HasConversationSelected;
     public bool ShowBackButton => IsCompact && HasConversationSelected;
+    public bool IsLegacyCompatibilityEnabled => _legacyCompatibilityEnabled;
+    public bool CanConfigureLegacyCompatibility => _settings.CanEnableLegacyDeviceCompatibility;
+    public bool CanEnableLegacyDeviceCompatibility => CanConfigureLegacyCompatibility && !_legacyCompatibilityEnabled;
+    public bool ShowLegacyCompatibilityRequiredPrompt => CanEnableLegacyDeviceCompatibility && Conversations.Any(item => item.IsLegacyDevice);
+    public bool ShowMissingDevicesCompatibilityHint => CanConfigureLegacyCompatibility && !Conversations.Any(item => item.IsLegacyDevice);
 
     public GridLength ListColumnWidth => !IsCompact
         ? new GridLength(320)
@@ -296,8 +301,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         SyncDisplayContext();
     }
 
-    private bool CanEnableLegacyCompatibility() =>
-        _settings.CanEnableLegacyDeviceCompatibility && !_settings.EnableLegacyDeviceCompatibility;
+    private bool CanEnableLegacyCompatibility() => CanEnableLegacyDeviceCompatibility;
 
     private string GetSendFailureMessage(Exception exception)
     {
@@ -825,6 +829,8 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
 
         ExecuteOnUiThread(() => {
             UpsertConversation(device);
+            OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
+            OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
             OnPropertyChanged(nameof(CurrentConversationTitle));
             OnPropertyChanged(nameof(CurrentConversationSubtitle));
             SortConversations();
@@ -1031,6 +1037,10 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         if (_legacyCompatibilityEnabled != compatibilityEnabled)
         {
             _legacyCompatibilityEnabled = compatibilityEnabled;
+            OnPropertyChanged(nameof(IsLegacyCompatibilityEnabled));
+            OnPropertyChanged(nameof(CanEnableLegacyDeviceCompatibility));
+            OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
+            OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
             EnableLegacyCompatibilityCommand.NotifyCanExecuteChanged();
             foreach (var item in Conversations)
             {
@@ -1101,6 +1111,8 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(CurrentConversationSubtitle));
         OnPropertyChanged(nameof(HasConversations));
         OnPropertyChanged(nameof(HasNoConversations));
+        OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
+        OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
         SortConversations();
     }
 

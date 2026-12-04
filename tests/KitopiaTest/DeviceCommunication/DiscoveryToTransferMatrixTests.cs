@@ -37,12 +37,15 @@ public sealed class DiscoveryToTransferMatrixTests
         var payloads = InvokePrivateResult<byte[][]>(discoveryService, "CreateAnnouncementPayloads", identity, 23001);
         var announcements = payloads.Select(payload => JsonSerializer.Deserialize<DiscoveryInfo>(payload)!).ToArray();
 
-        CollectionAssert.AreEqual(new[] { "0.2", "0.1" }, announcements.Select(info => info.Version).ToArray());
+        CollectionAssert.AreEqual(new[] { "0.3", "0.2", "0.1" }, announcements.Select(info => info.Version).ToArray());
         var current = announcements[0];
-        var legacy = announcements[1];
+        var previous = announcements[1];
+        var legacy = announcements[2];
         Assert.IsTrue(DeviceDiscoverySignature.VerifyAnnouncement(current, current.TimestampUnixSeconds));
         Assert.AreEqual(identity.PublicKey, current.PublicKey);
-        Assert.IsTrue(Version.Parse("0.1") >= Version.Parse(legacy.Version),
+        Assert.IsTrue(DeviceDiscoverySignature.VerifyAnnouncement(previous, previous.TimestampUnixSeconds));
+        Assert.AreEqual(identity.PublicKey, previous.PublicKey);
+        Assert.IsTrue(Version.Parse("0.2") >= Version.Parse(legacy.Version),
             "The unchanged 0.1 version filter must accept the compatibility announcement.");
         Assert.AreEqual("announce", legacy.MessageType);
         Assert.AreEqual(identity.IdHash, legacy.Id);
@@ -68,8 +71,99 @@ public sealed class DiscoveryToTransferMatrixTests
             settings.EnableLegacyDeviceCompatibility = enabled;
             var payloads = InvokePrivateResult<byte[][]>(discoveryService, "CreateAnnouncementPayloads", identity, 23001);
             var versions = payloads.Select(payload => JsonSerializer.Deserialize<DiscoveryInfo>(payload)!.Version).ToArray();
-            CollectionAssert.AreEqual(enabled ? new[] { "0.2", "0.1" } : new[] { "0.2" }, versions);
+            CollectionAssert.AreEqual(enabled ? new[] { "0.3", "0.2", "0.1" } : new[] { "0.3" }, versions);
         }
+    }
+
+    [TestMethod]
+    public void Discovery_BroadcastTargets_UseNewPortAndOptInLegacyPort()
+    {
+        var identityStore = new FakeIdentityStore(CreateIdentity());
+        var identity = identityStore.EnsureIdentity();
+        var settings = new FakeDeviceCommunicationSettings();
+        using var discoveryService = new DeviceDiscoveryService(settings, identityStore, new FakeLocalDataEndpointProvider(23001));
+        var announcements = InvokePrivateResult<byte[][]>(discoveryService, "CreateAnnouncementPayloads", identity, 23001);
+
+        var currentOnly = InvokePrivateResult<(int Port, byte[][] Payloads)[]>(discoveryService, "GetBroadcastTargets", (object)announcements);
+        CollectionAssert.AreEqual(new[] { 30512 }, currentOnly.Select(target => target.Port).ToArray());
+        CollectionAssert.AreEqual(new[] { "0.3" }, currentOnly[0].Payloads
+            .Select(payload => JsonSerializer.Deserialize<DiscoveryInfo>(payload)!.Version).ToArray());
+
+        settings.EnableLegacyDeviceCompatibility = true;
+        announcements = InvokePrivateResult<byte[][]>(discoveryService, "CreateAnnouncementPayloads", identity, 23001);
+        var compatible = InvokePrivateResult<(int Port, byte[][] Payloads)[]>(discoveryService, "GetBroadcastTargets", (object)announcements);
+        CollectionAssert.AreEqual(new[] { 30512, 49526 }, compatible.Select(target => target.Port).ToArray());
+        CollectionAssert.AreEqual(new[] { "0.3" }, compatible[0].Payloads
+            .Select(payload => JsonSerializer.Deserialize<DiscoveryInfo>(payload)!.Version).ToArray());
+        CollectionAssert.AreEqual(new[] { "0.2", "0.1" }, compatible[1].Payloads
+            .Select(payload => JsonSerializer.Deserialize<DiscoveryInfo>(payload)!.Version).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("0.1")]
+    [DataRow("0.2")]
+    public async Task Discovery_AnnouncementAuthRequestTargetsPortThatReceivedAnnouncement(string protocolVersion)
+    {
+        var localIdentity = CreateIdentity();
+        using var discoveryService = new DeviceDiscoveryService(
+            new FakeDeviceCommunicationSettings(),
+            new FakeIdentityStore(localIdentity),
+            new FakeLocalDataEndpointProvider(23001));
+        using var receiver = new UdpClient(AddressFamily.InterNetwork);
+        receiver.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var localHash = ComputePublicKeyHash(localIdentity.PublicKey);
+        var remoteIdentity = CreateIdentity();
+        var announcement = new DiscoveryInfo
+        {
+            MessageType = "announce",
+            Version = protocolVersion,
+            Id = ComputePublicKeyHash(remoteIdentity.PublicKey),
+            TcpPort = 23002,
+            TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+
+        await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, IPAddress.Loopback,
+            localHash, ((IPEndPoint)receiver.Client.LocalEndPoint!).Port, CancellationToken.None);
+
+        var datagram = await receiver.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var request = JsonSerializer.Deserialize<DiscoveryInfo>(datagram.Buffer);
+        Assert.IsNotNull(request);
+        Assert.AreEqual("auth.request", request.MessageType);
+        Assert.AreEqual(protocolVersion, request.Version);
+    }
+
+    [TestMethod]
+    [DataRow("0.1")]
+    [DataRow("0.2")]
+    public async Task Discovery_AuthRequestResponse_UsesRequestedVersionAndPort(string protocolVersion)
+    {
+        var localIdentity = CreateIdentity();
+        using var discoveryService = new DeviceDiscoveryService(
+            new FakeDeviceCommunicationSettings(),
+            new FakeIdentityStore(localIdentity),
+            new FakeLocalDataEndpointProvider(23001));
+        using var receiver = new UdpClient(AddressFamily.InterNetwork);
+        receiver.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var localHash = ComputePublicKeyHash(localIdentity.PublicKey);
+        const string nonce = "request-nonce";
+        var request = new DiscoveryInfo
+        {
+            MessageType = "auth.request",
+            Version = protocolVersion,
+            Id = localHash,
+            Nonce = nonce
+        };
+
+        await InvokePrivateTask(discoveryService, "HandleAuthRequestAsync", request, IPAddress.Loopback,
+            localHash, localIdentity.PublicKey, ((IPEndPoint)receiver.Client.LocalEndPoint!).Port, CancellationToken.None);
+
+        var datagram = await receiver.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var response = JsonSerializer.Deserialize<DiscoveryInfo>(datagram.Buffer);
+        Assert.IsNotNull(response);
+        Assert.AreEqual("auth.response", response.MessageType);
+        Assert.AreEqual(protocolVersion, response.Version);
+        Assert.IsTrue(DeviceDiscoverySignature.VerifyAuthResponse(
+            response, nonce, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
     }
 
     [TestMethod]
@@ -167,7 +261,7 @@ public sealed class DiscoveryToTransferMatrixTests
         try
         {
             DeviceCommunicationDiagnostics.Current = new DesktopDeviceCommunicationDiagnostics(logger);
-            receiveTask = InvokePrivateTask(discoveryService, "ReceiveLoopAsync", receiver, cancellation.Token);
+            receiveTask = InvokePrivateTask(discoveryService, "ReceiveLoopAsync", receiver, 30512, cancellation.Token);
             await sender.SendAsync(Encoding.UTF8.GetBytes(payload), (IPEndPoint)receiver.Client.LocalEndPoint!);
             var outcome = await sink.ExpectedEvent.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var events = sink.Events.ToArray();
@@ -245,7 +339,7 @@ public sealed class DiscoveryToTransferMatrixTests
             TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
 
-        await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, requestedAddress, localHash, CancellationToken.None);
+        await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, requestedAddress, localHash, 30512, CancellationToken.None);
 
         Assert.AreEqual(1, discoveryService.Devices.Count);
         Assert.AreEqual(0, GetPendingAuthRequestCount(discoveryService));
@@ -344,7 +438,7 @@ public sealed class DiscoveryToTransferMatrixTests
             TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
 
-        await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, remoteAddress, localHash, CancellationToken.None);
+        await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, remoteAddress, localHash, 30512, CancellationToken.None);
 
         Assert.AreEqual(1, discoveryService.Devices.Count);
         Assert.AreEqual(1, GetPendingAuthRequestCount(discoveryService));
@@ -394,7 +488,7 @@ public sealed class DiscoveryToTransferMatrixTests
         };
         var unverifiedAddress = IPAddress.Parse("127.0.0.2");
         await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, unverifiedAddress,
-            localHash, CancellationToken.None);
+            localHash, 49526, CancellationToken.None);
 
         Assert.AreEqual(0, GetPendingAuthRequestCount(discoveryService));
         Assert.AreEqual(verifiedAddress, discoveryService.Devices[0].Ipv4Address);
@@ -420,9 +514,9 @@ public sealed class DiscoveryToTransferMatrixTests
         var localHash = ComputePublicKeyHash(localIdentity.PublicKey);
 
         await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, IPAddress.Loopback,
-            localHash, CancellationToken.None);
+            localHash, 49526, CancellationToken.None);
         await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, IPAddress.Loopback,
-            localHash, CancellationToken.None);
+            localHash, 49526, CancellationToken.None);
 
         Assert.AreEqual(1, GetPendingAuthRequestCount(discoveryService));
     }
@@ -450,10 +544,11 @@ public sealed class DiscoveryToTransferMatrixTests
         announcement.Signature = signature;
 
         await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, IPAddress.Loopback,
-            ComputePublicKeyHash(localIdentity.PublicKey), CancellationToken.None);
+            ComputePublicKeyHash(localIdentity.PublicKey), 30512, CancellationToken.None);
 
         Assert.AreEqual(1, discoveryService.Devices.Count);
         Assert.AreEqual(remoteIdentity.PublicKey, discoveryService.Devices[0].Id);
+        Assert.AreEqual(new Version(0, 2), discoveryService.Devices[0].DiscoveryProtocolVersion);
         Assert.AreEqual(0, GetPendingAuthRequestCount(discoveryService));
     }
 
@@ -475,16 +570,20 @@ public sealed class DiscoveryToTransferMatrixTests
 
         var current = new DiscoveryInfo
         {
-            MessageType = "announce", Version = "0.2", Id = remoteHash, PublicKey = remoteIdentity.PublicKey,
-            TcpPort = 23002, TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            MessageType = "announce",
+            Version = "0.2",
+            Id = remoteHash,
+            PublicKey = remoteIdentity.PublicKey,
+            TcpPort = 23002,
+            TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
         Assert.IsTrue(DeviceDiscoverySignature.TrySign(current, remoteIdentity.PrivateKey, out var signature));
         current.Signature = signature;
-        await InvokePrivateTask(discovery, "HandleAnnouncementAsync", current, IPAddress.Loopback, localHash, CancellationToken.None);
+        await InvokePrivateTask(discovery, "HandleAnnouncementAsync", current, IPAddress.Loopback, localHash, 30512, CancellationToken.None);
         Assert.AreEqual(new Version(0, 2), device.DiscoveryProtocolVersion);
 
         var compatibility = new DiscoveryInfo { MessageType = "announce", Version = "0.1", Id = remoteHash, TcpPort = 23002 };
-        await InvokePrivateTask(discovery, "HandleAnnouncementAsync", compatibility, IPAddress.Loopback, localHash, CancellationToken.None);
+        await InvokePrivateTask(discovery, "HandleAnnouncementAsync", compatibility, IPAddress.Loopback, localHash, 49526, CancellationToken.None);
         Assert.AreEqual(new Version(0, 2), device.DiscoveryProtocolVersion);
 
         foreach (var port in new[] { 23002, 23003 })
@@ -530,7 +629,7 @@ public sealed class DiscoveryToTransferMatrixTests
             TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
         await InvokePrivateTask(discoveryService, "HandleAnnouncementAsync", announcement, requestedAddress,
-            localHash, CancellationToken.None);
+            localHash, 30512, CancellationToken.None);
 
         Assert.AreEqual(0, GetPendingAuthRequestCount(discoveryService));
         Assert.AreEqual(1, GetVerifiedEndpointCount(discoveryService, remoteIdentity.PublicKey));

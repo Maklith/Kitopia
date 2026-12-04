@@ -16,6 +16,7 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
 {
     private const string LogCategory = "TcpLocalDataListener";
     private const int MaximumConcurrentConnections = 32;
+    private const int PreferredTcpPort = 53317;
     private const long MinimumBytesPerWindow = 64 * 1024;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan EnvelopeTimeout = TimeSpan.FromSeconds(15);
@@ -80,10 +81,22 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                 _certificate = _transportSecurity.CreateIdentityCertificate("CN=Kitopia-Local-Tcp");
             }
 
-            var listener = new TcpListener(IPAddress.IPv6Any, 0);
+            var listener = new TcpListener(IPAddress.IPv6Any, PreferredTcpPort);
             listener.Server.DualMode = true;
-            listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            listener.Start();
+            listener.Server.ExclusiveAddressUse = true;
+            try
+            {
+                listener.Start();
+            }
+            catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                listener.Stop();
+                listener = new TcpListener(IPAddress.IPv6Any, 0);
+                listener.Server.DualMode = true;
+                listener.Server.ExclusiveAddressUse = true;
+                listener.Start();
+            }
+
             if (listener.LocalEndpoint is not IPEndPoint localEndPoint)
             {
                 listener.Stop();

@@ -13,6 +13,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.ViewModel.Main;
 using Kitopia.Desktop.Services;
+using Kitopia.Feature.Avalonia.Controls;
 using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
 using Kitopia.Feature.Avalonia.DeviceCommunication.Views;
@@ -47,15 +48,113 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             new FakeChatAttachmentStore(), new FakeChatPlatformService(), settings, new FakeToastService(), postToUi: action => action());
 
         Assert.IsTrue(viewModel.Conversations.All(item => item.IsLegacyDevice && item.CanEnableLegacyCompatibility));
+        Assert.IsTrue(viewModel.ShowLegacyCompatibilityRequiredPrompt);
+        Assert.IsFalse(viewModel.ShowMissingDevicesCompatibilityHint);
         viewModel.Conversations[0].EnableLegacyCompatibilityCommand!.Execute(null);
         Assert.IsTrue(settings.EnableLegacyDeviceCompatibility);
         Assert.IsTrue(viewModel.Conversations.All(item => item.IsLegacyCompatibilityEnabled && !item.CanEnableLegacyCompatibility));
+        Assert.IsFalse(viewModel.ShowLegacyCompatibilityRequiredPrompt);
+        Assert.IsFalse(viewModel.ShowMissingDevicesCompatibilityHint);
         Assert.IsFalse(viewModel.EnableLegacyCompatibilityCommand.CanExecute(null));
 
         settings.EnableLegacyDeviceCompatibility = false;
         viewModel.SyncDisplayContext();
         Assert.IsTrue(viewModel.Conversations.All(item => !item.IsLegacyCompatibilityEnabled && item.CanEnableLegacyCompatibility));
         Assert.IsTrue(viewModel.EnableLegacyCompatibilityCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task LegacyCompatibility_UnavailableHost_HidesConfigurationActionsAndKeepsEmptyState()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(() =>
+        {
+            using var discovery = new FakeDiscoveryService(
+                new DiscoveredDevice { Id = "legacy", Name = "Older Windows PC", OperatingSystem = "Windows", DiscoveryProtocolVersion = new Version(0, 1) });
+            var settings = new FakeDeviceCommunicationSettings { CanEnableLegacyDeviceCompatibility = false };
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), settings, new FakeToastService(), postToUi: action => action());
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 600, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(page.GetVisualDescendants().OfType<HoverFlyoutButton>()
+                    .Single(button => button.Name == "MissingDevicesCompatibilityHint").IsEffectivelyVisible);
+                var warning = page.GetVisualDescendants().OfType<HoverFlyoutButton>()
+                    .Single(button => button.Name == "LegacyDeviceWarning");
+                Assert.IsTrue(warning.IsEffectivelyVisible);
+                window.MouseMove(warning.TranslatePoint(new Point(10, 10), window)!.Value);
+                Dispatcher.UIThread.RunJobs();
+                var content = (Control)((Flyout)warning.Flyout!).Content!;
+                Assert.IsFalse(content.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.Name == "EnableLegacyCompatibilityButton").IsEffectivelyVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            using var emptyDiscovery = new FakeDiscoveryService();
+            var emptySettings = new FakeDeviceCommunicationSettings { CanEnableLegacyDeviceCompatibility = false };
+            using var emptyViewModel = new DeviceCommunicationPageViewModel(emptyDiscovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), emptySettings, new FakeToastService(), postToUi: action => action());
+            var emptyPage = new DeviceCommunicationPage { DataContext = emptyViewModel };
+            var emptyWindow = new Window { Width = 800, Height = 600, Content = emptyPage };
+            try
+            {
+                emptyWindow.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(emptyPage.GetVisualDescendants().OfType<TextBlock>().Any(text =>
+                    text.IsEffectivelyVisible && text.Text == Lang.Get("lang.kitopia.no_online_devices")));
+                Assert.IsFalse(emptyPage.GetVisualDescendants().OfType<HoverFlyoutButton>()
+                    .Any(button => button.Name == "MissingDevicesCompatibilityHint" && button.IsEffectivelyVisible));
+            }
+            finally
+            {
+                emptyWindow.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task MissingDevicesCompatibilityHint_ShowsWhenNoLegacyPeerIsKnown()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(() =>
+        {
+            using var discovery = new FakeDiscoveryService();
+            var settings = new FakeDeviceCommunicationSettings { CanEnableLegacyDeviceCompatibility = true };
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), settings, new FakeToastService(), postToUi: action => action());
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 600, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var hint = page.GetVisualDescendants().OfType<HoverFlyoutButton>()
+                    .Single(button => button.Name == "MissingDevicesCompatibilityHint");
+                Assert.IsTrue(hint.IsEffectivelyVisible);
+                window.MouseMove(hint.TranslatePoint(new Point(10, 10), window)!.Value);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(hint.Flyout!.IsOpen);
+                var content = (Control)((Flyout)hint.Flyout).Content!;
+                Assert.IsTrue(content.GetVisualDescendants().OfType<TextBlock>().Any(text =>
+                    text.Text == Lang.Get("lang.kitopia.legacy_device_compatibility_required")));
+                Assert.IsTrue(content.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.Name == "EnableLegacyCompatibilityHintButton").IsEffectivelyVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
     }
 
     [TestMethod]
@@ -82,9 +181,23 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
+                var requiredPrompt = page.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(text => text.Text == Lang.Get("lang.kitopia.legacy_device_compatibility_prompt"));
+                Assert.IsTrue(requiredPrompt.IsEffectivelyVisible);
+                var footerEnableButton = page.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.Name == "EnableLegacyCompatibilityFooterButton");
+                Assert.IsTrue(footerEnableButton.IsEffectivelyVisible);
+                Assert.IsNotNull(footerEnableButton.Command);
+                Assert.IsFalse(page.GetVisualDescendants().OfType<HoverFlyoutButton>()
+                    .Single(button => button.Name == "MissingDevicesCompatibilityHint").IsEffectivelyVisible);
+
                 var indicators = page.GetVisualDescendants().OfType<Button>().Where(button => button.Name == "LegacyDeviceWarning").ToArray();
                 Assert.AreEqual(3, indicators.Length);
                 var indicator = indicators.Single(button => button.IsEffectivelyVisible);
+                var indicatorContainer = indicator.GetVisualParent() as StackPanel;
+                Assert.IsNotNull(indicatorContainer);
+                Assert.AreEqual(2, Grid.GetRow(indicatorContainer));
+                Assert.AreEqual(1, Grid.GetColumn(indicatorContainer));
                 var openedCount = 0;
                 var closedCount = 0;
                 indicator.Flyout!.Opened += (_, _) => openedCount++;
@@ -164,7 +277,12 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 popup.MouseUp(position, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(settings.EnableLegacyDeviceCompatibility);
+                Assert.IsFalse(viewModel.CanEnableLegacyDeviceCompatibility);
+                await Task.Delay(50);
+                Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(enableButton.IsVisible);
+                Assert.IsFalse(footerEnableButton.IsVisible);
+
                 Assert.IsTrue(content.GetVisualDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible &&
                     text.Text == Lang.Get("lang.kitopia.legacy_device_compatibility_enabled")));
                 window.Content = null;

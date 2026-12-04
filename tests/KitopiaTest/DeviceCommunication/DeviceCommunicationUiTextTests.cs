@@ -9,14 +9,15 @@ public class DeviceCommunicationUiTextTests
     [TestMethod]
     [DataRow(null, false)]
     [DataRow("0.1", true)]
-    [DataRow("0.2", false)]
+    [DataRow("0.2", true)]
     [DataRow("0.3", false)]
     public void DeviceConversationItem_ProtocolVersion_OnlyOlderKnownVersionsShowWarning(string? version, bool expected)
     {
         var conversation = new DeviceConversationItem("peer");
         conversation.ApplyDevice(new DiscoveredDevice
         {
-            Id = "peer", DiscoveryProtocolVersion = version is null ? null : Version.Parse(version)
+            Id = "peer",
+            DiscoveryProtocolVersion = version is null ? null : Version.Parse(version)
         });
 
         Assert.AreEqual(expected, conversation.IsLegacyDevice);
