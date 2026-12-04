@@ -1086,9 +1086,15 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
         foreach (var result in SearchResultRanker.Rank(results, config.lastOpens, DateTime.Now))
         {
-            resultItems.Add(existingItems is not null && existingItems.TryGetValue(result.Source.OnlyKey, out var item)
-                ? item
-                : ToSearchViewItem(result, starredKeys, pinnedKeys));
+            if (existingItems is not null && existingItems.TryGetValue(result.Source.OnlyKey, out var item))
+            {
+                if (result.CharMatchResults is not null) item.PinyinItem = result.CharMatchResults;
+                resultItems.Add(item);
+            }
+            else
+            {
+                resultItems.Add(ToSearchViewItem(result, starredKeys, pinnedKeys));
+            }
             if (resultItems.Count >= limit) return resultItems;
         }
 

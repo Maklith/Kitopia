@@ -1924,9 +1924,11 @@ public sealed class SearchWindowKeyboardTests
                     Assert.IsFalse(model.PinnedItems.Contains(topmostItems[0]));
                     var results = window.FindControl<ListBox>("dataGrid")!;
                     var row = results.ContainerFromIndex(model.Items.IndexOf(topmostItems[0]))!;
-                    Assert.IsTrue(row.GetVisualDescendants().OfType<Button>()
-                        .Any(button => button.Name == "Item" && button.Classes.Contains("mini")),
-                        "Mini actions retain compact-row styling in the unified list.");
+                    var itemButton = row.GetVisualDescendants().OfType<Button>()
+                        .Single(button => button.Name == "Item");
+                    Assert.IsFalse(itemButton.Classes.Contains("mini"),
+                        "Actions must render with standard row styling in the unified list.");
+                    Assert.AreEqual(new Thickness(12, 6), itemButton.Padding);
                 }
             }
             finally
@@ -1935,6 +1937,72 @@ public sealed class SearchWindowKeyboardTests
             }
 
             return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public async Task LocalizedActionSuggestion_SearchPinyin_HighlightsMatchedTextAndUsesStandardRowSizing()
+    {
+        await RunAsync(async (window, model, _) =>
+        {
+            var previousLanguage = Lang.Current.Language;
+            Lang.Current.UseLanguage("zh-CN");
+            try
+            {
+                var index = (SearchServicesProxy)ServiceManager.Services!.GetRequiredService<IIndexService>();
+                index.CreateTransientCharMatches = (entry, query) =>
+                    entry.OnlyKey == "kitopia/settings" && query == "sz"
+                        ? [true, true, false, false, false]
+                        : null;
+                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                using var registration = registry.Register(KitopiaActions.Create()
+                    .Single(action => action.Definition.Id == "kitopia/settings"));
+
+                model.Search = "sz";
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (!model.Items.Any(item => item.ActionId == "kitopia/settings") && sw.ElapsedMilliseconds < 2000)
+                {
+                    await Task.Delay(20);
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                var settingsItem = model.Items.Single(item => item.ActionId == "kitopia/settings");
+                CollectionAssert.AreEqual(new[] { true, true, false, false, false }, settingsItem.PinyinItem);
+
+                var results = window.FindControl<ListBox>("dataGrid")!;
+                var row = results.ContainerFromIndex(model.Items.IndexOf(settingsItem))!;
+                var itemButton = row.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.Name == "Item");
+                Assert.IsFalse(itemButton.Classes.Contains("mini"));
+                Assert.AreEqual(new Thickness(12, 6), itemButton.Padding);
+
+                var icon = itemButton.GetVisualDescendants().OfType<FontIcon>()
+                    .Single(fontIcon => fontIcon.Classes.Contains("search-item-icon"));
+                Assert.AreEqual(48, icon.Width);
+                Assert.AreEqual(48, icon.Height);
+
+                var title = itemButton.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(textBlock => textBlock.Classes.Contains("search-item-title"));
+                Assert.AreEqual(16, title.FontSize);
+                Assert.IsNotNull(title.Inlines);
+                Assert.HasCount(2, title.Inlines);
+                var matchedRun = (Run)title.Inlines[0];
+                var unmatchedRun = (Run)title.Inlines[1];
+                Assert.AreEqual("设置", matchedRun.Text);
+                Assert.AreSame(Brushes.OrangeRed, matchedRun.Foreground);
+                Assert.AreEqual("与更新", unmatchedRun.Text);
+                Assert.AreNotSame(Brushes.OrangeRed, unmatchedRun.Foreground);
+                Assert.AreEqual(title.Foreground, unmatchedRun.Foreground);
+
+                Lang.Current.UseLanguage("en-US");
+                Dispatcher.UIThread.RunJobs();
+                Assert.HasCount(1, title.Inlines);
+                Assert.AreEqual(Lang.Get("lang.kitopia.settings_and_updates"), ((Run)title.Inlines[0]).Text);
+            }
+            finally
+            {
+                Lang.Current.UseLanguage(previousLanguage);
+            }
         });
     }
 
@@ -2079,6 +2147,7 @@ public sealed class SearchWindowKeyboardTests
     {
         public TaskCompletionSource<SearchViewItem> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<SearchIndexResult> Results { get; set; } = [];
+        public Func<SearchEntry, string, bool[]?>? CreateTransientCharMatches { get; set; }
         public IReadOnlyList<string> LastTransientSearchDisplayNames { get; private set; } = [];
         public Func<string, Bitmap?>? CreateFileIcon { get; set; }
         public IReadOnlyList<WindowInfo> Windows { get; set; } = [];
@@ -2134,7 +2203,8 @@ public sealed class SearchWindowKeyboardTests
                 LastTransientSearchDisplayNames = transientEntries.Select(entry => entry.DisplayName).ToArray();
                 var transientResults = transientEntries
                     .Where(entry => IndexService.MatchesPinyinText(entry.DisplayName, query))
-                    .Select((entry, index) => new SearchIndexResult(entry, 1d / (61 + index), null));
+                    .Select((entry, index) => new SearchIndexResult(entry, 1d / (61 + index),
+                        CreateTransientCharMatches?.Invoke(entry, query)));
                 return Results.Concat(transientResults).ToArray();
             }
             if (targetMethod.Name == nameof(IIndexService.SearchAsync))

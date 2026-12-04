@@ -16,10 +16,11 @@ public class ItemNameMatchCtr : IMultiValueConverter
         var searchViewItem = values.Count > 1 ? values[1] as SearchViewItem : null;
         if (searchViewItem is not SearchViewItem str) return new InlineCollection();
 
+        var displayName = str.ItemDisplayName is null ? string.Empty : Lang.Get(str.ItemDisplayName);
         InlineCollection list = new();
-        if (str.PinyinItem == null || str.PinyinItem.Length == 0 || str.PinyinItem.Length != str.ItemDisplayName?.Length)
+        if (str.PinyinItem == null || str.PinyinItem.Length == 0 || str.PinyinItem.Length != displayName.Length)
         {
-            list.Add(new Run(Lang.Get(str.ItemDisplayName)));
+            list.Add(new Run(displayName));
             return list;
         }
 
@@ -29,7 +30,7 @@ public class ItemNameMatchCtr : IMultiValueConverter
         for (var i = 1; i <= str.PinyinItem.Length; i++)
         {
             if (i < str.PinyinItem.Length && str.PinyinItem[i] == currentMatched) continue;
-            var inline = new Run(str.ItemDisplayName[spanStart..i]);
+            var inline = new Run(displayName[spanStart..i]);
             if (currentMatched) inline.Foreground = Brushes.OrangeRed;
             list.Add(inline);
             if (i < str.PinyinItem.Length)
