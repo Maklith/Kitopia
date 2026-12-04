@@ -35,7 +35,9 @@ public sealed class PluginHostRuntimeTests
     [DataRow("1.2.3-beta.2", "1.2.3-rc.*", false)]
     [DataRow("1.0.0-beta.2", "[1.0.0-beta.2]", true)]
     [DataRow("1.0.0-BETA.2", "[1.0.0-beta.2]", true)]
-    [DataRow("1.5.0-beta.2", "[1.0.0,2.0.0)", false)]
+    [DataRow("1.5.0-beta.2", "[1.0.0,2.0.0)", true)]
+    [DataRow("1.7.0-rc.1", "[1.5.0,2.0.0)", true)]
+    [DataRow("1.7.0-rc.1", "[1.7.0,2.0.0)", false)]
     [DataRow("1.5.0-beta.2", "[1.0.0-beta.1,2.0.0)", true)]
     [DataRow("1.5.0-beta.2", "(,2.0.0-beta.1)", true)]
     [DataRow("0.3.5.1", "*", true)]
@@ -47,7 +49,7 @@ public sealed class PluginHostRuntimeTests
     [DataRow("1.0.0", "^1.0.0", false)]
     [DataRow("1.0.0", "1.0.0 - 2.0.0", false)]
     [DataRow("1.0.0", ">=1.0.0", false)]
-    public void VersionInRange_NuGetRangesAndPrereleasePolicy_AreEnforced(string version, string range, bool expected)
+    public void VersionInRange_NuGetSemVerRanges_UseIntervalBounds(string version, string range, bool expected)
         => Assert.AreEqual(expected, PluginDependencyService.VersionInRange(version, range));
 
     [TestMethod]
@@ -96,9 +98,11 @@ public sealed class PluginHostRuntimeTests
     [DataRow("1.0.0-beta.1", "*-*", true)]
     [DataRow("1.0.0-beta.1", "[1.0.0-beta.1]", true)]
     [DataRow("1.0.0-beta.1", "[1.0.0-beta.2,2.0.0)", false)]
-    [DataRow("1.0.0-beta.1", "[1.0.0,2.0.0)", false)]
+    [DataRow("1.5.0-beta.2", "[1.0.0,2.0.0)", true)]
+    [DataRow("1.7.0-rc.1", "[1.5.0,2.0.0)", true)]
+    [DataRow("1.7.0-rc.1", "[1.7.0,2.0.0)", false)]
     [DataRow("1.0.0-beta.1+build.2", "[1.0.0-beta.1+build.1]", true)]
-    public void CheckDependencies_HostVersion_UsesNuGetRanges(string version, string range, bool expected)
+    public void CheckDependencies_HostVersion_UsesCompatibilityBounds(string version, string range, bool expected)
     {
         var previousVersion = ConfigManger.Version;
         ConfigManger.Version = NuGetVersion.Parse(version);
@@ -108,7 +112,9 @@ public sealed class PluginHostRuntimeTests
             {
                 PluginBaseInfo = new PluginBaseInfo
                 {
-                    Name = "Test plugin", NameSign = "test", Version = "1.0.0",
+                    Name = "Test plugin",
+                    NameSign = "test",
+                    Version = "1.0.0",
                     Dependencies = new Dictionary<string, string> { ["Kitopia"] = range }
                 }
             };
@@ -135,11 +141,32 @@ public sealed class PluginHostRuntimeTests
     }
 
     [TestMethod]
+    public void CheckDependencies_EnabledPrereleaseDependencyWithinRange_CanLoad()
+    {
+        var available = new PluginBaseInfo
+        {
+            Name = "Dependency",
+            NameSign = "dependency",
+            Version = "1.7.0-rc.1",
+            Dependencies = new Dictionary<string, string>()
+        };
+
+        var (canLoad, results) = PluginDependencyService.CheckDependencies(
+            [available], new Dictionary<string, string> { ["dependency"] = "[1.5.0,2.0.0)" }, ["dependency"]);
+
+        Assert.IsTrue(canLoad);
+        Assert.IsEmpty(results);
+    }
+
+    [TestMethod]
     public void CheckDependencies_InstalledOutsideFloatingRange_ReportsMismatch()
     {
         var available = new PluginBaseInfo
         {
-            Name = "Dependency", NameSign = "dependency", Version = "0.3.5.1", Dependencies = new()
+            Name = "Dependency",
+            NameSign = "dependency",
+            Version = "0.3.5.1",
+            Dependencies = new()
         };
         var (canLoad, results) = PluginDependencyService.CheckDependencies(
             [available], new Dictionary<string, string> { ["dependency"] = "0.2.*" }, ["dependency"]);

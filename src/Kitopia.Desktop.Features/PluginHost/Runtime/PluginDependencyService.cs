@@ -59,11 +59,8 @@ public class PluginDependencyService
 
     private static bool SatisfiesDependency(NuGetVersion version, VersionRange range)
     {
-        // Satisfies checks interval bounds only; floating patterns and prerelease opt-in are separate.
-        return range.Satisfies(version) &&
-               (range.Float is not null
-                   ? range.Float.Satisfies(version)
-                   : !version.IsPrerelease || range.MinVersion?.IsPrerelease == true || range.MaxVersion?.IsPrerelease == true);
+        // Preserve floating-pattern matching while using the same interval semantics for host and plugin versions.
+        return range.Satisfies(version) && (range.Float is null || range.Float.Satisfies(version));
     }
 
     /// <summary>
