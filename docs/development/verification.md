@@ -101,3 +101,5 @@ cargo clippy --all-targets --all-features -- -D warnings
 ```
 
 The uninstaller is a separate crate. Check it from its own directory or use `--manifest-path modern_uninstaller_r/Cargo.toml`. For prepared installer inputs, `scripts/build_release.ps1 -Target x86_64-pc-windows-msvc` also supports `aarch64-pc-windows-msvc`; consult the script before changing packaging.
+
+Installer update eligibility is shared by GUI and silent installation through `installer/ModernInstallerR/src/version.rs` and `installer_engine::validate_install`. It accepts legacy numeric versions (including four-part versions) and NuGet prerelease labels such as `1.7.0-rc.1`; labels compare case-insensitively, numeric label components compare numerically, and build metadata does not affect precedence. A release sorts after its prereleases. Do not revert to numeric-only parsing: an unrecognized incoming version is not considered an update and causes an existing non-empty install directory to be rejected. Run `cargo test --lib` in the installer submodule for the version and occupied-directory upgrade regressions.
