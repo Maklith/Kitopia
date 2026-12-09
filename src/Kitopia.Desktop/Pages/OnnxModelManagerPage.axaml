@@ -279,16 +279,17 @@
                                             <TextBlock Text="{DynamicResource 'lang.kitopia.model_files_missing'}" IsVisible="{Binding ModelInfo.Model.NeedDownload}"
                                                        FontSize="12" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Panel>
-                                        <controls:DownloadButton DataContext="{Binding ModelInfo.Model, DataType={x:Type pages:OnnxModelRuntimeSelection}}"
-                                                                 x:DataType="onnx:OnnxModelInfo"
-                                                                 IsVisible="{Binding !IsBundled}"
-                                                                 NeedDownload="{Binding NeedDownload}"
-                                                                 CanDownload="{Binding CanDownload}"
-                                                                 IsDownloading="{Binding IsDownloading}"
-                                                                 IsIndeterminate="{Binding IsIndeterminate}"
-                                                                 Progress="{Binding Progress}"
-                                                                 DownloadCommand="{Binding DownloadCommand}"
-                                                                 CancelCommand="{Binding CancelCommand}" />
+                                        <Panel DataContext="{Binding ModelInfo.Model}">
+                                            <controls:DownloadButton x:DataType="onnx:OnnxModelInfo"
+                                                                     IsVisible="{Binding !IsBundled}"
+                                                                     NeedDownload="{Binding NeedDownload}"
+                                                                     CanDownload="{Binding CanDownload}"
+                                                                     IsDownloading="{Binding IsDownloading}"
+                                                                     IsIndeterminate="{Binding IsIndeterminate}"
+                                                                     Progress="{Binding Progress}"
+                                                                     DownloadCommand="{Binding DownloadCommand}"
+                                                                     CancelCommand="{Binding CancelCommand}" />
+                                        </Panel>
                                     </Panel>
                                 </DataTemplate>
                             </DataGridTemplateColumn>

@@ -281,7 +281,8 @@
                             <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Transient"
                                     FlyoutPresenterTheme="{DynamicResource KitopiaWarningFlyoutPresenter}">
                                 <HeaderedContentControl MaxWidth="360" Theme="{DynamicResource KitopiaWarningCard}"
-                                                        DataContext="{Binding #DeviceCommunicationPageRoot.DataContext}"
+                                                        x:DataType="vm:DeviceCommunicationPageViewModel"
+                                                        DataContext="{Binding #DeviceCommunicationPageRoot.((vm:DeviceCommunicationPageViewModel)DataContext)}"
                                                         Header="{DynamicResource lang.kitopia.legacy_device}">
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="{DynamicResource lang.kitopia.legacy_device_compatibility_required}"
