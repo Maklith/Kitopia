@@ -39,10 +39,11 @@
     <SolidColorBrush x:Key="KitopiaAvatarBackground" Color="{DynamicResource KitopiaAccentColor}" Opacity="0.15" />
     <SolidColorBrush x:Key="KitopiaAvatarForeground" Color="{DynamicResource KitopiaAccentColor}" />
 
-    <!-- Fluent ToggleSwitch Accent Color -->
-    <SolidColorBrush x:Key="ToggleSwitchContainerCheckedBackground" Color="{DynamicResource KitopiaAccentColor}" />
+    <!-- Semi ToggleSwitch Accent Color -->
+    <SolidColorBrush x:Key="ToggleSwitchContainerCheckedDefaultBackground" Color="{DynamicResource KitopiaAccentColor}" />
     <SolidColorBrush x:Key="ToggleSwitchContainerCheckedPointeroverBackground" Color="{DynamicResource KitopiaAccentHoverColor}" />
     <SolidColorBrush x:Key="ToggleSwitchContainerCheckedPressedBackground" Color="{DynamicResource KitopiaAccentActiveColor}" />
+    <SolidColorBrush x:Key="ToggleSwitchContainerCheckedDisabledBackground" Color="{DynamicResource KitopiaAccentColor}" Opacity="0.4" />
 
     <!-- Navigation / ListBox Item Hover & Select Tokens -->
     <SolidColorBrush x:Key="ListBoxItemPointeroverBackground" Color="#1FFFFFFF" />

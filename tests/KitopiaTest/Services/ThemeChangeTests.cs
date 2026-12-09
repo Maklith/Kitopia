@@ -249,7 +249,8 @@ public sealed class ThemeChangeTests
             var brushes = new[]
             {
                 "KitopiaPrimaryBrush", "KitopiaBadgeCurrentForeground", "KitopiaBadgeTagForeground",
-                "KitopiaAvatarForeground", "ToggleSwitchContainerCheckedBackground",
+                "KitopiaAvatarForeground", "ToggleSwitchContainerCheckedDefaultBackground",
+                "ToggleSwitchContainerCheckedDisabledBackground",
                 "KitopiaPrimaryHoverBrush", "ToggleSwitchContainerCheckedPointeroverBackground",
                 "KitopiaPrimaryActiveBrush", "ToggleSwitchContainerCheckedPressedBackground",
                 "KitopiaPrimaryLightBrush", "KitopiaBadgeCurrentBackground", "KitopiaBadgeTagBackground",
@@ -298,8 +299,100 @@ public sealed class ThemeChangeTests
                 }
                 Assert.AreEqual(dark ? 0.15 : 1, brushes["KitopiaAvatarBackground"].Opacity);
                 Assert.AreEqual(dark ? 0.22 : 1, brushes["KitopiaBadgeTagHoverBackground"].Opacity);
+                Assert.AreEqual(0.4, brushes["ToggleSwitchContainerCheckedDisabledBackground"].Opacity);
                 Assert.AreEqual(primary, ((ISolidColorBrush)button.Background!).Color,
                     "The window's explicit theme must retain its own palette when the application uses another theme.");
+            }
+            finally
+            {
+                window.Close();
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ToggleSwitch_CheckedStates_UseAccentColorsAndTrackChanges(bool dark)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
+        await session.Dispatch(async () =>
+        {
+            var application = Application.Current!;
+            var firstColor = Color.Parse("#7C3AED");
+            SetSystemColors(dark, firstColor);
+            using var service = new ThemeChange();
+            service.changeTo(dark ? "theme_dark" : "theme_light");
+            service.SetAccentColor(true, "#0064FA");
+            Dispatcher.UIThread.RunJobs();
+
+            var toggleSwitch = new ToggleSwitch
+            {
+                IsChecked = true,
+                OnContent = null,
+                OffContent = null,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top
+            };
+            var window = new Window { Width = 200, Height = 100, Content = toggleSwitch };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+                var variant = application.ActualThemeVariant;
+                var primaryBrush = (ISolidColorBrush)application.FindResource(variant, "KitopiaPrimaryBrush")!;
+                var hoverBrush = (ISolidColorBrush)application.FindResource(variant, "KitopiaPrimaryHoverBrush")!;
+                var activeBrush = (ISolidColorBrush)application.FindResource(variant, "KitopiaPrimaryActiveBrush")!;
+
+                var container = toggleSwitch.GetVisualDescendants().OfType<Border>()
+                    .Single(b => b.Name == "SwitchBackgroundBorder");
+                var point = container.TranslatePoint(new Point(container.Bounds.Width / 2, container.Bounds.Height / 2), window)!.Value;
+
+                // Default checked state must use accent color, not Semi green.
+                Assert.AreEqual(primaryBrush.Color, ((ISolidColorBrush)container.Background!).Color);
+
+                // Pointerover checked state.
+                window.MouseMove(point);
+                await Task.Delay(250);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(toggleSwitch.IsPointerOver, "ToggleSwitch should be pointerover.");
+                Assert.AreEqual(hoverBrush.Color, ((ISolidColorBrush)container.Background!).Color);
+
+                // Pressed checked state.
+                window.MouseDown(point, MouseButton.Left);
+                await Task.Delay(250);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(activeBrush.Color, ((ISolidColorBrush)container.Background!).Color);
+                window.MouseUp(point, MouseButton.Left);
+                window.MouseMove(new Point(0, 0));
+                await Task.Delay(250);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(false, toggleSwitch.IsChecked);
+
+                // Re-check and verify system accent change updates existing checked ToggleSwitch.
+                toggleSwitch.IsChecked = true;
+                var nextColor = Color.Parse("#C42B1C");
+                SetSystemColors(dark, nextColor);
+                await Task.Delay(250);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                var nextPrimary = ((ISolidColorBrush)application.FindResource(variant, "KitopiaPrimaryBrush")!).Color;
+                Assert.AreEqual(nextPrimary, ((ISolidColorBrush)container.Background!).Color);
+
+                // Disabled checked state uses accent disabled brush, not Semi green.
+                toggleSwitch.IsEnabled = false;
+                await Task.Delay(250);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                var disabledBrush = (ISolidColorBrush)container.Background!;
+                Assert.AreEqual(nextPrimary, disabledBrush.Color);
+                Assert.AreEqual(0.4, disabledBrush.Opacity);
             }
             finally
             {
