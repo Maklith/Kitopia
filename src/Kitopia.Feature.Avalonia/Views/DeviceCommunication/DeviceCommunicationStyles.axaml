@@ -6,12 +6,40 @@
             <SolidColorBrush x:Key="KitopiaBadgeWarningBackground" Color="#FFF4CE" />
             <SolidColorBrush x:Key="KitopiaBadgeWarningForeground" Color="#B74700" />
             <SolidColorBrush x:Key="KitopiaBadgeWarningBorder" Color="#33B74700" />
+            <SolidColorBrush x:Key="KitopiaDevicePanelBackground" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDevicePanelBorder" Color="#12000000" />
+            <SolidColorBrush x:Key="KitopiaDeviceSubtleCardBackground" Color="#A6FFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceSubtleCardBorder" Color="#12000000" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardBackground" Color="#CCFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardPointeroverBackground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardSelectedBackground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardBorder" Color="#14000000" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardPointeroverBorder" Color="#28000000" />
+            <BoxShadows x:Key="KitopiaDeviceCardBoxShadow">0 1 2 0 #0A000000</BoxShadows>
+            <BoxShadows x:Key="KitopiaDeviceCardPointeroverBoxShadow">0 4 12 0 #14000000, 0 1 3 0 #0A000000</BoxShadows>
+            <SolidColorBrush x:Key="KitopiaDeviceStatusOnlineBrush" Color="#10B981" />
+            <SolidColorBrush x:Key="KitopiaDeviceStatusOfflineBrush" Color="#9CA3AF" />
+            <SolidColorBrush x:Key="KitopiaDeviceMetaDividerBrush" Color="#0F000000" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="KitopiaWarningSurfaceBackground" Color="#242424" />
             <SolidColorBrush x:Key="KitopiaBadgeWarningBackground" Color="#33B74700" />
             <SolidColorBrush x:Key="KitopiaBadgeWarningForeground" Color="#FFBD7A" />
             <SolidColorBrush x:Key="KitopiaBadgeWarningBorder" Color="#66FFBD7A" />
+            <SolidColorBrush x:Key="KitopiaDevicePanelBackground" Color="#59242424" />
+            <SolidColorBrush x:Key="KitopiaDevicePanelBorder" Color="#1AFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceSubtleCardBackground" Color="#802C2C32" />
+            <SolidColorBrush x:Key="KitopiaDeviceSubtleCardBorder" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardBackground" Color="#8C2B2B31" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardPointeroverBackground" Color="#B836363E" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardSelectedBackground" Color="#C234343D" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardBorder" Color="#1EFFFFFF" />
+            <SolidColorBrush x:Key="KitopiaDeviceCardPointeroverBorder" Color="#38FFFFFF" />
+            <BoxShadows x:Key="KitopiaDeviceCardBoxShadow">0 1 3 0 #26000000</BoxShadows>
+            <BoxShadows x:Key="KitopiaDeviceCardPointeroverBoxShadow">0 4 14 0 #42000000, 0 1 3 0 #26000000</BoxShadows>
+            <SolidColorBrush x:Key="KitopiaDeviceStatusOnlineBrush" Color="#34D399" />
+            <SolidColorBrush x:Key="KitopiaDeviceStatusOfflineBrush" Color="#6B7280" />
+            <SolidColorBrush x:Key="KitopiaDeviceMetaDividerBrush" Color="#18FFFFFF" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
     <ControlTheme x:Key="KitopiaWarningIndicatorButton" TargetType="Button" BasedOn="{StaticResource BorderlessButton}">
@@ -114,5 +142,142 @@
 
     <ControlTheme x:Key="TitleTextBlock" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaDevicePanelCard" TargetType="Border">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaDevicePanelBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaDevicePanelBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KitopiaDeviceCardBoxShadow}" />
+        <Setter Property="Padding" Value="14" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaDeviceSubtleCard" TargetType="Border">
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaDeviceSubtleCardBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaDeviceSubtleCardBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,10" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaDeviceListItem" TargetType="ListBoxItem">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="2,2,4,6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="FocusAdorner" Value="{x:Null}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="PART_CardBorder"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Background="{DynamicResource KitopiaDeviceCardBackground}"
+                        BoxShadow="{DynamicResource KitopiaDeviceCardBoxShadow}"
+                        RenderTransform="none">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="Background" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                            <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.10" Easing="CubicEaseOut" />
+                        </Transitions>
+                    </Border.Transitions>
+                    <Panel>
+                        <Border Name="PART_SelectionTint"
+                                IsHitTestVisible="False"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{DynamicResource SemiColorPrimary}"
+                                Opacity="0">
+                            <Border.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                                </Transitions>
+                            </Border.Transitions>
+                        </Border>
+                        <Border Name="PART_NormalBorder"
+                                IsHitTestVisible="False"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource KitopiaDeviceCardBorder}">
+                            <Border.Transitions>
+                                <Transitions>
+                                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                                </Transitions>
+                            </Border.Transitions>
+                        </Border>
+                        <Border Name="PART_SelectionBorder"
+                                IsHitTestVisible="False"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                BorderThickness="1.5"
+                                BorderBrush="{DynamicResource SemiColorPrimary}"
+                                Opacity="0">
+                            <Border.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                                </Transitions>
+                            </Border.Transitions>
+                        </Border>
+                        <Border Name="PART_SelectionIndicator"
+                                IsHitTestVisible="False"
+                                Width="3"
+                                Height="18"
+                                CornerRadius="1.5"
+                                Margin="4,13,0,0"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"
+                                Background="{DynamicResource SemiColorPrimary}"
+                                Opacity="0">
+                            <Border.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                                </Transitions>
+                            </Border.Transitions>
+                        </Border>
+                        <ContentPresenter Name="PART_ContentPresenter"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          Padding="{TemplateBinding Padding}"
+                                          Background="Transparent"
+                                          BorderBrush="Transparent"
+                                          BorderThickness="0"
+                                          CornerRadius="{TemplateBinding CornerRadius}"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pointerover /template/ Border#PART_CardBorder">
+            <Setter Property="Background" Value="{DynamicResource KitopiaDeviceCardPointeroverBackground}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KitopiaDeviceCardPointeroverBoxShadow}" />
+        </Style>
+        <Style Selector="^:pointerover /template/ Border#PART_NormalBorder">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaDeviceCardPointeroverBorder}" />
+        </Style>
+        <Style Selector="^:pressed /template/ Border#PART_CardBorder">
+            <Setter Property="RenderTransform" Value="scale(0.988)" />
+        </Style>
+        <Style Selector="^:selected /template/ Border#PART_CardBorder">
+            <Setter Property="Background" Value="{DynamicResource KitopiaDeviceCardSelectedBackground}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KitopiaDeviceCardPointeroverBoxShadow}" />
+        </Style>
+        <Style Selector="^:selected /template/ Border#PART_SelectionTint">
+            <Setter Property="Opacity" Value="0.07" />
+        </Style>
+        <Style Selector="^:selected /template/ Border#PART_SelectionBorder">
+            <Setter Property="Opacity" Value="0.65" />
+        </Style>
+        <Style Selector="^:selected /template/ Border#PART_SelectionIndicator">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="^:selected:pointerover /template/ Border#PART_SelectionTint">
+            <Setter Property="Opacity" Value="0.11" />
+        </Style>
+        <Style Selector="^:selected:pointerover /template/ Border#PART_SelectionBorder">
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
     </ControlTheme>
 </ResourceDictionary>
