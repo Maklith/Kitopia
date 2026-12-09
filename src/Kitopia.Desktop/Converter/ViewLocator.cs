@@ -28,7 +28,7 @@ public class ViewLocator : IValueConverter
 
         if (_currentPage is not null)
         {
-            DisposePage(_currentPage);
+            DisposePage(_currentPage, disposeDataContext: _currentPageKey != "device/chat");
         }
 
         _currentPageKey = targetKey;
@@ -98,11 +98,15 @@ public class ViewLocator : IValueConverter
         }
     }
 
-    private static void DisposePage(UserControl page)
+    private static void DisposePage(UserControl page, bool disposeDataContext)
     {
         var dataContext = page.DataContext;
 
-        TryDispose(dataContext);
+        // The desktop chat view model belongs to the app session, not to an individual view.
+        if (disposeDataContext)
+        {
+            TryDispose(dataContext);
+        }
 
         if (!ReferenceEquals(page, dataContext))
         {

@@ -273,6 +273,7 @@ public partial class DeviceCommunicationPage : UserControl
         {
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             UnbindCurrentMessages();
+            SetConversationItemsSource(null);
             _boundViewModel = null;
         }
     }

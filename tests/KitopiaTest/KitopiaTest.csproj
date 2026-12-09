@@ -43,6 +43,7 @@
       <ProjectReference Include="..\..\src\Kitopia.Desktop\Kitopia.Desktop.csproj" />
       <ProjectReference Include="..\..\plugins\KitopiaEx\KitopiaEx.csproj" AdditionalProperties="KitopiaExTestBuild=true" />
       <ProjectReference Include="..\..\src\Kitopia.Feature\Kitopia.Feature.csproj" />
+      <ProjectReference Include="..\..\src\Kitopia.Bluetooth\Kitopia.Bluetooth.csproj" />
       <ProjectReference Include="..\..\src\Kitopia.Feature.Avalonia\Kitopia.Feature.Avalonia.csproj" />
       <ProjectReference Include="..\..\src\Mobile\Kitopia.Mobile\Kitopia.Mobile.csproj" />
     </ItemGroup>

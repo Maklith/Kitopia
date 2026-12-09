@@ -1,4 +1,5 @@
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Transport;
 
 namespace Kitopia.Feature.DeviceCommunication.Application;
 
@@ -10,7 +11,11 @@ public enum IncomingMessageDisplayMode
 
 public interface IMessageAppService
 {
-    ValueTask SendTextChatAsync(string deviceId, string text, CancellationToken cancellationToken = default);
+    ValueTask SendTextChatAsync(
+        string deviceId,
+        string text,
+        CancellationToken cancellationToken = default,
+        ChatTransportPreference transportPreference = ChatTransportPreference.Automatic);
     ValueTask SendFileChatAsync(string deviceId, FileChatMessage message, Stream stream, CancellationToken cancellationToken = default);
     ValueTask SendImageChatAsync(string deviceId, ImageChatMessage message, Stream stream, CancellationToken cancellationToken = default);
     ValueTask AcceptFileAsync(string deviceId, Guid transferId, string savePath, CancellationToken cancellationToken = default);

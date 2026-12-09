@@ -78,6 +78,104 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
     public NotifyCollectionChangedSynchronizedViewList<DiscoveredDevice> Devices { get; }
 
+    public bool UpsertBluetoothDevice(DiscoveryInfo announcement)
+    {
+        ArgumentNullException.ThrowIfNull(announcement);
+        var now = DateTimeOffset.UtcNow;
+        if (string.IsNullOrWhiteSpace(announcement.PublicKey) || announcement.PublicKey.Length > 8192 ||
+            string.IsNullOrWhiteSpace(announcement.Id) || announcement.Id.Length > 256 ||
+            string.IsNullOrWhiteSpace(announcement.Signature) || announcement.Signature.Length > 8192 ||
+            announcement.TimestampUnixSeconds < now.ToUnixTimeSeconds() - DiscoverySignatureToleranceSeconds ||
+            announcement.TimestampUnixSeconds > now.ToUnixTimeSeconds() + DiscoverySignatureToleranceSeconds ||
+            !IsSupportedDiscoveryVersion(announcement.Version) ||
+            announcement.TcpPort is < 0 or > 65535 ||
+            (announcement.Name?.Length ?? 0) > 256 ||
+            (announcement.OperatingSystem?.Length ?? 0) > 128 ||
+            !DeviceDiscoverySignature.VerifyAnnouncement(
+                announcement,
+                now.ToUnixTimeSeconds(),
+                DiscoverySignatureToleranceSeconds) ||
+            !Version.TryParse(announcement.Version, out var protocolVersion))
+        {
+            return false;
+        }
+
+        var localIdHash = _identityStore.TryGetIdentity(out var localIdentity)
+            ? localIdentity.IdHash
+            : string.Empty;
+        if (string.Equals(announcement.Id, localIdHash, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            var device = _devicesSource.FirstOrDefault(item =>
+                string.Equals(item.Id, announcement.PublicKey, StringComparison.Ordinal));
+            if (device is null)
+            {
+                device = new DiscoveredDevice
+                {
+                    Id = announcement.PublicKey,
+                    Name = string.IsNullOrWhiteSpace(announcement.Name) ? "Unknown device" : announcement.Name.Trim(),
+                    OperatingSystem = NormalizeOperatingSystemName(announcement.OperatingSystem),
+                    DiscoveryProtocolVersion = protocolVersion,
+                    CustomName = _settings.GetCustomName(announcement.PublicKey) ?? string.Empty,
+                    TcpPort = 0,
+                    LastSeen = now.UtcDateTime,
+                    HasBluetooth = true,
+                    BluetoothLastSeenUtc = now.UtcDateTime
+                };
+                _devicesSource.Add(device);
+                return true;
+            }
+
+            device.Name = string.IsNullOrWhiteSpace(announcement.Name) ? "Unknown device" : announcement.Name.Trim();
+            device.OperatingSystem = NormalizeOperatingSystemName(announcement.OperatingSystem);
+            if (device.DiscoveryProtocolVersion is null || protocolVersion > device.DiscoveryProtocolVersion)
+            {
+                device.DiscoveryProtocolVersion = protocolVersion;
+            }
+
+            device.LastSeen = now.UtcDateTime;
+            device.HasBluetooth = true;
+            device.BluetoothLastSeenUtc = now.UtcDateTime;
+            return true;
+        }
+    }
+
+    public void ClearBluetoothDevices()
+    {
+        lock (_sync)
+        {
+            var bluetoothDevices = _devicesSource.Where(device => device.HasBluetooth).ToArray();
+            foreach (var device in bluetoothDevices)
+            {
+                device.HasBluetooth = false;
+                device.BluetoothLastSeenUtc = default;
+                if (!device.HasIpv4 && !device.HasIpv6)
+                {
+                    _devicesSource.Remove(device);
+                }
+            }
+        }
+    }
+
+    public bool TryCreateLocalAnnouncement(out DiscoveryInfo announcement)
+    {
+        if (!TryGetLocalIdentity(out var identity))
+        {
+            announcement = null!;
+            return false;
+        }
+
+        announcement = CreateSignedAnnouncement(
+            identity,
+            Math.Max(0, _localDataEndpointProvider.TcpPort),
+            DiscoveryProtocolVersion);
+        return true;
+    }
+
     public Task StartAsync(CancellationToken token)
     {
         lock (_sync)
@@ -179,20 +277,28 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
             lock (_sync)
             {
-                var now = DateTime.UtcNow;
-                CleanupVerifiedEndpoints(now);
-                var staleDevices = _devicesSource
-                    .Where(device => now - device.LastSeen > Scaled(_discoveryStaleTimeoutBase))
-                    .ToArray();
-                foreach (var staleDevice in staleDevices)
-                {
-                    DeviceCommunicationDiagnostics.Info(
-                        LogCategory,
-                        $"Removing stale device {ShortId(staleDevice.Id)} at {FormatEndpoint(staleDevice)}.");
-                    _verifiedEndpoints.Remove(staleDevice.Id);
-                    _devicesSource.Remove(staleDevice);
-                }
+                CleanupDiscoveredRoutes(DateTime.UtcNow);
             }
+        }
+    }
+
+    // Called under _sync. LastSeen is informational: one route cannot keep another route alive.
+    private void CleanupDiscoveredRoutes(DateTime nowUtc)
+    {
+        CleanupVerifiedEndpoints(nowUtc);
+        foreach (var device in _devicesSource.ToArray())
+        {
+            if (device.HasBluetooth && nowUtc - device.BluetoothLastSeenUtc > Scaled(_discoveryStaleTimeoutBase))
+            {
+                device.HasBluetooth = false;
+                device.BluetoothLastSeenUtc = default;
+            }
+
+            if (device.HasBluetooth || device.HasIpv4 || device.HasIpv6)
+                continue;
+
+            DeviceCommunicationDiagnostics.Info(LogCategory, $"Removing stale device {ShortId(device.Id)}.");
+            _devicesSource.Remove(device);
         }
     }
 
@@ -471,9 +577,14 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.None) ||
             address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.IPv6None)) return false;
 
-        // Address readiness is exposed only on Windows; other platforms select the source at send time.
-        return !OperatingSystem.IsWindows() ||
-               unicast.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred;
+        // Query capability rather than branching on the OS in the shared discovery layer.
+        try
+        {
+#pragma warning disable CA1416 // Unsupported platforms fall back to source selection at send time.
+            return unicast.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred;
+#pragma warning restore CA1416
+        }
+        catch (PlatformNotSupportedException) { return true; }
     }
 
     private async Task ReceiveLoopAsync(UdpClient client, int discoveryPort, CancellationToken token)
@@ -718,10 +829,38 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
     private byte[][] CreateAnnouncementPayloads(DeviceIdentity identity, int tcpPort)
     {
+        var info = CreateSignedAnnouncement(identity, tcpPort, DiscoveryProtocolVersion);
+        var current = JsonSerializer.SerializeToUtf8Bytes(
+            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
+        if (!_settings.EnableLegacyDeviceCompatibility)
+        {
+            return [current];
+        }
+
+        info = CreateSignedAnnouncement(identity, tcpPort, PreviousDiscoveryProtocolVersion);
+        var previous = JsonSerializer.SerializeToUtf8Bytes(
+            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
+        var legacy = new DiscoveryInfo
+        {
+            MessageType = DiscoveryMessageTypeAnnounce,
+            Version = LegacyDiscoveryProtocolVersion,
+            Id = identity.IdHash,
+            Name = ResolveDisplayName(),
+            OperatingSystem = ResolveOperatingSystemName(),
+            TcpPort = tcpPort,
+            TimestampUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        var legacyPayload = JsonSerializer.SerializeToUtf8Bytes(
+            legacy, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
+        return [current, previous, legacyPayload];
+    }
+
+    private DiscoveryInfo CreateSignedAnnouncement(DeviceIdentity identity, int tcpPort, string version)
+    {
         var info = new DiscoveryInfo
         {
             MessageType = DiscoveryMessageTypeAnnounce,
-            Version = DiscoveryProtocolVersion,
+            Version = version,
             Id = identity.IdHash,
             Name = ResolveDisplayName(),
             OperatingSystem = ResolveOperatingSystemName(),
@@ -735,28 +874,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
         }
 
         info.Signature = signature;
-        var current = JsonSerializer.SerializeToUtf8Bytes(
-            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
-        if (!_settings.EnableLegacyDeviceCompatibility)
-        {
-            return [current];
-        }
-
-        info.Version = PreviousDiscoveryProtocolVersion;
-        if (!DeviceDiscoverySignature.TrySign(info, identity.PrivateKey, out signature))
-        {
-            throw new InvalidOperationException("Failed to sign compatibility discovery announcement.");
-        }
-
-        info.Signature = signature;
-        var previous = JsonSerializer.SerializeToUtf8Bytes(
-            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
-        info.Version = LegacyDiscoveryProtocolVersion;
-        info.PublicKey = string.Empty;
-        info.Signature = string.Empty;
-        var legacy = JsonSerializer.SerializeToUtf8Bytes(
-            info, DeviceCommunicationJsonSerializerContext.Default.DiscoveryInfo);
-        return [current, previous, legacy];
+        return info;
     }
 
     private async Task HandleAnnouncementAsync(
@@ -1046,6 +1164,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
                 _verifiedEndpoints.Remove(pair.Key);
                 if (_devicesSource.FirstOrDefault(device => string.Equals(device.Id, pair.Key, StringComparison.Ordinal)) is { } staleDevice)
                 {
+                    staleDevice.TcpPort = 0;
                     staleDevice.Ipv4Address = IPAddress.None;
                     staleDevice.Ipv6Address = IPAddress.None;
                 }

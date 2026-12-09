@@ -18,6 +18,7 @@ using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Diagnostics;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Transport;
 using Serilog;
 
 namespace Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
@@ -30,6 +31,9 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     private readonly IChatClipboardService? _clipboardService;
     private readonly IChatPlatformService _platform;
     private readonly IDeviceCommunicationSettings _settings;
+    private readonly IBluetoothTextChatService? _bluetooth;
+    private BluetoothDiscoveryStatus _bluetoothStatus = BluetoothDiscoveryStatus.Unsupported;
+    private bool _bluetoothSettingFailed;
     private readonly bool _autoSelectFirstConversation;
     private readonly IChatNotificationSink _notificationSink;
     private readonly Action<Action> _postToUi;
@@ -57,6 +61,20 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         : $"{SelectedConversation.StatusText} · {SelectedConversation.AddressSummaryText}";
 
     public bool HasConversationSelected => SelectedConversation is not null;
+    public bool CanChooseChatTransport => SelectedConversation is { } conversation &&
+        ((conversation.HasBluetooth && conversation.HasLocalNetworkEndpoint) ||
+         conversation.ChatTransportPreference != ChatTransportPreference.Automatic);
+    public int ChatTransportPreferenceIndex {
+        get => (int)(SelectedConversation?.ChatTransportPreference ?? ChatTransportPreference.Automatic);
+        set {
+            if (SelectedConversation is not { } conversation || value is < 0 or > 2) return;
+            var preference = (ChatTransportPreference)value;
+            if (conversation.ChatTransportPreference == preference) return;
+            conversation.ChatTransportPreference = preference;
+            OnPropertyChanged(nameof(CanChooseChatTransport));
+            OnPropertyChanged(nameof(CurrentConversationSubtitle));
+        }
+    }
     public bool ShowConversationPlaceholder => !HasConversationSelected;
     public bool HasConversations => Conversations.Count > 0;
     public bool HasNoConversations => !HasConversations;
@@ -81,12 +99,14 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         IChatNotificationSink notificationSink,
         IChatClipboardService? clipboardService = null,
         bool autoSelectFirstConversation = true,
-        Action<Action>? postToUi = null) {
+        Action<Action>? postToUi = null,
+        IBluetoothTextChatService? bluetooth = null) {
         _deviceDiscoveryService = deviceDiscoveryService;
         _messageAppService = messageAppService;
         _attachmentStore = attachmentStore;
         _platform = platform;
         _settings = settings;
+        _bluetooth = bluetooth;
         _legacyCompatibilityEnabled = settings.EnableLegacyDeviceCompatibility;
         _clipboardService = clipboardService;
         _notificationSink = notificationSink;
@@ -108,11 +128,12 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         Lang.Current.PropertyChanged += OnLanguageChanged;
         SyncConversationsFromDiscovery();
         _receiveTask = RunReceiveLoopAsync(_receiveCancellation.Token);
-        SyncDisplayContext();
         _displayContextSyncTimer.Start();
     }
 
-    [ObservableProperty] private DeviceConversationItem? _selectedConversation;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChooseChatTransport), nameof(ChatTransportPreferenceIndex))]
+    private DeviceConversationItem? _selectedConversation;
 
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs args)
     {
@@ -122,6 +143,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             if (_disposed) return;
             OnPropertyChanged(nameof(CurrentConversationTitle));
             OnPropertyChanged(nameof(CurrentConversationSubtitle));
+            OnPropertyChanged(nameof(BluetoothStatusText));
             foreach (var conversation in Conversations)
             {
                 conversation.RefreshLanguage();
@@ -143,6 +165,18 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     public bool IsListVisible => !IsCompact || !HasConversationSelected;
     public bool IsChatVisible => !IsCompact || HasConversationSelected;
     public bool ShowBackButton => IsCompact && HasConversationSelected;
+    public bool CanConfigureBluetooth => _bluetooth is not null;
+    public bool IsBluetoothEnabled => _bluetooth?.IsEnabled == true;
+    public string BluetoothStatusText => Lang.Get(_bluetoothSettingFailed
+        ? "lang.kitopia.bluetooth_setting_failed"
+        : _bluetoothStatus switch
+        {
+            BluetoothDiscoveryStatus.Disabled => "lang.kitopia.bluetooth_discovery_disabled",
+            BluetoothDiscoveryStatus.Stopped or BluetoothDiscoveryStatus.Starting => "lang.kitopia.bluetooth_discovery_starting",
+            BluetoothDiscoveryStatus.Searching => "lang.kitopia.bluetooth_discovery_searching",
+            BluetoothDiscoveryStatus.Unavailable => "lang.kitopia.bluetooth_discovery_unavailable",
+            _ => "lang.kitopia.bluetooth_discovery_unsupported"
+        });
     public bool IsLegacyCompatibilityEnabled => _legacyCompatibilityEnabled;
     public bool CanConfigureLegacyCompatibility => _settings.CanEnableLegacyDeviceCompatibility;
     public bool CanEnableLegacyDeviceCompatibility => CanConfigureLegacyCompatibility && !_legacyCompatibilityEnabled;
@@ -163,6 +197,33 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(ShowBackButton));
         OnPropertyChanged(nameof(ListColumnWidth));
         OnPropertyChanged(nameof(ChatColumnWidth));
+    }
+
+    [RelayCommand]
+    private async Task ToggleBluetoothDiscoveryAsync()
+    {
+        if (_bluetooth is null) return;
+
+        _bluetoothSettingFailed = false;
+        var enabled = !_bluetooth.IsEnabled;
+        try
+        {
+            await _bluetooth.SetEnabledAsync(enabled);
+        }
+        catch (Exception error)
+        {
+            _bluetoothSettingFailed = _bluetooth.IsEnabled != enabled || !enabled;
+            Logger.Warning(error, "Could not apply the Bluetooth nearby discovery setting.");
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _bluetoothStatus = _bluetooth.Status;
+                OnPropertyChanged(nameof(IsBluetoothEnabled));
+                OnPropertyChanged(nameof(BluetoothStatusText));
+            }
+        }
     }
 
     [RelayCommand]
@@ -337,7 +398,10 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     }
 
     private async Task SendToConversationAsync(DeviceConversationItem conversation, string text) {
-        await _messageAppService.SendTextChatAsync(conversation.DeviceId, text);
+        await _messageAppService.SendTextChatAsync(
+            conversation.DeviceId,
+            text,
+            transportPreference: conversation.ChatTransportPreference);
     }
 
     private async Task SendImageToConversationAsync(DeviceConversationItem conversation, ImageChatMessage message,
@@ -423,7 +487,10 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             }
         }
 
-        if (clipboard.ImagePng is { Length: > 0 } imageBytes) {
+        if (clipboard.ImagePng is { Length: > 0 } && !conversation.HasIpv4 && !conversation.HasIpv6)
+            errors.Add(Lang.Get("lang.kitopia.bluetooth_files_require_wlan"));
+
+        if (clipboard.ImagePng is { Length: > 0 } imageBytes && (conversation.HasIpv4 || conversation.HasIpv6)) {
             try {
                     var imageBubble =
                         DeviceChatMessageItem.CreateImage(imageBytes, isOutgoing: true, DateTimeOffset.Now);
@@ -457,7 +524,9 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         if (clipboard.Files.Count > 0) {
-            QueueFilesForSending(conversation, clipboard.Files, errors);
+            if (conversation.HasIpv4 || conversation.HasIpv6)
+                QueueFilesForSending(conversation, clipboard.Files, errors);
+            else errors.Add(Lang.Get("lang.kitopia.bluetooth_files_require_wlan"));
         }
 
         if (errors.Count > 0) {
@@ -466,7 +535,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanOperateConversation))]
+    [RelayCommand(CanExecute = nameof(CanSendFiles))]
     private async Task SendFileAsync() {
         var conversation = SelectedConversation;
         if (conversation is null) {
@@ -477,13 +546,15 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         SendFiles(filePaths);
     }
 
-    public bool CanSendFiles => CanOperateConversation();
+    public bool CanSendFiles => CanOperateConversation() &&
+                                SelectedConversation is { IsOnline: true } conversation &&
+                                (conversation.HasIpv4 || conversation.HasIpv6);
 
     public void SendFiles(IReadOnlyCollection<string> filePaths) {
         ArgumentNullException.ThrowIfNull(filePaths);
 
         var conversation = SelectedConversation;
-        if (conversation is null || IsSending || filePaths.Count == 0) {
+        if (conversation is null || !CanSendFiles || filePaths.Count == 0) {
             return;
         }
 
@@ -833,6 +904,9 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
             OnPropertyChanged(nameof(CurrentConversationTitle));
             OnPropertyChanged(nameof(CurrentConversationSubtitle));
+            OnPropertyChanged(nameof(CanChooseChatTransport));
+            OnPropertyChanged(nameof(CanSendFiles));
+            SendFileCommand.NotifyCanExecuteChanged();
             SortConversations();
         });
     }
@@ -1033,6 +1107,14 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             return;
         }
 
+        var bluetoothStatus = _bluetooth?.Status ?? BluetoothDiscoveryStatus.Unsupported;
+        if (_bluetoothStatus != bluetoothStatus)
+        {
+            _bluetoothStatus = bluetoothStatus;
+            OnPropertyChanged(nameof(IsBluetoothEnabled));
+            OnPropertyChanged(nameof(BluetoothStatusText));
+        }
+
         var compatibilityEnabled = _settings.EnableLegacyDeviceCompatibility;
         if (_legacyCompatibilityEnabled != compatibilityEnabled)
         {
@@ -1050,6 +1132,18 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         var ctx = _platform.GetDisplayContext(SelectedConversation?.DeviceId);
+        if (ctx.IsChatPageOpen &&
+            _messageAppService.GetRequestedConversationId() is { Length: > 0 } requestedConversationId &&
+            TryGetConversation(requestedConversationId, out var requestedConversation))
+        {
+            _messageAppService.ClearRequestedConversationId();
+            if (!ReferenceEquals(SelectedConversation, requestedConversation))
+            {
+                SelectedConversation = requestedConversation;
+                return; // The selection change synchronizes the display context.
+            }
+        }
+
         _messageAppService.UpdateDisplayContext(ctx.IsMainWindowActive, ctx.IsChatPageOpen,
             SelectedConversation?.DeviceId);
         if (ctx.IsMainWindowActive && ctx.IsChatPageOpen && SelectedConversation is { } conversation)
@@ -1097,15 +1191,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             SelectedConversation = Conversations[0];
         }
 
-        var requestedConversationId = _messageAppService.GetRequestedConversationId();
-        if (!string.IsNullOrWhiteSpace(requestedConversationId)) {
-            var requestedConversation = Conversations.FirstOrDefault(item =>
-                string.Equals(item.DeviceId, requestedConversationId, StringComparison.Ordinal));
-            if (requestedConversation is not null) {
-                SelectedConversation = requestedConversation;
-                _messageAppService.ClearRequestedConversationId();
-            }
-        }
+        SyncDisplayContext();
 
         OnPropertyChanged(nameof(CurrentConversationTitle));
         OnPropertyChanged(nameof(CurrentConversationSubtitle));
@@ -1113,6 +1199,8 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(HasNoConversations));
         OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
         OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
+        OnPropertyChanged(nameof(CanSendFiles));
+        SendFileCommand.NotifyCanExecuteChanged();
         SortConversations();
     }
 
@@ -1263,7 +1351,20 @@ public partial class DeviceConversationItem : ObservableObject {
 
     [ObservableProperty] private IPAddress _ipv6Address = IPAddress.None;
 
-    [ObservableProperty] private int _tcpPort;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLocalNetworkEndpoint))]
+    [NotifyPropertyChangedFor(nameof(ShowLocalNetworkDetails))]
+    [NotifyPropertyChangedFor(nameof(AddressSummaryText))]
+    private int _tcpPort;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AddressSummaryText))]
+    private bool _hasBluetooth;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowLocalNetworkDetails))]
+    [NotifyPropertyChangedFor(nameof(AddressSummaryText))]
+    private ChatTransportPreference _chatTransportPreference = ChatTransportPreference.Automatic;
 
     [ObservableProperty] private bool _isOnline;
 
@@ -1275,22 +1376,25 @@ public partial class DeviceConversationItem : ObservableObject {
 
     public bool HasIpv4 => Ipv4Address != IPAddress.None;
     public bool HasIpv6 => Ipv6Address != IPAddress.None;
+    public bool HasLocalNetworkEndpoint => TcpPort is > 0 and <= 65535 && (HasIpv4 || Socket.OSSupportsIPv6 && HasIpv6);
+    public bool ShowLocalNetworkDetails => HasLocalNetworkEndpoint && ChatTransportPreference != ChatTransportPreference.Bluetooth;
     public string Ipv4AddressText => HasIpv4 ? Ipv4Address.ToString() : "Unknown IPv4";
     public string Ipv6AddressText => Ipv6Address.ToString();
 
     public string AddressSummaryText {
         get {
-            if (HasIpv4 && HasIpv6) {
+            if (!ShowLocalNetworkDetails) {
+                if (HasBluetooth)
+                    return Lang.Get("lang.kitopia.bluetooth_text_only");
+                return Lang.Get(ChatTransportPreference == ChatTransportPreference.Bluetooth
+                    ? "lang.kitopia.chat_transport_bluetooth"
+                    : "lang.kitopia.unknown_ip");
+            }
+
+            if (HasIpv4 && HasIpv6)
                 return $"IPv4: {Ipv4AddressText} | IPv6: {Ipv6AddressText}";
-            }
 
-            if (HasIpv4)
-                return $"IPv4: {Ipv4AddressText}";
-            if (HasIpv6) {
-                return $"IPv6: {Ipv6AddressText}";
-            }
-
-            return Lang.Get("lang.kitopia.unknown_ip");
+            return HasIpv4 ? $"IPv4: {Ipv4AddressText}" : $"IPv6: {Ipv6AddressText}";
         }
     }
 
@@ -1314,6 +1418,7 @@ public partial class DeviceConversationItem : ObservableObject {
         Ipv4Address = device.Ipv4Address;
         Ipv6Address = device.Ipv6Address;
         TcpPort = device.TcpPort;
+        HasBluetooth = device.HasBluetooth;
         IsOnline = true;
     }
 
@@ -1327,6 +1432,8 @@ public partial class DeviceConversationItem : ObservableObject {
         OnPropertyChanged(nameof(Ipv4AddressText));
         OnPropertyChanged(nameof(AddressSummaryText));
         OnPropertyChanged(nameof(PreferredTransportAddress));
+        OnPropertyChanged(nameof(HasLocalNetworkEndpoint));
+        OnPropertyChanged(nameof(ShowLocalNetworkDetails));
     }
 
     partial void OnIpv6AddressChanged(IPAddress value) {
@@ -1334,6 +1441,8 @@ public partial class DeviceConversationItem : ObservableObject {
         OnPropertyChanged(nameof(Ipv6AddressText));
         OnPropertyChanged(nameof(AddressSummaryText));
         OnPropertyChanged(nameof(PreferredTransportAddress));
+        OnPropertyChanged(nameof(HasLocalNetworkEndpoint));
+        OnPropertyChanged(nameof(ShowLocalNetworkDetails));
     }
 
     partial void OnIsOnlineChanged(bool value) {

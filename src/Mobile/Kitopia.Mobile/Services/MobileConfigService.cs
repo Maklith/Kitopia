@@ -4,8 +4,26 @@ namespace Kitopia.Mobile.Services;
 
 public sealed class MobileConfigService
 {
-    private static string FilePath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kitopia", "mobile_custom_names.json");
+    private static string DataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kitopia");
+
+    private static string FilePath => Path.Combine(DataDirectory, "mobile_custom_names.json");
+    private static string BluetoothOptInPath => Path.Combine(DataDirectory, "bluetooth-nearby-enabled");
+
+    public bool EnableBluetoothNearbyDiscovery => File.Exists(BluetoothOptInPath);
+
+    public void SetBluetoothNearbyDiscoveryEnabled(bool enabled)
+    {
+        if (enabled)
+        {
+            Directory.CreateDirectory(DataDirectory);
+            File.WriteAllText(BluetoothOptInPath, string.Empty);
+        }
+        else
+        {
+            if (Directory.Exists(DataDirectory)) File.Delete(BluetoothOptInPath);
+        }
+    }
 
     public string? GetCustomName(string deviceId)
     {

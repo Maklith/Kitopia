@@ -4,6 +4,15 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>Kitopia Mobile</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Kitopia uses Bluetooth to discover nearby devices and exchange encrypted text messages without WLAN.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>Kitopia uses Bluetooth to exchange encrypted text messages with nearby devices.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>bluetooth-central</string>
+        <string>bluetooth-peripheral</string>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Kitopia Mobile needs local network access to discover nearby devices and transfer messages.</string>
     <key>NSBonjourServices</key>

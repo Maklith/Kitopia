@@ -7,10 +7,13 @@
 
     <ItemGroup>
         <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Shiny.BluetoothLE.Linux" Version="6.6.0" />
+        <PackageReference Include="Shiny.BluetoothLE.Hosting.Linux" Version="6.6.0" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Kitopia.Desktop.Abstractions\Kitopia.Desktop.Abstractions.csproj"/>
+        <ProjectReference Include="..\Kitopia.Bluetooth\Kitopia.Bluetooth.csproj" />
         <ProjectReference Include="..\Kitopia.Desktop.Features\Kitopia.Desktop.Features.csproj"/>
         <ProjectReference Include="..\Kitopia.Desktop.PluginSdk\Kitopia.Desktop.PluginSdk.csproj"/>
     </ItemGroup>

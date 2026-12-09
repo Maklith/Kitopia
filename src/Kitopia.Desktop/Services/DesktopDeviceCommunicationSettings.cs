@@ -21,6 +21,25 @@ public sealed class DesktopDeviceCommunicationSettings : IDeviceCommunicationSet
 
     public string OperatingSystemName => _desktopPlatformInfo.OperatingSystemName;
 
+    public bool EnableBluetoothNearbyDiscovery => _configService.Config.enableBluetoothNearbyDiscovery;
+
+    public void SetBluetoothNearbyDiscoveryEnabled(bool enabled)
+    {
+        var config = _configService.Config;
+        if (config.enableBluetoothNearbyDiscovery == enabled) return;
+        config.enableBluetoothNearbyDiscovery = enabled;
+        try
+        {
+            _configService.Save("KitopiaConfig");
+        }
+        catch
+        {
+            config.enableBluetoothNearbyDiscovery = !enabled;
+            throw;
+        }
+        config.OnConfigChanged(this, nameof(config.enableBluetoothNearbyDiscovery), enabled);
+    }
+
     public bool EnableLegacyDeviceCompatibility => _configService.Config.enableLegacyDeviceCompatibility;
 
     public bool CanEnableLegacyDeviceCompatibility => true;

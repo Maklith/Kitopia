@@ -15,22 +15,43 @@ namespace Kitopia.Mobile;
 public sealed class MainActivity : AvaloniaMainActivity
 {
     private const int PostNotificationsPermissionRequestCode = 1001;
+    private bool _notificationPermissionRequested;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        RequestNotificationPermissionIfNeeded();
+        Shiny.Hosting.Host.Lifecycle.OnActivityOnCreate(this, savedInstanceState);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        Shiny.Hosting.Host.Lifecycle.OnRequestPermissionsResult(this, requestCode, permissions, grantResults);
+        if (requestCode == PostNotificationsPermissionRequestCode && Avalonia.Application.Current is App app)
+            _ = app.ResumeAsync();
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Shiny.Hosting.Host.Lifecycle.OnNewIntent(this, intent);
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        Shiny.Hosting.Host.Lifecycle.OnActivityResult(this, requestCode, resultCode, data);
     }
 
     protected override void OnResume()
     {
         base.OnResume();
-        RequestNotificationPermissionIfNeeded();
+        var waitingForNotificationPermission = RequestNotificationPermissionIfNeeded();
         StopKeepAliveService();
         if (Avalonia.Application.Current is App app)
         {
             app.SetActivityActive(true);
-            _ = app.ResumeAsync();
+            if (!waitingForNotificationPermission) _ = app.ResumeAsync();
         }
     }
 
@@ -66,20 +87,16 @@ public sealed class MainActivity : AvaloniaMainActivity
         StopService(new Intent(this, typeof(KitopiaForegroundService)));
     }
 
-    private void RequestNotificationPermissionIfNeeded()
+    private bool RequestNotificationPermissionIfNeeded()
     {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(33))
-        {
-            return;
-        }
+        if (_notificationPermissionRequested || !OperatingSystem.IsAndroidVersionAtLeast(33) ||
+            CheckSelfPermission(Android.Manifest.Permission.PostNotifications) == Permission.Granted)
+            return false;
 
-        if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) == Permission.Granted)
-        {
-            return;
-        }
-
+        _notificationPermissionRequested = true;
         RequestPermissions(
             new[] { Android.Manifest.Permission.PostNotifications },
             PostNotificationsPermissionRequestCode);
+        return true;
     }
 }

@@ -24,6 +24,7 @@
         </Reference>
         <ProjectReference Include="..\Kitopia.Desktop.Abstractions\Kitopia.Desktop.Abstractions.csproj"/>
         <ProjectReference Include="..\Kitopia.Desktop.Features\Kitopia.Desktop.Features.csproj"/>
+        <ProjectReference Include="..\Kitopia.Bluetooth\Kitopia.Bluetooth.csproj"/>
     </ItemGroup>
     <ItemGroup>
         <None Remove="Everything32.dll"/>

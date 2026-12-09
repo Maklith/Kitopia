@@ -91,6 +91,10 @@ public sealed class LocalDataListenerHost : IDisposable, ILocalDataListener
         }
     }
 
+    public Task<long?> ExchangeAttachmentAsync(PipeReader request, IPEndPoint remoteEndPoint,
+        string remoteIdentityPublicKey, CancellationToken token) =>
+        _tcpListener.ExchangeAttachmentAsync(request, remoteEndPoint, remoteIdentityPublicKey, token);
+
     public async Task StopListeningAsync()
     {
         bool shouldStop;

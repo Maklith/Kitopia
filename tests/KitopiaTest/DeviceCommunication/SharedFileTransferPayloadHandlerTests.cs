@@ -1,6 +1,9 @@
 using System.IO.Pipelines;
+using Kitopia.Feature.DeviceCommunication;
 using Kitopia.Feature.DeviceCommunication.Application;
+using Kitopia.Feature.DeviceCommunication.Codecs;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Protocol;
 using Kitopia.Feature.DeviceCommunication.Sessions;
 
 namespace KitopiaTest.DeviceCommunication;
@@ -374,9 +377,169 @@ public sealed class SharedFileTransferPayloadHandlerTests
         Assert.AreEqual(1, opened);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ResumableFile_ExpiryOrCancellationDeletesPartialAndPreservesExistingTarget(bool expire)
+    {
+        var time = new TestTimeProvider();
+        var sink = new RecordingSink();
+        using var store = new FileTransferSessionStore(sink, time);
+        var codec = new MessageCodecRegistry();
+        var dispatcher = new DeviceMessageDispatcher(codec, sink, new FileTransferPayloadHandler(sink, store));
+        var id = Guid.NewGuid();
+        var directory = Directory.CreateTempSubdirectory("kitopia-attachment-test-");
+        var target = Path.Combine(directory.FullName, "existing.bin");
+        var original = new byte[] { 9, 9 };
+        await File.WriteAllBytesAsync(target, original);
+        var file = new FileChatMessage("peer", id, "existing.bin", 4);
+        Assert.IsTrue(store.TryAdd(new FileTransferSession
+        {
+            ConversationId = "peer", TransferId = id, FileName = "existing.bin", SizeBytes = 4,
+            IsIncoming = true, State = FileTransferState.Offered
+        }));
+        Assert.IsTrue(store.TryAccept(id, "peer", target, null));
+        Assert.IsTrue(codec.TryEncode(file, out var envelope));
+        try
+        {
+            Assert.AreEqual(0L, store.GetAttachmentOffset(id, "peer", 4, isDirectImage: false));
+            var prefix = PipeReader.Create(new MemoryStream(new byte[] { 1, 2 }));
+            try
+            {
+                Assert.AreEqual(2L, await dispatcher.DispatchAttachmentAsync(envelope, prefix, 4, CancellationToken.None));
+            }
+            finally
+            {
+                await prefix.CompleteAsync();
+            }
+
+            Assert.IsTrue(store.GetAttachmentOffset(id, "different-peer", 4, isDirectImage: false) < 0);
+            Assert.IsTrue(store.GetAttachmentOffset(id, "peer", 5, isDirectImage: false) < 0);
+            Assert.AreEqual(2L, store.GetAttachmentOffset(id, "peer", 4, isDirectImage: false));
+            Assert.AreEqual(2, directory.GetFiles().Length);
+            CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(target));
+
+            if (expire)
+            {
+                time.Advance(TimeSpan.FromSeconds(90));
+                var retry = PipeReader.Create(Stream.Null);
+                try
+                {
+                    Assert.AreEqual(2L, await dispatcher.DispatchAttachmentAsync(new DataEnvelope
+                    {
+                        Route = envelope.Route, Command = envelope.Command, ChannelId = envelope.ChannelId,
+                        StreamType = envelope.StreamType, ContentType = envelope.ContentType, Metadata = envelope.Metadata,
+                        Sequence = 2
+                    }, retry, 2, CancellationToken.None));
+                }
+                finally { await retry.CompleteAsync(); }
+                Assert.AreEqual(TimeSpan.FromSeconds(30), time.CurrentDueTime);
+                time.FireCurrentTimer();
+                Assert.IsTrue(sink.Events.OfType<FileTransferUpdatedEvent>().Any(e => e.Status == FileTransferStatus.Timeout));
+            }
+            else
+            {
+                Assert.IsTrue(store.TryCancelIncoming(id, "peer"));
+            }
+            Assert.IsFalse(store.TryGet(id, out _));
+            Assert.AreEqual(1, directory.GetFiles().Length);
+            CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(target));
+        }
+        finally
+        {
+            store.TryCancelIncoming(id, "peer");
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ResumableFile_KeepsWrittenPrefixWhenListenerIsReboundDuringProgress()
+    {
+        const int prefixLength = 1024 * 1024;
+        using var connection = new CancellationTokenSource();
+        var sink = new RecordingSink { OnProgress = connection.Cancel };
+        using var store = new FileTransferSessionStore(sink);
+        var codec = new MessageCodecRegistry();
+        var dispatcher = new DeviceMessageDispatcher(codec, sink, new FileTransferPayloadHandler(sink, store));
+        using var expected = new MemoryStream(new byte[prefixLength + 1], writable: true);
+        expected.Position = prefixLength;
+        expected.WriteByte(42);
+        var id = Guid.NewGuid();
+        var directory = Directory.CreateTempSubdirectory("kitopia-attachment-rebind-");
+        var target = Path.Combine(directory.FullName, "file.bin");
+        Assert.IsTrue(store.TryAdd(new FileTransferSession
+        {
+            ConversationId = "peer", TransferId = id, FileName = "file.bin", SizeBytes = expected.Length,
+            IsIncoming = true, State = FileTransferState.Offered
+        }));
+        Assert.IsTrue(store.TryAccept(id, "peer", target, null));
+        Assert.IsTrue(codec.TryEncode(new FileChatMessage("peer", id, "file.bin", expected.Length), out var envelope));
+        try
+        {
+            Assert.AreEqual(0L, store.GetAttachmentOffset(id, "peer", expected.Length, isDirectImage: false));
+            var prefix = PipeReader.Create(new MemoryStream(new byte[prefixLength]));
+            try
+            {
+                Assert.AreEqual((long)prefixLength,
+                    await dispatcher.DispatchAttachmentAsync(envelope, prefix, expected.Length, connection.Token));
+            }
+            finally { await prefix.CompleteAsync(); }
+            Assert.IsTrue(connection.IsCancellationRequested);
+            Assert.IsFalse(File.Exists(target));
+            Assert.AreEqual((long)prefixLength, store.GetAttachmentOffset(id, "peer", expected.Length, false));
+
+            var tail = PipeReader.Create(new MemoryStream([42]));
+            try
+            {
+                Assert.AreEqual(-3L, await dispatcher.DispatchAttachmentAsync(new DataEnvelope
+                {
+                    Route = envelope.Route, Command = envelope.Command, ChannelId = envelope.ChannelId,
+                    StreamType = envelope.StreamType, ContentType = envelope.ContentType, Metadata = envelope.Metadata,
+                    Sequence = prefixLength
+                }, tail, 1, CancellationToken.None));
+            }
+            finally { await tail.CompleteAsync(); }
+            CollectionAssert.AreEqual(expected.ToArray(), await File.ReadAllBytesAsync(target));
+        }
+        finally
+        {
+            store.TryRemove(id, out _);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class TestTimeProvider : TimeProvider
+    {
+        private TestTimer? _timer;
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(TimeSpan elapsed) => _ticks += elapsed.Ticks;
+        public TimeSpan CurrentDueTime => _timer!.DueTime;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _timer = new TestTimer(callback, state);
+
+        public void FireCurrentTimer() => _timer!.Fire();
+
+        private sealed class TestTimer(TimerCallback callback, object? state) : ITimer
+        {
+            public TimeSpan DueTime { get; private set; }
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                DueTime = dueTime;
+                return true;
+            }
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            public void Fire() => callback(state);
+        }
+    }
+
     private sealed class RecordingSink : IIncomingMessageSink
     {
         public List<DeviceMessageEvent> Events { get; } = [];
+        public Action? OnProgress { get; init; }
 
         public ValueTask PublishAsync(
             Kitopia.Feature.DeviceCommunication.Messages.AppMessage message,
@@ -390,6 +553,8 @@ public sealed class SharedFileTransferPayloadHandlerTests
             DeviceMessageEvent messageEvent,
             CancellationToken cancellationToken = default)
         {
+            if (messageEvent is FileTransferUpdatedEvent { Status: FileTransferStatus.InProgress }) OnProgress?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
             Events.Add(messageEvent);
             return ValueTask.CompletedTask;
         }

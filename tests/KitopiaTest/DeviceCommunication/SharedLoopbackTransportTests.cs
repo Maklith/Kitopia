@@ -19,6 +19,32 @@ namespace KitopiaTest.DeviceCommunication;
 public sealed class SharedLoopbackTransportTests
 {
     [TestMethod]
+    public async Task TcpTransport_ConnectionRefused_IdentifiesFailureBeforeTls()
+    {
+        var identity = CreateIdentity();
+        using var sender = new TcpLocalDataListener(
+            new ProtocolSession((_, _, _) => ValueTask.CompletedTask),
+            new DeviceTransportSecurity(new FakeIdentityStore(identity)),
+            new LoopbackIdentityResolver(string.Empty));
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reservation.ExclusiveAddressUse = true;
+        reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var endpoint = (IPEndPoint)reservation.LocalEndPoint!;
+        var reader = PipeReader.Create(new MemoryStream([1]));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var error = await Assert.ThrowsExactlyAsync<TcpConnectException>(() =>
+                sender.SendAsync(reader, endpoint, identity.PublicKey, cancellation.Token));
+            Assert.AreEqual(SocketError.ConnectionRefused, ((SocketException)error.InnerException!).SocketErrorCode);
+        }
+        finally
+        {
+            await reader.CompleteAsync();
+        }
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task TcpTransport_SilentPeer_RespectsHandshakeTimeoutAndCallerCancellation(bool cancel)
@@ -215,6 +241,56 @@ public sealed class SharedLoopbackTransportTests
         Assert.AreEqual("text/plain", actualEnvelope.ContentType);
         Assert.AreEqual(senderIdentity.PublicKey, actualEnvelope.Metadata?["senderId"]);
         CollectionAssert.AreEqual(payload, actualPayload);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AttachmentExchange_NegotiatesBeforeSendingAndKeepsLegacyDataCompatible(bool receiverSupportsResume)
+    {
+        var senderIdentity = CreateIdentity();
+        var receiverIdentity = CreateIdentity();
+        var legacyDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newDispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sender = new LocalDataListenerHost(new ProtocolSession((_, _, _) => ValueTask.CompletedTask),
+            new DeviceTransportSecurity(new FakeIdentityStore(senderIdentity)),
+            new LoopbackIdentityResolver(receiverIdentity.PublicKey));
+        using var receiver = new LocalDataListenerHost(new ProtocolSession((_, _, _) =>
+        {
+            legacyDispatched.TrySetResult();
+            return ValueTask.CompletedTask;
+        }, receiverSupportsResume ? ReceiveAttachment : null),
+            new DeviceTransportSecurity(new FakeIdentityStore(receiverIdentity)),
+            new LoopbackIdentityResolver(senderIdentity.PublicKey));
+        await sender.StartListeningAsync();
+        await receiver.StartListeningAsync();
+
+        var endpoint = new IPEndPoint(IPAddress.Loopback, receiver.TcpPort);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var envelope = new DataEnvelope { Route = "chat", Command = "image.direct", Sequence = -1 };
+        long? result = null;
+        var request = new ProtocolSender(async (reader, token) =>
+        {
+            result = await sender.ExchangeAttachmentAsync(reader, endpoint, receiverIdentity.PublicKey, token);
+        });
+        await request.SendAsync(envelope, cancellationToken: deadline.Token);
+        Assert.AreEqual(receiverSupportsResume ? 42L : (long?)null, result);
+        Assert.AreEqual(receiverSupportsResume, newDispatched.Task.IsCompleted);
+        Assert.IsFalse(legacyDispatched.Task.IsCompleted);
+
+        var legacy = new ProtocolSender((reader, token) => sender.SendAsync(LocalDataTransportProtocol.Tcp,
+            reader, endpoint, receiverIdentity.PublicKey, token));
+        await legacy.SendAsync(envelope, cancellationToken: deadline.Token);
+        await legacyDispatched.Task.WaitAsync(deadline.Token);
+
+        ValueTask<long> ReceiveAttachment(DataEnvelope requestEnvelope, PipeReader _, long payloadLength, CancellationToken __)
+        {
+            Assert.AreEqual(-1L, requestEnvelope.Sequence);
+            Assert.AreEqual(senderIdentity.PublicKey, requestEnvelope.Metadata?["senderId"]);
+            Assert.AreEqual(0L, payloadLength);
+            newDispatched.TrySetResult();
+            return ValueTask.FromResult(42L);
+        }
     }
 
     private static DeviceIdentity CreateIdentity()

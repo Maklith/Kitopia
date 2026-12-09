@@ -4,6 +4,12 @@ using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Diagnostics;
 using Kitopia.Feature.DeviceCommunication.Transport;
 using Kitopia.Desktop.Services;
+#if WINDOWS
+using Kitopia.Bluetooth;
+using Kitopia.Desktop.Platform.Windows.Bluetooth;
+using Shiny.BluetoothLE;
+using Shiny.BluetoothLE.Hosting;
+#endif
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KitopiaTest.DeviceCommunication;
@@ -13,7 +19,7 @@ namespace KitopiaTest.DeviceCommunication;
 public sealed class DesktopCommunicationRuntimeRegistrationTests
 {
     [TestMethod]
-    public void ConfigureServices_ResolvesSharedRuntimeWithoutCoreMessageBridge()
+    public async Task ConfigureServices_ResolvesSharedRuntimeWithoutCoreMessageBridge()
     {
         var programType = typeof(Kitopia.Desktop.App).Assembly.GetType("Kitopia.Desktop.Program");
         var configureServices = programType?.GetMethod(
@@ -24,7 +30,7 @@ public sealed class DesktopCommunicationRuntimeRegistrationTests
         var previousDiagnostics = DeviceCommunicationDiagnostics.Current;
         try
         {
-            using var serviceProvider = (ServiceProvider)configureServices.Invoke(null, null)!;
+            await using var serviceProvider = (ServiceProvider)configureServices.Invoke(null, null)!;
             Assert.IsInstanceOfType<DesktopDeviceCommunicationDiagnostics>(DeviceCommunicationDiagnostics.Current);
 
             Assert.IsInstanceOfType<MessageAppService>(
@@ -43,6 +49,16 @@ public sealed class DesktopCommunicationRuntimeRegistrationTests
                 serviceProvider.GetRequiredService<IChatClipboardService>());
             Assert.IsInstanceOfType<DesktopChatPlatformService>(
                 serviceProvider.GetRequiredService<IChatPlatformService>());
+#if WINDOWS
+            Assert.IsInstanceOfType<ShinyBluetoothNearbyTransport>(
+                serviceProvider.GetRequiredService<IBluetoothNearbyTransport>());
+            Assert.IsInstanceOfType<BluetoothTextChatService>(
+                serviceProvider.GetRequiredService<IBluetoothTextChatService>());
+            var hosting = serviceProvider.GetRequiredService<IBleHostingManager>();
+            Assert.IsInstanceOfType<WindowsBleHostingManager>(hosting);
+            Assert.IsFalse(hosting.IsAdvertising, "Building the main app's DI graph must not start advertising.");
+            Assert.IsNotNull(serviceProvider.GetRequiredService<IBleManager>());
+#endif
         }
         finally
         {

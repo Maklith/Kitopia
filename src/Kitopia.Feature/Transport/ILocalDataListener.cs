@@ -14,4 +14,8 @@ public interface ILocalDataListener
         IPEndPoint remoteEndPoint,
         string? remoteIdentityPublicKey = null,
         CancellationToken token = default);
+
+    // Null means the peer did not negotiate the resumable attachment protocol; no frame was sent.
+    Task<long?> ExchangeAttachmentAsync(PipeReader request, IPEndPoint remoteEndPoint,
+        string remoteIdentityPublicKey, CancellationToken token) => Task.FromResult<long?>(null);
 }

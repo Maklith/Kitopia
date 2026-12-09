@@ -23,6 +23,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Kitopia.Mobile\Kitopia.Mobile.csproj" />
+        <ProjectReference Include="..\..\Kitopia.Bluetooth\Kitopia.Bluetooth.csproj" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(Configuration)' == 'Release'">
@@ -50,6 +51,12 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- Keep Shiny's transitive global using from colliding with Android.App.ServiceAttribute. -->
+        <Using Remove="Shiny" />
         <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
+        <!-- Align Avalonia's transitive AndroidX/KTX graph with Shiny's Core/Lifecycle versions. -->
+        <PackageReference Include="Xamarin.AndroidX.Core.Core.Ktx" Version="1.19.0.1" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.ViewModelSavedState" Version="2.11.0.1" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData.Core" Version="2.11.0.1" />
     </ItemGroup>
 </Project>

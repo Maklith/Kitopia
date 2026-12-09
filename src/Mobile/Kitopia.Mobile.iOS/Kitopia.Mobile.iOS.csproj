@@ -11,6 +11,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Kitopia.Mobile\Kitopia.Mobile.csproj" />
+        <ProjectReference Include="..\..\Kitopia.Bluetooth\Kitopia.Bluetooth.csproj" />
     </ItemGroup>
 
     <ItemGroup>

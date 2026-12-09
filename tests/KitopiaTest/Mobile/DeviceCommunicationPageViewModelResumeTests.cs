@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -11,20 +12,26 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Kitopia.Desktop.Converter;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.ViewModel.Main;
 using Kitopia.Desktop.Services;
 using Kitopia.Feature.Avalonia.Controls;
 using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
 using Kitopia.Feature.Avalonia.DeviceCommunication.Views;
+using Kitopia.Feature.DeviceCommunication.Diagnostics;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Transport;
 using Kitopia.Feature.Localization;
 using Kitopia.Mobile.Services;
 using Kitopia.Mobile.ViewModels;
+using KitopiaTest.DeviceCommunication;
 using Microsoft.Extensions.DependencyInjection;
 using ObservableCollections;
 using PluginCore;
+using PluginCore.Config;
 
 namespace KitopiaTest.Mobile;
 
@@ -36,6 +43,257 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
+
+    [TestMethod]
+    [DataRow("zh-CN", false)]
+    [DataRow("en-US", true)]
+    public async Task NearbyDiscovery_ToggleAndStatus_AreVisibleWithoutDevices(string language, bool dark)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(async () =>
+        {
+            var originalLanguage = Lang.Current.Language;
+            var originalTheme = Application.Current!.RequestedThemeVariant;
+            Lang.Current.UseLanguage(language);
+            Application.Current.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+            using var discovery = new FakeDiscoveryService();
+            var bluetooth = new FakeBluetoothService();
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), postToUi: action => action(), bluetooth: bluetooth);
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 650, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var toggle = page.GetVisualDescendants().OfType<ToggleSwitch>()
+                    .Single(control => control.Name == "NearbyDiscoverySwitch");
+                var status = page.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(control => control.Name == "NearbyDiscoveryStatus");
+                Assert.IsTrue(toggle.IsEffectivelyVisible);
+                Assert.AreEqual(false, toggle.IsChecked);
+                Assert.AreEqual(Lang.Get("lang.kitopia.bluetooth_discovery_disabled"), status.Text);
+                window.MouseDown(toggle.TranslatePoint(new Point(12, toggle.Bounds.Height / 2), window)!.Value, MouseButton.Left);
+                window.MouseUp(toggle.TranslatePoint(new Point(12, toggle.Bounds.Height / 2), window)!.Value, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(bluetooth.IsEnabled);
+                Assert.AreEqual(true, toggle.IsChecked);
+                Assert.AreEqual(Lang.Get("lang.kitopia.bluetooth_discovery_starting"), status.Text);
+                bluetooth.Status = BluetoothDiscoveryStatus.Searching;
+                viewModel.SyncDisplayContext();
+                Assert.AreEqual(Lang.Get("lang.kitopia.bluetooth_discovery_searching"), status.Text);
+                await viewModel.ToggleBluetoothDiscoveryCommand.ExecuteAsync(null);
+                Assert.AreEqual(false, toggle.IsChecked);
+                Assert.AreEqual(Lang.Get("lang.kitopia.bluetooth_discovery_disabled"), status.Text);
+            }
+            finally
+            {
+                window.Close();
+                Application.Current.RequestedThemeVariant = originalTheme;
+                Lang.Current.UseLanguage(originalLanguage);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ChatTransportSelector_FollowsSelectedConversationAndKeepsItsPreference()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(() =>
+        {
+            using var discovery = new FakeDiscoveryService(
+                new DiscoveredDevice { Id = "lan", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 },
+                new DiscoveredDevice { Id = "dual-1", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317, HasBluetooth = true },
+                new DiscoveredDevice { Id = "dual-2", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317, HasBluetooth = true });
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), postToUi: action => action());
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 600, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var selector = page.GetVisualDescendants().OfType<ComboBox>()
+                    .Single(control => control.Name == "ChatTransportSelector");
+                var lan = viewModel.Conversations.Single(item => item.DeviceId == "lan");
+                var first = viewModel.Conversations.Single(item => item.DeviceId == "dual-1");
+                var second = viewModel.Conversations.Single(item => item.DeviceId == "dual-2");
+
+                viewModel.SelectedConversation = lan;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(selector.IsEffectivelyVisible);
+
+                viewModel.SelectedConversation = first;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(selector.IsEffectivelyVisible);
+                Assert.AreEqual((int)ChatTransportPreference.Automatic, selector.SelectedIndex);
+                selector.SelectedIndex = (int)ChatTransportPreference.Bluetooth;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(ChatTransportPreference.Bluetooth, first.ChatTransportPreference);
+
+                viewModel.SelectedConversation = second;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual((int)ChatTransportPreference.Automatic, selector.SelectedIndex);
+                Assert.AreEqual(ChatTransportPreference.Automatic, second.ChatTransportPreference);
+
+                viewModel.SelectedConversation = first;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual((int)ChatTransportPreference.Bluetooth, selector.SelectedIndex);
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow("zh-CN")]
+    [DataRow("en-US")]
+    public async Task ConversationCard_TransportChanges_UpdateBadgesAndNetworkDetails(string language)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(() =>
+        {
+            var originalLanguage = Lang.Current.Language;
+            Lang.Current.UseLanguage(language);
+            var peer = new DiscoveredDevice { Id = "peer", Name = "Test peer", HasBluetooth = true };
+            using var discovery = new FakeDiscoveryService(peer);
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), postToUi: action => action());
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 650, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var card = page.GetVisualDescendants().OfType<ListBoxItem>()
+                    .Single(item => item.DataContext is DeviceConversationItem);
+                var subtitle = page.FindControl<TextBlock>("ConversationSubtitle")!;
+                var bluetooth = Lang.Get("lang.kitopia.chat_transport_bluetooth");
+                var lan = Lang.Get("lang.kitopia.chat_transport_local_network");
+                var textOnly = Lang.Get("lang.kitopia.bluetooth_text_only");
+                var ipv4 = System.Net.IPAddress.Parse("192.0.2.1");
+                var ipv6 = System.Net.IPAddress.Parse("2001:db8::1");
+                bool HasBadge(string text) => card.GetVisualDescendants().OfType<Label>()
+                    .Any(label => label.IsEffectivelyVisible && Equals(label.Content, text));
+                bool HasBadgeClass(string text, string color) => card.GetVisualDescendants().OfType<Label>()
+                    .Any(label => label.IsEffectivelyVisible && Equals(label.Content, text) && label.Classes.Contains(color));
+                bool HasDetail(string text) => card.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(block => block.IsEffectivelyVisible && block.Text == text);
+
+                Assert.IsTrue(HasBadge(bluetooth));
+                Assert.IsTrue(HasBadgeClass(bluetooth, "Blue"));
+                Assert.IsFalse(HasBadge(lan));
+                Assert.IsFalse(HasBadge("IPv6"));
+                Assert.IsFalse(HasDetail(Lang.Format("lang.kitopia.tcp_port_value", 0)));
+                Assert.IsTrue(HasDetail(Lang.Get("lang.kitopia.online")));
+                StringAssert.Contains(subtitle.Text!, textOnly);
+
+                peer.Ipv4Address = ipv4;
+                peer.Ipv6Address = ipv6;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(HasBadge(lan));
+                Assert.IsFalse(HasDetail(ipv4.ToString()));
+                Assert.IsFalse(HasDetail(ipv6.ToString()));
+
+                peer.TcpPort = 53317;
+                Dispatcher.UIThread.RunJobs();
+                var port = Lang.Format("lang.kitopia.tcp_port_value", peer.TcpPort);
+                Assert.IsTrue(HasBadge(bluetooth));
+                Assert.IsTrue(HasBadgeClass(bluetooth, "Blue"));
+                Assert.IsTrue(HasBadge(lan));
+                Assert.IsTrue(HasBadgeClass(lan, "Cyan"));
+                Assert.IsTrue(HasBadge("IPv6"));
+                Assert.IsTrue(HasDetail(ipv4.ToString()));
+                Assert.IsTrue(HasDetail(ipv6.ToString()));
+                Assert.IsTrue(HasDetail(port));
+                StringAssert.Contains(subtitle.Text!, ipv4.ToString());
+                StringAssert.Contains(subtitle.Text!, ipv6.ToString());
+
+                var selector = page.GetVisualDescendants().OfType<ComboBox>()
+                    .Single(control => control.Name == "ChatTransportSelector");
+                selector.SelectedIndex = (int)ChatTransportPreference.Bluetooth;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(HasBadge(bluetooth));
+                Assert.IsTrue(HasBadge(lan));
+                Assert.IsFalse(HasDetail(ipv4.ToString()));
+                Assert.IsFalse(HasDetail(ipv6.ToString()));
+                Assert.IsFalse(HasDetail(port));
+                Assert.AreEqual($"{Lang.Get("lang.kitopia.online")} · {textOnly}", subtitle.Text);
+
+                selector.SelectedIndex = (int)ChatTransportPreference.LocalNetwork;
+                peer.HasBluetooth = false;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(HasBadge(bluetooth));
+                Assert.IsTrue(HasBadge(lan));
+                Assert.IsTrue(HasDetail(port));
+                StringAssert.Contains(subtitle.Text!, ipv4.ToString());
+                StringAssert.Contains(subtitle.Text!, ipv6.ToString());
+
+                peer.HasBluetooth = true;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(HasBadge(bluetooth));
+                discovery.RemoveDevice(peer);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(HasDetail(Lang.Get("lang.kitopia.offline")));
+                Assert.IsFalse(HasBadge(bluetooth));
+                Assert.IsFalse(HasBadge(lan));
+            }
+            finally
+            {
+                window.Close();
+                Lang.Current.UseLanguage(originalLanguage);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ChatTransportPreference_ManualSelection_IsPassedToTextSend()
+    {
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice
+        {
+            Id = "dual-peer",
+            Ipv4Address = System.Net.IPAddress.Loopback,
+            TcpPort = 53317,
+            HasBluetooth = true
+        });
+        var messages = new FakeMessageAppService();
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+            new FakeToastService(), postToUi: action => action());
+
+        Assert.IsTrue(viewModel.CanChooseChatTransport);
+        Assert.AreEqual((int)ChatTransportPreference.Automatic, viewModel.ChatTransportPreferenceIndex);
+        viewModel.ChatTransportPreferenceIndex = (int)ChatTransportPreference.Bluetooth;
+        viewModel.MessageText = "hello";
+
+        await viewModel.SendMessageCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(ChatTransportPreference.Bluetooth, messages.LastChatTransportPreference);
+    }
+
+    private sealed class FakeBluetoothService : IBluetoothTextChatService
+    {
+        public bool IsEnabled { get; private set; }
+        public BluetoothDiscoveryStatus Status { get; set; } = BluetoothDiscoveryStatus.Disabled;
+        public Task SetEnabledAsync(bool enabled, CancellationToken cancellationToken = default)
+        {
+            IsEnabled = enabled;
+            Status = enabled ? BluetoothDiscoveryStatus.Starting : BluetoothDiscoveryStatus.Disabled;
+            return Task.CompletedTask;
+        }
+        public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task StopAsync() => Task.CompletedTask;
+        public Task SendTextAsync(string deviceId, string text, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
 
     [TestMethod]
     public void LegacyCompatibility_EnableAndExternalSettingChange_UpdateAllConversationWarnings()
@@ -170,7 +428,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
             using var discovery = new FakeDiscoveryService(
                 new DiscoveredDevice { Id = "legacy", Name = "Older Windows PC", OperatingSystem = "Windows", DiscoveryProtocolVersion = new Version(0, 1) },
-                new DiscoveredDevice { Id = "current", Name = "Current Windows PC", OperatingSystem = "Windows", DiscoveryProtocolVersion = new Version(0, 2) },
+                new DiscoveredDevice { Id = "current", Name = "Current Windows PC", OperatingSystem = "Windows", DiscoveryProtocolVersion = DeviceDiscoveryService.CurrentProtocolVersion },
                 new DiscoveredDevice { Id = "unknown", Name = "Unknown version" });
             var settings = new FakeDeviceCommunicationSettings { CanEnableLegacyDeviceCompatibility = true };
             using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
@@ -239,7 +497,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                     text.Cursor?.ToString() == StandardCursorType.Arrow.ToString()));
                 Assert.AreEqual(StandardCursorType.Hand.ToString(), enableButton.Cursor?.ToString());
                 Assert.IsTrue(content.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == Lang.Format(
-                    "lang.kitopia.legacy_device_protocol_details", new Version(0, 1), new Version(0, 2))));
+                    "lang.kitopia.legacy_device_protocol_details", new Version(0, 1), DeviceDiscoveryService.CurrentProtocolVersion)));
 
                 var popup = TopLevel.GetTopLevel(enableButton)!;
                 popup.UpdateLayout();
@@ -622,6 +880,112 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    public async Task DesktopNavigation_ReopeningChatRetainsMessagesAndReceivesTransferUpdatesWhileAway()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
+        await session.Dispatch(async () =>
+        {
+            var previousServices = ServiceManager.Services;
+            var previousConfigs = ConfigManger.Configs;
+            var previousDiagnostics = DeviceCommunicationDiagnostics.Current;
+            var window = new Window { Width = 900, Height = 700 };
+            var configureServices = typeof(Kitopia.Desktop.App).Assembly.GetType("Kitopia.Desktop.Program")!
+                .GetMethod("ConfigureServices", BindingFlags.NonPublic | BindingFlags.Static)!;
+            await using var services = (ServiceProvider)configureServices.Invoke(null, null)!;
+            try
+            {
+                ServiceManager.Services = services;
+                ConfigManger.Configs = new Dictionary<string, ConfigBase> { ["KitopiaConfig"] = new KitopiaConfig() };
+                var discovery = services.GetRequiredService<DeviceDiscoveryService>();
+                var peer = BluetoothDiscoveryTests.CreateAnnouncement();
+                Assert.IsTrue(discovery.UpsertBluetoothDevice(peer));
+                var buffer = services.GetRequiredService<IncomingMessageBuffer>();
+                var locator = new ViewLocator();
+                var navigation = new NavigationService();
+                navigation.PageNavigated += route => window.Content = locator.Convert(
+                    route, typeof(UserControl), null, CultureInfo.InvariantCulture);
+
+                window.Show();
+                navigation.Navigate("device/chat");
+                Dispatcher.UIThread.RunJobs();
+                var firstPage = (DeviceCommunicationPage)window.Content!;
+                var viewModel = (DeviceCommunicationPageViewModel)firstPage.DataContext!;
+                var conversation = viewModel.SelectedConversation!;
+                var before = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var after = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                conversation.Messages.CollectionChanged += (_, _) =>
+                {
+                    if (conversation.Messages.Count == 2) before.TrySetResult();
+                    if (conversation.Messages.Count == 3) after.TrySetResult();
+                };
+                var transferId = Guid.NewGuid();
+                await buffer.PublishAsync(new TextChatMessage(peer.PublicKey, "before navigation"));
+                await buffer.PublishEventAsync(FileEvent(transferId, FileTransferStatus.WaitingForAccept) with
+                {
+                    ConversationId = peer.PublicKey
+                });
+                await before.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var file = (FileChatMessageItem)conversation.Messages[1];
+
+                navigation.Navigate("home");
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(firstPage.IsLoaded);
+                Assert.IsNull(firstPage.FindControl<ItemsControl>("ConversationItemsControl")!.ItemsSource);
+                await buffer.PublishEventAsync(FileEvent(transferId, FileTransferStatus.Completed) with
+                {
+                    ConversationId = peer.PublicKey
+                });
+                await buffer.PublishAsync(new TextChatMessage(peer.PublicKey, "while away"));
+                await after.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                navigation.Navigate("device/chat");
+                Dispatcher.UIThread.RunJobs();
+                var reopenedPage = (DeviceCommunicationPage)window.Content!;
+                Assert.AreNotSame(firstPage, reopenedPage);
+                Assert.AreSame(viewModel, reopenedPage.DataContext);
+                Assert.AreSame(conversation, viewModel.SelectedConversation);
+                var list = reopenedPage.FindControl<ItemsControl>("ConversationItemsControl")!;
+                Assert.AreSame(conversation.Messages, list.ItemsSource);
+                CollectionAssert.AreEqual(new[] { "before navigation", "while away" },
+                    conversation.Messages.OfType<DeviceChatMessageItem>().Select(message => message.Text).ToArray());
+                Assert.AreSame(file, conversation.Messages[1]);
+                Assert.AreEqual(FileTransferStatus.Completed, file.Status);
+            }
+            finally
+            {
+                window.Close();
+                ConfigManger.Configs = previousConfigs;
+                ServiceManager.Services = previousServices;
+                DeviceCommunicationDiagnostics.Current = previousDiagnostics;
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public void SyncDisplayContext_OpensRequestedConversationAfterReturningToChat()
+    {
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" },
+            new DiscoveredDevice { Id = "peer-2", Name = "Tablet" });
+        var messages = new FakeMessageAppService();
+        var platform = new FakeChatPlatformService { DisplayContext = new(true, false) };
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore(), platform, new FakeDeviceCommunicationSettings(), new FakeToastService(),
+            postToUi: action => action());
+
+        messages.RequestOpenConversation("peer-2");
+        viewModel.SyncDisplayContext();
+        Assert.AreEqual("peer-1", viewModel.SelectedConversation?.DeviceId);
+        Assert.AreEqual("peer-2", messages.GetRequestedConversationId());
+
+        platform.DisplayContext = new(true, true);
+        viewModel.SyncDisplayContext();
+        Assert.AreEqual("peer-2", viewModel.SelectedConversation?.DeviceId);
+        Assert.IsNull(messages.GetRequestedConversationId());
+        Assert.AreEqual(IncomingMessageDisplayMode.ShowInCurrentConversation, messages.ResolveIncomingDisplayMode("peer-2"));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task UnreadBadge_PageReloadAndWindowActivation_HideCurrentAndPreserveOther(bool dark)
@@ -704,7 +1068,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         {
             var messageService = new FakeMessageAppService();
             using var viewModel = new DeviceCommunicationPageViewModel(
-                new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" }),
+                new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 }),
                 messageService,
                 new FakeChatAttachmentStore(),
                 new FakeChatPlatformService(),
@@ -724,6 +1088,46 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         {
             File.Delete(filePath);
         }
+    }
+
+    [TestMethod]
+    public void SendFiles_BluetoothOnlyPeer_DisablesAttachmentsAndDoesNotSend()
+    {
+        var messages = new FakeMessageAppService();
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer", Name = "BLE phone", HasBluetooth = true });
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+            new FakeToastService(), postToUi: action => action());
+        viewModel.SelectedConversation = viewModel.Conversations.Single();
+        Assert.IsFalse(viewModel.CanSendFiles);
+        Assert.IsFalse(viewModel.SendFileCommand.CanExecute(null));
+        viewModel.SendFiles(["not-sent.txt"]);
+        Assert.IsFalse(messages.FileSent.Task.IsCompleted);
+        StringAssert.Contains(viewModel.SelectedConversation.AddressSummaryText, Lang.Get("lang.kitopia.bluetooth_text_only"));
+    }
+
+    [TestMethod]
+    public void SelectedBluetoothPeer_WlanChanges_RefreshAttachmentAvailability()
+    {
+        var peer = new DiscoveredDevice { Id = "peer", HasBluetooth = true };
+        using var discovery = new FakeDiscoveryService(peer);
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+            new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+            new FakeToastService(), postToUi: action => action());
+        viewModel.SelectedConversation = viewModel.Conversations.Single();
+        var notifications = 0;
+        viewModel.SendFileCommand.CanExecuteChanged += (_, _) => notifications++;
+        Assert.IsFalse(viewModel.CanSendFiles);
+        peer.Ipv4Address = System.Net.IPAddress.Loopback;
+        peer.TcpPort = 53317;
+        Assert.IsTrue(viewModel.CanSendFiles);
+        Assert.IsTrue(viewModel.SendFileCommand.CanExecute(null));
+        Assert.IsTrue(notifications > 0);
+        var added = notifications;
+        peer.Ipv4Address = System.Net.IPAddress.None;
+        Assert.IsFalse(viewModel.CanSendFiles);
+        Assert.IsFalse(viewModel.SendFileCommand.CanExecute(null));
+        Assert.IsTrue(notifications > added);
     }
 
     [TestMethod]
@@ -1244,6 +1648,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         }
 
         public NotifyCollectionChangedSynchronizedViewList<DiscoveredDevice> Devices { get; }
+        public void RemoveDevice(DiscoveredDevice device) => _source.Remove(device);
         public Task StartAsync(CancellationToken token) => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;
 
@@ -1265,6 +1670,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         private readonly IReadOnlyList<DeviceMessageEvent>? _incomingEvents;
         private ChatDisplayContext _displayContext;
         private string? _selectedConversationId;
+        private string? _requestedConversationId;
 
         public FakeMessageAppService(
             DeviceMessageEvent? incomingEvent = null,
@@ -1279,8 +1685,16 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         public TaskCompletionSource<(string DeviceId, FileChatMessage Message, byte[] Content)> FileSent { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ValueTask SendTextChatAsync(string deviceId, string text, CancellationToken cancellationToken = default) =>
-            SendException is { } exception ? ValueTask.FromException(exception) : ValueTask.CompletedTask;
+        public ChatTransportPreference? LastChatTransportPreference { get; private set; }
+        public ValueTask SendTextChatAsync(
+            string deviceId,
+            string text,
+            CancellationToken cancellationToken = default,
+            ChatTransportPreference transportPreference = ChatTransportPreference.Automatic)
+        {
+            LastChatTransportPreference = transportPreference;
+            return SendException is { } exception ? ValueTask.FromException(exception) : ValueTask.CompletedTask;
+        }
         public async ValueTask SendFileChatAsync(string deviceId, FileChatMessage message, Stream stream, CancellationToken cancellationToken = default)
         {
             await using var content = new MemoryStream();
@@ -1315,9 +1729,9 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             _displayContext = new(isMainWindowActive, isDeviceChatPageOpen);
             _selectedConversationId = selectedConversationId;
         }
-        public void RequestOpenConversation(string conversationId) { }
-        public string? GetRequestedConversationId() => null;
-        public void ClearRequestedConversationId() { }
+        public void RequestOpenConversation(string conversationId) => _requestedConversationId = conversationId;
+        public string? GetRequestedConversationId() => _requestedConversationId;
+        public void ClearRequestedConversationId() => _requestedConversationId = null;
         public IncomingMessageDisplayMode ResolveIncomingDisplayMode(string conversationId) =>
             ResolveIncomingDisplayMode(_displayContext.IsMainWindowActive, _displayContext.IsChatPageOpen,
                 conversationId, _selectedConversationId);

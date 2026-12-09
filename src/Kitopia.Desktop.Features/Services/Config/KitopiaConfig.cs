@@ -482,6 +482,8 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.device_display_name", "lang.kitopia.leave_empty_to_use_the_computer_name", 0xF4C4, ConfigFieldType.字符串)]
     public string deviceBroadcastName = string.Empty;
 
+    public bool enableBluetoothNearbyDiscovery = false;
+
     [ConfigField("lang.kitopia.enable_legacy_device_compatibility", "lang.kitopia.enable_legacy_device_compatibility_description", 0xF5EB, ConfigFieldType.布尔)]
     public bool enableLegacyDeviceCompatibility = false;
 

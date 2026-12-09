@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
@@ -23,6 +24,7 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
     private static readonly TimeSpan ReadWindow = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
     private static readonly SslApplicationProtocol ApplicationProtocol = new("kitopia-local-data");
+    private static readonly SslApplicationProtocol AttachmentProtocol = new("kitopia-attachment-resume/1");
     private static readonly SslProtocols EnabledProtocols = SslProtocols.Tls13 | SslProtocols.Tls12;
     private static readonly StreamPipeReaderOptions InboundPipeReaderOptions = new(
         bufferSize: 256 * 1024,
@@ -140,7 +142,7 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
         }
 
         using var client = new TcpClient(remoteEndPoint.AddressFamily);
-        await client.ConnectAsync(remoteEndPoint.Address, remoteEndPoint.Port, cancellationToken);
+        await ConnectAsync(client, remoteEndPoint, cancellationToken);
         await using var sslStream = await AuthenticateAsClientAsync(
             client,
             remoteIdentityPublicKey.Trim(),
@@ -163,13 +165,42 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
         }
 
         using var client = new TcpClient(remoteEndPoint.AddressFamily);
-        await client.ConnectAsync(remoteEndPoint.Address, remoteEndPoint.Port, cancellationToken);
+        await ConnectAsync(client, remoteEndPoint, cancellationToken);
         await using var sslStream = await AuthenticateAsClientAsync(
             client,
             remoteIdentityPublicKey.Trim(),
             cancellationToken);
         await payloadReader.CopyToAsync(sslStream, cancellationToken);
         await CompleteSendAsync(sslStream, remoteEndPoint, cancellationToken);
+    }
+
+    internal async Task<long?> ExchangeAttachmentAsync(PipeReader request, IPEndPoint remoteEndPoint,
+        string remoteIdentityPublicKey, CancellationToken token)
+    {
+        using var client = new TcpClient(remoteEndPoint.AddressFamily);
+        using (var connectCancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            connectCancellation.CancelAfter(AttachmentTransfer.ConnectTimeout);
+            try
+            {
+                await ConnectAsync(client, remoteEndPoint, connectCancellation.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new TcpConnectException(new SocketException((int)SocketError.TimedOut));
+            }
+        }
+        await using var sslStream = await AuthenticateAsClientAsync(client, remoteIdentityPublicKey, token,
+            negotiateAttachments: true);
+        if (sslStream.NegotiatedApplicationProtocol != AttachmentProtocol)
+        {
+            return null;
+        }
+
+        await request.CopyToAsync(sslStream, token);
+        var response = new byte[sizeof(long)];
+        await sslStream.ReadExactlyAsync(response, token);
+        return BinaryPrimitives.ReadInt64LittleEndian(response);
     }
 
     public async Task StopAsync()
@@ -225,10 +256,23 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
         StopAsync().GetAwaiter().GetResult();
     }
 
+    private static async Task ConnectAsync(TcpClient client, IPEndPoint remoteEndPoint, CancellationToken token)
+    {
+        try
+        {
+            await client.ConnectAsync(remoteEndPoint.Address, remoteEndPoint.Port, token);
+        }
+        catch (SocketException exception)
+        {
+            throw new TcpConnectException(exception);
+        }
+    }
+
     private async Task<SslStream> AuthenticateAsClientAsync(
         TcpClient client,
         string expectedRemoteIdentity,
-        CancellationToken token)
+        CancellationToken token,
+        bool negotiateAttachments = false)
     {
         X509Certificate2? localCertificate;
         lock (_sync)
@@ -252,7 +296,7 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                 {
                     TargetHost = "Kitopia-Local-Tcp",
                     EnabledSslProtocols = EnabledProtocols,
-                    ApplicationProtocols = [ApplicationProtocol],
+                    ApplicationProtocols = negotiateAttachments ? [AttachmentProtocol, ApplicationProtocol] : [ApplicationProtocol],
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                     // Device certificates are pinned by public key, independently of the peer's CA issuer list.
                     ClientCertificateContext = SslStreamCertificateContext.Create(
@@ -271,7 +315,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                 },
                 handshakeCancellation.Token);
 
-            if (!stream.NegotiatedApplicationProtocol.Equals(ApplicationProtocol))
+            if (stream.NegotiatedApplicationProtocol != ApplicationProtocol &&
+                (!negotiateAttachments || stream.NegotiatedApplicationProtocol != AttachmentProtocol))
             {
                 throw new AuthenticationException(
                     $"TCP ALPN negotiation failed. Expected={ApplicationProtocol}, Actual={stream.NegotiatedApplicationProtocol}.");
@@ -385,7 +430,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                         ServerCertificateContext = serverCertificateContext,
                         ClientCertificateRequired = true,
                         EnabledSslProtocols = EnabledProtocols,
-                        ApplicationProtocols = [ApplicationProtocol],
+                        ApplicationProtocols = _protocolSession.AcceptsAttachmentExchanges
+                            ? [AttachmentProtocol, ApplicationProtocol] : [ApplicationProtocol],
                         CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                         RemoteCertificateValidationCallback = (_, remoteCertificate, _, _) =>
                         {
@@ -401,7 +447,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                     },
                     handshakeCancellation.Token);
 
-                if (!sslStream.NegotiatedApplicationProtocol.Equals(ApplicationProtocol))
+                var isAttachmentExchange = sslStream.NegotiatedApplicationProtocol == AttachmentProtocol;
+                if (!isAttachmentExchange && sslStream.NegotiatedApplicationProtocol != ApplicationProtocol)
                 {
                     throw new AuthenticationException(
                         $"TCP ALPN negotiation failed. Expected={ApplicationProtocol}, Actual={sslStream.NegotiatedApplicationProtocol}.");
@@ -416,7 +463,13 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                         new RateLimitedPipeReader(reader),
                         expectedRemoteIdentityPublicKey,
                         token,
-                        envelopeTimeout: EnvelopeTimeout);
+                        envelopeTimeout: EnvelopeTimeout,
+                        replyAsync: isAttachmentExchange ? (value, cancellationToken) =>
+                        {
+                            var response = new byte[sizeof(long)];
+                            BinaryPrimitives.WriteInt64LittleEndian(response, value);
+                            return sslStream.WriteAsync(response, cancellationToken);
+                        } : null);
                 }
                 catch (Exception ex)
                 {
@@ -426,6 +479,11 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
                 finally
                 {
                     await reader.CompleteAsync(readerError);
+                }
+
+                if (isAttachmentExchange)
+                {
+                    return;
                 }
 
                 stage = "TLS shutdown";

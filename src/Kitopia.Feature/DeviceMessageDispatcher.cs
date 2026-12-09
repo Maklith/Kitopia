@@ -64,6 +64,27 @@ public sealed class DeviceMessageDispatcher
         return _incomingMessageSink.PublishAsync(message, cancellationToken);
     }
 
+    public ValueTask<long> DispatchAttachmentAsync(DataEnvelope envelope, PipeReader payload, long payloadLength,
+        CancellationToken cancellationToken)
+    {
+        if (envelope.ChannelId == Guid.Empty || !_codecRegistry.TryDecode(envelope, out var message))
+        {
+            return ValueTask.FromResult(AttachmentTransfer.Invalid);
+        }
+
+        return message switch
+        {
+            FileChatMessage { Length: >= 0 } file when envelope.Sequence >= AttachmentTransfer.Query =>
+                _fileTransferPayloadHandler.ReceiveAttachmentAsync(file, file.ChannelId, file.Length.Value,
+                    envelope.Sequence, payload, payloadLength, cancellationToken),
+            ImageChatMessage { SizeBytes: > 0 and <= MaximumDirectImageBytes } image
+                when envelope.Sequence >= AttachmentTransfer.BeginImage =>
+                _fileTransferPayloadHandler.ReceiveAttachmentAsync(image, image.TransferId, image.SizeBytes,
+                    envelope.Sequence, payload, payloadLength, cancellationToken),
+            _ => ValueTask.FromResult(AttachmentTransfer.Invalid)
+        };
+    }
+
     private async ValueTask PublishPayloadMessageAsync(
         ImageChatMessage message,
         PipeReader payload,

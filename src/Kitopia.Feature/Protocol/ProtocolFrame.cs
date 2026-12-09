@@ -75,6 +75,7 @@ public static class ProtocolFrame
         private readonly PipeReader _inner;
         private long _remaining;
         private ReadOnlySequence<byte> _visibleBuffer;
+        private bool _hasInnerRead;
 
         public FramePayloadScopedReader(PipeReader inner, long length)
         {
@@ -89,9 +90,11 @@ public static class ProtocolFrame
 
         public override void AdvanceTo(SequencePosition consumed, SequencePosition examined)
         {
+            if (!_hasInnerRead) return;
             var consumedBytes = _visibleBuffer.Slice(0, consumed).Length;
-            _remaining = Math.Max(0, _remaining - consumedBytes);
+            _remaining -= consumedBytes;
             _inner.AdvanceTo(consumed, examined);
+            _hasInnerRead = false;
         }
 
         public override void CancelPendingRead() => _inner.CancelPendingRead();
@@ -144,13 +147,16 @@ public static class ProtocolFrame
                 buffer = buffer.Slice(0, _remaining);
             }
 
-            if (result.IsCompleted && buffer.Length < _remaining)
+            if (result.IsCompleted && buffer.IsEmpty && _remaining > 0)
             {
+                _inner.AdvanceTo(buffer.End);
                 throw new EndOfStreamException("Unexpected end of stream while reading frame payload.");
             }
 
             _visibleBuffer = buffer;
-            var isCompleted = result.IsCompleted || buffer.Length >= _remaining;
+            _hasInnerRead = true;
+            // Deliver the final buffered prefix before reporting truncation on the next read.
+            var isCompleted = buffer.Length >= _remaining;
             return new ReadResult(buffer, result.IsCanceled, isCompleted);
         }
     }

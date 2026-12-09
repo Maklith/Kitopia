@@ -4,6 +4,7 @@ using Kitopia.Feature.DeviceCommunication.Messages;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
 using Kitopia.Feature.DeviceCommunication.Protocol;
 using Kitopia.Feature.DeviceCommunication.Sessions;
+using Kitopia.Feature.DeviceCommunication.Transport;
 
 namespace Kitopia.Feature.DeviceCommunication.Application;
 
@@ -40,9 +41,10 @@ public sealed class MessageAppService : IMessageAppService
     public ValueTask SendTextChatAsync(
         string deviceId,
         string text,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ChatTransportPreference transportPreference = ChatTransportPreference.Automatic)
     {
-        return SendCoreAsync(deviceId, new TextChatMessage(deviceId, text), cancellationToken);
+        return SendCoreAsync(deviceId, new TextChatMessage(deviceId, text), cancellationToken, transportPreference);
     }
 
     public ValueTask SendFileChatAsync(
@@ -269,6 +271,26 @@ public sealed class MessageAppService : IMessageAppService
         {
             if (messageEvent is FileTransferUpdatedEvent
                 {
+                    Direction: FileTransferDirection.Upload,
+                    Status: FileTransferStatus.Cancelled
+                } cancelled)
+            {
+                if (_fileTransferSessionStore.TryCancelIncoming(cancelled.TransferId, cancelled.ConversationId))
+                {
+                    await _receiveChannel.Writer.WriteAsync(cancelled with { Direction = FileTransferDirection.Download });
+                    continue;
+                }
+
+                if (_fileTransferSessionStore.TryGet(cancelled.TransferId, out var outgoing) && !outgoing.IsIncoming &&
+                    string.Equals(outgoing.ConversationId, cancelled.ConversationId, StringComparison.Ordinal))
+                {
+                    // UI-owned cancellation may not be present for service callers; stop the upload here too.
+                    outgoing.CancelSend?.Invoke();
+                }
+            }
+
+            if (messageEvent is FileTransferUpdatedEvent
+                {
                     Direction: FileTransferDirection.Download,
                     Status: FileTransferStatus.WaitingForAccept
                 } offerEvent)
@@ -323,14 +345,22 @@ public sealed class MessageAppService : IMessageAppService
     private async ValueTask SendCoreAsync(
         string deviceId,
         AppMessage message,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChatTransportPreference transportPreference = ChatTransportPreference.Automatic)
     {
         if (!_codecRegistry.TryEncode(message, out var envelope))
         {
             throw new InvalidOperationException($"Encode failed for message type {message.GetType().Name}.");
         }
 
-        await _transportService.SendAsync(deviceId, envelope, cancellationToken: cancellationToken);
+        if (message is TextChatMessage text)
+        {
+            await _transportService.SendTextChatAsync(deviceId, envelope, text.Text, cancellationToken, transportPreference);
+        }
+        else
+        {
+            await _transportService.SendAsync(deviceId, envelope, cancellationToken: cancellationToken);
+        }
     }
 
     private async ValueTask SendFileOfferFlowAsync(
@@ -344,9 +374,21 @@ public sealed class MessageAppService : IMessageAppService
         CancellationToken cancellationToken,
         byte[]? iconPng = null)
     {
+        if (!_transportService.HasLanEndpoint(deviceId))
+        {
+            throw new InvalidOperationException("The target device is not reachable over the local network.");
+        }
+
         var offer = new FileOfferChatMessage(conversationId, transferId, fileName, sizeBytes, contentType, IconPng: iconPng);
+        using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cancellationToken = sendCancellation.Token;
         var session = new FileTransferSession
         {
+            CancelSend = () =>
+            {
+                try { sendCancellation.Cancel(); }
+                catch (ObjectDisposedException) { }
+            },
             ConversationId = conversationId,
             TransferId = transferId,
             FileName = fileName,
@@ -370,6 +412,7 @@ public sealed class MessageAppService : IMessageAppService
                 OfferReceiptTimeout,
                 cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (receipt == TransferOfferReceipt.Received)
             {
                 await _incomingMessageBuffer.PublishEventAsync(
@@ -415,6 +458,7 @@ public sealed class MessageAppService : IMessageAppService
                 Timeout.InfiniteTimeSpan,
                 cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (decision != TransferDecision.Accepted)
             {
                 _fileTransferSessionStore.TryUpdateState(
@@ -466,10 +510,12 @@ public sealed class MessageAppService : IMessageAppService
                     Metadata = fileEnvelope.Metadata
                 };
 
-            await _transportService.SendAsync(
+            await _transportService.SendAttachmentAsync(
                 deviceId,
                 fileEnvelope,
                 payloadStream,
+                sizeBytes,
+                isDirectImage: false,
                 (sentBytes, totalBytes) => _incomingMessageBuffer.PublishEventAsync(
                     new FileTransferUpdatedEvent(
                         conversationId,
@@ -521,6 +567,7 @@ public sealed class MessageAppService : IMessageAppService
             throw new InvalidOperationException($"Encode failed for message type {message.GetType().Name}.");
         }
 
-        await _transportService.SendAsync(deviceId, envelope, payloadStream, cancellationToken: cancellationToken);
+        await _transportService.SendAttachmentAsync(deviceId, envelope, payloadStream, message.SizeBytes,
+            isDirectImage: true, reportProgress: null, cancellationToken);
     }
 }

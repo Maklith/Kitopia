@@ -21,6 +21,11 @@ public sealed class MobileDeviceCommunicationSettings : IDeviceCommunicationSett
 
     public string OperatingSystemName => _platformFeatures.OperatingSystemName;
 
+    public bool EnableBluetoothNearbyDiscovery => _config.EnableBluetoothNearbyDiscovery;
+
+    public void SetBluetoothNearbyDiscoveryEnabled(bool enabled) =>
+        _config.SetBluetoothNearbyDiscoveryEnabled(enabled);
+
     public string? GetCustomName(string publicKey)
     {
         return _config.GetCustomName(publicKey);

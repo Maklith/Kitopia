@@ -37,7 +37,8 @@ public static class LocalDataPipeIo
             var toCopy = (int)Math.Min(sequence.Length, byteCount - filled);
             CopySequenceToSpan(sequence.Slice(0, toCopy), buffer.AsSpan(filled, toCopy));
             filled += toCopy;
-            payloadReader.AdvanceTo(sequence.GetPosition(toCopy), sequence.End);
+            // A following protocol field may already be buffered; do not wait for more network data to read it.
+            payloadReader.AdvanceTo(sequence.GetPosition(toCopy));
         }
 
         return buffer;

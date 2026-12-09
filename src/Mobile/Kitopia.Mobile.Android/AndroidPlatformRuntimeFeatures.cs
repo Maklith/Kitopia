@@ -4,6 +4,10 @@ using Android.OS;
 using Android.Provider;
 using Kitopia.Feature.DeviceCommunication.Diagnostics;
 using Kitopia.Mobile.Services;
+using Kitopia.Bluetooth;
+using Kitopia.Feature.DeviceCommunication.Transport;
+using Microsoft.Extensions.DependencyInjection;
+using Shiny;
 
 namespace Kitopia.Mobile;
 
@@ -13,6 +17,18 @@ public sealed class AndroidPlatformRuntimeFeatures : IMobilePlatformRuntimeFeatu
 
     public string DefaultDeviceName => ResolveDefaultDeviceName();
     public string OperatingSystemName => "Android";
+
+    public IServiceProvider BuildServices(IServiceCollection services)
+    {
+        services.AddLogging();
+        services.AddBluetoothLE();
+        services.AddBluetoothLeHosting();
+        services.AddSingleton<IBluetoothNearbyTransport, ShinyBluetoothNearbyTransport>();
+        services.AddSingleton<IBluetoothTextChatService, BluetoothTextChatService>();
+        var host = Shiny.HostBuilder.Create(services).Build();
+        host.Run();
+        return host.Services;
+    }
 
     public IMobileCommunicationRuntime WrapCommunicationRuntime(IMobileCommunicationRuntime innerRuntime)
     {

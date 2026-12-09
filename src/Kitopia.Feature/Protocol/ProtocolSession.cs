@@ -8,17 +8,24 @@ namespace Kitopia.Feature.DeviceCommunication.Protocol;
 public sealed class ProtocolSession
 {
     private readonly Func<DataEnvelope, PipeReader, CancellationToken, ValueTask> _dispatchAsync;
+    private readonly Func<DataEnvelope, PipeReader, long, CancellationToken, ValueTask<long>>? _dispatchAttachmentAsync;
 
-    public ProtocolSession(Func<DataEnvelope, PipeReader, CancellationToken, ValueTask> dispatchAsync)
+    public ProtocolSession(
+        Func<DataEnvelope, PipeReader, CancellationToken, ValueTask> dispatchAsync,
+        Func<DataEnvelope, PipeReader, long, CancellationToken, ValueTask<long>>? dispatchAttachmentAsync = null)
     {
         _dispatchAsync = dispatchAsync ?? throw new ArgumentNullException(nameof(dispatchAsync));
+        _dispatchAttachmentAsync = dispatchAttachmentAsync;
     }
+
+    internal bool AcceptsAttachmentExchanges => _dispatchAttachmentAsync is not null;
 
     public async ValueTask<bool> HandleAsync(
         PipeReader frameReader,
         string? authenticatedSenderId = null,
         CancellationToken cancellationToken = default,
-        TimeSpan? envelopeTimeout = null)
+        TimeSpan? envelopeTimeout = null,
+        Func<long, CancellationToken, ValueTask>? replyAsync = null)
     {
         ArgumentNullException.ThrowIfNull(frameReader);
         if (envelopeTimeout is { } timeout && timeout <= TimeSpan.Zero)
@@ -80,7 +87,21 @@ public sealed class ProtocolSession
         }
 
         var scopedPayloadReader = ProtocolFrame.CreatePayloadReader(frameReader, header.PayloadLength);
-        await _dispatchAsync(envelope, scopedPayloadReader, cancellationToken);
+        if (replyAsync is not null)
+        {
+            if (string.IsNullOrWhiteSpace(authenticatedSenderId) || _dispatchAttachmentAsync is null)
+            {
+                throw new InvalidOperationException("Attachment exchange requires an authenticated peer and handler.");
+            }
+
+            var result = await _dispatchAttachmentAsync(envelope, scopedPayloadReader, header.PayloadLength, cancellationToken);
+            await replyAsync(result, cancellationToken);
+        }
+        else
+        {
+            await _dispatchAsync(envelope, scopedPayloadReader, cancellationToken);
+        }
+
         return true;
     }
 

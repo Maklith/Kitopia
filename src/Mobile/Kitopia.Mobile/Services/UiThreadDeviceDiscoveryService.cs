@@ -147,5 +147,7 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         destination.OperatingSystem = source.OperatingSystem;
         destination.DiscoveryProtocolVersion = source.DiscoveryProtocolVersion;
         destination.LastSeen = source.LastSeen;
+        destination.HasBluetooth = source.HasBluetooth;
+        destination.BluetoothLastSeenUtc = source.BluetoothLastSeenUtc;
     }
 }

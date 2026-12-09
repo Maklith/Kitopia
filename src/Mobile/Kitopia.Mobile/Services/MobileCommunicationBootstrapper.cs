@@ -33,10 +33,11 @@ public sealed class MobileCommunicationBootstrapper
             sp.GetRequiredService<IDeviceCommunicationSettings>(),
             sp.GetRequiredService<IChatNotificationSink>(),
             sp.GetRequiredService<IChatClipboardService>(),
-            autoSelectFirstConversation: false));
+            autoSelectFirstConversation: false,
+            bluetooth: sp.GetService<Kitopia.Feature.DeviceCommunication.Transport.IBluetoothTextChatService>()));
         services.AddSingleton<MainViewModel>();
 
-        var provider = services.BuildServiceProvider();
+        var provider = MobilePlatformRuntime.Current.BuildServices(services);
 
         provider.GetRequiredService<IDeviceIdentityStore>().EnsureIdentity();
 

@@ -39,8 +39,10 @@ public static class MobileCommunicationServiceCollectionExtensions
         services.AddSingleton<FileTransferPayloadHandler>();
         services.AddSingleton<DeviceMessageDispatcher>();
         services.AddSingleton<ProtocolSession>(serviceProvider =>
-            new ProtocolSession(
-                serviceProvider.GetRequiredService<DeviceMessageDispatcher>().DispatchAsync));
+        {
+            var dispatcher = serviceProvider.GetRequiredService<DeviceMessageDispatcher>();
+            return new ProtocolSession(dispatcher.DispatchAsync, dispatcher.DispatchAttachmentAsync);
+        });
         services.AddSingleton<ILocalDataListener, LocalDataListenerHost>();
         services.AddSingleton<DeviceTransportService>();
         services.AddSingleton<IMessageAppService, MessageAppService>();

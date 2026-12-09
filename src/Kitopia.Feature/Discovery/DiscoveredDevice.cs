@@ -34,6 +34,12 @@ public partial class DiscoveredDevice : ObservableObject
     [ObservableProperty]
     private DateTime _lastSeen;
 
+    [ObservableProperty]
+    private bool _hasBluetooth;
+
+    [ObservableProperty]
+    private DateTime _bluetoothLastSeenUtc;
+
     public bool HasIpv4 => Ipv4Address != IPAddress.None;
 
     public bool HasIpv6 => Ipv6Address != IPAddress.None;
@@ -78,8 +84,9 @@ public partial class DiscoveredDevice : ObservableObject
         OnPropertyChanged(nameof(PreferredTransportAddress));
     }
 
-    public override string ToString() =>
-        $"{DisplayName} ({PreferredTransportAddress}:{TcpPort})";
+    public override string ToString() => HasIpv4 || HasIpv6
+        ? $"{DisplayName} ({PreferredTransportAddress}:{TcpPort})"
+        : $"{DisplayName} (Bluetooth)";
 
     public bool Equals(DiscoveredDevice? other)
     {

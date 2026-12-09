@@ -132,6 +132,77 @@ public sealed class ProjectDependencyBoundaryTests
     }
 
     [TestMethod]
+    public void BluetoothProject_IsIncludedInEverySolutionBuildConfiguration()
+    {
+        var solution = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "Kitopia.sln"));
+        var project = Regex.Match(solution,
+            "Project\\(\"[^\"]+\"\\) = \"Kitopia\\.Bluetooth\", \"src\\\\Kitopia\\.Bluetooth\\\\Kitopia\\.Bluetooth\\.csproj\", \"(?<id>\\{[^}]+\\})\"");
+        Assert.IsTrue(project.Success, "The IDE must schedule the Bluetooth project before its consumers.");
+        var id = project.Groups["id"].Value;
+        var configurations = Regex.Match(solution,
+            @"GlobalSection\(SolutionConfigurationPlatforms\)[^\r\n]*\r?\n(?<entries>[\s\S]*?)\s*EndGlobalSection");
+        Assert.IsTrue(configurations.Success);
+        foreach (var line in configurations.Groups["entries"].Value.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var configuration = line.Split('=')[0].Trim();
+            var active = Regex.Match(solution,
+                @"(?m)^\s*" + Regex.Escape(id + "." + configuration + ".ActiveCfg") + @" = (?<value>[^\r\n]+)");
+            Assert.IsTrue(active.Success, configuration);
+            StringAssert.Contains(solution, id + "." + configuration + ".Build.0 = " + active.Groups["value"].Value);
+        }
+    }
+
+    [TestMethod]
+    public void WindowsBluetooth_IsOwnedByMainAppPlatform_NotCompanion()
+    {
+        var root = FindRepositoryRoot();
+        var windowsProject = XDocument.Load(ToAbsolutePath(root,
+            "src/Kitopia.Desktop.Platform.Windows/Kitopia.Desktop.Platform.Windows.csproj"));
+        Assert.IsTrue(windowsProject.Descendants().Any(element => element.Name.LocalName == "ProjectReference" &&
+            element.Attribute("Include")?.Value.Replace('\\', '/').EndsWith("/Kitopia.Bluetooth/Kitopia.Bluetooth.csproj", StringComparison.Ordinal) == true));
+        Assert.IsTrue(File.Exists(ToAbsolutePath(root,
+            "src/Kitopia.Desktop.Platform.Windows/Bluetooth/WindowsBleHostingManager.cs")));
+        var companionProject = XDocument.Load(ToAbsolutePath(root,
+            "src/ContextMenu.Avalonia/ContextMenu.Avalonia.csproj"));
+        Assert.IsFalse(companionProject.Descendants().Any(element => element.Name.LocalName is "ProjectReference" or "PackageReference" &&
+            (element.Attribute("Include")?.Value.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase) == true ||
+             element.Attribute("Include")?.Value.Contains("Shiny", StringComparison.OrdinalIgnoreCase) == true)));
+        foreach (var manifest in new[] { "Package.appxmanifest", "Package.debug.appxmanifest" })
+        {
+            var document = XDocument.Load(ToAbsolutePath(root, "src/Kitopia.StoreCompanionPacking/" + manifest));
+            Assert.IsFalse(document.Descendants().Any(element => element.Name.LocalName == "DeviceCapability" &&
+                element.Attribute("Name")?.Value == "bluetooth"), manifest);
+        }
+        Assert.IsFalse(Directory.Exists(ToAbsolutePath(root, "src/Kitopia.Bluetooth/Broker")));
+        Assert.IsFalse(Directory.Exists(ToAbsolutePath(root, "src/ContextMenu.Avalonia/Bluetooth")));
+    }
+
+    [TestMethod]
+    public void LinuxBluetoothPackages_AreOwnedByLinuxAdapter()
+    {
+        var root = FindRepositoryRoot();
+        var expected = new[] { "Shiny.BluetoothLE.Linux", "Shiny.BluetoothLE.Hosting.Linux" };
+        foreach (var project in new[]
+                 {
+                     "src/Kitopia.Desktop/Kitopia.Desktop.csproj",
+                     "src/Kitopia.Bluetooth/Kitopia.Bluetooth.csproj",
+                     "src/Kitopia.Desktop.Platform.Windows/Kitopia.Desktop.Platform.Windows.csproj"
+                 })
+        {
+            var packages = XDocument.Load(ToAbsolutePath(root, project)).Descendants()
+                .Where(element => element.Name.LocalName == "PackageReference")
+                .Select(element => element.Attribute("Include")?.Value).ToArray();
+            Assert.IsFalse(expected.Any(package => packages.Contains(package)), project);
+        }
+
+        var linuxPackages = XDocument.Load(ToAbsolutePath(root,
+                "src/Kitopia.Desktop.Platform.Linux/Kitopia.Desktop.Platform.Linux.csproj"))
+            .Descendants().Where(element => element.Name.LocalName == "PackageReference")
+            .Select(element => element.Attribute("Include")?.Value).ToArray();
+        Assert.IsTrue(expected.All(package => linuxPackages.Contains(package)));
+    }
+
+    [TestMethod]
     public void DesktopFeaturesProject_ReferencesOnlyItsApprovedDependencies()
     {
         var repositoryRoot = FindRepositoryRoot();

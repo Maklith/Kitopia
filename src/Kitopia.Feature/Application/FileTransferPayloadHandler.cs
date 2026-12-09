@@ -1,5 +1,7 @@
 using System.IO.Pipelines;
+using Kitopia.Feature.DeviceCommunication.Messages;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Protocol;
 using Kitopia.Feature.DeviceCommunication.Sessions;
 
 namespace Kitopia.Feature.DeviceCommunication.Application;
@@ -89,11 +91,7 @@ public sealed class FileTransferPayloadHandler
             }
             else
             {
-                var savePath = session.SavePath ?? throw new InvalidOperationException("Missing file save target.");
-                var directory = Path.GetDirectoryName(savePath);
-                directory = string.IsNullOrWhiteSpace(directory) ? Directory.GetCurrentDirectory() : directory;
-                Directory.CreateDirectory(directory);
-                temporaryPath = Path.Combine(directory, $".{Path.GetFileName(savePath)}.{Guid.NewGuid():N}.tmp");
+                temporaryPath = CreateStagingPath(session);
                 fileStream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     64 * 1024, useAsync: true);
             }
@@ -130,14 +128,7 @@ public sealed class FileTransferPayloadHandler
             receiveToken.ThrowIfCancellationRequested();
             if (temporaryPath is not null)
             {
-                if (File.Exists(session.SavePath))
-                {
-                    File.Replace(temporaryPath, session.SavePath, null);
-                }
-                else
-                {
-                    File.Move(temporaryPath, session.SavePath!);
-                }
+                CommitLocalFile(temporaryPath, session.SavePath!);
             }
 
             _fileTransferSessionStore.TryUpdateState(message.ChannelId, FileTransferState.Receiving, FileTransferState.Completed);
@@ -210,6 +201,170 @@ public sealed class FileTransferPayloadHandler
                 }
             }
         }
+    }
+
+    internal async ValueTask<long> ReceiveAttachmentAsync(AppMessage message, Guid transferId, long sizeBytes,
+        long sequence, PipeReader payload, long payloadLength, CancellationToken cancellationToken)
+    {
+        var image = message as ImageChatMessage;
+        if (sequence < 0)
+        {
+            if (payloadLength != 0) return AttachmentTransfer.Invalid;
+            if (sequence == AttachmentTransfer.BeginImage && image is not null)
+            {
+                return _fileTransferSessionStore.BeginDirectImage(new FileTransferSession
+                {
+                    ConversationId = message.ConversationId,
+                    TransferId = transferId,
+                    FileName = string.Empty,
+                    ContentType = image.ContentType,
+                    SizeBytes = sizeBytes,
+                    IsIncoming = true,
+                    IsDirectImage = true,
+                    State = FileTransferState.Accepted
+                });
+            }
+            return _fileTransferSessionStore.GetAttachmentOffset(transferId, message.ConversationId, sizeBytes,
+                image is not null);
+        }
+
+        if (sequence > sizeBytes || payloadLength != sizeBytes - sequence) return AttachmentTransfer.Invalid;
+        var status = _fileTransferSessionStore.BeginAttachmentReceive(transferId, message.ConversationId, sizeBytes,
+            image is not null, sequence, out var session, out var receiveCancellation);
+        if (session is null) return status;
+
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, receiveCancellation);
+        // A listener rebind cancels network reads, not bytes already read or local commit.
+        var connectionToken = linkedCancellation.Token;
+        var received = sequence;
+        var reported = sequence;
+        var interrupted = false;
+        byte[]? imageBytes = null;
+        try
+        {
+            var stagingPath = session.StagingPath ?? CreateStagingPath(session);
+            var mode = session.StagingPath is null ? FileMode.CreateNew : FileMode.Open;
+            await using (var staging = new FileStream(stagingPath, mode, FileAccess.ReadWrite,
+                             FileShare.None, 64 * 1024, FileOptions.Asynchronous))
+            {
+                session.StagingPath = stagingPath;
+                if (staging.Length != sequence) throw new InvalidDataException("Attachment staging length changed.");
+                staging.Position = sequence;
+                while (received < sizeBytes)
+                {
+                    ReadResult read;
+                    try
+                    {
+                        read = await payload.ReadAsync(connectionToken);
+                    }
+                    catch (Exception ex) when (!receiveCancellation.IsCancellationRequested &&
+                                               (ex is IOException or TimeoutException ||
+                                                ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                    {
+                        interrupted = true;
+                        break;
+                    }
+                    var buffer = read.Buffer;
+                    receiveCancellation.ThrowIfCancellationRequested();
+                    if (buffer.Length > sizeBytes - received)
+                        throw new InvalidDataException("Attachment payload exceeds its declared length.");
+                    foreach (var segment in buffer)
+                    {
+                        await staging.WriteAsync(segment, receiveCancellation);
+                        received += segment.Length;
+                    }
+                    payload.AdvanceTo(buffer.End);
+                    if (image is null && (received - reported >= 1024 * 1024 || received == sizeBytes))
+                    {
+                        await PublishDownloadAsync(session, received, FileTransferStatus.InProgress, null, receiveCancellation);
+                        reported = received;
+                    }
+                    if ((read.IsCompleted || read.IsCanceled || cancellationToken.IsCancellationRequested) && received != sizeBytes)
+                    {
+                        interrupted = true;
+                        break;
+                    }
+                }
+
+                await staging.FlushAsync(receiveCancellation);
+                if (!interrupted && (image is not null || session.OpenWriteStreamAsync is not null))
+                {
+                    staging.Position = 0;
+                    if (image is not null)
+                    {
+                        imageBytes = new byte[(int)sizeBytes];
+                        await staging.ReadExactlyAsync(imageBytes, receiveCancellation);
+                    }
+                    else
+                    {
+                        await using var target = await session.OpenWriteStreamAsync!(receiveCancellation);
+                        if (target.CanSeek) target.SetLength(0);
+                        await staging.CopyToAsync(target, receiveCancellation);
+                        await target.FlushAsync(receiveCancellation);
+                    }
+                }
+            }
+
+            receiveCancellation.ThrowIfCancellationRequested();
+            if (!interrupted && image is null && session.OpenWriteStreamAsync is null)
+            {
+                CommitLocalFile(stagingPath, session.SavePath!);
+            }
+        }
+        catch
+        {
+            _fileTransferSessionStore.FailAttachmentReceive(session);
+            if (image is null)
+            {
+                var cancelled = receiveCancellation.IsCancellationRequested;
+                await PublishDownloadAsync(session, received, cancelled ? FileTransferStatus.Cancelled : FileTransferStatus.Failed,
+                    cancelled ? "cancelled" : "receive_failed", CancellationToken.None);
+            }
+            throw;
+        }
+
+        if (!_fileTransferSessionStore.EndAttachmentReceive(session, received, completed: !interrupted))
+        {
+            if (image is null)
+                await PublishDownloadAsync(session, received, FileTransferStatus.Cancelled, "cancelled", CancellationToken.None);
+            return AttachmentTransfer.Missing;
+        }
+        if (interrupted) return received;
+        if (image is not null)
+        {
+            await _incomingMessageSink.PublishEventAsync(DeviceMessageEventFactory.FromMessage(image, imageBytes),
+                CancellationToken.None);
+        }
+        else
+        {
+            await PublishDownloadAsync(session, received, FileTransferStatus.Completed, null, CancellationToken.None);
+        }
+        return AttachmentTransfer.Completed;
+    }
+
+    private ValueTask PublishDownloadAsync(FileTransferSession session, long received, FileTransferStatus status,
+        string? reason, CancellationToken token) => _incomingMessageSink.PublishEventAsync(
+        new FileTransferUpdatedEvent(session.ConversationId, session.TransferId, FileTransferDirection.Download,
+            status, session.FileName, received, session.SizeBytes, reason, DateTimeOffset.UtcNow)
+        {
+            LocalFilePath = status == FileTransferStatus.Completed && Path.IsPathRooted(session.SavePath)
+                ? session.SavePath : null
+        }, token);
+
+    private static string CreateStagingPath(FileTransferSession session)
+    {
+        var localFile = session is { IsDirectImage: false, OpenWriteStreamAsync: null };
+        var directory = localFile ? Path.GetDirectoryName(session.SavePath!) : Path.GetTempPath();
+        directory = string.IsNullOrWhiteSpace(directory) ? Directory.GetCurrentDirectory() : directory;
+        Directory.CreateDirectory(directory);
+        var prefix = localFile ? Path.GetFileName(session.SavePath!) : "kitopia-attachment";
+        return Path.Combine(directory, $".{prefix}.{Guid.NewGuid():N}.tmp");
+    }
+
+    private static void CommitLocalFile(string stagingPath, string savePath)
+    {
+        if (File.Exists(savePath)) File.Replace(stagingPath, savePath, null);
+        else File.Move(stagingPath, savePath);
     }
 
     private sealed class ProgressReportingWriteStream : Stream

@@ -33,6 +33,7 @@ using Kitopia.Desktop.Ocr;
 #if WINDOWS
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.Platform.Windows.AppTools;
+using Kitopia.Desktop.Platform.Windows.Bluetooth;
 using Kitopia.Desktop.Platform.Windows.Everything;
 using Kitopia.Desktop.Platform.Windows.ScreenCapture;
 using Kitopia.Desktop.Platform.Windows.Services;
@@ -189,7 +190,8 @@ internal class Program {
             Kitopia.Feature.DeviceCommunication.Identity.DeviceIdentityProvider>();
         services.AddSingleton<Kitopia.Feature.DeviceCommunication.Discovery.IDeviceCommunicationSettings, DesktopDeviceCommunicationSettings>();
         services.AddSingleton<SharedTransport.ILocalDataEndpointProvider, DesktopLocalDataEndpointProvider>();
-        services.AddSingleton<IDeviceDiscoveryService, DeviceDiscoveryService>();
+        services.AddSingleton<DeviceDiscoveryService>();
+        services.AddSingleton<IDeviceDiscoveryService>(provider => provider.GetRequiredService<DeviceDiscoveryService>());
         services.AddSingleton<SharedTransport.IRemoteIdentityResolver, DesktopRemoteIdentityResolver>();
         services.AddSingleton<SharedSecurity.DeviceTransportSecurity>();
         services.AddSingleton<SharedSessions.IFileTransferSessionStore, SharedSessions.FileTransferSessionStore>();
@@ -199,8 +201,10 @@ internal class Program {
         services.AddSingleton<SharedApplication.FileTransferPayloadHandler>();
         services.AddSingleton<SharedDeviceCommunication.DeviceMessageDispatcher>();
         services.AddSingleton<SharedProtocol.ProtocolSession>(serviceProvider =>
-            new SharedProtocol.ProtocolSession(
-                serviceProvider.GetRequiredService<SharedDeviceCommunication.DeviceMessageDispatcher>().DispatchAsync));
+        {
+            var dispatcher = serviceProvider.GetRequiredService<SharedDeviceCommunication.DeviceMessageDispatcher>();
+            return new SharedProtocol.ProtocolSession(dispatcher.DispatchAsync, dispatcher.DispatchAttachmentAsync);
+        });
         services.AddSingleton<SharedTransport.ILocalDataListener, SharedTransport.LocalDataListenerHost>();
         services.AddSingleton<SharedDeviceCommunication.DeviceTransportService>();
         services.AddSingleton<SharedMessageAppService, SharedApplication.MessageAppService>();
@@ -302,7 +306,7 @@ internal class Program {
             DesktopChatAttachmentStore>();
         services.AddSingleton<Kitopia.Feature.DeviceCommunication.Application.IChatPlatformService,
             DesktopChatPlatformService>();
-        services.AddTransient<DeviceCommunicationPageViewModel>(e => new DeviceCommunicationPageViewModel(
+        services.AddSingleton<DeviceCommunicationPageViewModel>(e => new DeviceCommunicationPageViewModel(
             e.GetRequiredService<IDeviceDiscoveryService>(),
             e.GetRequiredService<SharedMessageAppService>(),
             e.GetRequiredService<Kitopia.Feature.DeviceCommunication.Application.IChatAttachmentStore>(),
@@ -310,7 +314,8 @@ internal class Program {
             e.GetRequiredService<Kitopia.Feature.DeviceCommunication.Discovery.IDeviceCommunicationSettings>(),
             e.GetRequiredService<Kitopia.Feature.DeviceCommunication.Application.IChatNotificationSink>(),
             e.GetService<Kitopia.Feature.DeviceCommunication.Application.IChatClipboardService>(),
-            autoSelectFirstConversation: true));
+            autoSelectFirstConversation: true,
+            bluetooth: e.GetService<SharedTransport.IBluetoothTextChatService>()));
         services.AddKeyedTransient<UserControl, DeviceCommunicationPage>("DeviceChatPage",
             (e, _) => new DeviceCommunicationPage { DataContext = e.GetService<DeviceCommunicationPageViewModel>() });
 
@@ -320,7 +325,13 @@ internal class Program {
         services.AddSingleton<GitHubUpdateService>();
         #endif
 
+#if WINDOWS
+        return services.BuildWithWindowsBluetooth();
+#elif LINUX
+        return services.BuildWithLinuxBluetooth();
+#else
         return services.BuildServiceProvider();
+#endif
     }
 
     private static void CheckAndDeleteLogFiles() {
