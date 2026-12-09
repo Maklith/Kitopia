@@ -420,6 +420,225 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task RightClick_BeforeSelection_ClosesWindowAndCancels(bool hoverFirst)
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var cancelled = false;
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () =>
+            {
+                cancelled = true;
+                completion.TrySetCanceled();
+            });
+            var point = new Point(120, 120);
+            if (hoverFirst)
+            {
+                window.MouseMove(point);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(cancelled);
+            Assert.IsTrue(completion.Task.IsCanceled);
+            Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task RightClick_AfterSelection_ResetsSelectionAndAllowsReselectOrExit(bool insideSelection)
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            ScreenCaptureInfo? selected = null;
+
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var selectBox = window.FindControl<DraggableResizeableControl>("SelectBox")!;
+            var toolBar = window.FindControl<Border>("ToolBar")!;
+            var canvas = window.FindControl<Canvas>("Canvas")!;
+            Assert.IsTrue(toolBar.IsVisible);
+            Assert.IsTrue(selectBox.IsHitTestVisible);
+
+            var rectButton = toolBar.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.rectangle")));
+            rectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.MouseDown(new Point(140, 130), MouseButton.Left);
+            window.MouseMove(new Point(180, 170), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(180, 170), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.HasCount(1, canvas.Children);
+            Assert.HasCount(1, window.RedoStack);
+
+            var rightClickPoint = insideSelection ? new Point(220, 150) : new Point(20, 20);
+            window.MouseDown(rightClickPoint, MouseButton.Right);
+            window.MouseUp(rightClickPoint, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsFalse(closed);
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(toolBar.IsVisible);
+            Assert.IsFalse(selectBox.IsHitTestVisible);
+            Assert.IsFalse(selectBox.ShowDragThumbs);
+            Assert.IsEmpty(canvas.Children);
+            Assert.IsEmpty(window.RedoStack);
+
+            if (insideSelection)
+            {
+                window.SetToSelectMode(info => selected = info);
+                window.MouseDown(new Point(50, 60), MouseButton.Left);
+                window.MouseMove(new Point(150, 160), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(new Point(150, 160), MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.IsTrue(selected.HasValue);
+                Assert.AreEqual(new PluginCore.Rect(50, 60, 100, 100), selected.Value.RequestRect);
+            }
+            else
+            {
+                window.MouseDown(rightClickPoint, MouseButton.Right);
+                window.MouseUp(rightClickPoint, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.IsTrue(closed);
+                Assert.IsFalse(window.IsVisible);
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task RightClick_DuringLeftDrag_AbortsDragAndSecondRightClickExits()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var cancelled = false;
+            window.SetToSelectBytesMode(_ => { }, () => cancelled = true);
+            var selectBox = window.FindControl<DraggableResizeableControl>("SelectBox")!;
+            var toolBar = window.FindControl<Border>("ToolBar")!;
+
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(220, 180), RawInputModifiers.LeftMouseButton);
+            Dispatcher.UIThread.RunJobs();
+
+            window.MouseDown(new Point(220, 180), MouseButton.Right, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(220, 180), MouseButton.Right, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(220, 180), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsFalse(cancelled);
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(toolBar.IsVisible);
+            Assert.IsFalse(selectBox.IsHitTestVisible);
+
+            window.MouseDown(new Point(220, 180), MouseButton.Right);
+            window.MouseUp(new Point(220, 180), MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(cancelled);
+            Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task RightClick_OnToolBarOrTextEditor_DoesNotResetSelection()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var selectBox = window.FindControl<DraggableResizeableControl>("SelectBox")!;
+            var toolBar = window.FindControl<Border>("ToolBar")!;
+            var toolBarPoint = toolBar.TranslatePoint(new Point(toolBar.Bounds.Width / 2, toolBar.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(toolBarPoint, MouseButton.Right);
+            window.MouseUp(toolBarPoint, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsTrue(toolBar.IsVisible);
+            Assert.IsTrue(selectBox.IsHitTestVisible);
+
+            var textTool = new TextCaptureTool { Text = "abc", IsSelected = true };
+            window.FindControl<Canvas>("Canvas")!.Children.Add(textTool);
+            Dispatcher.UIThread.RunJobs();
+            var editor = textTool.GetVisualDescendants().OfType<TextBox>().Single();
+            var editorPoint = editor.TranslatePoint(new Point(editor.Bounds.Width / 2, editor.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(editorPoint, MouseButton.Right);
+            window.MouseUp(editorPoint, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsTrue(toolBar.IsVisible);
+            Assert.IsTrue(selectBox.IsHitTestVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task RightClick_WhileWaitingForLongCaptureClick_CancelsWaitingAndRestoresToolBar()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var selectBox = window.FindControl<DraggableResizeableControl>("SelectBox")!;
+            var toolBar = window.FindControl<Border>("ToolBar")!;
+            var longCaptureTooltip = window.FindControl<Border>("LongCaptureTooltip")!;
+            var longCaptureButton = toolBar.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.scrolling_screenshot")));
+
+            longCaptureButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsFalse(toolBar.IsVisible);
+            Assert.IsTrue(longCaptureTooltip.IsVisible);
+
+            window.MouseDown(new Point(150, 150), MouseButton.Right);
+            window.MouseUp(new Point(150, 150), MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(longCaptureTooltip.IsVisible);
+            Assert.IsTrue(toolBar.IsVisible);
+            Assert.IsTrue(selectBox.IsHitTestVisible);
+
+            // Subsequent right-clicks resume normal selection reset then exit.
+            window.MouseDown(new Point(20, 20), MouseButton.Right);
+            window.MouseUp(new Point(20, 20), MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(toolBar.IsVisible);
+            Assert.IsFalse(selectBox.IsHitTestVisible);
+
+            window.MouseDown(new Point(20, 20), MouseButton.Right);
+            window.MouseUp(new Point(20, 20), MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public async Task RequestUserSelectScreenBytesAsync_Cancelled_ClosesPickerWindow()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenCaptureSelectionInteractionTests));

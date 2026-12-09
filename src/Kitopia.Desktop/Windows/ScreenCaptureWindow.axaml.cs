@@ -209,7 +209,7 @@ public partial class ScreenCaptureWindow : Window
 
     private bool _isLongCapturing;
     private bool _isWaitingForLongCaptureClick;
-    private TaskCompletionSource? _longCaptureClickTaskSource;
+    private TaskCompletionSource<bool>? _longCaptureClickTaskSource;
 
     private async void LongCaptureButton_OnClick(object? sender, RoutedEventArgs e)
     {
@@ -232,12 +232,18 @@ public partial class ScreenCaptureWindow : Window
                 ToolBar.IsVisible = false;
                 LongCaptureTooltip.IsVisible = true;
                 _isWaitingForLongCaptureClick = true;
-                _longCaptureClickTaskSource = new TaskCompletionSource();
-            
-                await _longCaptureClickTaskSource.Task;
-            
+                _longCaptureClickTaskSource = new TaskCompletionSource<bool>();
+
+                var confirmed = await _longCaptureClickTaskSource.Task;
+
                 _isWaitingForLongCaptureClick = false;
                 LongCaptureTooltip.IsVisible = false;
+                if (!confirmed)
+                {
+                    if (IsVisible && !_isFinished)
+                        ToolBar.IsVisible = true;
+                    return;
+                }
 
                 // 3. Hide window to reveal content behind
                 this.Hide();
@@ -446,6 +452,7 @@ public partial class ScreenCaptureWindow : Window
         SelectBox.LocationOrSizeChanged -= LocationOrSizeChanged;
         StrokeWidth.ValueChanged -= StrokeWidthOnValueChanged;
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
+        _longCaptureClickTaskSource?.TrySetResult(false);
         _renderTargetBitmap?.Dispose();
         MosaicImage.OpacityMask = null;
 
@@ -645,16 +652,17 @@ public partial class ScreenCaptureWindow : Window
     {
         base.OnPointerPressed(e);
 
+        var updateKind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (_isWaitingForLongCaptureClick)
         {
-            _longCaptureClickTaskSource?.TrySetResult();
+            if (updateKind == PointerUpdateKind.LeftButtonPressed)
+                _longCaptureClickTaskSource?.TrySetResult(true);
             e.Handled = true;
             return;
         }
 
         if (_currentSelectionState == SelectionState.Selected) return;
-        if (e.GetCurrentPoint(this)
-            .Properties.IsLeftButtonPressed)
+        if (updateKind == PointerUpdateKind.LeftButtonPressed)
         {
             _currentSelectionState = SelectionState.Pressed;
             _pointerStartPoint = e.GetPosition(this);
@@ -672,12 +680,9 @@ public partial class ScreenCaptureWindow : Window
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (e.InitialPressMouseButton == MouseButton.Right)
-        {
-            if (_currentSelectionState == SelectionState.None)
-                WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
-        }
-        
+        if (TryHandleRightButtonReleased(e))
+            return;
+
         if (e.InitialPressMouseButton != MouseButton.Left ||
             _currentSelectionState is not (SelectionState.Pressed or SelectionState.MoveSelecting) ||
             e.Pointer.Captured != this)
@@ -692,6 +697,92 @@ public partial class ScreenCaptureWindow : Window
         CompletedSelection();
         if (e.Pointer.Captured == this)
             e.Pointer.Capture(null);
+    }
+
+    private bool IsRightClickIgnoredSource(object? source)
+    {
+        if (source is not Visual visual) return false;
+        if (TopLevel.GetTopLevel(visual) != this) return true;
+        return visual == ToolBar ||
+               ToolBar.IsVisualAncestorOf(visual) ||
+               visual.FindAncestorOfType<TextBox>(includeSelf: true) is not null;
+    }
+
+    private bool TryHandleRightButtonReleased(PointerEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonReleased)
+            return false;
+        if (_isFinished || IsRightClickIgnoredSource(e.Source))
+            return false;
+
+        if (_isWaitingForLongCaptureClick)
+        {
+            _isWaitingForLongCaptureClick = false;
+            LongCaptureTooltip.IsVisible = false;
+            _longCaptureClickTaskSource?.TrySetResult(false);
+            e.Handled = true;
+            return true;
+        }
+
+        if (_isLongCapturing) return true;
+
+        switch (_currentSelectionState)
+        {
+            case SelectionState.Selected:
+            case SelectionState.Pressed:
+            case SelectionState.MoveSelecting:
+                ResetSelection(e);
+                if (e.Pointer.Captured is not null)
+                    e.Pointer.Capture(null);
+                e.Handled = true;
+                return true;
+            case SelectionState.None:
+            case SelectionState.WindowSelecting:
+                e.Handled = true;
+                WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void ResetSelection(PointerEventArgs e)
+    {
+        _isAddingTool = false;
+        _currentCaptureControl = null;
+        _lastTool?.Classes.Remove("Selected");
+        _lastTool = null;
+        _currentTool = 截图工具.无;
+
+        Canvas.Children.Clear();
+        RedoStack.Clear();
+        MosaicCanvas.Points.Clear();
+        if (MosaicImage.Source is Bitmap mosaicBitmap)
+        {
+            mosaicBitmap.Dispose();
+            MosaicImage.Source = null;
+        }
+        MosaicImage.OpacityMask = null;
+        _renderTargetBitmap?.Dispose();
+        _renderTargetBitmap = null;
+
+        ToolBar.IsVisible = false;
+        SelectBox.IsHitTestVisible = false;
+        SelectBox.ShowDragThumbs = false;
+        if (!ReferenceEquals(SelectBox.Cursor, Cursor.Default))
+        {
+            SelectBox.Cursor?.Dispose();
+            SelectBox.Cursor = Cursor.Default;
+        }
+        if (!ReferenceEquals(Cursor, Cursor.Default) && Cursor?.ToString() != "Default")
+        {
+            Cursor?.Dispose();
+            Cursor = Cursor.Default;
+        }
+
+        _currentSelectionState = SelectionState.WindowSelecting;
+        SelectWindow(e);
+        UpdateColorInspector(e.GetPosition(this));
     }
 
     protected override void OnPointerEntered(PointerEventArgs e)
@@ -721,7 +812,10 @@ public partial class ScreenCaptureWindow : Window
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        
+
+        if (TryHandleRightButtonReleased(e))
+            return;
+
         UpdateColorInspector(e.GetPosition(this));
         
         if (_isWaitingForLongCaptureClick)
@@ -810,198 +904,199 @@ public partial class ScreenCaptureWindow : Window
 
     private void SelectBox_OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        var updateKind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (_isWaitingForLongCaptureClick)
         {
-            _longCaptureClickTaskSource?.TrySetResult();
+            if (updateKind == PointerUpdateKind.LeftButtonPressed)
+                _longCaptureClickTaskSource?.TrySetResult(true);
             e.Handled = true;
             return;
         }
+
+        if (updateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
 
         foreach (var canvasChild in Canvas.Children)
             if (canvasChild is CaptureToolBase draggableResizeableControl)
                 draggableResizeableControl.IsSelected = false;
 
         SelectBox.IsSelected = true;
-        if (e.GetCurrentPoint(this)
-            .Properties.IsLeftButtonPressed)
+        if (!(StrokeWidth.Value > 1)) StrokeWidth.Value = 1;
+
+        switch (_currentTool)
         {
-            if (!(StrokeWidth.Value > 1)) StrokeWidth.Value = 1;
-
-            switch (_currentTool)
+            case 截图工具.无:
             {
-                case 截图工具.无:
+                return;
+            }
+            case 截图工具.矩形:
+            {
+                var position = e.GetPosition(Canvas);
+                _startPoint = position;
+                var dragger = new DraggableResizeableControl
                 {
-                    return;
-                }
-                case 截图工具.矩形:
+                    IsSelected = true,
+                    ContentRect = new Rect(position, new Size(0, 0))
+                };
+                var rectangle = new Rectangle();
+                dragger.Content = rectangle;
+
+                rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
+                rectangle.StrokeThickness = StrokeWidth.Value;
+
+                Canvas.Children.Add(dragger);
+                _isAddingTool = true;
+                _currentCaptureControl = dragger;
+
+                dragger.Focus();
+                break;
+            }
+            case 截图工具.圆形:
+            {
+                var position = e.GetPosition(Canvas);
+                _startPoint = position;
+                var dragger = new DraggableResizeableControl
                 {
-                    var position = e.GetPosition(Canvas);
-                    _startPoint = position;
-                    var dragger = new DraggableResizeableControl
+                    ContentRect = new Rect(position, new Size(0, 0))
+                };
+                var rectangle = new Ellipse();
+                dragger.Content = rectangle;
+                dragger.IsSelected = true;
+                rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
+                rectangle.StrokeThickness = StrokeWidth.Value;
+
+                Canvas.Children.Add(dragger);
+                _isAddingTool = true;
+                _currentCaptureControl = dragger;
+                dragger.Focus();
+                break;
+            }
+            case 截图工具.箭头:
+            {
+                var position = e.GetPosition(this);
+                _startPoint = position;
+                var dragger = new DraggableArrowControl
+                {
+                    IsSelected = true,
+                    Source = position,
+                    Target = position,
+                    Stroke = new SolidColorBrush(ColorPicker.Color),
+                    Fill = new SolidColorBrush(ColorPicker.Color),
+                    StrokeThickness = StrokeWidth.Value,
+                    Width = Width,
+                    Height = Height
+                };
+                dragger.ArrowSize = new Size(8 * dragger.StrokeThickness, 8 * dragger.StrokeThickness);
+                Canvas.Children.Add(dragger);
+                _isAddingTool = true;
+                _currentCaptureControl = dragger;
+                dragger.Focus();
+                break;
+            }
+            case 截图工具.批准:
+            {
+                var position = e.GetPosition(this);
+                _startPoint = position;
+
+                var rectangle = new PenCaptureTool();
+                rectangle.Points.Add(position);
+                rectangle.StrokeThickness = StrokeWidth.Value;
+                rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
+                rectangle.Fill = new SolidColorBrush(ColorPicker.Color);
+                rectangle.Width = Width;
+                rectangle.Height = Height;
+                Canvas.Children.Add(rectangle);
+                _isAddingTool = true;
+                _currentCaptureControl = rectangle;
+                rectangle.Focus();
+                break;
+            }
+            case 截图工具.文本:
+            {
+                var position = e.GetPosition(this);
+                _startPoint = position;
+                var dragger = new TextCaptureTool
+                {
+                    IsRedoing = true,
+                    _dragTransform =
                     {
-                        IsSelected = true,
-                        ContentRect = new Rect(position, new Size(0, 0))
-                    };
-                    var rectangle = new Rectangle();
-                    dragger.Content = rectangle;
+                        X = position.X,
+                        Y = position.Y
+                    },
+                    IsSelected = true,
+                    Foreground = new SolidColorBrush(ColorPicker.Color),
+                    Text = Lang.Get("lang.kitopia.text_1"),
+                    FontSize = 13 + StrokeWidth.Value
+                };
 
-                    rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
-                    rectangle.StrokeThickness = StrokeWidth.Value;
 
-                    Canvas.Children.Add(dragger);
-                    _isAddingTool = true;
-                    _currentCaptureControl = dragger;
-
-                    dragger.Focus();
-                    break;
-                }
-                case 截图工具.圆形:
-                {
-                    var position = e.GetPosition(Canvas);
-                    _startPoint = position;
-                    var dragger = new DraggableResizeableControl
+                Canvas.Children.Add(dragger);
+                _isAddingTool = true;
+                _currentCaptureControl = dragger;
+                dragger.Focus();
+                break;
+            }
+            case 截图工具.马赛克:
+            {
+                var position = e.GetPosition(this);
+                if (MosaicImage.Source is null)
+                    Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        ContentRect = new Rect(position, new Size(0, 0))
-                    };
-                    var rectangle = new Ellipse();
-                    dragger.Content = rectangle;
-                    dragger.IsSelected = true;
-                    rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
-                    rectangle.StrokeThickness = StrokeWidth.Value;
-
-                    Canvas.Children.Add(dragger);
-                    _isAddingTool = true;
-                    _currentCaptureControl = dragger;
-                    dragger.Focus();
-                    break;
-                }
-                case 截图工具.箭头:
-                {
-                    var position = e.GetPosition(this);
-                    _startPoint = position;
-                    var dragger = new DraggableArrowControl
-                    {
-                        IsSelected = true,
-                        Source = position,
-                        Target = position,
-                        Stroke = new SolidColorBrush(ColorPicker.Color),
-                        Fill = new SolidColorBrush(ColorPicker.Color),
-                        StrokeThickness = StrokeWidth.Value,
-                        Width = Width,
-                        Height = Height
-                    };
-                    dragger.ArrowSize = new Size(8 * dragger.StrokeThickness, 8 * dragger.StrokeThickness);
-                    Canvas.Children.Add(dragger);
-                    _isAddingTool = true;
-                    _currentCaptureControl = dragger;
-                    dragger.Focus();
-                    break;
-                }
-                case 截图工具.批准:
-                {
-                    var position = e.GetPosition(this);
-                    _startPoint = position;
-
-                    var rectangle = new PenCaptureTool();
-                    rectangle.Points.Add(position);
-                    rectangle.StrokeThickness = StrokeWidth.Value;
-                    rectangle.Stroke = new SolidColorBrush(ColorPicker.Color);
-                    rectangle.Fill = new SolidColorBrush(ColorPicker.Color);
-                    rectangle.Width = Width;
-                    rectangle.Height = Height;
-                    Canvas.Children.Add(rectangle);
-                    _isAddingTool = true;
-                    _currentCaptureControl = rectangle;
-                    rectangle.Focus();
-                    break;
-                }
-                case 截图工具.文本:
-                {
-                    var position = e.GetPosition(this);
-                    _startPoint = position;
-                    var dragger = new TextCaptureTool
-                    {
-                        IsRedoing = true,
-                        _dragTransform =
-                        {
-                            X = position.X,
-                            Y = position.Y
-                        },
-                        IsSelected = true,
-                        Foreground = new SolidColorBrush(ColorPicker.Color),
-                        Text = Lang.Get("lang.kitopia.text_1"),
-                        FontSize = 13 + StrokeWidth.Value
-                    };
-
-
-                    Canvas.Children.Add(dragger);
-                    _isAddingTool = true;
-                    _currentCaptureControl = dragger;
-                    dragger.Focus();
-                    break;
-                }
-                case 截图工具.马赛克:
-                {
-                    var position = e.GetPosition(this);
-                    if (MosaicImage.Source is null)
-                        Dispatcher.UIThread.InvokeAsync(() =>
-                        {
-                            if (Image.Source is WriteableBitmap writeableBitmap)
-                                unsafe
+                        if (Image.Source is WriteableBitmap writeableBitmap)
+                            unsafe
+                            {
+                                var source = new PixelRect(0, 0, (int)writeableBitmap.Size.Width,
+                                    (int)writeableBitmap.Size.Height);
+                                var bytes = new byte[source.Width * source.Height * 4];
+                                fixed (byte* p = bytes)
                                 {
-                                    var source = new PixelRect(0, 0, (int)writeableBitmap.Size.Width,
-                                        (int)writeableBitmap.Size.Height);
-                                    var bytes = new byte[source.Width * source.Height * 4];
-                                    fixed (byte* p = bytes)
-                                    {
-                                        if (writeableBitmap.Format != null)
-                                            writeableBitmap.CopyPixels(source, (IntPtr)p,
-                                                source.Width * source.Height * 4,
-                                                ((source.Width * writeableBitmap.Format.Value.BitsPerPixel + 31) &
-                                                 ~31) >>
-                                                3);
-                                    }
-
-                                    var process = GaussianBlur1.GaussianBlur(bytes, source.Width,
-                                        source.Height, ConfigManger.Config.GaussianBlurRadius);
-                                    var writeableBitmap2 = new WriteableBitmap(
-                                        new PixelSize(source.Width, source.Height),
-                                        new Vector(96, 96), PixelFormat.Bgra8888);
-                                    using (var l = writeableBitmap2.Lock())
-                                    {
-                                        for (var r = 0; r < source.Height; r++)
-                                            Marshal.Copy(process, r * source.Width * 4,
-                                                new IntPtr(l.Address.ToInt64() + r * l.RowBytes),
-                                                source.Width * 4);
-                                    }
-
-                                    MosaicImage.Source = writeableBitmap2;
+                                    if (writeableBitmap.Format != null)
+                                        writeableBitmap.CopyPixels(source, (IntPtr)p,
+                                            source.Width * source.Height * 4,
+                                            ((source.Width * writeableBitmap.Format.Value.BitsPerPixel + 31) &
+                                             ~31) >>
+                                            3);
                                 }
 
-                            _renderTargetBitmap = new RenderTargetBitmap(new PixelSize((int)Width, (int)Height),
-                                new Vector(96, 96));
+                                var process = GaussianBlur1.GaussianBlur(bytes, source.Width,
+                                    source.Height, ConfigManger.Config.GaussianBlurRadius);
+                                var writeableBitmap2 = new WriteableBitmap(
+                                    new PixelSize(source.Width, source.Height),
+                                    new Vector(96, 96), PixelFormat.Bgra8888);
+                                using (var l = writeableBitmap2.Lock())
+                                {
+                                    for (var r = 0; r < source.Height; r++)
+                                        Marshal.Copy(process, r * source.Width * 4,
+                                            new IntPtr(l.Address.ToInt64() + r * l.RowBytes),
+                                            source.Width * 4);
+                                }
 
-                            var brush = new ImageBrush(_renderTargetBitmap);
-                            MosaicImage.OpacityMask = brush;
-                            _renderTargetBitmap?.Render(MosaicCanvas);
-                        });
-                    _startPoint = position;
-                    RedoStack.Push(new ScreenCaptureRedoInfo
-                    {
-                        EditType = ScreenCaptureEditType.移动,
-                        Type = 截图工具.马赛克,
-                        Points = new List<Point> { position }
+                                MosaicImage.Source = writeableBitmap2;
+                            }
+
+                        _renderTargetBitmap = new RenderTargetBitmap(new PixelSize((int)Width, (int)Height),
+                            new Vector(96, 96));
+
+                        var brush = new ImageBrush(_renderTargetBitmap);
+                        MosaicImage.OpacityMask = brush;
+                        _renderTargetBitmap?.Render(MosaicCanvas);
                     });
-                    MosaicCanvas.Points.Add(position);
-                    MosaicCanvas.StrokeThickness = 5 + StrokeWidth.Value;
-                    _isAddingTool = true;
+                _startPoint = position;
+                RedoStack.Push(new ScreenCaptureRedoInfo
+                {
+                    EditType = ScreenCaptureEditType.移动,
+                    Type = 截图工具.马赛克,
+                    Points = new List<Point> { position }
+                });
+                MosaicCanvas.Points.Add(position);
+                MosaicCanvas.StrokeThickness = 5 + StrokeWidth.Value;
+                _isAddingTool = true;
 
-                    break;
-                }
+                break;
             }
-
-            e.Handled = true;
         }
+
+        e.Handled = true;
     }
 
     private void SelectBox_OnPointerMoved(object? sender, PointerEventArgs e)
