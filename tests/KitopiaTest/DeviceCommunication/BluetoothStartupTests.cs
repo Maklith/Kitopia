@@ -2,6 +2,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reflection;
+using System.Text.Json;
 using Kitopia.Bluetooth;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Transport;
@@ -208,6 +209,134 @@ public sealed class BluetoothStartupTests
     }
 
     [TestMethod]
+    [DataRow(20, 20)]
+    [DataRow(97, 97)]
+    [DataRow(514, 512)]
+    public async Task CentralHello_PlatformWriter_UsesSessionPayloadAndDisposesAfterStop(int payloadSize, int fragmentSize)
+    {
+        var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
+        var host = DispatchProxy.Create<IBleHostingManager, AdapterProxy>();
+        using var scanResults = new Subject<ScanResult>();
+        ((AdapterProxy)(object)manager).ScanResults = scanResults;
+        var peripheral = DispatchProxy.Create<ICanRequestMtu, MtuPeripheralProxy>();
+        var connection = (MtuPeripheralProxy)(object)peripheral;
+        connection.Negotiation = Task.FromResult(20);
+        var writer = new RecordingGattWriter(payloadSize);
+        var opens = 0;
+        var transport = new ShinyBluetoothNearbyTransport(manager, host, openGattWriter: (device, token) =>
+        {
+            Assert.AreSame(peripheral, device);
+            Assert.IsFalse(connection.NotificationSubscribed.Task.IsCompleted, "The writer must be ready before notifications can trigger a reply.");
+            token.ThrowIfCancellationRequested();
+            opens++;
+            return Task.FromResult<IBluetoothGattWriter>(writer);
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(() => new DiscoveryInfo { Name = new string('x', 700) },
+            _ => true, (_, _) => ValueTask.FromResult<byte[]?>(null), deadline.Token);
+        try
+        {
+            scanResults.OnNext(new ScanResult(peripheral, -60, null!));
+            await writer.HelloWritten.Task.WaitAsync(deadline.Token);
+            Assert.AreEqual(fragmentSize, writer.Fragments[0].Length);
+            Assert.IsTrue(writer.Fragments.All(fragment => fragment.Length <= fragmentSize));
+            Assert.IsTrue(writer.Fragments.Count > 1);
+            Assert.AreEqual(0, connection.WriteAttempts, "Platform writes must reuse the connection's writer.");
+            Assert.AreEqual(1, opens);
+            Assert.AreEqual(0, writer.Disposals);
+        }
+        finally { await transport.StopAsync(); }
+        Assert.AreEqual(1, writer.Disposals);
+        Assert.IsTrue(connection.Cancelled.Task.IsCompleted);
+    }
+
+    [TestMethod]
+    [DataRow("open")]
+    [DataRow("write")]
+    public async Task CentralHello_PlatformWriterFails_CancelsConnectionAndDisposesWriter(string failure)
+    {
+        var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
+        var host = DispatchProxy.Create<IBleHostingManager, AdapterProxy>();
+        using var scanResults = new Subject<ScanResult>();
+        ((AdapterProxy)(object)manager).ScanResults = scanResults;
+        var peripheral = DispatchProxy.Create<ICanRequestMtu, MtuPeripheralProxy>();
+        var connection = (MtuPeripheralProxy)(object)peripheral;
+        connection.Negotiation = Task.FromResult(20);
+        var writer = new RecordingGattWriter(97) { WriteError = new IOException("GATT write failed.") };
+        var transport = new ShinyBluetoothNearbyTransport(manager, host, openGattWriter: (_, _) =>
+            failure == "open"
+                ? Task.FromException<IBluetoothGattWriter>(new IOException("GATT writer discovery failed."))
+                : Task.FromResult<IBluetoothGattWriter>(writer));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(() => new DiscoveryInfo { Name = "Local device" },
+            _ => true, (_, _) => ValueTask.FromResult<byte[]?>(null), deadline.Token);
+        try
+        {
+            scanResults.OnNext(new ScanResult(peripheral, -60, null!));
+            await connection.Cancelled.Task.WaitAsync(deadline.Token);
+            Assert.AreEqual(0, connection.WriteAttempts);
+            Assert.AreEqual(failure == "open" ? 0 : 1, writer.Disposals);
+        }
+        finally { await transport.StopAsync(); }
+        Assert.AreEqual(failure == "open" ? 0 : 1, writer.Disposals);
+    }
+
+    [TestMethod]
+    public async Task CentralText_PlatformWriteFails_DisconnectsAuthenticatedPeerAndPreservesError()
+    {
+        var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
+        var host = DispatchProxy.Create<IBleHostingManager, AdapterProxy>();
+        using var scanResults = new Subject<ScanResult>();
+        ((AdapterProxy)(object)manager).ScanResults = scanResults;
+        var peripheral = DispatchProxy.Create<ICanRequestMtu, MtuPeripheralProxy>();
+        var connection = (MtuPeripheralProxy)(object)peripheral;
+        connection.Negotiation = Task.FromResult(20);
+        using var notifications = new Subject<BleCharacteristicResult>();
+        connection.Notifications = notifications;
+        var writer = new RecordingGattWriter(97);
+        var transport = new ShinyBluetoothNearbyTransport(manager, host,
+            openGattWriter: (_, _) => Task.FromResult<IBluetoothGattWriter>(writer));
+        var repliesReceived = 0;
+        var authenticated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(() => new DiscoveryInfo { Name = "Local device" }, _ =>
+        {
+            // The second reply proves the receive worker finished recording the first reply's identity.
+            if (++repliesReceived == 2) authenticated.TrySetResult();
+            return true;
+        }, (_, _) => ValueTask.FromResult<byte[]?>(null), deadline.Token);
+        try
+        {
+            scanResults.OnNext(new ScanResult(peripheral, -60, null!));
+            await writer.HelloWritten.Task.WaitAsync(deadline.Token);
+            var helloReply = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Kind = 2,
+                RequestId = Guid.Empty,
+                Announcement = new DiscoveryInfo { Name = "Remote device", PublicKey = "remote-key" }
+            });
+            for (var index = 0; index < 2; index++)
+                foreach (var fragment in BleMessageFraming.Encode(helloReply, 97))
+                    notifications.OnNext(new BleCharacteristicResult(MtuPeripheralProxy.Characteristic,
+                        BleCharacteristicEvent.Notification, fragment));
+            await authenticated.Task.WaitAsync(deadline.Token);
+
+            var failure = new IOException("GATT write failed.");
+            writer.WriteError = failure;
+            var error = await Assert.ThrowsExactlyAsync<IOException>(() =>
+                transport.SendTextMessageAsync("remote-key", new byte[] { 1 }, deadline.Token));
+            Assert.AreSame(failure, error);
+            Assert.IsTrue(connection.Cancelled.Task.IsCompleted);
+            Assert.AreEqual(1, writer.Disposals);
+            Assert.AreEqual(0, connection.WriteAttempts);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                transport.SendTextMessageAsync("remote-key", new byte[] { 1 }, deadline.Token));
+        }
+        finally { await transport.StopAsync(); }
+        Assert.AreEqual(1, writer.Disposals);
+    }
+
+    [TestMethod]
     public async Task CentralHello_FailedAttemptSkipsQueuedAndEarlyScans_ThenAcceptsFreshScan()
     {
         var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
@@ -279,6 +408,27 @@ public sealed class BluetoothStartupTests
         }
     }
 
+    private sealed class RecordingGattWriter(int payloadSize) : IBluetoothGattWriter
+    {
+        private readonly BleMessageReassembler _hello = new();
+        public int PayloadSize => payloadSize;
+        public List<byte[]> Fragments { get; } = [];
+        public TaskCompletionSource HelloWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IOException? WriteError;
+        public int Disposals;
+
+        public Task WriteAsync(byte[] fragment, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (WriteError is not null) return Task.FromException(WriteError);
+            Fragments.Add(fragment);
+            if (_hello.Push(fragment, out _) == BleMessageFrameResult.Complete) HelloWritten.TrySetResult();
+            return Task.CompletedTask;
+        }
+
+        public void Dispose() => Disposals++;
+    }
+
     private sealed class ScanClock : TimeProvider
     {
         private long _timestamp;
@@ -289,14 +439,16 @@ public sealed class BluetoothStartupTests
 
     private class MtuPeripheralProxy : DispatchProxy
     {
-        private static readonly BleCharacteristicInfo Characteristic = new(
+        public static readonly BleCharacteristicInfo Characteristic = new(
             new BleServiceInfo(ShinyBluetoothNearbyTransport.ServiceUuid), ShinyBluetoothNearbyTransport.MessageUuid,
             true, CharacteristicProperties.Write | CharacteristicProperties.Notify);
         private readonly BleMessageReassembler _hello = new();
         public TaskCompletionSource HelloWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<int> MtuRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> NotificationSubscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<int> Negotiation = null!;
+        public IObservable<BleCharacteristicResult>? Notifications;
         public string Id = "central-peer";
         public BleException? WriteError;
         public int WriteAttempts;
@@ -310,14 +462,16 @@ public sealed class BluetoothStartupTests
                 case "get_Mtu": return 514; // Shiny's cached payload from an earlier connection.
                 case "get_Status": return ConnectionState.Connected;
                 case "WhenStatusChanged": return Observable.Never<ConnectionState>();
-                case "CancelConnection": return null;
+                case "CancelConnection":
+                    Cancelled.TrySetResult();
+                    return null;
                 case "RequestMtu":
                     MtuRequested.TrySetResult((int)args![0]!);
                     return Observable.FromAsync(() => Negotiation);
                 case "WhenCharacteristicSubscriptionChanged":
                     NotificationSubscribed.TrySetResult(Negotiation.IsCompleted);
                     return Observable.Return(Characteristic);
-                case "NotifyCharacteristic": return Observable.Never<BleCharacteristicResult>();
+                case "NotifyCharacteristic": return Notifications ?? Observable.Never<BleCharacteristicResult>();
                 case "WriteCharacteristic":
                     WriteAttempts++;
                     if (WriteError is not null) return Observable.Throw<BleCharacteristicResult>(WriteError);

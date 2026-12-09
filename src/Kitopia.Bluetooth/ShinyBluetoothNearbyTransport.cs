@@ -15,7 +15,9 @@ using HostedCentral = Shiny.BluetoothLE.Hosting.IPeripheral;
 
 namespace Kitopia.Bluetooth;
 
-public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHostingManager hosting, TimeProvider? timeProvider = null)
+public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHostingManager hosting,
+    TimeProvider? timeProvider = null,
+    Func<Central, CancellationToken, Task<IBluetoothGattWriter>>? openGattWriter = null)
     : IBluetoothNearbyTransport
 {
     public const string ServiceUuid = "00008457-0000-1000-8000-00805f9b34fb";
@@ -244,6 +246,22 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                             $"GATT MTU negotiation failed ({error.GetType().Name}); using default payload size: {BleMessageFraming.MinimumPayload} bytes.");
                     }
                 }
+                if (openGattWriter is not null)
+                {
+                    stage = "open GATT writer";
+                    using var writerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    writerTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    var writer = await openGattWriter(peripheral, writerTimeout.Token);
+                    peer.Writer = writer;
+                    if (!_peers.TryGetValue(key, out var active) || !ReferenceEquals(peer, active))
+                    {
+                        Interlocked.Exchange(ref peer.Writer, null)?.Dispose();
+                        throw new IOException("Bluetooth connection closed while opening its GATT writer.");
+                    }
+                    DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                        $"GATT writer ready on {key}, payload size: {writer.PayloadSize} bytes.");
+                }
+                // Notifications can trigger a reply as soon as the subscription starts.
                 stage = "subscribe";
                 using var subscriptionTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 subscriptionTimeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -381,6 +399,8 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         token = timeout.Token;
         var sendGate = peer.Client is null ? _hostSendGate : peer.SendGate;
+        var sentFragments = 0;
+        IBluetoothGattWriter? writer = null;
         await sendGate.WaitAsync(token);
         try
         {
@@ -388,9 +408,18 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 throw new IOException("Bluetooth connection is closed.");
             if (peer.Client is { } client)
             {
-                var payloadSize = peer.NegotiatedPayloadSize ?? client.Mtu;
+                writer = peer.Writer;
+                if (openGattWriter is not null && writer is null)
+                    throw new IOException("Bluetooth connection has no active GATT writer.");
+                var payloadSize = writer?.PayloadSize ?? peer.NegotiatedPayloadSize ?? client.Mtu;
                 foreach (var fragment in BleMessageFraming.Encode(bytes, Math.Min(payloadSize, MaximumAttributeBytes)))
-                    await client.WriteCharacteristicAsync(ServiceUuid, MessageUuid, fragment, true, token);
+                {
+                    if (writer is null)
+                        await client.WriteCharacteristicAsync(ServiceUuid, MessageUuid, fragment, true, token);
+                    else
+                        await writer.WriteAsync(fragment, token);
+                    sentFragments++;
+                }
             }
             else if (_characteristic is { } characteristic && peer.Host is { } host &&
                      characteristic.SubscribedCentrals.Any(central => ReferenceEquals(central, host)))
@@ -399,12 +428,32 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 {
                     token.ThrowIfCancellationRequested();
                     await characteristic.Notify(fragment, token, host);
+                    sentFragments++;
                 }
             }
             else throw new IOException("Bluetooth connection is closed.");
+            if (message.Kind is Hello or HelloReply)
+                DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                    $"Sent GATT hello kind={message.Kind} on {peer.Key}, bytes={bytes.Length}, fragments={sentFragments}.");
             if (message.Kind == Text)
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
                     $"Sent text frame {message.RequestId:N} on {(peer.Client is null ? "host" : "client")} connection, bytes={bytes.Length}.");
+        }
+        catch (Exception error)
+        {
+            DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                $"GATT send kind={message.Kind} failed on {peer.Key} after {sentFragments} fragments, bytes={bytes.Length} " +
+                $"({error.GetType().Name}, HRESULT 0x{error.HResult:X8}).");
+            if (writer is not null)
+            {
+                // A failed write may leave a partially reassembled message on the remote peer.
+                try { DisconnectPeer(peer); }
+                catch (Exception cleanupError)
+                {
+                    DeviceCommunicationDiagnostics.Debug("Bluetooth", $"Failed to close GATT connection {peer.Key}: {cleanupError.Message}");
+                }
+            }
+            throw;
         }
         finally { sendGate.Release(); }
     }
@@ -418,7 +467,8 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
     {
         peer.Status?.Dispose();
         peer.Notifications?.Dispose();
-        peer.Client?.CancelConnection();
+        try { Interlocked.Exchange(ref peer.Writer, null)?.Dispose(); }
+        finally { peer.Client?.CancelConnection(); }
     }
 
     private sealed class Peer(string key, Central? client, HostedCentral? host)
@@ -426,6 +476,7 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
         public string Key { get; } = key;
         public Central? Client { get; } = client;
         public HostedCentral? Host { get; } = host;
+        public IBluetoothGattWriter? Writer;
         public int? NegotiatedPayloadSize { get; set; }
         public volatile bool InitialHelloSent;
         public string? DeviceId { get; set; }
