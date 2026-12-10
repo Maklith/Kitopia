@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -31,6 +32,7 @@ public partial class ScreenRecordingToolbarControl : UserControl
 
     private Window? _owner;
     private bool _choosingOutput;
+    private bool _preserveOptionsOnReopen;
 
     public ScreenRecordingToolbarControl()
     {
@@ -38,6 +40,7 @@ public partial class ScreenRecordingToolbarControl : UserControl
         Dependency = new PluginDependencyViewModel("kitopiaffmpeg", "[1.0.0,2.0.0)",
             "lang.kitopia.screen_recording_dependency_description", "Kitopia FFmpeg");
         DataContext = Dependency;
+        Dependency.PropertyChanged += OnDependencyPropertyChanged;
         FrameRateSlider.Minimum = ScreenRecordingSettings.MinFramesPerSecond;
         FrameRateSlider.Maximum = ScreenRecordingSettings.MaxFramesPerSecond;
         BitrateSlider.Minimum = ScreenRecordingSettings.MinVideoBitrateMbps;
@@ -62,7 +65,16 @@ public partial class ScreenRecordingToolbarControl : UserControl
     {
         if (_owner is not null) _owner.Closed -= OnOwnerClosed;
         _owner = null;
+        Dependency.PropertyChanged -= OnDependencyPropertyChanged;
         Dependency.Dispose();
+    }
+
+    private void OnDependencyPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PluginDependencyViewModel.IsAvailable) && Dependency.IsAvailable)
+        {
+            PopulateRecordingOptions();
+        }
     }
 
     private void RecordingOptions_OnOpened(object? sender, EventArgs e)
@@ -73,6 +85,17 @@ public partial class ScreenRecordingToolbarControl : UserControl
             return;
         }
 
+        if (_preserveOptionsOnReopen)
+        {
+            _preserveOptionsOnReopen = false;
+            return;
+        }
+
+        PopulateRecordingOptions();
+    }
+
+    private void PopulateRecordingOptions()
+    {
         if (!Dependency.IsAvailable || ConfigManger.Config is not { } config)
             return;
 
@@ -164,6 +187,7 @@ public partial class ScreenRecordingToolbarControl : UserControl
         var extension = $".{format.Container}";
         string? outputPath;
         _choosingOutput = true;
+        _preserveOptionsOnReopen = false;
         RecordButton.Flyout?.Hide();
         try
         {
@@ -195,7 +219,11 @@ public partial class ScreenRecordingToolbarControl : UserControl
         if (!ReferenceEquals(owner, _owner)) return;
         if (string.IsNullOrWhiteSpace(outputPath))
         {
-            if (reopenOptionsOnCancel && owner.IsVisible) RecordButton.Flyout?.ShowAt(RecordButton);
+            if (reopenOptionsOnCancel && owner.IsVisible)
+            {
+                _preserveOptionsOnReopen = true;
+                RecordButton.Flyout?.ShowAt(RecordButton);
+            }
             return;
         }
 

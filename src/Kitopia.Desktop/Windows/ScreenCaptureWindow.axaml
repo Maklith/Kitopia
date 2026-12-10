@@ -48,9 +48,9 @@
             </Border.Background>
             <StackPanel Spacing="8">
                 <!-- Row 1: Tools -->
-                <StackPanel Orientation="Horizontal" Spacing="4">
+                <StackPanel Classes="toolbar-row" Orientation="Horizontal" Spacing="4">
                     <StackPanel.Styles>
-                        <Style Selector="StackPanel > Button, ItemsControl Button, controls1|ScreenRecordingToolbarControl > StackPanel > Button">
+                        <Style Selector="StackPanel.toolbar-row > Button, StackPanel.toolbar-row > ItemsControl Button, StackPanel.toolbar-row > controls1|ScreenRecordingToolbarControl > StackPanel > Button">
                             <Setter Property="Background" Value="Transparent" />
                             <Setter Property="BorderThickness" Value="1" />
                             <Setter Property="BorderBrush" Value="Transparent" />
