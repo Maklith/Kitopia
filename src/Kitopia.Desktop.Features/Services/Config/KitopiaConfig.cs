@@ -429,33 +429,33 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.screenshot_mosaic_blur", "lang.kitopia.higher_values_produce_stronger_blur", 0xF8FB, ConfigFieldType.整数滑块, null, 15, 1, 1)]
     public int GaussianBlurRadius = 6;
 
-    [ConfigField<ScreenRecordingFormat>("lang.kitopia.screen_recording_format", "", 0xF255)]
+    [ConfigField<ScreenRecordingFormat>("lang.kitopia.screen_recording_format", "lang.kitopia.screen_recording_format_description", 0xEEFC)]
     public ScreenRecordingFormat screenRecordingFormat = ScreenRecordingFormat.H264Mp4;
 
-    [ConfigField<ScreenRecordingMode>("lang.kitopia.screen_recording_mode", "", 0xF255)]
+    [ConfigField<ScreenRecordingMode>("lang.kitopia.screen_recording_mode", "lang.kitopia.screen_recording_mode_description", 0xF698)]
     public ScreenRecordingMode screenRecordingMode = ScreenRecordingMode.Region;
 
-    [ConfigField("lang.kitopia.screen_recording_frame_rate", "lang.kitopia.screen_recording_frame_rate_description", 0xF191,
+    [ConfigField("lang.kitopia.screen_recording_frame_rate", "lang.kitopia.screen_recording_frame_rate_description", 0xF831,
         ConfigFieldType.整数滑块, null, 300, 1, 1)]
     public int screenRecordingFrameRate = 30;
 
-    [ConfigField("lang.kitopia.screen_recording_bitrate", "lang.kitopia.screen_recording_bitrate_description", 0xF255,
+    [ConfigField("lang.kitopia.screen_recording_bitrate", "lang.kitopia.screen_recording_bitrate_description", 0xE9DD,
         ConfigFieldType.整数滑块, null, 200, 1, 1)]
     public int screenRecordingBitrateMbps = 8;
 
-    [ConfigField("lang.kitopia.screen_recording_system_audio", "lang.kitopia.screen_recording_audio_description", 0xF255, ConfigFieldType.布尔)]
+    [ConfigField("lang.kitopia.screen_recording_system_audio", "lang.kitopia.screen_recording_audio_description", 0xEB43, ConfigFieldType.布尔)]
     public bool screenRecordingSystemAudio;
 
-    [ConfigField("lang.kitopia.screen_recording_microphone", "lang.kitopia.screen_recording_audio_description", 0xF255, ConfigFieldType.布尔)]
+    [ConfigField("lang.kitopia.screen_recording_microphone", "lang.kitopia.screen_recording_audio_description", 0xE7FA, ConfigFieldType.布尔)]
     public bool screenRecordingMicrophone;
 
-    [ConfigField("lang.kitopia.screen_recording_cursor", "", 0xF255, ConfigFieldType.布尔)]
+    [ConfigField("lang.kitopia.screen_recording_cursor", "lang.kitopia.screen_recording_cursor_description", 0xE444, ConfigFieldType.布尔)]
     public bool screenRecordingIncludeCursor = true;
 
-    [ConfigField("lang.kitopia.screen_recording_file_name", "", 0xF255, ConfigFieldType.字符串)]
+    [ConfigField("lang.kitopia.screen_recording_file_name", "lang.kitopia.screen_recording_file_name_description", 0xF66A, ConfigFieldType.字符串)]
     public string screenRecordingFileName = "Screen recording";
 
-    [ConfigField("lang.kitopia.screen_recording_output_directory", "", 0xF255, ConfigFieldType.目录)]
+    [ConfigField("lang.kitopia.screen_recording_output_directory", "lang.kitopia.screen_recording_output_directory_description", 0xF419, ConfigFieldType.目录)]
     public string screenRecordingOutputDirectory = string.Empty;
 
     [ConfigFieldCategory("lang.kitopia.windows_enhancements", 0xEE5E)]

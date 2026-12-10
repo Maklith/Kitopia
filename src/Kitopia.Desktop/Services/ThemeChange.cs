@@ -139,7 +139,12 @@ public class ThemeChange : IThemeChange, IDisposable
                     ("SemiColorPrimaryLight", dark ? "KitopiaAccentColor" : "KitopiaAccentLightColor", dark ? 0.15 : 1.0),
                     ("SemiColorPrimaryLightPointerover", dark ? "KitopiaAccentColor" : "KitopiaAccentLightHoverColor", dark ? 0.22 : 1.0),
                     ("SemiColorPrimaryLightActive", dark ? "KitopiaAccentColor" : "KitopiaAccentLightHoverColor", dark ? 0.22 : 1.0),
-                    ("SemiColorPrimaryDisabled", "KitopiaAccentColor", 0.4)
+                    ("SemiColorPrimaryDisabled", "KitopiaAccentColor", 0.4),
+                    ("SemiColorFocusBorder", "KitopiaAccentColor", 1.0),
+                    ("SemiColorLink", "KitopiaAccentColor", 1.0),
+                    ("SemiColorLinkPointerover", "KitopiaAccentHoverColor", 1.0),
+                    ("SemiColorLinkActive", "KitopiaAccentActiveColor", 1.0),
+                    ("SemiColorLinkVisited", "KitopiaAccentColor", 1.0)
                 })
                 {
                     if (semiTheme.TryGetResource(key, variant, out var resource) && resource is SolidColorBrush brush)
