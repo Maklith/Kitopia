@@ -447,7 +447,7 @@ public sealed class BluetoothStartupTests
             var fourthFailure = CreatePeripheral("peer");
             ((MtuPeripheralProxy)(object)fourthFailure).WriteError = failedConnection.WriteError;
             Scan(fourthFailure);
-            await ScanWitnessAsync("ninth-witness");
+            await ((MtuPeripheralProxy)(object)fourthFailure).Cancelled.Task.WaitAsync(deadline.Token);
 
             time.Advance(TimeSpan.FromSeconds(119));
             var fourthEarly = CreatePeripheral("peer");
