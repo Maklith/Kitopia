@@ -162,20 +162,28 @@ public partial class ScreenCaptureWindow : Window
     private bool _isLongCapturing;
     private bool _isWaitingForLongCaptureClick;
     private TaskCompletionSource<bool>? _longCaptureClickTaskSource;
-    private CancellationTokenSource? _recordingCancellation;
 
     private async void RecordingSettingsConfirmed(ScreenRecordingSettings settings)
     {
         if (TryGetSelectedBitmapRect(out _, out _) == false) return;
         var captureInfo = GetSelectedScreenCaptureInfo();
+        if (captureInfo.ScreenCaptureType != ScreenCaptureType.窗口 &&
+            captureInfo is { ScreenInfo: { } screen, RequestRect: { } region } &&
+            (region.X < 0 || region.Y < 0 || (long)region.X + region.Width > screen.Width ||
+             (long)region.Y + region.Height > screen.Height))
+        {
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
+                Lang.Get("lang.kitopia.screen_recording_region_must_fit_display"), NotificationType.Warning);
+            return;
+        }
         var recordingService = ServiceManager.Services.GetService<IScreenRecordingService>();
         if (recordingService is null) return;
 
         var cancellation = new CancellationTokenSource();
-        _recordingCancellation = cancellation;
         var clock = Stopwatch.StartNew();
         Task? recordingTask = null;
-        var controller = new ScreenRecordingControllerWindow(clock, async () =>
+        var border = new ScreenRecordingBorderWindow(captureInfo);
+        var controller = new ScreenRecordingControllerWindow(captureInfo, clock, async () =>
         {
             cancellation.Cancel();
             if (recordingTask is null) return;
@@ -188,9 +196,13 @@ public partial class ScreenCaptureWindow : Window
         {
             Hide();
             controller.Show();
+            border.Show();
             var controllerHandle = controller.TryGetPlatformHandle()?.Handle ??
                 throw new InvalidOperationException("The recording controls could not be initialized.");
-            recordingTask = recordingService.RecordAsync(captureInfo, settings, controllerHandle, cancellation.Token);
+            var borderHandle = border.TryGetPlatformHandle()?.Handle ??
+                throw new InvalidOperationException("The recording region outline could not be initialized.");
+            recordingTask = recordingService.RecordAsync(captureInfo, settings, [controllerHandle, borderHandle],
+                () => Dispatcher.UIThread.Post(Close), cancellation.Token);
             await recordingTask;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -198,7 +210,7 @@ public partial class ScreenCaptureWindow : Window
         finally
         {
             controller.Close();
-            _recordingCancellation = null;
+            border.Close();
             cancellation.Dispose();
             clock.Stop();
             if (!_isClosed)
@@ -464,7 +476,6 @@ public partial class ScreenCaptureWindow : Window
         StrokeWidth.ValueChanged -= StrokeWidthOnValueChanged;
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
         _longCaptureClickTaskSource?.TrySetResult(false);
-        _recordingCancellation?.Cancel();
         ReleaseBitmaps();
         WeakReferenceMessenger.Default.Unregister<string, string>(this, "ScreenCapture");
 
@@ -563,7 +574,10 @@ public partial class ScreenCaptureWindow : Window
 
         if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null) return;
         if (FocusManager?.GetFocusedElement() is Visual focused
-            && (focused.FindAncestorOfType<TextBox>(includeSelf: true) is not null || TopLevel.GetTopLevel(focused) != this))
+            && focused.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+        if (FocusManager?.GetFocusedElement() is Visual focusedElement
+            && (focusedElement.FindAncestorOfType<TextBox>(includeSelf: true) is not null || TopLevel.GetTopLevel(focusedElement) != this))
             return;
 
         e.Handled = true;

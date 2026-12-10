@@ -24,7 +24,9 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
     public string RawPath { get; }
     public string Demuxer { get; }
 
-    public ScreenRecordingNvencEncoder(Ffmpeg loader, D3D11ColorConverter converter, string codecName,
+        internal bool HasEncodedFrame { get; private set; }
+
+        public ScreenRecordingNvencEncoder(Ffmpeg loader, D3D11ColorConverter converter, string codecName,
         string rawPath, int fps, int bitrateMbps, int width, int height)
     {
         _fps = fps;
@@ -125,6 +127,14 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
         ffmpeg.av_frame_unref(_frame);
     }
 
+    public void WriteRepeatedFrame()
+    {
+        if (_finished) throw new InvalidOperationException("The NVENC encoder is already finished.");
+        if (_lastFrame == null) return;
+        _lastFrame->pts = _nextPts++;
+        SubmitFrame(_lastFrame);
+    }
+
     public void WriteFinalFrame()
     {
         if (_lastFrame == null) return;
@@ -163,6 +173,7 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
             try
             {
                 _output!.Write(new ReadOnlySpan<byte>(_packet->data, _packet->size));
+                if (_packet->size > 0) HasEncodedFrame = true;
             }
             finally
             {

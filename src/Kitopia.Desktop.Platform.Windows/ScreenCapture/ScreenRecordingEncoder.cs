@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using OpenCvSharp;
 using PluginCore.Media;
 
@@ -24,6 +25,8 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
     private Process? _process;
     private Stream? _videoInput;
     private Task<string>? _errorOutput;
+    private Task? _progressOutput;
+    private readonly TaskCompletionSource _firstFrameEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ScreenRecordingNvencEncoder? _nvenc;
     private Mat? _lastFrame;
     private bool _nvencUsed;
@@ -34,6 +37,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
     public int Width { get; }
     public int Height { get; }
     internal bool UsedNvenc => _nvencUsed;
+    internal bool HasEncodedFrame => _nvenc?.HasEncodedFrame ?? _firstFrameEncoded.Task.IsCompletedSuccessfully;
 
     public ScreenRecordingEncoder(Ffmpeg ffmpeg, string outputPath, string codec, string container,
         int fps, int videoBitrateMbps, int width, int height, string? audioPath)
@@ -41,8 +45,10 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(ffmpeg);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(codec);
-        if (fps is not (15 or 30 or 60)) throw new ArgumentOutOfRangeException(nameof(fps));
-        if (videoBitrateMbps is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(videoBitrateMbps));
+        if (fps is < ScreenRecordingSettings.MinFramesPerSecond or > ScreenRecordingSettings.MaxFramesPerSecond)
+            throw new ArgumentOutOfRangeException(nameof(fps));
+        if (videoBitrateMbps is < ScreenRecordingSettings.MinVideoBitrateMbps or > ScreenRecordingSettings.MaxVideoBitrateMbps)
+            throw new ArgumentOutOfRangeException(nameof(videoBitrateMbps));
         if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
         if (audioPath is not null && container is "gif") throw new ArgumentException("GIF cannot contain audio.", nameof(audioPath));
         _ffmpeg = ffmpeg;
@@ -71,14 +77,16 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
+            RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardErrorEncoding = System.Text.Encoding.UTF8
         };
-        Add(_cpuStartInfo, "-hide_banner", "-nostats", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "bgra",
+        Add(_cpuStartInfo, "-hide_banner", "-nostats", "-loglevel", "error", "-stats_period", "0.05",
+            "-progress", "pipe:1", "-f", "rawvideo", "-pixel_format", "bgra",
             "-video_size", $"{Width}x{Height}", "-framerate", fps.ToString(CultureInfo.InvariantCulture),
-            "-use_wallclock_as_timestamps", "1", "-i", "pipe:0", "-fps_mode:v", "cfr", "-r",
-            (container == "gif" ? 15 : fps).ToString(CultureInfo.InvariantCulture), "-an", "-c:v", codec);
-        AddCodecOptions(_cpuStartInfo, codec, videoBitrateMbps);
+            "-i", "pipe:0", "-fps_mode:v", "cfr", "-r",
+            fps.ToString(CultureInfo.InvariantCulture), "-an", "-c:v", codec);
+        AddCodecOptions(_cpuStartInfo, codec, videoBitrateMbps, fps);
         if (container == "mp4") Add(_cpuStartInfo, "-movflags", "+faststart");
         Add(_cpuStartInfo, "-f", container, _partialPath);
     }
@@ -142,6 +150,17 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         WriteRawFrame(_lastFrame, cancellationToken);
     }
 
+    public void WriteRepeatedFrame(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_nvenc is not null)
+        {
+            _nvenc.WriteRepeatedFrame();
+            return;
+        }
+        if (_lastFrame is { } frame) WriteRawFrame(frame, cancellationToken);
+    }
+
     public void WriteFinalFrame(CancellationToken cancellationToken)
     {
         if (_nvenc is not null)
@@ -158,6 +177,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         _process = Process.Start(_cpuStartInfo) ?? throw new InvalidOperationException("Unable to start FFmpeg.");
         _videoInput = _process.StandardInput.BaseStream;
         _errorOutput = ReadErrorsAsync(_process.StandardError);
+        _progressOutput = ReadProgressAsync(_process.StandardOutput);
     }
 
     private static bool IsNvencCodec(string codec) => codec is "libopenh264" or "libkvazaar" or "libsvtav1";
@@ -172,13 +192,14 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         _videoInput!.Write(new ReadOnlySpan<byte>((void*)source.DataPointer, length));
     }
 
-    public async Task FinishAsync(CancellationToken cancellationToken)
+    public async Task FinishAsync(CancellationToken cancellationToken, bool includeAudio = true)
     {
         if (_finished) return;
         _finished = true;
         if (_nvenc is not null)
         {
             _nvenc.Finish();
+            if (!_nvenc.HasEncodedFrame) throw new InvalidDataException("NVENC produced no video frames.");
             _nvenc.Dispose();
             _nvenc = null;
             await RemuxNvencAsync(cancellationToken).ConfigureAwait(false);
@@ -189,13 +210,15 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
             _videoInput!.Dispose();
             await _process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
             var errors = await _errorOutput!.ConfigureAwait(false);
+            await _progressOutput!.ConfigureAwait(false);
+            _firstFrameEncoded.Task.GetAwaiter().GetResult();
             if (_process.ExitCode != 0) throw new InvalidDataException($"FFmpeg video encoding failed ({_process.ExitCode}): {errors}");
         }
 
         if (!File.Exists(_partialPath) || new FileInfo(_partialPath).Length == 0)
             throw new InvalidDataException("FFmpeg produced no video output.");
 
-        if (_audioPath is not null && _container is not "gif")
+        if (includeAudio && _audioPath is not null && _container is not "gif" && File.Exists(_audioPath) && new FileInfo(_audioPath).Length > 44)
             await MuxAudioAsync(cancellationToken).ConfigureAwait(false);
         else
             File.Move(_partialPath, _outputPath, overwrite: true);
@@ -273,7 +296,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         }
     }
 
-    private static void AddCodecOptions(ProcessStartInfo start, string codec, int videoBitrateMbps)
+    private static void AddCodecOptions(ProcessStartInfo start, string codec, int videoBitrateMbps, int fps)
     {
         var bitrate = ((long)videoBitrateMbps * 1_000_000).ToString(CultureInfo.InvariantCulture);
         var maxRate = ((long)videoBitrateMbps * 1_500_000).ToString(CultureInfo.InvariantCulture);
@@ -284,7 +307,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
             case "libkvazaar": Add(start, "-preset", "ultrafast", "-threads", Math.Min(Environment.ProcessorCount, 8).ToString(CultureInfo.InvariantCulture), "-b:v", bitrate, "-pix_fmt", "yuv420p"); break;
             case "libvpx-vp9": Add(start, "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-threads", Math.Min(Environment.ProcessorCount, 8).ToString(CultureInfo.InvariantCulture), "-b:v", bitrate); break;
             case "libsvtav1": Add(start, "-preset", "10", "-b:v", bitrate, "-threads", Math.Min(Environment.ProcessorCount, 8).ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p"); break;
-            case "gif": Add(start, "-vf", "fps=15,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0"); break;
+            case "gif": Add(start, "-vf", $"fps={fps},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0"); break;
             default: throw new NotSupportedException($"Unsupported recording encoder: {codec}");
         }
     }
@@ -292,6 +315,19 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
     private static void Add(ProcessStartInfo start, params string[] arguments)
     {
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+    }
+
+    private async Task ReadProgressAsync(StreamReader reader)
+    {
+        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            if (line.StartsWith("frame=", StringComparison.Ordinal) &&
+                int.TryParse(line.AsSpan("frame=".Length).Trim(), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out var frames) && frames > 0)
+                _firstFrameEncoded.TrySetResult();
+        }
+        if (!_firstFrameEncoded.Task.IsCompleted)
+            _firstFrameEncoded.TrySetException(new InvalidDataException("FFmpeg exited before encoding a frame."));
     }
 
     private static async Task<string> ReadErrorsAsync(StreamReader reader)

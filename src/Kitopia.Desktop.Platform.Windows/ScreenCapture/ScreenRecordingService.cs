@@ -12,9 +12,12 @@ namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
 public sealed class ScreenRecordingService : IScreenRecordingService
 {
     public async Task RecordAsync(ScreenCaptureInfo captureInfo, ScreenRecordingSettings settings,
-        nint excludedWindowHandle, CancellationToken cancellationToken)
+        IReadOnlyList<nint> excludedWindowHandles, Action onRecordingStarted, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(excludedWindowHandles);
+        ArgumentNullException.ThrowIfNull(onRecordingStarted);
+        if (excludedWindowHandles.Count == 0) throw new ArgumentException("At least one overlay window must be excluded.", nameof(excludedWindowHandles));
         cancellationToken.ThrowIfCancellationRequested();
         var ffmpeg = PluginManager.GetEnablePlugins().TryGetValue("kitopiaffmpeg", out var plugin)
             ? plugin.ServiceProvider?.GetService<Ffmpeg>()
@@ -24,9 +27,9 @@ public sealed class ScreenRecordingService : IScreenRecordingService
         _ = ffmpeg.Version;
         if (settings.Container == "gif" && (settings.RecordSystemAudio || settings.RecordMicrophone))
             throw new InvalidOperationException("GIF recordings cannot include audio.");
-        if (settings.FramesPerSecond is not (15 or 30 or 60))
+        if (settings.FramesPerSecond is < ScreenRecordingSettings.MinFramesPerSecond or > ScreenRecordingSettings.MaxFramesPerSecond)
             throw new ArgumentOutOfRangeException(nameof(settings.FramesPerSecond));
-        if (settings.VideoBitrateMbps is < 1 or > 50)
+        if (settings.VideoBitrateMbps is < ScreenRecordingSettings.MinVideoBitrateMbps or > ScreenRecordingSettings.MaxVideoBitrateMbps)
             throw new ArgumentOutOfRangeException(nameof(settings.VideoBitrateMbps));
 
         var audioPath = settings.RecordSystemAudio || settings.RecordMicrophone
@@ -35,18 +38,25 @@ public sealed class ScreenRecordingService : IScreenRecordingService
             : null;
         var clock = new Stopwatch();
         Task? audioTask = null;
-        ScreenRecordingEncoder? encoder = null;
+        var encoder = (ScreenRecordingEncoder?)null;
+        Exception? captureFailure = null;
+        Exception? audioFailure = null;
         var firstFrame = true;
+        var recordingStarted = false;
         var nextFrameAt = TimeSpan.Zero;
         var frameInterval = TimeSpan.FromSeconds(1d / settings.FramesPerSecond);
         using var recording = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var affinityApplied = false;
+        using var stopClock = cancellationToken.Register(clock.Stop);
+        var affinityApplied = new List<nint>();
         try
         {
-            if (!SetWindowDisplayAffinity(excludedWindowHandle, 0x00000011))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
-                    "Unable to exclude the recording controls from screen capture.");
-            affinityApplied = true;
+            foreach (var handle in excludedWindowHandles)
+            {
+                if (!SetWindowDisplayAffinity(handle, 0x00000011))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
+                        "Unable to exclude the recording controls from screen capture.");
+                affinityApplied.Add(handle);
+            }
             var videoTask = Task.Run(() => WindowsRecordingCapture.CaptureVideoD3D11(captureInfo,
                 settings.IncludeCursor, converter =>
                 {
@@ -55,7 +65,7 @@ public sealed class ScreenRecordingService : IScreenRecordingService
                     if (firstFrame)
                     {
                         clock.Start();
-                        frameAt = clock.Elapsed;
+                        frameAt = TimeSpan.Zero;
                         firstFrame = false;
                         if (audioPath is not null)
                             audioTask = WindowsRecordingCapture.CaptureAudioAsync(settings.RecordSystemAudio,
@@ -64,28 +74,56 @@ public sealed class ScreenRecordingService : IScreenRecordingService
                     encoder ??= new ScreenRecordingEncoder(ffmpeg, settings.OutputPath, settings.Codec,
                         settings.Container, settings.FramesPerSecond, settings.VideoBitrateMbps,
                         converter.Width, converter.Height, audioPath);
+                    var frameSlot = TimeSpan.FromTicks(frameAt.Ticks / frameInterval.Ticks * frameInterval.Ticks);
+                    while (nextFrameAt < frameSlot)
+                    {
+                        encoder.WriteRepeatedFrame(recording.Token);
+                        nextFrameAt += frameInterval;
+                    }
                     encoder.WriteFrame(converter, recording.Token);
-                    nextFrameAt += frameInterval;
-                    if (nextFrameAt <= frameAt) nextFrameAt = frameAt + frameInterval;
+                    if (!recordingStarted && encoder.HasEncodedFrame)
+                    {
+                        recordingStarted = true;
+                        onRecordingStarted();
+                    }
+                    nextFrameAt = frameSlot + frameInterval;
                 }, recording.Token), recording.Token);
 
-            using var cancellationWait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var stopTask = Task.Delay(Timeout.InfiniteTimeSpan, cancellationWait.Token);
-            var completed = await Task.WhenAny(videoTask, stopTask).ConfigureAwait(false);
-            if (completed == videoTask)
-            {
-                recording.Cancel();
-                await videoTask.ConfigureAwait(false);
-                throw new InvalidOperationException("Screen capture stopped unexpectedly.");
-            }
-            recording.Cancel();
             try { await videoTask.ConfigureAwait(false); }
-            catch (OperationCanceledException) when (recording.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            catch (Exception exception)
+            {
+                captureFailure = exception;
+                clock.Stop();
+                recording.Cancel();
+            }
+            if (!cancellationToken.IsCancellationRequested && captureFailure is null)
+                throw new InvalidOperationException("Screen capture stopped unexpectedly.");
+            recording.Cancel();
             if (firstFrame || encoder is null)
                 throw new InvalidOperationException("No screen frames were captured.");
-            encoder.WriteFinalFrame(CancellationToken.None);
-            if (audioTask is not null) await audioTask.ConfigureAwait(false);
-            await encoder.FinishAsync(CancellationToken.None).ConfigureAwait(false);
+            while (nextFrameAt < clock.Elapsed)
+            {
+                encoder.WriteRepeatedFrame(CancellationToken.None);
+                nextFrameAt += frameInterval;
+            }
+            if (audioTask is not null)
+            {
+                try { await audioTask.ConfigureAwait(false); }
+                catch (OperationCanceledException) when (recording.IsCancellationRequested) { }
+                catch (Exception exception) { audioFailure = exception; }
+            }
+            await encoder.FinishAsync(CancellationToken.None, includeAudio: audioFailure is null).ConfigureAwait(false);
+            if (!recordingStarted && File.Exists(settings.OutputPath))
+            {
+                recordingStarted = true;
+                onRecordingStarted();
+            }
+            if (captureFailure is not null || audioFailure is not null)
+                throw new InvalidOperationException("Screen recording stopped after saving the captured portion.",
+                    captureFailure is not null && audioFailure is not null
+                        ? new AggregateException(captureFailure, audioFailure)
+                        : captureFailure ?? audioFailure);
         }
         finally
         {
@@ -103,7 +141,7 @@ public sealed class ScreenRecordingService : IScreenRecordingService
             }
             finally
             {
-                if (affinityApplied) SetWindowDisplayAffinity(excludedWindowHandle, 0x00000000);
+                foreach (var handle in affinityApplied) SetWindowDisplayAffinity(handle, 0x00000000);
             }
         }
     }

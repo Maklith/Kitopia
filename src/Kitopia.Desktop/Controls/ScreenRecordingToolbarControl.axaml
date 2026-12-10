@@ -1,15 +1,209 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:vm="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages.plugin;assembly=Kitopia.Desktop.Features"
              xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
              x:Class="Kitopia.Desktop.Controls.ScreenRecordingToolbarControl"
              x:DataType="vm:PluginDependencyViewModel">
-    <StackPanel Spacing="6">
-        <Button Name="RecordButton" Width="36" Height="36" IsEnabled="{Binding IsAvailable}"
+    <UserControl.Resources>
+        <ControlTheme x:Key="RecordingFlyoutPresenter" TargetType="FlyoutPresenter"
+                      BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <SolidColorBrush Color="{DynamicResource SemiBackground0Color}" Opacity="0.97" />
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="16" />
+        </ControlTheme>
+    </UserControl.Resources>
+
+    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <Border Width="1" Height="24" Background="{DynamicResource SemiColorBorder}" Margin="4,0" />
+        <Button Name="StartRecordingButton" Width="36" Height="36"
+                Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                 ToolTip.Tip="{DynamicResource lang.kitopia.screen_recording_start}"
-                Click="RecordButton_OnClick">
-            <TextBlock Text="●" Foreground="{DynamicResource SemiColorDanger}" FontSize="20" />
+                AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_start}"
+                Click="StartRecordingButton_OnClick">
+            <controls:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center"
+                               Width="20" Height="20" FontSize="20"
+                               FontFamily="{StaticResource FluentFont}"
+                               Glyph="&#xf84c;"
+                               Foreground="{DynamicResource SemiColorDanger}" />
         </Button>
-        <plugin:PluginDependencyView IsVisible="{Binding !IsAvailable}" DataContext="{Binding}" />
+        <Button Name="RecordButton" Width="36" Height="36"
+                Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                ToolTip.Tip="{DynamicResource lang.kitopia.screen_recording_settings}"
+                AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_settings}">
+            <controls:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center"
+                               Width="20" Height="20" FontSize="20"
+                               FontFamily="{StaticResource FluentFont}"
+                               Glyph="&#xf6a9;"
+                               Foreground="{DynamicResource SemiColorText1}" />
+            <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight"
+                        FlyoutPresenterTheme="{StaticResource RecordingFlyoutPresenter}"
+                        Opened="RecordingOptions_OnOpened">
+                    <ScrollViewer MaxHeight="440" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Width="312" Spacing="12">
+                            <!-- Header -->
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Width="26" Height="26" CornerRadius="6"
+                                        Background="{DynamicResource KitopiaBadgeDangerBackground}">
+                                    <controls:FontIcon Width="15" Height="15" FontSize="15"
+                                                       FontFamily="{StaticResource FluentFont}"
+                                                       Glyph="&#xf84c;"
+                                                       Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                </Border>
+                                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_settings}"
+                                           FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemiColorText0}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <!-- Missing FFmpeg Dependency -->
+                            <plugin:PluginDependencyView IsVisible="{Binding !IsAvailable}" DataContext="{Binding}" />
+
+                            <!-- Recording Options -->
+                            <StackPanel Spacing="10" IsVisible="{Binding IsAvailable}">
+                                <!-- Video Quality Section -->
+                                <Border Background="{DynamicResource SemiColorFill0}" CornerRadius="8" Padding="12">
+                                    <StackPanel Spacing="10">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_format}"
+                                                       FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
+                                            <ComboBox Name="FormatBox" HorizontalAlignment="Stretch"
+                                                      CornerRadius="6"
+                                                      SelectionChanged="FormatBox_OnSelectionChanged">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="controls:ScreenRecordingFormatOption">
+                                                        <TextBlock Text="{lang:Lang Value={Binding Format}}" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_frame_rate}"
+                                                           FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource SemiColorText1}" />
+                                                <Border Grid.Column="1" CornerRadius="4" Padding="6,2"
+                                                        Background="{DynamicResource SemiColorFill1}">
+                                                    <TextBlock Text="{Binding #FrameRateSlider.Value, StringFormat='{}{0:0} FPS'}"
+                                                               FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SemiColorText0}" />
+                                                </Border>
+                                            </Grid>
+                                            <Slider Name="FrameRateSlider" Minimum="1" Maximum="300" SmallChange="1"
+                                                    TickFrequency="1" IsSnapToTickEnabled="True"
+                                                    AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_frame_rate}" />
+                                        </StackPanel>
+
+                                        <StackPanel Name="BitrateOptions" Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_bitrate}"
+                                                           FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource SemiColorText1}" />
+                                                <Border Grid.Column="1" CornerRadius="4" Padding="6,2"
+                                                        Background="{DynamicResource SemiColorFill1}">
+                                                    <TextBlock Text="{Binding #BitrateSlider.Value, StringFormat='{}{0:0} Mbps'}"
+                                                               FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SemiColorText0}" />
+                                                </Border>
+                                            </Grid>
+                                            <Slider Name="BitrateSlider" Minimum="1" Maximum="200" SmallChange="1"
+                                                    TickFrequency="1" IsSnapToTickEnabled="True"
+                                                    AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_bitrate}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Audio & Cursor Section -->
+                                <Border Background="{DynamicResource SemiColorFill0}" CornerRadius="8" Padding="12,6">
+                                    <StackPanel Spacing="2">
+                                        <StackPanel Name="AudioOptions" Spacing="2">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" MinHeight="34">
+                                                <controls:FontIcon Width="16" Height="16" FontSize="16"
+                                                                   FontFamily="{StaticResource FluentFont}"
+                                                                   Glyph="&#xeb42;"
+                                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{DynamicResource lang.kitopia.screen_recording_system_audio}"
+                                                           FontSize="13" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
+                                                <ToggleSwitch Grid.Column="2" Name="SystemAudioBox"
+                                                              OnContent="" OffContent=""
+                                                              VerticalAlignment="Center"
+                                                              AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_system_audio}" />
+                                            </Grid>
+                                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" Opacity="0.5" />
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" MinHeight="34">
+                                                <controls:FontIcon Width="16" Height="16" FontSize="16"
+                                                                   FontFamily="{StaticResource FluentFont}"
+                                                                   Glyph="&#xe7f9;"
+                                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{DynamicResource lang.kitopia.screen_recording_microphone}"
+                                                           FontSize="13" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
+                                                <ToggleSwitch Grid.Column="2" Name="MicrophoneBox"
+                                                              OnContent="" OffContent=""
+                                                              VerticalAlignment="Center"
+                                                              AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_microphone}" />
+                                            </Grid>
+                                            <Border Height="1" Background="{DynamicResource SemiColorBorder}" Opacity="0.5" />
+                                        </StackPanel>
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" MinHeight="34">
+                                            <controls:FontIcon Width="16" Height="16" FontSize="16"
+                                                               FontFamily="{StaticResource FluentFont}"
+                                                               Glyph="&#xe443;"
+                                                               Foreground="{DynamicResource SemiColorText1}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{DynamicResource lang.kitopia.screen_recording_cursor}"
+                                                       FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                            <ToggleSwitch Grid.Column="2" Name="CursorBox"
+                                                          OnContent="" OffContent=""
+                                                          VerticalAlignment="Center"
+                                                          AutomationProperties.Name="{DynamicResource lang.kitopia.screen_recording_cursor}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Encoder Unavailable Warning -->
+                                <Border IsVisible="{Binding #AvailabilityText.IsVisible}"
+                                        Background="{DynamicResource KitopiaBadgeDangerBackground}"
+                                        BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}"
+                                        BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                    <TextBlock Name="AvailabilityText"
+                                               Text="{DynamicResource lang.kitopia.screen_recording_no_encoder}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                </Border>
+
+                                <!-- Primary Action -->
+                                <Button Name="StartButton" Theme="{DynamicResource SolidButton}" Classes="Primary"
+                                        HorizontalAlignment="Stretch" Height="34" CornerRadius="6"
+                                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        Click="StartButton_OnClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <controls:FontIcon Width="16" Height="16" FontSize="16"
+                                                           FontFamily="{StaticResource FluentFont}"
+                                                           Glyph="&#xf661;"
+                                                           Foreground="{Binding $parent[Button].Foreground}" />
+                                        <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_start_with_picker}"
+                                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
     </StackPanel>
 </UserControl>

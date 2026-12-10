@@ -50,7 +50,7 @@
                 <!-- Row 1: Tools -->
                 <StackPanel Orientation="Horizontal" Spacing="4">
                     <StackPanel.Styles>
-                        <Style Selector="Button">
+                        <Style Selector="StackPanel > Button, ItemsControl Button, controls1|ScreenRecordingToolbarControl > StackPanel > Button">
                             <Setter Property="Background" Value="Transparent" />
                             <Setter Property="BorderThickness" Value="1" />
                             <Setter Property="BorderBrush" Value="Transparent" />

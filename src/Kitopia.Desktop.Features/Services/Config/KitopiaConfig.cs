@@ -429,6 +429,29 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.screenshot_mosaic_blur", "lang.kitopia.higher_values_produce_stronger_blur", 0xF8FB, ConfigFieldType.整数滑块, null, 15, 1, 1)]
     public int GaussianBlurRadius = 6;
 
+    [ConfigField<ScreenRecordingFormat>("lang.kitopia.screen_recording_format", "", 0xF255)]
+    public ScreenRecordingFormat screenRecordingFormat = ScreenRecordingFormat.H264Mp4;
+
+    [ConfigField("lang.kitopia.screen_recording_frame_rate", "lang.kitopia.screen_recording_frame_rate_description", 0xF191,
+        ConfigFieldType.整数滑块, null, 300, 1, 1)]
+    public int screenRecordingFrameRate = 30;
+
+    [ConfigField("lang.kitopia.screen_recording_bitrate", "lang.kitopia.screen_recording_bitrate_description", 0xF255,
+        ConfigFieldType.整数滑块, null, 200, 1, 1)]
+    public int screenRecordingBitrateMbps = 8;
+
+    [ConfigField("lang.kitopia.screen_recording_system_audio", "lang.kitopia.screen_recording_audio_description", 0xF255, ConfigFieldType.布尔)]
+    public bool screenRecordingSystemAudio;
+
+    [ConfigField("lang.kitopia.screen_recording_microphone", "lang.kitopia.screen_recording_audio_description", 0xF255, ConfigFieldType.布尔)]
+    public bool screenRecordingMicrophone;
+
+    [ConfigField("lang.kitopia.screen_recording_cursor", "", 0xF255, ConfigFieldType.布尔)]
+    public bool screenRecordingIncludeCursor = true;
+
+    [ConfigField("lang.kitopia.screen_recording_output_directory", "", 0xF255, ConfigFieldType.目录)]
+    public string screenRecordingOutputDirectory = string.Empty;
+
     [ConfigFieldCategory("lang.kitopia.windows_enhancements", 0xEE5E)]
     [ConfigField("lang.kitopia.always_on_top_hotkey", "lang.kitopia.always_on_top_hotkey", 0xF602, ConfigFieldType.快捷键, actionName: "topMostWindowHotKeyAction")]
     public HotKeyModel topMostWindowHotKey = new()

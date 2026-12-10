@@ -124,6 +124,7 @@ public static partial class WindowsRecordingCapture {
     }
 
     private static void MixAudio(IReadOnlyList<AudioInput> captures, string wavePath, CancellationToken stop) {
+        if (!captures.Any(capture => capture.StartOffset is not null)) return;
         var providers = new List<ISampleProvider>();
         var resamplers = new List<MediaFoundationResampler>();
         var readers = new List<WaveFileReader>();
