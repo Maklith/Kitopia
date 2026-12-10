@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Kitopia.Feature.DeviceCommunication.Diagnostics;
@@ -31,7 +33,9 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
     private const int HelloReply = 2;
     private const int Text = 3;
     private static readonly TimeSpan ScanCandidateLifetime = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan ConnectionRetryDelay = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan[] ConnectionRetryDelays =
+        [TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2)];
+    private static readonly TimeSpan RetryHistoryLifetime = TimeSpan.FromMinutes(5);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, Peer> _peers = new(StringComparer.Ordinal);
     // BlueZ broadcasts each fragment on the characteristic even when a target central is supplied.
@@ -207,7 +211,7 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
 
     private async Task ScanLoopAsync(CancellationToken token)
     {
-        var lastAttempts = new Dictionary<string, long>(StringComparer.Ordinal);
+        var lastAttempts = new Dictionary<string, (long EndedAt, int Failures)>(StringComparer.Ordinal);
         await foreach (var (peripheral, seenAt) in _scans!.Reader.ReadAllAsync(token))
         {
             var now = _time.GetTimestamp();
@@ -215,15 +219,16 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
             var key = "client:" + peripheral.Uuid;
             // Windows can queue several results wrapping the same native device. CancelConnection releases it.
             // Require a fresh advertisement after the previous attempt's cooldown, never retry its queued wrappers.
-            if (lastAttempts.TryGetValue(key, out var lastAttempt) &&
-                _time.GetElapsedTime(lastAttempt, seenAt) < ConnectionRetryDelay) continue;
+            if (lastAttempts.TryGetValue(key, out var lastAttempt) && lastAttempt.Failures > 0 &&
+                _time.GetElapsedTime(lastAttempt.EndedAt, seenAt) < ConnectionRetryDelays[lastAttempt.Failures - 1]) continue;
             if (_peers.ContainsKey(key) || _peers.Count >= MaximumPeers) continue;
-            foreach (var attempt in lastAttempts)
-                if (_time.GetElapsedTime(attempt.Value, now) >= ConnectionRetryDelay + ScanCandidateLifetime)
-                    lastAttempts.Remove(attempt.Key);
+            foreach (var attempt in lastAttempts.Where(attempt =>
+                         _time.GetElapsedTime(attempt.Value.EndedAt, now) >= RetryHistoryLifetime).ToArray())
+                lastAttempts.Remove(attempt.Key);
             var peer = new Peer(key, peripheral, null);
             if (!_peers.TryAdd(key, peer)) continue;
             var stage = "connect";
+            var setupOutcome = new TaskCompletionSource<Exception?>();
             try
             {
                 await peripheral.ConnectAsync(new ConnectionConfig(false), token, TimeSpan.FromSeconds(10));
@@ -261,39 +266,58 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                     DeviceCommunicationDiagnostics.Debug("Bluetooth",
                         $"GATT writer ready on {key}, payload size: {writer.PayloadSize} bytes.");
                 }
-                // Notifications can trigger a reply as soon as the subscription starts.
-                stage = "subscribe";
-                using var subscriptionTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                subscriptionTimeout.CancelAfter(TimeSpan.FromSeconds(5));
-                var subscribed = peripheral.WhenCharacteristicSubscriptionChanged(ServiceUuid, MessageUuid)
-                    .Where(info => info.IsNotifying).FirstAsync().ToTask(subscriptionTimeout.Token);
-                peer.Notifications = peripheral.NotifyCharacteristicMessages(ServiceUuid, MessageUuid,
-                        maxMessageBytes: MaximumWireBytes)
-                    .Subscribe(bytes =>
-                    {
-                        if (!_incoming!.Writer.TryWrite((peer, bytes))) DisconnectPeer(peer);
-                    }, error =>
-                    {
-                        DeviceCommunicationDiagnostics.Debug("Bluetooth",
-                            $"Notification stream failed ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}");
-                        DisconnectPeer(peer);
-                    });
-                await subscribed;
-                peer.Status = peripheral.WhenStatusChanged().Where(status => status == ConnectionState.Disconnected)
+                // Install disconnect handling before notification callbacks can close this peer.
+                peer.Status.Disposable = peripheral.WhenStatusChanged().Where(state => state == ConnectionState.Disconnected)
                     .Subscribe(_ => DisconnectPeer(peer));
+                if (!_peers.TryGetValue(key, out var connected) || !ReferenceEquals(peer, connected))
+                    throw new IOException("Bluetooth connection closed before notification setup.");
+                stage = "subscribe";
+                var subscription = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (peripheral.WhenCharacteristicSubscriptionChanged(ServiceUuid, MessageUuid)
+                    .Where(info => info.IsNotifying).FirstAsync().Subscribe(
+                        _ => subscription.TrySetResult(null), error => subscription.TrySetResult(error)))
+                {
+                    peer.Notifications.Disposable = peripheral.NotifyCharacteristicMessages(ServiceUuid, MessageUuid,
+                            maxMessageBytes: MaximumWireBytes)
+                        .Subscribe(bytes =>
+                        {
+                            if (!_incoming!.Writer.TryWrite((peer, bytes))) DisconnectPeer(peer);
+                        }, error =>
+                        {
+                            // During setup the scan loop reports the error, even if readiness was already signaled.
+                            if (setupOutcome.TrySetResult(error)) subscription.TrySetResult(error);
+                            else if (setupOutcome.Task.Result is null)
+                                DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                                    $"Notification stream failed on {key} ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}");
+                            DisconnectPeer(peer);
+                        });
+                    if (await subscription.Task.WaitAsync(TimeSpan.FromSeconds(5), _time, token) is { } error)
+                        ExceptionDispatchInfo.Throw(error);
+                }
+                if (!_peers.TryGetValue(key, out connected) || !ReferenceEquals(peer, connected))
+                    throw new IOException("Bluetooth connection closed during notification setup.");
                 stage = "send hello";
                 await SendHelloAsync(peer, Hello, token);
+                if (!setupOutcome.TrySetResult(null) && setupOutcome.Task.Result is { } notificationError)
+                    ExceptionDispatchInfo.Throw(notificationError);
                 peer.InitialHelloSent = true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception error)
             {
+                setupOutcome.TrySetResult(error);
+                error = setupOutcome.Task.Result ?? error;
                 DisconnectPeer(peer);
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
-                    $"GATT {stage} failed ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}" +
+                    $"GATT {stage} failed on {key} ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}" +
                     (error is BleOperationException operation ? $" (GATT status 0x{operation.GattStatusCode:X2})" : string.Empty));
             }
-            finally { lastAttempts[key] = _time.GetTimestamp(); }
+            finally
+            {
+                var failures = peer.InitialHelloSent ? 0 : Math.Min(
+                    lastAttempts.GetValueOrDefault(key).Failures + 1, ConnectionRetryDelays.Length);
+                lastAttempts[key] = (_time.GetTimestamp(), failures);
+            }
         }
     }
 
@@ -465,8 +489,8 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
 
     private void RemovePeer(Peer peer)
     {
-        peer.Status?.Dispose();
-        peer.Notifications?.Dispose();
+        peer.Status.Dispose();
+        peer.Notifications.Dispose();
         try { Interlocked.Exchange(ref peer.Writer, null)?.Dispose(); }
         finally { peer.Client?.CancelConnection(); }
     }
@@ -483,7 +507,8 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
         public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
         public BleMessageReassembler Reassembler { get; } = new(MaximumWireBytes);
         public SemaphoreSlim SendGate { get; } = new(1, 1);
-        public IDisposable? Notifications { get; set; }
-        public IDisposable? Status { get; set; }
+        // Removal can run before a synchronous Subscribe call has returned its disposable.
+        public SingleAssignmentDisposable Notifications { get; } = new();
+        public SingleAssignmentDisposable Status { get; } = new();
     }
 }

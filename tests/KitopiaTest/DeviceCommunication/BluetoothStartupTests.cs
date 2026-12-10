@@ -337,7 +337,43 @@ public sealed class BluetoothStartupTests
     }
 
     [TestMethod]
-    public async Task CentralHello_FailedAttemptSkipsQueuedAndEarlyScans_ThenAcceptsFreshScan()
+    public async Task CentralHello_NotificationFailsBeforeReady_ClosesWithoutWaitingForSubscriptionTimeout()
+    {
+        var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
+        var host = DispatchProxy.Create<IBleHostingManager, AdapterProxy>();
+        using var scanResults = new Subject<ScanResult>();
+        ((AdapterProxy)(object)manager).ScanResults = scanResults;
+        var peripheral = DispatchProxy.Create<ICanRequestMtu, MtuPeripheralProxy>();
+        var connection = (MtuPeripheralProxy)(object)peripheral;
+        connection.Negotiation = Task.FromResult(20);
+        var statusDisposed = false;
+        connection.StatusChanges = Observable.Create<ConnectionState>(_ =>
+            Disposable.Create(() => statusDisposed = true));
+        var subscriptionChanges = new Subject<BleCharacteristicInfo>();
+        connection.SubscriptionChanges = subscriptionChanges;
+        connection.Notifications = Observable.Throw<BleCharacteristicResult>(new BleException("Notification setup failed."));
+        var writer = new RecordingGattWriter(97);
+        var nextWriter = new RecordingGattWriter(97);
+        var transport = new ShinyBluetoothNearbyTransport(manager, host,
+            openGattWriter: (device, _) => Task.FromResult<IBluetoothGattWriter>(
+                ReferenceEquals(device, peripheral) ? writer : nextWriter));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await transport.StartAsync(() => new DiscoveryInfo { Name = "Local device" }, _ => true,
+            (_, _) => ValueTask.FromResult<byte[]?>(null), deadline.Token);
+        try
+        {
+            scanResults.OnNext(new ScanResult(peripheral, -60, null!));
+            await connection.Cancelled.Task.WaitAsync(deadline.Token);
+            Assert.AreEqual(1, connection.CancelCount);
+            Assert.IsTrue(statusDisposed);
+            Assert.IsEmpty(writer.Fragments);
+            Assert.AreEqual(1, writer.Disposals);
+        }
+        finally { await transport.StopAsync(); }
+    }
+
+    [TestMethod]
+    public async Task CentralHello_FailedAttemptsRequireFreshScansAndBackOff()
     {
         var manager = DispatchProxy.Create<IBleManager, AdapterProxy>();
         var host = DispatchProxy.Create<IBleHostingManager, AdapterProxy>();
@@ -382,9 +418,76 @@ public sealed class BluetoothStartupTests
             await ScanWitnessAsync("third-witness");
             Assert.IsFalse(((MtuPeripheralProxy)(object)stale).MtuRequested.Task.IsCompleted);
 
+            var secondFailure = CreatePeripheral("peer");
+            var secondConnection = (MtuPeripheralProxy)(object)secondFailure;
+            secondConnection.WriteError = failedConnection.WriteError;
+            Scan(secondFailure);
+            await ScanWitnessAsync("fourth-witness");
+            Assert.AreEqual(1, secondConnection.WriteAttempts);
+
+            time.Advance(TimeSpan.FromSeconds(29));
+            var beforeBackoff = CreatePeripheral("peer");
+            Scan(beforeBackoff);
+            await ScanWitnessAsync("fifth-witness");
+            Assert.IsFalse(((MtuPeripheralProxy)(object)beforeBackoff).MtuRequested.Task.IsCompleted);
+
+            time.Advance(TimeSpan.FromSeconds(30));
+            var thirdFailure = CreatePeripheral("peer");
+            ((MtuPeripheralProxy)(object)thirdFailure).WriteError = failedConnection.WriteError;
+            Scan(thirdFailure);
+            await ScanWitnessAsync("seventh-witness");
+
+            time.Advance(TimeSpan.FromSeconds(59));
+            var thirdEarly = CreatePeripheral("peer");
+            Scan(thirdEarly);
+            await ScanWitnessAsync("eighth-witness");
+            Assert.IsFalse(((MtuPeripheralProxy)(object)thirdEarly).MtuRequested.Task.IsCompleted);
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            var fourthFailure = CreatePeripheral("peer");
+            ((MtuPeripheralProxy)(object)fourthFailure).WriteError = failedConnection.WriteError;
+            Scan(fourthFailure);
+            await ScanWitnessAsync("ninth-witness");
+
+            time.Advance(TimeSpan.FromSeconds(119));
+            var fourthEarly = CreatePeripheral("peer");
+            Scan(fourthEarly);
+            await ScanWitnessAsync("tenth-witness");
+            Assert.IsFalse(((MtuPeripheralProxy)(object)fourthEarly).MtuRequested.Task.IsCompleted);
+
+            time.Advance(TimeSpan.FromSeconds(1));
             var fresh = CreatePeripheral("peer");
+            var freshConnection = (MtuPeripheralProxy)(object)fresh;
+            var disconnected = new Subject<ConnectionState>();
+            freshConnection.StatusChanges = disconnected;
             Scan(fresh);
-            await ((MtuPeripheralProxy)(object)fresh).HelloWritten.Task.WaitAsync(deadline.Token);
+            await freshConnection.HelloWritten.Task.WaitAsync(deadline.Token);
+            disconnected.OnNext(ConnectionState.Disconnected);
+
+            var afterSuccess = CreatePeripheral("peer");
+            var afterSuccessConnection = (MtuPeripheralProxy)(object)afterSuccess;
+            afterSuccessConnection.WriteError = failedConnection.WriteError;
+            Scan(afterSuccess);
+            await afterSuccessConnection.Cancelled.Task.WaitAsync(deadline.Token);
+
+            time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+            var afterHistoryExpires = CreatePeripheral("peer");
+            var expiredConnection = (MtuPeripheralProxy)(object)afterHistoryExpires;
+            expiredConnection.WriteError = failedConnection.WriteError;
+            Scan(afterHistoryExpires);
+            await expiredConnection.Cancelled.Task.WaitAsync(deadline.Token);
+
+            time.Advance(TimeSpan.FromSeconds(14));
+            var afterExpiryEarly = CreatePeripheral("peer");
+            Scan(afterExpiryEarly);
+            await ScanWitnessAsync("ninth-witness");
+            Assert.IsFalse(((MtuPeripheralProxy)(object)afterExpiryEarly).MtuRequested.Task.IsCompleted);
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            var afterExpiry = CreatePeripheral("peer");
+            ((MtuPeripheralProxy)(object)afterExpiry).Notifications = Observable.Never<BleCharacteristicResult>();
+            Scan(afterExpiry);
+            await ((MtuPeripheralProxy)(object)afterExpiry).MtuRequested.Task.WaitAsync(deadline.Token);
         }
         finally { await transport.StopAsync(); }
 
@@ -447,7 +550,10 @@ public sealed class BluetoothStartupTests
         public TaskCompletionSource<int> MtuRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> NotificationSubscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int CancelCount;
         public Task<int> Negotiation = null!;
+        public IObservable<ConnectionState>? StatusChanges;
+        public IObservable<BleCharacteristicInfo>? SubscriptionChanges;
         public IObservable<BleCharacteristicResult>? Notifications;
         public string Id = "central-peer";
         public BleException? WriteError;
@@ -461,8 +567,9 @@ public sealed class BluetoothStartupTests
                 case "get_Uuid": return Id;
                 case "get_Mtu": return 514; // Shiny's cached payload from an earlier connection.
                 case "get_Status": return ConnectionState.Connected;
-                case "WhenStatusChanged": return Observable.Never<ConnectionState>();
+                case "WhenStatusChanged": return StatusChanges ?? Observable.Never<ConnectionState>();
                 case "CancelConnection":
+                    CancelCount++;
                     Cancelled.TrySetResult();
                     return null;
                 case "RequestMtu":
@@ -470,7 +577,7 @@ public sealed class BluetoothStartupTests
                     return Observable.FromAsync(() => Negotiation);
                 case "WhenCharacteristicSubscriptionChanged":
                     NotificationSubscribed.TrySetResult(Negotiation.IsCompleted);
-                    return Observable.Return(Characteristic);
+                    return SubscriptionChanges ?? Observable.Return(Characteristic);
                 case "NotifyCharacteristic": return Notifications ?? Observable.Never<BleCharacteristicResult>();
                 case "WriteCharacteristic":
                     WriteAttempts++;
