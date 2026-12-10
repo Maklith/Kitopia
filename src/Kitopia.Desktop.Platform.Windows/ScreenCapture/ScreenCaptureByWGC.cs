@@ -182,7 +182,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 break;
             }
             case ScreenCaptureType.窗口: {
-                screenCaptureInfo.ThrowIfCantGetValidWindowHandle();
+                screenCaptureInfo.ThrowIfCantGetValidWindowHandle(useSelectedHandle: onFrame != null || onGpuFrame != null);
                 break;
             }
         }
@@ -255,7 +255,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 ? GetHdrToSdrMatrix(adapterForMonitor.Item2)
                 : null;
             var sourceFormat = hdr ? Format.FormatR16G16B16A16Float : Format.FormatR8G8B8A8Unorm;
-            using var colorConverter = stage < WgcScreenshotStage.InitializeConverter ? null : new D3D11ColorConverter(d3DDevice, context,
+            D3D11ColorConverter? colorConverter = stage < WgcScreenshotStage.InitializeConverter ? null : new D3D11ColorConverter(d3DDevice, context,
                 (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
                 screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
             using var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphicsDevice,
@@ -290,17 +290,19 @@ public class ScreenCaptureByWgc : IScreenCapture {
                         stop.ThrowIfCancellationRequested();
                         var frame = framePool.TryGetNextFrame();
                         if (frame == null) break;
-                        int width;
-                        int height;
+                        var recreateFramePool = false;
                         try {
                             var content = frame.ContentSize;
-                            if ((onFrame != null || onGpuFrame != null) &&
-                                (content.Width != size.Width || content.Height != size.Height))
-                                throw new InvalidOperationException("The capture target changed size during recording.");
-                            width = Math.Min(content.Width, size.Width);
-                            height = Math.Min(content.Height, size.Height);
-                            if (width <= 0 || height <= 0) continue;
-                            if (stage >= WgcScreenshotStage.OpenSourceTexture) {
+                            if (content.Width != size.Width || content.Height != size.Height)
+                            {
+                                if ((onFrame == null && onGpuFrame == null) ||
+                                    screenCaptureInfo.ScreenCaptureType != ScreenCaptureType.窗口 ||
+                                    content.Width <= 0 || content.Height <= 0)
+                                    throw new InvalidOperationException("The capture target changed size during capture.");
+                                size = content;
+                                recreateFramePool = true;
+                            }
+                            else if (stage >= WgcScreenshotStage.OpenSourceTexture) {
                                 using var sourceResource = CreateSharpDxTexture2D(frame.Surface);
                                 if (stage >= WgcScreenshotStage.CopySourceTexture)
                                     colorConverter!.CopySource(sourceResource);
@@ -311,6 +313,18 @@ public class ScreenCaptureByWgc : IScreenCapture {
                             ((IWinRTObject)frame).NativeObject.Dispose();
                         }
 
+                        if (recreateFramePool)
+                        {
+                            framePool.Recreate(graphicsDevice,
+                                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized,
+                                2, size);
+                            colorConverter?.Dispose();
+                            colorConverter = new D3D11ColorConverter(d3DDevice, context,
+                                (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
+                                screenCaptureInfo.SdrWhiteLevelScale, 0, 0, size.Width, size.Height,
+                                captureWidth, captureHeight);
+                            continue;
+                        }
                         if (stage != WgcScreenshotStage.Complete) {
                             if (stage >= WgcScreenshotStage.DispatchShader) colorConverter!.DispatchShader();
                             if (stage == WgcScreenshotStage.ReadBack) colorConverter!.ReadBack(copyPixels: false);
@@ -344,6 +358,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
             finally {
                 framePool.FrameArrived -= FrameArrived;
                 item.Closed -= ItemClosed;
+                colorConverter?.Dispose();
                 try {
                     session.Dispose();
                 }

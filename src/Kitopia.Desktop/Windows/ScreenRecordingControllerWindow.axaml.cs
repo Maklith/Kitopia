@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
@@ -14,21 +15,36 @@ public partial class ScreenRecordingControllerWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock;
     private readonly Func<Task> _stop;
+    private readonly IScreenRecordingService _recordingService;
+    private readonly IntPtr _targetWindowHandle;
+    private DispatcherTimer? _positionTimer;
 
-    public ScreenRecordingControllerWindow(ScreenCaptureInfo captureInfo, Stopwatch clock, Func<Task> stop)
+    public ScreenRecordingControllerWindow(ScreenCaptureInfo captureInfo, Stopwatch clock, Func<Task> stop,
+        IScreenRecordingService recordingService)
     {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stop);
+        ArgumentNullException.ThrowIfNull(recordingService);
         InitializeComponent();
+        if (captureInfo.ScreenCaptureType == ScreenCaptureType.窗口 && captureInfo.WindowInfo is { } targetWindow)
+            _targetWindowHandle = targetWindow.Hwnd;
         PositionNearCapture(captureInfo);
         _clock = clock;
         _stop = stop;
+        _recordingService = recordingService;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => ElapsedText.Text = _clock.Elapsed.ToString(@"hh\:mm\:ss");
         _timer.Start();
+        if (_targetWindowHandle != IntPtr.Zero)
+        {
+            _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            _positionTimer.Tick += (_, _) => UpdateTargetWindowPosition();
+            _positionTimer.Start();
+        }
         Closed += (_, _) =>
         {
             _timer.Stop();
+            _positionTimer?.Stop();
             if (!_stopRequested) _ = _stop();
         };
     }
@@ -51,9 +67,21 @@ public partial class ScreenRecordingControllerWindow : Window
             width = Math.Clamp(width, 1, screenInfo.Width - (x - screenInfo.X));
             height = Math.Clamp(height, 1, screenInfo.Height - (y - screenInfo.Y));
         }
+        PositionNearCapture(x, y, width, height);
+    }
+
+    private void UpdateTargetWindowPosition()
+    {
+        if (_recordingService.TryGetWindowBounds(_targetWindowHandle, out var bounds))
+            PositionNearCapture(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+    }
+
+    private void PositionNearCapture(int x, int y, int width, int height)
+    {
         var region = new PixelRect(x, y, width, height);
-        var screen = Screens.ScreenFromPoint(new PixelPoint(region.X, region.Y));
-        var scale = screen?.Scaling ?? 1.0;
+        var center = new PixelPoint(x + width / 2, y + height / 2);
+        var screen = Screens.ScreenFromPoint(center) ?? Screens.ScreenFromPoint(new PixelPoint(x, y)) ?? Screens.Primary;
+        var scale = screen is { Scaling: > 0 } ? screen.Scaling : 1.0;
         var toolbarWidth = 320d;
         var toolbarHeight = 72d;
         var workingArea = screen?.WorkingArea;

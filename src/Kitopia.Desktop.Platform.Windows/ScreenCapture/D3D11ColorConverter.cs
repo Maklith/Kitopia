@@ -38,6 +38,8 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private readonly ComPtr<ID3D11PixelShader> _pixelShader = new();
     private readonly int _startX;
     private readonly int _startY;
+    private readonly int _captureWidth;
+    private readonly int _captureHeight;
     private readonly int _width;
     private readonly int _height;
     private readonly string _computeColorTransform;
@@ -50,17 +52,20 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     public int Height => _height;
     public D3D11ColorConverter(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context,
         uint sourceWidth, uint sourceHeight, Format sourceFormat, bool hdr, float[,]? hdrToSdrMatrix,
-        float sdrWhiteLevelScale, int startX, int startY, int width, int height) {
+        float sdrWhiteLevelScale, int startX, int startY, int width, int height,
+        int outputWidth = 0, int outputHeight = 0) {
         _context = context.Handle;
+        _captureWidth = width;
+        _captureHeight = height;
         _startX = startX;
         _startY = startY;
-        _width = width;
-        _height = height;
+        _width = outputWidth > 0 ? outputWidth : width;
+        _height = outputHeight > 0 ? outputHeight : height;
         var whiteScale = sdrWhiteLevelScale < 0.1f ? 1f : sdrWhiteLevelScale;
         _computeColorTransform = BuildColorTransform(hdr, hdrToSdrMatrix, whiteScale, false);
         _pixelColorTransform = BuildColorTransform(hdr, hdrToSdrMatrix, whiteScale, true);
 
-        if (width <= 0 || height <= 0)
+        if (width <= 0 || height <= 0 || _width <= 0 || _height <= 0)
             throw new InvalidOperationException("The capture region is empty.");
 
         try {
@@ -83,8 +88,8 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         var outputDesc = new Texture2DDesc {
             BindFlags = (uint)BindFlag.UnorderedAccess,
             Format = Format.FormatR8G8B8A8Unorm,
-            Width = (uint)width,
-            Height = (uint)height,
+            Width = (uint)_width,
+            Height = (uint)_height,
             MipLevels = 1,
             ArraySize = 1,
             SampleDesc = { Count = 1, Quality = 0 },
@@ -293,7 +298,9 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         [numthreads(16, 16, 1)]
         void main(uint3 id : SV_DispatchThreadID) {
             if (id.x >= {{_width}} || id.y >= {{_height}}) return;
-            float4 color = Input.Load(int3(id.x + {{_startX}}, id.y + {{_startY}}, 0));
+        uint sampleX = (id.x * {{_captureWidth}} / {{_width}}) + {{_startX}};
+        uint sampleY = (id.y * {{_captureHeight}} / {{_height}}) + {{_startY}};
+        float4 color = Input.Load(int3(sampleX, sampleY, 0));
             {{_computeColorTransform}}
         }
         """;
@@ -301,7 +308,8 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private string BuildPixelShader() => $$"""
         Texture2D<float4> Input : register(t0);
         float4 main(float4 position : SV_Position) : SV_Target {
-            uint2 sourcePosition = min((uint2)position.xy, uint2({{_width - 1}}, {{_height - 1}})) + uint2({{_startX}}, {{_startY}});
+            uint2 outputPosition = min((uint2)position.xy, uint2({{_width - 1}}, {{_height - 1}}));
+            uint2 sourcePosition = uint2(outputPosition.x * {{_captureWidth}} / {{_width}}, outputPosition.y * {{_captureHeight}} / {{_height}}) + uint2({{_startX}}, {{_startY}});
             float4 color = Input.Load(int3(sourcePosition, 0));
             {{_pixelColorTransform}}
         }

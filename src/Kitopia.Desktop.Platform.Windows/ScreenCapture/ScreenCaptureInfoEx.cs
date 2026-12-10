@@ -60,14 +60,15 @@ public static class ScreenCaptureInfoEx {
         HWND currentHwnd = User32.GetTopWindow(IntPtr.Zero);
         int zIndex = 0;
         while (currentHwnd != IntPtr.Zero) {
+            var windowHwnd = currentHwnd;
+            currentHwnd = User32.GetWindow(windowHwnd, User32.GetWindowCmd.GW_HWNDNEXT);
             zIndex++;
-            currentHwnd = User32.GetWindow(currentHwnd, User32.GetWindowCmd.GW_HWNDNEXT);
             // 忽略有父窗口的和不可见的窗口
-            if (!User32.IsWindowVisible(currentHwnd)) {
+            if (!User32.IsWindowVisible(windowHwnd)) {
                 continue;
             }
 
-            int style2 = User32.GetWindowLong(currentHwnd, User32.WindowLongFlags.GWL_EXSTYLE);
+            int style2 = User32.GetWindowLong(windowHwnd, User32.WindowLongFlags.GWL_EXSTYLE);
             if ((style2 & (int)User32.WindowStylesEx.WS_EX_NOACTIVATE) != 0) {
                 continue;
             }
@@ -76,52 +77,41 @@ public static class ScreenCaptureInfoEx {
                 continue;
             }
 
-            if (!User32.IsWindow(currentHwnd)) {
+            if (!User32.IsWindow(windowHwnd)) {
                 continue;
             }
 
-            User32.GetWindowDisplayAffinity(currentHwnd, out var affinity);
+            User32.GetWindowDisplayAffinity(windowHwnd, out var affinity);
             if (affinity != User32.WindowDisplayAffinity.WDA_NONE) {
                 continue;
             }
 
-            User32.GetWindowThreadProcessId(currentHwnd, out var id);
+            User32.GetWindowThreadProcessId(windowHwnd, out var id);
+            var processName = Process.GetProcessById((int)id).ProcessName;
 
-            var s = Process.GetProcessById((int)id).ProcessName;
-
-
-            // 获取窗口标题
             StringBuilder stringBuilder = new StringBuilder(100);
-            User32.GetWindowText(currentHwnd, stringBuilder, 100);
+            User32.GetWindowText(windowHwnd, stringBuilder, 100);
             var title = stringBuilder.ToString();
             if (string.IsNullOrWhiteSpace(title)) {
                 continue;
             }
 
-            // 获取窗口的位置和大小
-            User32.GetWindowRect(currentHwnd, out var windowRect);
-            var selectionRect = TryGetExtendedFrameBounds(currentHwnd, out var extendedFrameRect)
+            User32.GetWindowRect(windowHwnd, out var windowRect);
+            var selectionRect = TryGetExtendedFrameBounds(windowHwnd, out var extendedFrameRect)
                 ? extendedFrameRect
                 : windowRect;
-
-            //User32.GetClientRect(currentHwnd, out RECT clientRect);
-            var hMonitor = User32.MonitorFromWindow(currentHwnd, User32.MonitorFlags.MONITOR_DEFAULTTONEAREST);
-
-            // 获取监视器信息（包括屏幕工作区域）
+            var hMonitor = User32.MonitorFromWindow(windowHwnd, User32.MonitorFlags.MONITOR_DEFAULTTONEAREST);
             User32.MONITORINFO monitorInfo = new User32.MONITORINFO
                 { cbSize = (uint)Marshal.SizeOf(typeof(User32.MONITORINFO)) };
             User32.GetMonitorInfo(hMonitor, ref monitorInfo);
-
             RECT screenRect = monitorInfo.rcWork;
-
-            // 计算窗口与屏幕的可见区域交集
             RECT visibleRect = IntersectRects(selectionRect, screenRect);
 
             if (visibleRect.Width > 0 && visibleRect.Height > 0) {
                 yield return new WindowInfo {
                     Title = title,
-                    ModuleFileName = s,
-                    Hwnd = currentHwnd.DangerousGetHandle(),
+                    ModuleFileName = processName,
+                    Hwnd = windowHwnd.DangerousGetHandle(),
                     Rect = new Rect(visibleRect.X, visibleRect.Y, visibleRect.Width, visibleRect.Height),
                     ZIndex = zIndex
                 };
@@ -174,29 +164,29 @@ public static class ScreenCaptureInfoEx {
             screenCaptureInfo.HMonitor = h;
             screenCaptureInfo.SdrWhiteLevelScale=DisplayConfigHelper.GetSdrWhiteLevel(h);
         }
-        public void ThrowIfCantGetValidWindowHandle() {
-            screenCaptureInfo.ThrowIfCantGetValidScreenIntptr();
-            _ = screenCaptureInfo.WindowInfo??throw new Exception("目标窗口不存在");
-            
-
-            var windowInfo = screenCaptureInfo.WindowInfo.Value;
-            var allWindowInfo = GetAllWindowInfo();
-            var windowInfos = allWindowInfo.ToList();
-            if (!windowInfos.Any(e =>
-                    e.Hwnd == windowInfo.Hwnd && e.Title == windowInfo.Title &&
-                    e.ModuleFileName == windowInfo.ModuleFileName)) {
-                if (windowInfos.Any(e =>
-                        e.Title == windowInfo.Title && e.ModuleFileName == windowInfo.ModuleFileName)) {
-                    screenCaptureInfo.WindowInfo = windowInfos.First(e =>
-                        e.Title == windowInfo.Title && e.ModuleFileName == windowInfo.ModuleFileName);
+        public void ThrowIfCantGetValidWindowHandle(bool useSelectedHandle) {
+            var windowInfo = screenCaptureInfo.WindowInfo ?? throw new InvalidOperationException("目标窗口不存在");
+            if (useSelectedHandle) {
+                // A continuous capture must stay bound to the live window selected by the user.
+                if (!User32.IsWindow(windowInfo.Hwnd)) {
+                    throw new InvalidOperationException("目标窗口不存在");
                 }
-                else if (windowInfos.Any(e => e.ModuleFileName == windowInfo.ModuleFileName)) {
-                    screenCaptureInfo.WindowInfo =
-                        windowInfos.First(e => e.ModuleFileName == windowInfo.ModuleFileName);
+            } else {
+                screenCaptureInfo.ThrowIfCantGetValidScreenIntptr();
+                var windowInfos = GetAllWindowInfo().ToList();
+                var match = windowInfos.FirstOrDefault(e => e.Hwnd == windowInfo.Hwnd &&
+                    e.Title == windowInfo.Title && e.ModuleFileName == windowInfo.ModuleFileName);
+                if (match.Hwnd == IntPtr.Zero) {
+                    match = windowInfos.FirstOrDefault(e => e.Title == windowInfo.Title &&
+                        e.ModuleFileName == windowInfo.ModuleFileName);
                 }
-                else {
-                    throw new Exception("目标窗口不存在");
+                if (match.Hwnd == IntPtr.Zero) {
+                    match = windowInfos.FirstOrDefault(e => e.ModuleFileName == windowInfo.ModuleFileName);
                 }
+                if (match.Hwnd == IntPtr.Zero) {
+                    throw new InvalidOperationException("目标窗口不存在");
+                }
+                screenCaptureInfo.WindowInfo = windowInfo = match;
             }
             var monitorFromWindow =
                 User32.MonitorFromWindow(windowInfo.Hwnd, User32.MonitorFlags.MONITOR_DEFAULTTONEAREST);

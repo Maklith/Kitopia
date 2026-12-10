@@ -432,6 +432,9 @@ public class KitopiaConfig : ConfigBase
     [ConfigField<ScreenRecordingFormat>("lang.kitopia.screen_recording_format", "", 0xF255)]
     public ScreenRecordingFormat screenRecordingFormat = ScreenRecordingFormat.H264Mp4;
 
+    [ConfigField<ScreenRecordingMode>("lang.kitopia.screen_recording_mode", "", 0xF255)]
+    public ScreenRecordingMode screenRecordingMode = ScreenRecordingMode.Region;
+
     [ConfigField("lang.kitopia.screen_recording_frame_rate", "lang.kitopia.screen_recording_frame_rate_description", 0xF191,
         ConfigFieldType.整数滑块, null, 300, 1, 1)]
     public int screenRecordingFrameRate = 30;
@@ -448,6 +451,9 @@ public class KitopiaConfig : ConfigBase
 
     [ConfigField("lang.kitopia.screen_recording_cursor", "", 0xF255, ConfigFieldType.布尔)]
     public bool screenRecordingIncludeCursor = true;
+
+    [ConfigField("lang.kitopia.screen_recording_file_name", "", 0xF255, ConfigFieldType.字符串)]
+    public string screenRecordingFileName = "Screen recording";
 
     [ConfigField("lang.kitopia.screen_recording_output_directory", "", 0xF255, ConfigFieldType.目录)]
     public string screenRecordingOutputDirectory = string.Empty;

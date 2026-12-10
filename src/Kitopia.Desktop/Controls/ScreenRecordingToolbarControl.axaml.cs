@@ -14,6 +14,7 @@ using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
 using Kitopia.Feature.Localization;
+using PluginCore;
 using PluginCore.Media;
 using Serilog;
 
@@ -21,6 +22,13 @@ namespace Kitopia.Desktop.Controls;
 
 public partial class ScreenRecordingToolbarControl : UserControl
 {
+    private static readonly ScreenRecordingModeOption[] Modes =
+    [
+        new(ScreenRecordingMode.Region),
+        new(ScreenRecordingMode.Window),
+        new(ScreenRecordingMode.FullScreen)
+    ];
+
     private static readonly ScreenRecordingFormatOption[] Formats =
     [
         new(ScreenRecordingFormat.H264Mp4, "mp4", "libopenh264"),
@@ -32,7 +40,6 @@ public partial class ScreenRecordingToolbarControl : UserControl
 
     private Window? _owner;
     private bool _choosingOutput;
-    private bool _preserveOptionsOnReopen;
 
     public ScreenRecordingToolbarControl()
     {
@@ -85,11 +92,6 @@ public partial class ScreenRecordingToolbarControl : UserControl
             return;
         }
 
-        if (_preserveOptionsOnReopen)
-        {
-            _preserveOptionsOnReopen = false;
-            return;
-        }
 
         PopulateRecordingOptions();
     }
@@ -99,6 +101,9 @@ public partial class ScreenRecordingToolbarControl : UserControl
         if (!Dependency.IsAvailable || ConfigManger.Config is not { } config)
             return;
 
+        ModeBox.ItemsSource = Modes;
+        ModeBox.SelectedItem = Modes.FirstOrDefault(mode => mode.Mode == config.screenRecordingMode)
+                               ?? Modes[0];
         var formats = GetAvailableFormats();
         FormatBox.ItemsSource = formats;
         FormatBox.SelectedItem = formats.FirstOrDefault(format => format.Format == config.screenRecordingFormat)
@@ -110,6 +115,8 @@ public partial class ScreenRecordingToolbarControl : UserControl
         SystemAudioBox.IsChecked = config.screenRecordingSystemAudio;
         MicrophoneBox.IsChecked = config.screenRecordingMicrophone;
         CursorBox.IsChecked = config.screenRecordingIncludeCursor;
+        FileNameBox.Text = config.screenRecordingFileName;
+        OutputDirectoryBox.Text = config.screenRecordingOutputDirectory;
         AvailabilityText.IsVisible = formats.Length == 0;
         UpdateFormatOptions();
     }
@@ -165,81 +172,102 @@ public partial class ScreenRecordingToolbarControl : UserControl
         var frameRate = Math.Clamp(config.screenRecordingFrameRate,
             ScreenRecordingSettings.MinFramesPerSecond,
             format.Format == ScreenRecordingFormat.Gif ? 100 : ScreenRecordingSettings.MaxFramesPerSecond);
-        await ChooseOutputAndStartAsync(owner, config, format, frameRate,
+        var mode = Modes.FirstOrDefault(item => item.Mode == config.screenRecordingMode)?.Mode
+                   ?? ScreenRecordingMode.Region;
+        FileNameBox.Text = config.screenRecordingFileName;
+        await ChooseOutputAndStartAsync(owner, config, mode, format, frameRate,
             config.screenRecordingBitrateMbps, config.screenRecordingSystemAudio,
-            config.screenRecordingMicrophone, config.screenRecordingIncludeCursor, false);
+            config.screenRecordingMicrophone, config.screenRecordingIncludeCursor);
     }
 
     private async void StartButton_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_choosingOutput || _owner is not { } owner || ConfigManger.Config is not { } config ||
+            ModeBox.SelectedItem is not ScreenRecordingModeOption mode ||
             FormatBox.SelectedItem is not ScreenRecordingFormatOption format) return;
 
-        await ChooseOutputAndStartAsync(owner, config, format, (int)FrameRateSlider.Value,
+        await ChooseOutputAndStartAsync(owner, config, mode.Mode, format, (int)FrameRateSlider.Value,
             (int)BitrateSlider.Value, SystemAudioBox.IsChecked == true,
-            MicrophoneBox.IsChecked == true, CursorBox.IsChecked == true, true);
+            MicrophoneBox.IsChecked == true, CursorBox.IsChecked == true);
     }
 
-    private async Task ChooseOutputAndStartAsync(Window owner, KitopiaConfig config,
-        ScreenRecordingFormatOption format, int frameRate, int bitrate, bool systemAudio,
-        bool microphone, bool includeCursor, bool reopenOptionsOnCancel)
+    private async void BrowseOutputDirectory_OnClick(object? sender, RoutedEventArgs e)
     {
-        var extension = $".{format.Container}";
-        string? outputPath;
+        if (_owner is not { } owner || ConfigManger.Config is not { } config || _choosingOutput) return;
         _choosingOutput = true;
-        _preserveOptionsOnReopen = false;
-        RecordButton.Flyout?.Hide();
         try
         {
-            var storage = owner.StorageProvider;
-            var directory = config.screenRecordingOutputDirectory;
-            var folder = Directory.Exists(directory) ? await storage.TryGetFolderFromPathAsync(directory) : null;
-            using var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            var currentFolder = Directory.Exists(config.screenRecordingOutputDirectory)
+                ? await owner.StorageProvider.TryGetFolderFromPathAsync(config.screenRecordingOutputDirectory)
+                : null;
+            var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = Lang.Get("lang.kitopia.screen_recording_choose_output"),
-                SuggestedStartLocation = folder,
-                SuggestedFileName = $"Screen recording {DateTime.Now:yyyy-MM-dd HH-mm-ss}{extension}",
-                DefaultExtension = format.Container,
-                FileTypeChoices =
-                [
-                    new FilePickerFileType(Lang.Get(format.Format)) { Patterns = [$"*{extension}"] }
-                ]
+                Title = Lang.Get("lang.kitopia.screen_recording_output_directory"),
+                AllowMultiple = false,
+                SuggestedStartLocation = currentFolder
             });
-            outputPath = file?.TryGetLocalPath();
+            var path = folders.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path) && ReferenceEquals(owner, _owner))
+            {
+                config.screenRecordingOutputDirectory = path;
+                OutputDirectoryBox.Text = path;
+                await ConfigManger.SaveAsync(config.Name);
+            }
         }
         catch (Exception exception)
         {
-            Log.Error(exception, "Unable to choose the screen recording output file");
-            return;
+            Log.Error(exception, "Unable to choose the screen recording output folder");
         }
         finally
         {
             _choosingOutput = false;
         }
+    }
+
+    private async Task ChooseOutputAndStartAsync(Window owner, KitopiaConfig config, ScreenRecordingMode mode,
+        ScreenRecordingFormatOption format, int frameRate, int bitrate, bool systemAudio,
+        bool microphone, bool includeCursor)
+    {
         if (!ReferenceEquals(owner, _owner)) return;
-        if (string.IsNullOrWhiteSpace(outputPath))
+        var directory = Directory.Exists(config.screenRecordingOutputDirectory)
+            ? config.screenRecordingOutputDirectory
+            : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        if (string.IsNullOrWhiteSpace(directory)) directory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var fileName = string.IsNullOrWhiteSpace(FileNameBox.Text) ? "Screen recording" : FileNameBox.Text.Trim();
+        if (fileName.EndsWith($".{format.Container}", StringComparison.OrdinalIgnoreCase))
+            fileName = fileName[..^(format.Container.Length + 1)];
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            if (reopenOptionsOnCancel && owner.IsVisible)
-            {
-                _preserveOptionsOnReopen = true;
-                RecordButton.Flyout?.ShowAt(RecordButton);
-            }
+            RecordButton.Flyout?.ShowAt(RecordButton);
             return;
         }
-
+        var outputPath = GetAvailableOutputPath(directory, fileName, format.Container);
+        config.screenRecordingMode = mode;
         config.screenRecordingFormat = format.Format;
         config.screenRecordingFrameRate = frameRate;
         config.screenRecordingBitrateMbps = bitrate;
         config.screenRecordingSystemAudio = systemAudio;
         config.screenRecordingMicrophone = microphone;
         config.screenRecordingIncludeCursor = includeCursor;
-        config.screenRecordingOutputDirectory = Path.GetDirectoryName(outputPath) ?? string.Empty;
+        config.screenRecordingFileName = fileName;
+        config.screenRecordingOutputDirectory = directory;
+        OutputDirectoryBox.Text = directory;
         var supportsAudio = format.Format != ScreenRecordingFormat.Gif;
         SettingsConfirmed?.Invoke(new ScreenRecordingSettings(outputPath, format.Container, format.Codec, frameRate,
-            supportsAudio && systemAudio, supportsAudio && microphone, includeCursor, bitrate));
+            supportsAudio && systemAudio, supportsAudio && microphone, includeCursor, bitrate, mode));
         try { await ConfigManger.SaveAsync(config.Name); }
         catch (Exception) { /* The configuration service reports write failures. */ }
     }
+
+    private static string GetAvailableOutputPath(string directory, string fileName, string extension)
+    {
+        var path = Path.Combine(directory, $"{fileName}.{extension}");
+        for (var index = 1; File.Exists(path) || Directory.Exists(path); index++)
+            path = Path.Combine(directory, $"{fileName} ({index}).{extension}");
+        return path;
+    }
 }
+
+internal sealed record ScreenRecordingModeOption(ScreenRecordingMode Mode);
 
 internal sealed record ScreenRecordingFormatOption(ScreenRecordingFormat Format, string Container, string Codec);

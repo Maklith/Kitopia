@@ -6,11 +6,41 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
 using PluginCore.Media;
+using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
 
 public sealed class ScreenRecordingService : IScreenRecordingService
 {
+    public bool TryGetWindowBounds(nint windowHandle, out ScreenRecordingWindowBounds bounds)
+    {
+        bounds = default;
+        if (windowHandle == 0 || !User32.IsWindow(windowHandle) ||
+            !User32.IsWindowVisible(windowHandle) || User32.IsIconic(windowHandle))
+            return false;
+        if (!User32.GetWindowRect(windowHandle, out var rect) || rect.Width <= 0 || rect.Height <= 0)
+            return false;
+        bounds = new ScreenRecordingWindowBounds(rect.left, rect.top, rect.Width, rect.Height);
+        return true;
+    }
+
+    public void ConfigureClickThroughOverlay(nint windowHandle)
+    {
+        var style = User32.GetWindowLong(windowHandle, User32.WindowLongFlags.GWL_EXSTYLE);
+        var clickThroughStyle = style | (int)User32.WindowStylesEx.WS_EX_TRANSPARENT |
+            (int)User32.WindowStylesEx.WS_EX_TOOLWINDOW | (int)User32.WindowStylesEx.WS_EX_LAYERED;
+        User32.SetWindowLong(windowHandle, User32.WindowLongFlags.GWL_EXSTYLE, clickThroughStyle);
+        if (User32.GetWindowLong(windowHandle, User32.WindowLongFlags.GWL_EXSTYLE) != clickThroughStyle)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
+                "Unable to enable click-through recording outline.");
+        if (!User32.SetWindowPos(windowHandle, IntPtr.Zero, 0, 0, 0, 0,
+            User32.SetWindowPosFlags.SWP_NOMOVE | User32.SetWindowPosFlags.SWP_NOSIZE |
+            User32.SetWindowPosFlags.SWP_NOZORDER | User32.SetWindowPosFlags.SWP_FRAMECHANGED |
+            User32.SetWindowPosFlags.SWP_NOACTIVATE))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
+                "Unable to refresh click-through recording outline style.");
+    }
+
     public async Task RecordAsync(ScreenCaptureInfo captureInfo, ScreenRecordingSettings settings,
         IReadOnlyList<nint> excludedWindowHandles, Action onRecordingStarted, CancellationToken cancellationToken)
     {

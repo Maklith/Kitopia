@@ -20,6 +20,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
@@ -165,9 +166,49 @@ public partial class ScreenCaptureWindow : Window
 
     private async void RecordingSettingsConfirmed(ScreenRecordingSettings settings)
     {
-        if (TryGetSelectedBitmapRect(out _, out _) == false) return;
+        if (TryGetSelectedBitmapRect(out _, out var absoluteRect) == false) return;
+        var recordingService = ServiceManager.Services.GetService<IScreenRecordingService>();
+        if (recordingService is null) return;
         var captureInfo = GetSelectedScreenCaptureInfo();
-        if (captureInfo.ScreenCaptureType != ScreenCaptureType.窗口 &&
+        var selectionCenterX = absoluteRect.X + absoluteRect.Width / 2;
+        var selectionCenterY = absoluteRect.Y + absoluteRect.Height / 2;
+        var selectedScreen = _screens.FirstOrDefault(screen => screen.ScreenInfo is { } bounds &&
+            selectionCenterX >= bounds.X && selectionCenterX < bounds.X + bounds.Width &&
+            selectionCenterY >= bounds.Y && selectionCenterY < bounds.Y + bounds.Height);
+        if (settings.Mode == ScreenRecordingMode.FullScreen)
+        {
+            if (selectedScreen.ScreenInfo is not { } fullScreenBounds)
+            {
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.screen_recording_select_display"), NotificationType.Warning);
+                return;
+            }
+            captureInfo = selectedScreen with
+            {
+                ScreenCaptureType = ScreenCaptureType.屏幕,
+                RequestRect = new PluginCore.Rect(0, 0, fullScreenBounds.Width, fullScreenBounds.Height),
+                WindowInfo = null
+            };
+        }
+        if (settings.Mode == ScreenRecordingMode.Window)
+        {
+            var selectedWindow = _currentWindowInfo.Hwnd != IntPtr.Zero
+                ? _currentWindowInfo
+                : captureInfo.WindowInfo;
+            if (selectedWindow is null || selectedWindow.Value.Hwnd == IntPtr.Zero)
+            {
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.screen_recording_select_window"), NotificationType.Warning);
+                return;
+            }
+            captureInfo = captureInfo with
+            {
+                ScreenCaptureType = ScreenCaptureType.窗口,
+                WindowInfo = selectedWindow,
+                RequestRect = selectedWindow.Value.Rect
+            };
+        }
+        if (settings.Mode != ScreenRecordingMode.Window &&
             captureInfo is { ScreenInfo: { } screen, RequestRect: { } region } &&
             (region.X < 0 || region.Y < 0 || (long)region.X + region.Width > screen.Width ||
              (long)region.Y + region.Height > screen.Height))
@@ -176,32 +217,40 @@ public partial class ScreenCaptureWindow : Window
                 Lang.Get("lang.kitopia.screen_recording_region_must_fit_display"), NotificationType.Warning);
             return;
         }
-        var recordingService = ServiceManager.Services.GetService<IScreenRecordingService>();
-        if (recordingService is null) return;
-
-        var cancellation = new CancellationTokenSource();
-        var clock = Stopwatch.StartNew();
+        using var cancellation = new CancellationTokenSource();
+        var clock = new Stopwatch();
         Task? recordingTask = null;
-        var border = new ScreenRecordingBorderWindow(captureInfo);
-        var controller = new ScreenRecordingControllerWindow(captureInfo, clock, async () =>
-        {
-            cancellation.Cancel();
-            if (recordingTask is null) return;
-            try { await recordingTask; }
-            catch (OperationCanceledException) { }
-            catch { }
-        });
+        var showRegionBorder = settings.Mode == ScreenRecordingMode.Region;
+        ScreenRecordingBorderWindow? border = null;
+        ScreenRecordingControllerWindow? controller = null;
         Exception? failure = null;
         try
         {
             Hide();
+            clock.Start();
+            nint? borderHandle = null;
+            if (showRegionBorder)
+            {
+                border = new ScreenRecordingBorderWindow(captureInfo);
+                border.Show();
+                borderHandle = border.TryGetPlatformHandle()?.Handle ??
+                    throw new InvalidOperationException("The recording region outline could not be initialized.");
+                recordingService.ConfigureClickThroughOverlay(borderHandle.Value);
+            }
+            controller = new ScreenRecordingControllerWindow(captureInfo, clock, async () =>
+            {
+                cancellation.Cancel();
+                if (recordingTask is null) return;
+                try { await recordingTask; }
+                catch (OperationCanceledException) { }
+                catch { }
+            }, recordingService);
             controller.Show();
-            border.Show();
             var controllerHandle = controller.TryGetPlatformHandle()?.Handle ??
                 throw new InvalidOperationException("The recording controls could not be initialized.");
-            var borderHandle = border.TryGetPlatformHandle()?.Handle ??
-                throw new InvalidOperationException("The recording region outline could not be initialized.");
-            recordingTask = recordingService.RecordAsync(captureInfo, settings, [controllerHandle, borderHandle],
+            var excludedWindowHandles = new List<nint> { controllerHandle };
+            if (borderHandle is { } handle) excludedWindowHandles.Add(handle);
+            recordingTask = recordingService.RecordAsync(captureInfo, settings, excludedWindowHandles,
                 () => Dispatcher.UIThread.Post(Close), cancellation.Token);
             await recordingTask;
         }
@@ -209,9 +258,8 @@ public partial class ScreenCaptureWindow : Window
         catch (Exception exception) { failure = exception; }
         finally
         {
-            controller.Close();
-            border.Close();
-            cancellation.Dispose();
+            controller?.Close();
+            border?.Close();
             clock.Stop();
             if (!_isClosed)
             {
@@ -228,8 +276,14 @@ public partial class ScreenCaptureWindow : Window
         }
         else if (File.Exists(settings.OutputPath))
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.success"),
-                Lang.Get("lang.kitopia.screen_recording_saved"), NotificationType.Success);
+            ServiceManager.Services.GetRequiredService<IToastService>()?.Show(new ToastRequest
+            {
+                Header = Lang.Get("lang.kitopia.success"),
+                Text = Lang.Get("lang.kitopia.screen_recording_saved"),
+                NotificationType = NotificationType.Success,
+                ClickCallback = () => ServiceManager.Services.GetRequiredService<IDesktopShell>()
+                    .OpenFolderAndSelect(settings.OutputPath)
+            });
         }
     }
 
