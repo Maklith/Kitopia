@@ -39,6 +39,18 @@ public sealed class MouseHotKeyTests
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
 
     [TestMethod]
+    public Task Init_DoesNotOpenHotkeyWindow() => RunAsync(service =>
+    {
+        var openedWindows = 0;
+        using var opened = Window.WindowOpenedEvent.AddClassHandler<Window>((_, _) => openedWindows++);
+
+        service.Init();
+
+        Assert.AreEqual(0, openedWindows);
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
     public Task Register_MouseHotkey_CanDisableAndEnableAgain() => RunAsync(service =>
     {
         var model = new HotKeyModel { Type = HotKeyType.Mouse, IsEnabled = true, MouseButton = 1 };

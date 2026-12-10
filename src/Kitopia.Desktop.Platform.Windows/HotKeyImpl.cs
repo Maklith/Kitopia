@@ -40,20 +40,12 @@ public class HotKeyImpl : IHotKetImpl
 
     private static int _id;
 
-    public void Init() {
+    public void Init()
+    {
         Dispatcher.UIThread.Invoke(() =>
         {
-            _globalHotKeyWindow = new Avalonia.Controls.Window
-            {
-                Height = 1,
-                Width = 1,
-                
-                WindowState= WindowState.Minimized,
-                ShowInTaskbar = false
-            };
-            _globalHotKeyWindow.Show();
-            _globalHotKeyWindow.Hide();
-            
+            // Win32 creates the handle during construction. Showing the window would take focus at startup.
+            _globalHotKeyWindow = new Window { ShowInTaskbar = false };
         });
     }
 
