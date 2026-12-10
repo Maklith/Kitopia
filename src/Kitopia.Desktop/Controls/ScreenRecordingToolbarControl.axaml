@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages.plugin;assembly=Kitopia.Desktop.Features"
+             xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
+             x:Class="Kitopia.Desktop.Controls.ScreenRecordingToolbarControl"
+             x:DataType="vm:PluginDependencyViewModel">
+    <StackPanel Spacing="6">
+        <Button Name="RecordButton" Width="36" Height="36" IsEnabled="{Binding IsAvailable}"
+                ToolTip.Tip="{DynamicResource lang.kitopia.screen_recording_start}"
+                Click="RecordButton_OnClick">
+            <TextBlock Text="●" Foreground="{DynamicResource SemiColorDanger}" FontSize="20" />
+        </Button>
+        <plugin:PluginDependencyView IsVisible="{Binding !IsAvailable}" DataContext="{Binding}" />
+    </StackPanel>
+</UserControl>

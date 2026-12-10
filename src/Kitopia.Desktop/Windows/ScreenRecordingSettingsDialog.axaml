@@ -1,0 +1,57 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Kitopia.Desktop.Windows"
+        xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+        x:Class="Kitopia.Desktop.Windows.ScreenRecordingSettingsDialog"
+        x:DataType="local:ScreenRecordingSettingsDialog"
+        Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Title="{DynamicResource lang.kitopia.screen_recording_settings}">
+    <Border Padding="20" Background="{DynamicResource SemiColorBackground0}">
+        <StackPanel Spacing="14">
+            <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_settings}" FontSize="18" FontWeight="SemiBold" />
+            <StackPanel Spacing="6">
+                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_format}" />
+                <ComboBox Name="FormatBox" ItemTemplate="{StaticResource RecordingFormatTemplate}" />
+            </StackPanel>
+            <StackPanel Spacing="6">
+                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_output}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox Name="OutputPathBox" IsReadOnly="True" PlaceholderText="{DynamicResource lang.kitopia.screen_recording_choose_output}" />
+                    <Button Grid.Column="1" Content="{DynamicResource lang.kitopia.screen_recording_browse}" Click="BrowseButton_OnClick" />
+                </Grid>
+            </StackPanel>
+            <StackPanel Spacing="6">
+                <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_frame_rate}" />
+                <ComboBox Name="FrameRateBox" SelectedIndex="1">
+                    <ComboBoxItem Content="15 FPS" Tag="15" />
+                    <ComboBoxItem Content="30 FPS" Tag="30" />
+                    <ComboBoxItem Content="60 FPS" Tag="60" />
+                </ComboBox>
+            </StackPanel>
+            <StackPanel Name="BitrateOptions" Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_bitrate}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding #BitrateSlider.Value, StringFormat='{}{0:0} Mbps'}" VerticalAlignment="Center" />
+                </Grid>
+                <Slider Name="BitrateSlider" Minimum="1" Maximum="50" Value="8" SmallChange="1" TickFrequency="1" IsSnapToTickEnabled="True" />
+            </StackPanel>
+            <StackPanel Name="AudioOptions" Spacing="8">
+                <CheckBox Name="SystemAudioBox" Content="{DynamicResource lang.kitopia.screen_recording_system_audio}" />
+                <CheckBox Name="MicrophoneBox" Content="{DynamicResource lang.kitopia.screen_recording_microphone}" />
+            </StackPanel>
+            <CheckBox Name="CursorBox" IsChecked="True" Content="{DynamicResource lang.kitopia.screen_recording_cursor}" />
+            <TextBlock Name="AvailabilityText" IsVisible="False" Text="{DynamicResource lang.kitopia.screen_recording_no_encoder}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource SemiColorDanger}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="{DynamicResource lang.kitopia.cancel}" Click="CancelButton_OnClick" />
+                <Button Name="SaveButton" Content="{DynamicResource lang.kitopia.save}" IsEnabled="False" Click="SaveButton_OnClick" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+    <Window.Resources>
+        <DataTemplate x:Key="RecordingFormatTemplate" x:DataType="local:ScreenRecordingFormatOption">
+            <TextBlock Text="{lang:Lang Value={Binding DisplayName}}" />
+        </DataTemplate>
+    </Window.Resources>
+</Window>

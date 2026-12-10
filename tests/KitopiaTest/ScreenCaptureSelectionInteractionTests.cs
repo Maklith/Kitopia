@@ -639,6 +639,25 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
+    public Task SelectBytes_InvalidCrop_ClosesWindowAndCancels()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+            window.FindControl<DraggableResizeableControl>("SelectBox")!.ContentRect = new Rect(900, 700, 20, 20);
+            var copyButton = window.FindControl<Border>("ToolBar")!.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.copy_to_clipboard")));
+
+            copyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            Assert.IsTrue(completion.Task.IsCanceled);
+            Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public async Task RequestUserSelectScreenBytesAsync_Cancelled_ClosesPickerWindow()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenCaptureSelectionInteractionTests));
@@ -790,9 +809,42 @@ public sealed class ScreenCaptureSelectionInteractionTests
         }
     }
 
+    [TestMethod]
+    public Task CaptureScreen_WindowConstructionFails_DisposesCapturedImage()
+    {
+        return RunSelectionTestAsync(_ =>
+        {
+            var previousServices = ServiceManager.Services;
+            var failure = new InvalidOperationException("Window enumeration failed.");
+            using var image = new Mat(1, 1, MatType.CV_8UC4);
+            using var services = new ServiceCollection()
+                .AddSingleton<IScreenCaptureManager>(new TestCaptureManager
+                {
+                    CapturedImage = image,
+                    WindowInfoFailure = failure
+                })
+                .BuildServiceProvider();
+            ServiceManager.Services = services;
+            try
+            {
+                var capture = new Kitopia.Desktop.Services.ScreenCaptureWindow();
+                Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(capture.CaptureScreen));
+                Assert.IsTrue(image.IsDisposed);
+            }
+            finally
+            {
+                ServiceManager.Services = previousServices;
+            }
+            return Task.CompletedTask;
+        });
+    }
+
     private sealed class TestCaptureManager : IScreenCaptureManager
     {
-        public List<WindowInfo> GetAllWindowInfo() =>
+        public Mat? CapturedImage { get; init; }
+        public Exception? WindowInfoFailure { get; init; }
+
+        public List<WindowInfo> GetAllWindowInfo() => WindowInfoFailure is { } failure ? throw failure :
         [
             new WindowInfo { Hwnd = (IntPtr)1, Rect = new PluginCore.Rect(30, 40, 600, 500), ZIndex = 0 }
         ];
@@ -804,7 +856,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
         public Stack<ScreenCaptureResult> CaptureAllScreenBytes() => new([
             new ScreenCaptureResult
             {
-                Source = new Mat(600, 800, MatType.CV_8UC4, Scalar.All(255)),
+                Source = CapturedImage ?? new Mat(600, 800, MatType.CV_8UC4, Scalar.All(255)),
                 Info = new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(0, 0, 800, 600) }
             }
         ]);

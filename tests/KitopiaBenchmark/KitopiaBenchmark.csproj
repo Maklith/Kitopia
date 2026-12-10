@@ -2,6 +2,7 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
+        <UseWindowsForms>true</UseWindowsForms>
 
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>

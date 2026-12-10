@@ -45,6 +45,7 @@
         </Content>
     </ItemGroup>
     <ItemGroup>
+        <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
         <PackageReference Include="PeNet" Version="6.1.2" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

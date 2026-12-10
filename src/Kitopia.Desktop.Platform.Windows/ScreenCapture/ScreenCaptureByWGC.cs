@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using Windows.Graphics.Capture;
 using OpenCvSharp;
 using PluginCore;
@@ -15,6 +16,18 @@ using IInspectable = WinRT.IInspectable;
 using Rect = PluginCore.Rect;
 
 namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
+
+internal readonly record struct ScreenCaptureFrameTimings(TimeSpan GpuColorTransformAndReadback, TimeSpan CpuFrameCopy, bool Hdr);
+
+internal enum WgcScreenshotStage {
+    CaptureFrame,
+    OpenSourceTexture,
+    InitializeConverter,
+    CopySourceTexture,
+    DispatchShader,
+    ReadBack,
+    Complete
+}
 
 public class ScreenCaptureByWgc : IScreenCapture {
     public List<WindowInfo> GetAllWindowInfo() {
@@ -51,15 +64,20 @@ public class ScreenCaptureByWgc : IScreenCapture {
     )]
     private static extern uint CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
 
-    private ComPtr<ID3D11Resource> CreateSharpDxTexture2D(IDirect3DSurface surface) {
-        unsafe {
-            // ReSharper disable once SuspiciousTypeConversion.Global
-            var iInspectable = (IInspectable)surface;
-            var queryInterface = iInspectable.ObjRef.AsInterface<IDirect3DDxgiInterfaceAccess>();
-            var d3DPointer = (void*)queryInterface.GetInterface(ID3D11Resource.Guid);
-            var comPtr = new ComPtr<ID3D11Resource>();
-            comPtr.Handle = (ID3D11Resource*)d3DPointer;
-            return comPtr;
+    private static unsafe ComPtr<ID3D11Resource> CreateSharpDxTexture2D(IDirect3DSurface surface) {
+        var nativeObject = ((IWinRTObject)surface).NativeObject;
+        var queryInterfaceReference = nativeObject.As(typeof(IDirect3DDxgiInterfaceAccess).GUID);
+        using (queryInterfaceReference) {
+            var queryInterface = queryInterfaceReference.AsInterface<IDirect3DDxgiInterfaceAccess>();
+            try {
+                var d3DPointer = (void*)queryInterface.GetInterface(ID3D11Resource.Guid);
+                var comPtr = new ComPtr<ID3D11Resource>();
+                comPtr.Handle = (ID3D11Resource*)d3DPointer;
+                return comPtr;
+            }
+            finally {
+                Marshal.ReleaseComObject(queryInterface);
+            }
         }
     }
 
@@ -74,11 +92,17 @@ public class ScreenCaptureByWgc : IScreenCapture {
 
     public Stack<ScreenCaptureResult> CaptureAllScreenMat() {
         var screenCaptureResults = new Stack<ScreenCaptureResult>();
-        foreach (var screenCaptureInfo in GetAllScreenInfo()) {
-            screenCaptureResults.Push(CaptureScreenMat(screenCaptureInfo));
-        }
+        try {
+            foreach (var screenCaptureInfo in GetAllScreenInfo()) {
+                screenCaptureResults.Push(CaptureScreenMat(screenCaptureInfo));
+            }
 
-        return screenCaptureResults;
+            return screenCaptureResults;
+        }
+        catch {
+            foreach (var result in screenCaptureResults) result.Source?.Dispose();
+            throw;
+        }
     }
 
 
@@ -93,11 +117,20 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 OutputDesc desc = new OutputDesc();
                 output.GetDesc(ref desc);
                 if (desc.Monitor == hMonitor) {
-                    if (output.QueryInterface(out ComPtr<IDXGIOutput6> output6) != 0)
-                        throw new Exception("Failed to get IDXGIOutput6");
-                    var outputDesc = new OutputDesc1();
-                    if (output6.GetDesc1(ref outputDesc) != 0) throw new Exception("Failed to get Desc1");
-                    return (adapter, outputDesc);
+                    using var ownedOutput = output;
+                    try {
+                        if (output.QueryInterface(out ComPtr<IDXGIOutput6> output6) != 0)
+                            throw new InvalidOperationException("Failed to get IDXGIOutput6");
+                        using (output6) {
+                            var outputDesc = new OutputDesc1();
+                            Marshal.ThrowExceptionForHR(output6.GetDesc1(ref outputDesc));
+                            return (adapter, outputDesc);
+                        }
+                    }
+                    catch {
+                        adapter.Release();
+                        throw;
+                    }
                 }
 
                 output.Release();
@@ -131,7 +164,18 @@ public class ScreenCaptureByWgc : IScreenCapture {
         return screenCaptureInfos;
     }
 
-    public unsafe ScreenCaptureResult CaptureScreenMat(ScreenCaptureInfo screenCaptureInfo) {
+    public ScreenCaptureResult CaptureScreenMat(ScreenCaptureInfo screenCaptureInfo) =>
+        CaptureFrames(screenCaptureInfo, false, null, CancellationToken.None);
+
+    internal static unsafe ScreenCaptureResult CaptureFrames(ScreenCaptureInfo screenCaptureInfo, bool cursor,
+        Action<Mat>? onFrame, CancellationToken stop, Action<ScreenCaptureFrameTimings>? frameTimings = null,
+        Action<D3D11ColorConverter>? onGpuFrame = null, bool captureOnly = false, bool framePoolOnly = false,
+        bool debugDevice = false, WgcScreenshotStage stage = WgcScreenshotStage.Complete) {
+        if (captureOnly) stage = WgcScreenshotStage.CaptureFrame;
+        stop.ThrowIfCancellationRequested();
+        if (!GraphicsCaptureSession.IsSupported())
+            throw new PlatformNotSupportedException("Windows Graphics Capture is unavailable.");
+
         switch (screenCaptureInfo.ScreenCaptureType) {
             case ScreenCaptureType.屏幕: {
                 screenCaptureInfo.ThrowIfCantGetValidScreenIntptr();
@@ -143,226 +187,242 @@ public class ScreenCaptureByWgc : IScreenCapture {
             }
         }
 
-        var factory2 = ActivationFactory.Get(typeof(GraphicsCaptureItem).FullName);
-        var interop = factory2.AsInterface<IGraphicsCaptureItemInterop>();
+        using var factory2 = ActivationFactory.Get(typeof(GraphicsCaptureItem).FullName);
+        using var interopReference = factory2.As(typeof(IGraphicsCaptureItemInterop).GUID);
+        var interop = interopReference.AsInterface<IGraphicsCaptureItemInterop>();
         IntPtr itemPointer = IntPtr.Zero;
-        switch (screenCaptureInfo.ScreenCaptureType) {
-            case ScreenCaptureType.屏幕: {
-                itemPointer = interop.CreateForMonitor(screenCaptureInfo.HMonitor, GraphicsCaptureItemGuid);
-                break;
-            }
-            case ScreenCaptureType.窗口: {
-                itemPointer =
-                    interop.CreateForWindow(screenCaptureInfo.WindowInfo!.Value.Hwnd, GraphicsCaptureItemGuid);
-                break;
+        try {
+            switch (screenCaptureInfo.ScreenCaptureType) {
+                case ScreenCaptureType.屏幕: {
+                    itemPointer = interop.CreateForMonitor(screenCaptureInfo.HMonitor, GraphicsCaptureItemGuid);
+                    break;
+                }
+                case ScreenCaptureType.窗口: {
+                    itemPointer =
+                        interop.CreateForWindow(screenCaptureInfo.WindowInfo!.Value.Hwnd, GraphicsCaptureItemGuid);
+                    break;
+                }
             }
         }
+        finally {
+            Marshal.ReleaseComObject(interop);
+        }
 
-        var item = MarshalInterface<GraphicsCaptureItem>.FromAbi(itemPointer);
-        var dxgi = new DXGI(new DefaultNativeContext("dxgi"));
+        GraphicsCaptureItem item;
+        try {
+            item = MarshalInterface<GraphicsCaptureItem>.FromAbi(itemPointer);
+        }
+        finally {
+            if (itemPointer != IntPtr.Zero) Marshal.Release(itemPointer);
+        }
+        var itemLifetime = item;
         ComPtr<IDXGIAdapter1> adapter1 = default;
         ComPtr<ID3D11DeviceContext> context = default;
-        ComPtr<ID3D11DeviceContext> immediateContext = default;
         ComPtr<ID3D11Device> d3DDevice = default;
-        ComPtr<ID3D11Resource> stagingResource = default;
-        Direct3D11CaptureFrame direct3D11CaptureFrame = null!;
-        ComPtr<ID3D11Texture2D> stagingTexture = default;
-        GraphicsCaptureSession session = null!;
-        Direct3D11CaptureFramePool framePool = null!;
-        using var d3D11 = new D3D11(new DefaultNativeContext("d3d11"));
         try {
+            using var dxgi = new DXGI(new DefaultNativeContext("dxgi"));
+            using var d3D11 = new D3D11(new DefaultNativeContext("d3d11"));
             using var factory = dxgi.CreateDXGIFactory1<IDXGIFactory1>();
             var adapterForMonitor = GetAdapterForMonitor(factory, screenCaptureInfo.HMonitor);
             adapter1 = adapterForMonitor.Item1;
 
             var featureLevel = D3DFeatureLevel.Level110;
-            D3DFeatureLevel[] featureLevels = [
-                D3DFeatureLevel.Level110
-            ];
-            fixed (D3DFeatureLevel* pFeatureLevels = &featureLevels[0]) {
-                if (d3D11.CreateDevice((IDXGIAdapter*)adapter1.Handle, D3DDriverType.Unknown, IntPtr.Zero,
-                        (uint)CreateDeviceFlag.None, pFeatureLevels, (uint)featureLevels.Length, D3D11.SdkVersion,
-                        d3DDevice.GetAddressOf(),
-                        &featureLevel, context.GetAddressOf()) != 0)
-                    throw new Exception("Failed to create D3D11 device");
+            var deviceFlags = CreateDeviceFlag.BgraSupport;
+            if (debugDevice) deviceFlags |= CreateDeviceFlag.Debug;
+            Marshal.ThrowExceptionForHR(d3D11.CreateDevice((IDXGIAdapter*)adapter1.Handle, D3DDriverType.Unknown,
+                IntPtr.Zero, (uint)deviceFlags, &featureLevel, 1, D3D11.SdkVersion,
+                d3DDevice.GetAddressOf(), null, context.GetAddressOf()));
+
+            using var dxgiDevice = d3DDevice.Handle->QueryInterface<IDXGIDevice3>();
+            Marshal.ThrowExceptionForHR((int)CreateDirect3D11DeviceFromDXGIDevice((IntPtr)dxgiDevice.Handle,
+                out var devicePointer));
+            IDirect3DDevice device;
+            try {
+                device = MarshalInterface<IDirect3DDevice>.FromAbi(devicePointer);
+            }
+            finally {
+                Marshal.Release(devicePointer);
             }
 
-            d3DDevice.GetImmediateContext(ref immediateContext);
+            using var graphicsDevice = device;
+            var hdr = adapterForMonitor.Item2.ColorSpace.ToString().EndsWith("2020");
+            var size = item.Size;
+            if (size.Width <= 0 || size.Height <= 0)
+                throw new InvalidOperationException("The capture target is empty.");
+            var (startX, startY, captureWidth, captureHeight) = GetCaptureRegion(screenCaptureInfo, size.Width,
+                size.Height);
+            var hdrToSdrMatrix = hdr && stage >= WgcScreenshotStage.InitializeConverter
+                ? GetHdrToSdrMatrix(adapterForMonitor.Item2)
+                : null;
+            var sourceFormat = hdr ? Format.FormatR16G16B16A16Float : Format.FormatR8G8B8A8Unorm;
+            using var colorConverter = stage < WgcScreenshotStage.InitializeConverter ? null : new D3D11ColorConverter(d3DDevice, context,
+                (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
+                screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
+            using var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphicsDevice,
+                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized, 2, size);
+            if (framePoolOnly)
+                return new ScreenCaptureResult { Info = screenCaptureInfo, Source = new Mat() };
+            var session = framePool.CreateCaptureSession(item);
+            session.IsCursorCaptureEnabled = cursor;
 
-            IDirect3DDevice CreateDirect3DDeviceFromSharpDxDevice(ID3D11Device* d3DDevice1) {
-                IDirect3DDevice device = null!;
+            // The WinRT callbacks only signal; the caller owns all D3D context access.
+            var frames = Channel.CreateBounded<bool>(1);
+            void FrameArrived(Direct3D11CaptureFramePool _, object args) => frames.Writer.TryWrite(true);
+            void ItemClosed(GraphicsCaptureItem _, object args) => frames.Writer.TryComplete(
+                new InvalidOperationException("The capture target was closed or disconnected."));
+            item.Closed += ItemClosed;
+            framePool.FrameArrived += FrameArrived;
+            try {
+                session.StartCapture();
+                var startTime = System.Diagnostics.Stopwatch.StartNew();
+                var receivedFrame = false;
+                while (true) {
+                    var ready = frames.Reader.WaitToReadAsync(stop).AsTask();
+                    while (!Task.WaitAny([ready], 1000, stop).Equals(0)) {
+                        Marshal.ThrowExceptionForHR(d3DDevice.GetDeviceRemovedReason());
+                        if (!receivedFrame && startTime.Elapsed >= TimeSpan.FromSeconds(10))
+                            throw new TimeoutException("The capture target did not produce a frame.");
+                    }
+                    if (!ready.GetAwaiter().GetResult())
+                        throw new InvalidOperationException("The capture session ended unexpectedly.");
+                    frames.Reader.TryRead(out _);
+                    while (true) {
+                        stop.ThrowIfCancellationRequested();
+                        var frame = framePool.TryGetNextFrame();
+                        if (frame == null) break;
+                        int width;
+                        int height;
+                        try {
+                            var content = frame.ContentSize;
+                            if ((onFrame != null || onGpuFrame != null) &&
+                                (content.Width != size.Width || content.Height != size.Height))
+                                throw new InvalidOperationException("The capture target changed size during recording.");
+                            width = Math.Min(content.Width, size.Width);
+                            height = Math.Min(content.Height, size.Height);
+                            if (width <= 0 || height <= 0) continue;
+                            if (stage >= WgcScreenshotStage.OpenSourceTexture) {
+                                using var sourceResource = CreateSharpDxTexture2D(frame.Surface);
+                                if (stage >= WgcScreenshotStage.CopySourceTexture)
+                                    colorConverter!.CopySource(sourceResource);
+                            }
+                        }
+                        finally {
+                            frame.Dispose();
+                            ((IWinRTObject)frame).NativeObject.Dispose();
+                        }
 
-                // Acquire the DXGI interface for the Direct3D device.
-                using var dxgiDevice = d3DDevice1->QueryInterface<IDXGIDevice3>();
-                // Wrap the native device using a WinRT interop object.
-                var hr = CreateDirect3D11DeviceFromDXGIDevice((IntPtr)dxgiDevice.Handle, out var pUnknown);
+                        if (stage != WgcScreenshotStage.Complete) {
+                            if (stage >= WgcScreenshotStage.DispatchShader) colorConverter!.DispatchShader();
+                            if (stage == WgcScreenshotStage.ReadBack) colorConverter!.ReadBack(copyPixels: false);
+                            return new ScreenCaptureResult { Info = screenCaptureInfo };
+                        }
+                        if (onGpuFrame is not null) {
+                            onGpuFrame(colorConverter!);
+                            receivedFrame = true;
+                            continue;
+                        }
 
-                if (hr == 0) {
-                    device = MarshalInterface<IDirect3DDevice>.FromAbi(pUnknown);
-                    Marshal.Release(pUnknown);
+                        var mat = colorConverter!.Convert();
+                        var readbackElapsed = frameTimings is null
+                            ? TimeSpan.Zero
+                            : colorConverter.LastGpuTime;
+                        var conversionElapsed = frameTimings is null
+                            ? TimeSpan.Zero
+                            : colorConverter.LastReadbackTime;
+
+                        if (onFrame == null) return new ScreenCaptureResult { Info = screenCaptureInfo, Source = mat };
+                        using (mat) {
+                            if (mat.Empty())
+                                throw new InvalidOperationException("The recording region is empty.");
+                            onFrame(mat);
+                        }
+                        frameTimings?.Invoke(new ScreenCaptureFrameTimings(readbackElapsed, conversionElapsed, hdr));
+                        receivedFrame = true;
+                    }
                 }
-
-                return device;
             }
-
-            var direct3DDeviceFromSharpDxDevice = CreateDirect3DDeviceFromSharpDxDevice(d3DDevice);
-
-            framePool = Direct3D11CaptureFramePool.Create(
-                direct3DDeviceFromSharpDxDevice,
-                adapterForMonitor.Item2.ColorSpace.ToString().EndsWith("2020")
-                    ? DirectXPixelFormat.R16G16B16A16Float
-                    : DirectXPixelFormat.R8G8B8A8UIntNormalized,
-                2,
-                item.Size);
-
-            session = framePool.CreateCaptureSession(item);
-
-            session.IsCursorCaptureEnabled = false;
-            session.StartCapture();
-
-            while ((direct3D11CaptureFrame = framePool.TryGetNextFrame()) == null) { }
-
-            using var bitmap = CreateSharpDxTexture2D(direct3D11CaptureFrame.Surface);
-
-            var mappedSubresource = new MappedSubresource();
-
-            Texture2DDesc stagingTextureDesc = new() {
-                CPUAccessFlags = (uint)CpuAccessFlag.Read,
-                BindFlags = (uint)BindFlag.None,
-                Format = adapterForMonitor.Item2.ColorSpace.ToString().EndsWith("2020")
-                    ? Format.FormatR16G16B16A16Float
-                    : Format.FormatR8G8B8A8Unorm,
-                Width = (uint)(item.Size.Width),
-                Height = (uint)item.Size.Height,
-                MiscFlags = (uint)ResourceMiscFlag.None,
-                MipLevels = 1,
-                ArraySize = 1,
-                SampleDesc = { Count = 1, Quality = 0 },
-                Usage = Usage.Staging
-            };
-
-            if (d3DDevice.CreateTexture2D(&stagingTextureDesc, null, ref stagingTexture) != 0)
-                throw new Exception("Failed to create staging texture");
-
-            stagingTexture.QueryInterface(out stagingResource);
-            immediateContext.CopyResource(stagingResource, bitmap);
-            if (immediateContext.Map(stagingResource, 0, Map.Read, 0, &mappedSubresource) != 0)
-                throw new Exception("Failed to map staging texture");
-
-            //更新窗口的Size数据
-            return new ScreenCaptureResult {
-                Info = screenCaptureInfo,
-                Source = ConvertSubresourceToSdrMat(mappedSubresource, adapterForMonitor.Item2, ref screenCaptureInfo),
-            };
+            finally {
+                framePool.FrameArrived -= FrameArrived;
+                item.Closed -= ItemClosed;
+                try {
+                    session.Dispose();
+                }
+                finally {
+                    while (framePool.TryGetNextFrame() is { } pendingFrame) {
+                        pendingFrame.Dispose();
+                        ((IWinRTObject)pendingFrame).NativeObject.Dispose();
+                    }
+                }
+            }
         }
         finally {
-            adapter1.Release();
-            context.Release();
-            immediateContext.Release();
-            d3DDevice.Release();
-            stagingResource.Release();
-            if (direct3D11CaptureFrame != null) {
-                direct3D11CaptureFrame.Dispose();
+            if (context.Handle != null) {
+                context.Handle->ClearState();
+                context.Handle->Flush();
+                context.Release();
             }
-
-            stagingTexture.Release();
-            if (framePool != null) {
-                framePool.Dispose();
+            try {
+                if ((captureOnly || debugDevice) && d3DDevice.Handle != null) {
+                    d3DDevice.Handle->AddRef();
+                    var deviceReferenceCount = d3DDevice.Handle->Release();
+                    Console.WriteLine($"WGC_DIAGNOSTIC_DEVICE_REFERENCE_COUNT={deviceReferenceCount}");
+                    if (debugDevice) ReportLiveObjects(d3DDevice);
+                }
             }
-
-            if (session != null) {
-                session.Dispose();
+            finally {
+                d3DDevice.Release();
+                adapter1.Release();
+                ((IWinRTObject)itemLifetime).NativeObject.Dispose();
             }
         }
     }
 
-    public static unsafe Mat? ConvertSubresourceToSdrMat(MappedSubresource mappedSubresource, OutputDesc1 outputDesc,
-        ref ScreenCaptureInfo screenCaptureInfo) {
-        if (screenCaptureInfo is not { RequestRect: not null, ScreenInfo: not null }) return null;
-        int startX = Math.Clamp(screenCaptureInfo.RequestRect.Value.X, 0,
-            screenCaptureInfo.ScreenInfo.Value.Width - 1);
-        int startY = Math.Clamp(screenCaptureInfo.RequestRect.Value.Y, 0,
-            screenCaptureInfo.ScreenInfo.Value.Height - 1);
-        int endX = Math.Clamp(screenCaptureInfo.RequestRect.Value.X + screenCaptureInfo.RequestRect.Value.Width, 0,
-            screenCaptureInfo.ScreenInfo.Value.Width);
-        int endY = Math.Clamp(screenCaptureInfo.RequestRect.Value.Y + screenCaptureInfo.RequestRect.Value.Height, 0,
-            screenCaptureInfo.ScreenInfo.Value.Height);
-        if (!outputDesc.ColorSpace.ToString().EndsWith("2020")) {
-            int height = (int)(mappedSubresource.DepthPitch / mappedSubresource.RowPitch);
-            int width = (int)(mappedSubresource.RowPitch / 4);
-            using var srcRgba = Mat.FromPixelData(
-                height,
-                width,
-                MatType.CV_8UC4,
-                (nint)mappedSubresource.PData,
-                mappedSubresource.RowPitch
-            );
-            var mat = new Mat();
-            Cv2.CvtColor(srcRgba, mat, ColorConversionCodes.RGBA2BGRA);
-            if (screenCaptureInfo.ScreenCaptureType != ScreenCaptureType.窗口) {
-                var mat1 = mat[startY, endY, startX, endX];
-                mat.Dispose();
-                return mat1;
+    private static unsafe void ReportLiveObjects(ComPtr<ID3D11Device> device) {
+        Marshal.ThrowExceptionForHR(device.QueryInterface(out ComPtr<ID3D11Debug> debug));
+        using (debug) {
+            Marshal.ThrowExceptionForHR(device.QueryInterface(out ComPtr<ID3D11InfoQueue> infoQueue));
+            using (infoQueue) {
+                var firstMessage = infoQueue.Handle->GetNumStoredMessages();
+                Marshal.ThrowExceptionForHR(debug.Handle->ReportLiveDeviceObjects(RldoFlags.Detail));
+                var messageCount = infoQueue.Handle->GetNumStoredMessages();
+                for (var index = firstMessage; index < messageCount; index++) {
+                    nuint size = 0;
+                    Marshal.ThrowExceptionForHR(infoQueue.Handle->GetMessageA(index, (Message*)null, &size));
+                    var buffer = new byte[checked((int)size)];
+                    fixed (byte* pointer = buffer) {
+                        var message = (Message*)pointer;
+                        Marshal.ThrowExceptionForHR(infoQueue.Handle->GetMessageA(index, message, &size));
+                        Console.WriteLine($"WGC_LIVE_OBJECT {Marshal.PtrToStringAnsi((nint)message->PDescription)}");
+                    }
+                }
             }
-
-            return mat;
-        }
-        else {
-            int height = (int)(mappedSubresource.DepthPitch / mappedSubresource.RowPitch);
-            int width = (int)(mappedSubresource.RowPitch / 8);
-
-            using var src16Rgba = Mat.FromPixelData(
-                height,
-                width,
-                MatType.CV_16FC4,
-                (nint)mappedSubresource.PData,
-                mappedSubresource.RowPitch
-            );
-            using var rgba32 = new Mat();
-            src16Rgba.ConvertTo(rgba32, MatType.CV_32FC4);
-
-            float scale = screenCaptureInfo.SdrWhiteLevelScale;
-            if (scale < 0.1f) scale = 1.0f;
-
-            var matrix = ColorSpaceCtr.CtrColorSpace([
-                    outputDesc.RedPrimary[0],
-                    outputDesc.RedPrimary[1],
-                    outputDesc.GreenPrimary[0],
-                    outputDesc.GreenPrimary[1],
-                    outputDesc.BluePrimary[0],
-                    outputDesc.BluePrimary[1],
-                    outputDesc.WhitePoint[0],
-                    outputDesc.WhitePoint[1]
-                ],
-                [
-                    .640f, .330f, .300f, .600f, .150f, .060f, .3127f, .3290f
-                ]
-            );
-            float[,] matrix4X5 = {
-                { matrix[2, 0], matrix[2, 1], matrix[2, 2], 0f, 0f },
-                { matrix[1, 0], matrix[1, 1], matrix[1, 2], 0f, 0f },
-                { matrix[0, 0], matrix[0, 1], matrix[0, 2], 0f, 0f },
-                { 0f, 0f, 0f, 0f, scale },
-            };
-
-            using var colorMat = Mat.FromArray(matrix4X5);
-            using var bgra32 = new Mat();
-            Cv2.Transform(rgba32, bgra32, colorMat);
-            
-            Cv2.Divide(bgra32, Scalar.All(scale), bgra32);
-            Cv2.Pow(bgra32, 1.0 / 2.2, bgra32);
-            Cv2.Multiply(bgra32, Scalar.All(255.0), bgra32);
-
-            var mat = new Mat();
-            bgra32.ConvertTo(mat, MatType.CV_8UC4);
-
-            if (screenCaptureInfo.ScreenCaptureType != ScreenCaptureType.窗口) {
-                var mat1 = mat[startY, endY, startX, endX];
-                mat.Dispose();
-                return mat1;
-            }
-
-            return mat;
         }
     }
+
+    private static (int StartX, int StartY, int Width, int Height) GetCaptureRegion(ScreenCaptureInfo info,
+        int sourceWidth, int sourceHeight) {
+        if (info.ScreenCaptureType == ScreenCaptureType.窗口 ||
+            info is not { RequestRect: not null, ScreenInfo: not null })
+            return (0, 0, sourceWidth, sourceHeight);
+
+        var boundsWidth = Math.Min(sourceWidth, info.ScreenInfo.Value.Width);
+        var boundsHeight = Math.Min(sourceHeight, info.ScreenInfo.Value.Height);
+        if (boundsWidth <= 0 || boundsHeight <= 0)
+            throw new InvalidOperationException("The capture target has no drawable area.");
+
+        var startX = Math.Clamp(info.RequestRect.Value.X, 0, boundsWidth - 1);
+        var startY = Math.Clamp(info.RequestRect.Value.Y, 0, boundsHeight - 1);
+        var endX = Math.Clamp(info.RequestRect.Value.X + info.RequestRect.Value.Width, 0, boundsWidth);
+        var endY = Math.Clamp(info.RequestRect.Value.Y + info.RequestRect.Value.Height, 0, boundsHeight);
+        return (startX, startY, endX - startX, endY - startY);
+    }
+
+    private static unsafe float[,] GetHdrToSdrMatrix(OutputDesc1 outputDesc) => ColorSpaceCtr.CtrColorSpace([
+            outputDesc.RedPrimary[0], outputDesc.RedPrimary[1],
+            outputDesc.GreenPrimary[0], outputDesc.GreenPrimary[1],
+            outputDesc.BluePrimary[0], outputDesc.BluePrimary[1],
+            outputDesc.WhitePoint[0], outputDesc.WhitePoint[1]
+        ], [
+            .640f, .330f, .300f, .600f, .150f, .060f, .3127f, .3290f
+        ]);
 }

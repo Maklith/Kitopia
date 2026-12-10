@@ -1,9 +1,10 @@
-using Kitopia.Feature.Localization;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -20,10 +21,12 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.Utils.ImageTools;
 using Kitopia.Desktop.Controls.Capture;
 using Kitopia.Desktop.SDKs;
+using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
@@ -66,7 +69,6 @@ public partial class ScreenCaptureWindow : Window
     private bool _selectMode;
     private Action<ScreenCaptureInfo>? _selectModeAction;
 
-    private readonly byte[]? _screenPixels;
     private readonly int _pixelWidth;
     private readonly int _pixelHeight;
     private readonly int _combinedMinX;
@@ -77,139 +79,147 @@ public partial class ScreenCaptureWindow : Window
     public ScreenCaptureWindow(IEnumerable<ScreenCaptureResult> screenCaptureResults)
     {
         InitializeComponent();
+        RecordingToolbar.IsVisible = ServiceManager.Services.GetService<IScreenRecordingService>() is not null;
         AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
-        _magnifierBmp = new WriteableBitmap(new PixelSize(MagnifierSize, MagnifierSize), new Vector(96, 96), PixelFormat.Bgra8888);
-        MagnifierImage.Source = _magnifierBmp;
-
-        _windowInfos = ServiceManager.Services.GetService<IScreenCaptureManager>()!.GetAllWindowInfo();
-        
+        _windowInfos = ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().GetAllWindowInfo();
         var results = screenCaptureResults.ToList();
         _screens = results.Select(r => r.Info).ToList();
-        
-        int minX = 0, minY = 0, width = 0, height = 0;
 
-        if (results.Count <= 0) {
-            return;
-        }
-
-        if (!results.All(r => r.Info.ScreenInfo.HasValue)) {
-            return;
-        }
-
-        minX = results.Min(r => r.Info.ScreenInfo!.Value.X);
-        minY = results.Min(r => r.Info.ScreenInfo!.Value.Y);
-        _combinedMinX = minX;
-        _combinedMinY = minY;
-        int maxX = results.Max(r => r.Info.ScreenInfo!.Value.X + r.Info.ScreenInfo!.Value.Width);
-        int maxY = results.Max(r => r.Info.ScreenInfo!.Value.Y + r.Info.ScreenInfo!.Value.Height);
-        width = maxX - minX;
-        height = maxY - minY;
-
-        if (width > 0 && height > 0) 
+        try
         {
-            // Combined Mat
-            using var combinedMat = new Mat(height, width, MatType.CV_8UC4, Scalar.All(0));
-            
-            foreach (var result in results)
+            if (results.Count > 0 && results.All(r => r.Info.ScreenInfo.HasValue))
             {
-                if (result.Source is not { IsDisposed: false }) continue;
-                int x = result.Info.ScreenInfo!.Value.X ;
-                int y = result.Info.ScreenInfo!.Value.Y;
-                    
-                if (x-minX>=0&&y-minY>=0 && x + result.Source.Width <= width && y + result.Source.Height <= height)
+                var minX = results.Min(r => r.Info.ScreenInfo!.Value.X);
+                var minY = results.Min(r => r.Info.ScreenInfo!.Value.Y);
+                _combinedMinX = minX;
+                _combinedMinY = minY;
+                var width = results.Max(r => r.Info.ScreenInfo!.Value.X + r.Info.ScreenInfo!.Value.Width) - minX;
+                var height = results.Max(r => r.Info.ScreenInfo!.Value.Y + r.Info.ScreenInfo!.Value.Height) - minY;
+
+                if (width > 0 && height > 0)
                 {
-                    using var roiMat = combinedMat[new OpenCvSharp.Rect(x-minX, y-minY, result.Source.Width, result.Source.Height)];
-                    result.Source.CopyTo(roiMat);
-                }
-            }
-            
-            Image.Source = combinedMat.ToAWriteableBitmap();
-
-            if (combinedMat.Total() > 0)
-            {   
-                _pixelWidth = combinedMat.Width;
-                _pixelHeight = combinedMat.Height;
-                // CV_8UC4 is 4 bytes per pixel
-                var length = _pixelWidth * _pixelHeight * 4;
-                _screenPixels = new byte[length];
-                unsafe
-                {
-                    Marshal.Copy((IntPtr)combinedMat.DataPointer, _screenPixels, 0, length);
-                }
-            }
-            
-            _screenCaptureInfo = new ScreenCaptureInfo
-            {
-                ScreenCaptureType = ScreenCaptureType.屏幕,
-                ScreenInfo = new PluginCore.Rect(minX, minY, width, height),
-            };
-
-            Position = new PixelPoint(minX, minY);
-            
-            var scaling = 1.0;
-            var screen = Screens.Primary;
-            if (screen != null)
-            {
-                scaling = screen.Scaling;
-            }
-
-            Width = width / scaling;
-            Height = height / scaling;
-        }
-        else
-        {
-            _screenCaptureInfo = new ScreenCaptureInfo();
-        }
-        
-        WindowState = WindowState.Normal;
-        WindowDecorations = WindowDecorations.None;
-        Background = new SolidColorBrush(Colors.Black);
-        ShowInTaskbar = false;
-
-        if (!Debugger.IsAttached) Topmost = true;
-
-
-        CanResize = false;
-        IsVisible = true;
-        WeakReferenceMessenger.Default.Register<string, string>(this, "ScreenCapture", (_, message) =>
-        {
-            switch (message)
-            {
-                case "Close":
-                {
-                    if (Image is not null && Image.Source is Bitmap bitmap)
+                    using var combinedMat = new Mat(height, width, MatType.CV_8UC4, Scalar.All(0));
+                    foreach (var result in results)
                     {
-                        bitmap.Dispose();
-                        Image.Source = null;
+                        if (result.Source is not { IsDisposed: false }) continue;
+                        var x = result.Info.ScreenInfo!.Value.X;
+                        var y = result.Info.ScreenInfo!.Value.Y;
+                        if (x - minX >= 0 && y - minY >= 0 && x + result.Source.Width <= width && y + result.Source.Height <= height)
+                        {
+                            using var roiMat = combinedMat[new OpenCvSharp.Rect(x - minX, y - minY, result.Source.Width, result.Source.Height)];
+                            result.Source.CopyTo(roiMat);
+                        }
                     }
 
-                    if (MosaicImage is not null && MosaicImage.Source is Bitmap bitmap1)
+                    Image.Source = combinedMat.ToAWriteableBitmap();
+                    _pixelWidth = combinedMat.Width;
+                    _pixelHeight = combinedMat.Height;
+                    _screenCaptureInfo = new ScreenCaptureInfo
                     {
-                        bitmap1.Dispose();
-                        MosaicImage.Source = null;
-                    }
+                        ScreenCaptureType = ScreenCaptureType.屏幕,
+                        ScreenInfo = new PluginCore.Rect(minX, minY, width, height)
+                    };
+                    Position = new PixelPoint(minX, minY);
+                    var scaling = Screens.Primary?.Scaling ?? 1.0;
+                    Width = width / scaling;
+                    Height = height / scaling;
 
-
-                    Close();
-                    WeakReferenceMessenger.Default.Unregister<string>(this);
-                    break;
-                }
-                case "Selected":
-                {
-                    _currentSelectionState = SelectionState.Selected;
-                    Cursor?.Dispose();
-                    Cursor = Cursor.Default;
-
-
-                    break;
+                    _magnifierBmp = new WriteableBitmap(new PixelSize(MagnifierSize, MagnifierSize), new Vector(96, 96), PixelFormat.Bgra8888);
+                    MagnifierImage.Source = _magnifierBmp;
                 }
             }
-        });
+
+            WindowState = WindowState.Normal;
+            WindowDecorations = WindowDecorations.None;
+            Background = new SolidColorBrush(Colors.Black);
+            ShowInTaskbar = false;
+            if (!Debugger.IsAttached) Topmost = true;
+            CanResize = false;
+            IsVisible = true;
+            WeakReferenceMessenger.Default.Register<string, string>(this, "ScreenCapture", (_, message) =>
+            {
+                switch (message)
+                {
+                    case "Close":
+                        Close();
+                        break;
+                    case "Selected":
+                        _currentSelectionState = SelectionState.Selected;
+                        Cursor?.Dispose();
+                        Cursor = Cursor.Default;
+                        break;
+                }
+            });
+        }
+        catch
+        {
+            ReleaseBitmaps();
+            throw;
+        }
     }
 
+    private bool _isClosed;
     private bool _isLongCapturing;
     private bool _isWaitingForLongCaptureClick;
     private TaskCompletionSource<bool>? _longCaptureClickTaskSource;
+    private CancellationTokenSource? _recordingCancellation;
+
+    private async void RecordingSettingsConfirmed(ScreenRecordingSettings settings)
+    {
+        if (TryGetSelectedBitmapRect(out _, out _) == false) return;
+        var captureInfo = GetSelectedScreenCaptureInfo();
+        var recordingService = ServiceManager.Services.GetService<IScreenRecordingService>();
+        if (recordingService is null) return;
+
+        var cancellation = new CancellationTokenSource();
+        _recordingCancellation = cancellation;
+        var clock = Stopwatch.StartNew();
+        Task? recordingTask = null;
+        var controller = new ScreenRecordingControllerWindow(clock, async () =>
+        {
+            cancellation.Cancel();
+            if (recordingTask is null) return;
+            try { await recordingTask; }
+            catch (OperationCanceledException) { }
+            catch { }
+        });
+        Exception? failure = null;
+        try
+        {
+            Hide();
+            controller.Show();
+            var controllerHandle = controller.TryGetPlatformHandle()?.Handle ??
+                throw new InvalidOperationException("The recording controls could not be initialized.");
+            recordingTask = recordingService.RecordAsync(captureInfo, settings, controllerHandle, cancellation.Token);
+            await recordingTask;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { failure = exception; }
+        finally
+        {
+            controller.Close();
+            _recordingCancellation = null;
+            cancellation.Dispose();
+            clock.Stop();
+            if (!_isClosed)
+            {
+                Show();
+                Activate();
+            }
+        }
+
+        if (failure is not null)
+        {
+            Logger.Error(failure, "屏幕录制失败");
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
+                Lang.Get("lang.kitopia.screen_recording_failed"), NotificationType.Error);
+        }
+        else if (File.Exists(settings.OutputPath))
+        {
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.success"),
+                Lang.Get("lang.kitopia.screen_recording_saved"), NotificationType.Success);
+        }
+    }
 
     private async void LongCaptureButton_OnClick(object? sender, RoutedEventArgs e)
     {
@@ -449,16 +459,33 @@ public partial class ScreenCaptureWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
         SelectBox.LocationOrSizeChanged -= LocationOrSizeChanged;
         StrokeWidth.ValueChanged -= StrokeWidthOnValueChanged;
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
         _longCaptureClickTaskSource?.TrySetResult(false);
-        _renderTargetBitmap?.Dispose();
-        MosaicImage.OpacityMask = null;
+        _recordingCancellation?.Cancel();
+        ReleaseBitmaps();
+        WeakReferenceMessenger.Default.Unregister<string, string>(this, "ScreenCapture");
 
         if (_selectBytesMode && !_isFinished) _selectBytesModeCancelAction?.Invoke();
 
         base.OnClosed(e);
+    }
+
+    private void ReleaseBitmaps()
+    {
+        var imageBitmap = Image.Source as Bitmap;
+        Image.Source = null;
+        imageBitmap?.Dispose();
+        var mosaicBitmap = MosaicImage.Source as Bitmap;
+        MosaicImage.Source = null;
+        MosaicImage.OpacityMask = null;
+        mosaicBitmap?.Dispose();
+        MagnifierImage.Source = null;
+        _magnifierBmp?.Dispose();
+        _renderTargetBitmap?.Dispose();
+        _renderTargetBitmap = null;
     }
 
 
@@ -540,7 +567,7 @@ public partial class ScreenCaptureWindow : Window
             return;
 
         e.Handled = true;
-        CompleteCapture();
+        FinnishCapture();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -1380,7 +1407,7 @@ public partial class ScreenCaptureWindow : Window
 
     private void UpdateColorInspector(Point p)
     {
-        if (_screenPixels == null || ColorInspector == null || _pixelWidth == 0 || _pixelHeight == 0) return;
+        if (Image.Source is not WriteableBitmap sourceBitmap || ColorInspector == null || _pixelWidth == 0 || _pixelHeight == 0) return;
         
         // Don't show if selecting
         if (_currentSelectionState != SelectionState.None && _currentSelectionState != SelectionState.WindowSelecting) 
@@ -1405,71 +1432,63 @@ public partial class ScreenCaptureWindow : Window
              return;
         }
         
-        // Update Color Info
-        int centerIndex = (centerY * _pixelWidth + centerX) * 4;
-        if (centerIndex >= 0 && centerIndex + 3 < _screenPixels.Length) 
+        byte red;
+        byte green;
+        byte blue;
+        using (var sourceBuffer = sourceBitmap.Lock())
         {
-            byte b = _screenPixels[centerIndex];
-            byte g = _screenPixels[centerIndex + 1];
-            byte r = _screenPixels[centerIndex + 2];
-            // byte a = _screenPixels[centerIndex + 3]; // Ignore alpha for now, screen capture usually opaque
-
-            Color color = Color.FromRgb(r, g, b);
-            ColorPreview.Background = new SolidColorBrush(color);
-            ColorHex.Text = $"#{r:X2}{g:X2}{b:X2}";
-            ColorRgb.Text = $"RGB: {r}, {g}, {b}";
-            
-            var hsv = color.ToHsv();
-            ColorHsv.Text = $"HSV: {hsv.H:F0}, {hsv.S:F2}, {hsv.V:F2}";
-        }
-
-        // Update Magnifier
-        if (_magnifierBmp != null)
-        {
-            using (var buf = _magnifierBmp.Lock())
+            unsafe
             {
-                unsafe
+                var sourcePixels = (byte*)sourceBuffer.Address;
+                var centerIndex = centerY * sourceBuffer.RowBytes + centerX * 4;
+                blue = sourcePixels[centerIndex];
+                green = sourcePixels[centerIndex + 1];
+                red = sourcePixels[centerIndex + 2];
+
+                if (_magnifierBmp != null)
                 {
-                    uint* ptr = (uint*)buf.Address;
+                    using var magnifierBuffer = _magnifierBmp.Lock();
+                    byte* targetPixels = (byte*)magnifierBuffer.Address;
                     int halfSize = MagnifierSize / 2;
-                    
+
                     for (int y = 0; y < MagnifierSize; y++)
                     {
                         for (int x = 0; x < MagnifierSize; x++)
                         {
                             int sampleX = centerX + (x - halfSize);
                             int sampleY = centerY + (y - halfSize);
-                            
-                            uint pixelValue = 0xFF000000; // Black default
+                            uint pixelValue = 0xFF000000;
 
                             if (sampleX >= 0 && sampleX < _pixelWidth && sampleY >= 0 && sampleY < _pixelHeight)
                             {
-                                int srcIdx = (sampleY * _pixelWidth + sampleX) * 4;
-                                // Read BGRA
-                                byte pb = _screenPixels[srcIdx];
-                                byte pg = _screenPixels[srcIdx + 1];
-                                byte pr = _screenPixels[srcIdx + 2];
-                                byte pa = 255; 
-                                
-                                // Write BGRA (Little Endian uint: A R G B -> 0xAARRGGBB? No, Skia/WPF use BGRA or ARGB depending on platform, but usually BGRA on Windows)
-                                // WriteableBitmap PixelFormat.Bgra8888 matches this.
-                                // 0xAARRGGBB in uint is B | G<<8 | R<<16 | A<<24
-                                pixelValue = (uint)(pb | (pg << 8) | (pr << 16) | (pa << 24));
+                                int sourceIndex = sampleY * sourceBuffer.RowBytes + sampleX * 4;
+                                byte pixelBlue = sourcePixels[sourceIndex];
+                                byte pixelGreen = sourcePixels[sourceIndex + 1];
+                                byte pixelRed = sourcePixels[sourceIndex + 2];
+                                pixelValue = (uint)(pixelBlue | (pixelGreen << 8) | (pixelRed << 16) | (255 << 24));
                             }
-                            
-                            ptr[y * MagnifierSize + x] = pixelValue;
+
+                            int targetIndex = y * magnifierBuffer.RowBytes + x * 4;
+                            targetPixels[targetIndex] = (byte)pixelValue;
+                            targetPixels[targetIndex + 1] = (byte)(pixelValue >> 8);
+                            targetPixels[targetIndex + 2] = (byte)(pixelValue >> 16);
+                            targetPixels[targetIndex + 3] = (byte)(pixelValue >> 24);
                         }
                     }
                 }
             }
-            // Force redraw? WriteableBitmap usually updates on unlock/invalidate
-            // But we need to make sure the Image control sees it? 
-            // Lock/Unlock handles it in Avalonia.
-             // Triggers update
-             //_magnifierBmp.RaiseEvent? No, Lock disposal does it.
-             // We might need to invalidate the Image visual if it doesn't update automatically (it usually does).
-             MagnifierImage.InvalidateVisual();
         }
+
+        var color = Color.FromRgb(red, green, blue);
+        ColorPreview.Background = new SolidColorBrush(color);
+        ColorHex.Text = $"#{red:X2}{green:X2}{blue:X2}";
+        ColorRgb.Text = $"RGB: {red}, {green}, {blue}";
+
+        var hsv = color.ToHsv();
+        ColorHsv.Text = $"HSV: {hsv.H:F0}, {hsv.S:F2}, {hsv.V:F2}";
+
+        if (_magnifierBmp != null)
+            MagnifierImage.InvalidateVisual();
         
         // Position popup
         const double popupOffset = 20;
@@ -1510,16 +1529,9 @@ public partial class ScreenCaptureWindow : Window
         ColorInspector.IsVisible = true;
     }
 
-    private void CompleteCapture()
-    {
-        FinnishCapture();
-
-        Close();
-    }
-
     private void SaveToClipboard_Click(object? sender, RoutedEventArgs e)
     {
-        CompleteCapture();
+        FinnishCapture();
     }
 
     private bool TryGetSelectedBitmapRect(out PixelRect cropRect, out PluginCore.Rect absoluteRect)
@@ -1620,88 +1632,91 @@ public partial class ScreenCaptureWindow : Window
 
     private void FinnishCapture()
     {
-        var info = GetSelectedScreenCaptureInfo();
-        if (Image.Source is Bitmap bitmap)
+        try
         {
-            if (!TryGetSelectedBitmapRect(out var cropRect, out _))
-            {
-                _isFinished = true;
-                Image.Source = null;
-                WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
+            if (Image.Source is not Bitmap bitmap || !TryGetSelectedBitmapRect(out var cropRect, out _))
                 return;
-            }
 
+            var info = GetSelectedScreenCaptureInfo();
             if (_selectMode)
             {
                 _selectModeAction?.Invoke(info);
+                _isFinished = true;
+                return;
             }
-            else
+
+            foreach (var canvasChild in Canvas.Children)
+                if (canvasChild is CaptureToolBase draggableResizeableControl)
+                    draggableResizeableControl.IsSelected = false;
+            SelectBox.IsVisible = false;
+            Rectangle.IsVisible = false;
+            ColorInspector.IsVisible = false;
+            ToolBar.IsVisible = false;
+            var content = (Control)Content!;
+            // Keep the selection and annotations in their displayed logical coordinates.
+            using var renderTargetBitmap = new RenderTargetBitmap(bitmap.PixelSize,
+                new Vector(96 * bitmap.PixelSize.Width / content.Bounds.Width,
+                    96 * bitmap.PixelSize.Height / content.Bounds.Height));
+            renderTargetBitmap.Render(content);
+
+            Mat? ownedMat = new Mat(cropRect.Height, cropRect.Width, MatType.CV_8UC4);
+            try
             {
                 unsafe
                 {
-                    foreach (var canvasChild in Canvas.Children)
-                        if (canvasChild is CaptureToolBase draggableResizeableControl)
-                            draggableResizeableControl.IsSelected = false;
-                    SelectBox.IsVisible = false;
-                    Rectangle.IsVisible = false;
-                    ColorInspector.IsVisible = false;
-                    ToolBar.IsVisible = false;
-                    var content = (Control)Content!;
-                    // Keep the selection and annotations in their displayed logical coordinates.
-                    using var renderTargetBitmap = new RenderTargetBitmap(bitmap.PixelSize,
-                        new Vector(96 * bitmap.PixelSize.Width / content.Bounds.Width,
-                            96 * bitmap.PixelSize.Height / content.Bounds.Height));
-                    renderTargetBitmap.Render(content);
-
-                    var mat = new Mat(cropRect.Height, cropRect.Width, MatType.CV_8UC4);
-
                     renderTargetBitmap.CopyPixels(cropRect,
-                        (IntPtr)mat.DataPointer,
+                        (IntPtr)ownedMat.DataPointer,
                         cropRect.Width * cropRect.Height * 4,
-                        ((cropRect.Width * PixelFormat.Rgba8888.BitsPerPixel + 31) & ~31) >> 3
-                    );
-                    if (_selectBytesMode)
-                        _selectBytesModeAction?.Invoke(new ScreenCaptureResult
-                        {
-                            Info = info,
-                            Source = mat
-                        });
-                    else
-                    {
-                        ServiceManager.Services.GetService<IClipboardService>()!
-                            .SetImageAsync(new ScreenCaptureResult
-                            {
-                                Info = info,
-                                Source = mat
-                            }).ContinueWith(e =>
-                            {
-                                mat.Dispose();
-                                if (!e.Result)
-                                {
-                                    ServiceManager.Services.GetService<IToastService>()!.Show(Lang.Get("lang.kitopia.screenshot_failed"), Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"),
-                                        NotificationType.Error
-                                    );
-                                }
-                            });
-                    }
-
-                    bitmap.Dispose();
+                        ((cropRect.Width * PixelFormat.Rgba8888.BitsPerPixel + 31) & ~31) >> 3);
                 }
+                var result = new ScreenCaptureResult { Info = info, Source = ownedMat };
+                if (_selectBytesMode)
+                {
+                    if (_selectBytesModeAction is not { } receiveImage) return;
+                    // Selection callers own the image once it is delivered.
+                    ownedMat = null;
+                    receiveImage(result);
+                }
+                else
+                {
+                    ownedMat = null;
+                    _ = CopyCaptureToClipboardAsync(result);
+                }
+                _isFinished = true;
+            }
+            finally
+            {
+                ownedMat?.Dispose();
+            }
+        }
+        finally
+        {
+            Close();
+            WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
+        }
+    }
+
+    private static async Task CopyCaptureToClipboardAsync(ScreenCaptureResult result)
+    {
+        using (result.Source)
+        {
+            try
+            {
+                if (await ServiceManager.Services.GetRequiredService<IClipboardService>().SetImageAsync(result))
+                    return;
+            }
+            catch (Exception exception)
+            {
+                Logger.Error(exception, "复制截图到剪贴板失败");
             }
         }
 
-        _isFinished = true;
-        Image.Source = null;
-
-        WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
+        ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.screenshot_failed"),
+            Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), NotificationType.Error);
     }
 
     private void Close_Click(object? sender, RoutedEventArgs e)
     {
-        if (Image.Source is Bitmap bitmap) bitmap.Dispose();
-
-        Image.Source = null;
-
         WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
         Close();
     }

@@ -6,6 +6,30 @@ internal class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args.FirstOrDefault()?.Equals("color-shader", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            ColorShaderProbe.Run();
+            return;
+        }
+
+        if (args.FirstOrDefault()?.Equals("nvenc-d3d11", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await NvencD3D11Probe.RunAsync(args.Skip(1).FirstOrDefault());
+            return;
+        }
+
+        if (args.FirstOrDefault()?.Equals("wgc-capture-memory", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await WgcCaptureMemoryProbe.RunAsync(args.Skip(1).ToArray());
+            return;
+        }
+
+        if (args.FirstOrDefault()?.Equals("wgc-recording", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await WgcRecordingProbe.RunAsync(args.Skip(1).ToArray());
+            return;
+        }
+
         if (args.FirstOrDefault()?.Equals("search-latency", StringComparison.OrdinalIgnoreCase) == true)
         {
             await SearchLatencyProbe.RunAsync(args.Skip(1).ToArray());

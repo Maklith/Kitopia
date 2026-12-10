@@ -230,6 +230,7 @@ internal class Program {
         services.AddSingleton<IHotKetImpl, HotKeyImpl>();
         services.AddTransient<IScreenCaptureManager, ScreenCaptureManager>();
         services.AddTransient<IScreenCapture, ScreenCaptureByWgc>();
+        services.AddSingleton<IScreenRecordingService, ScreenRecordingService>();
 
         services.AddTransient<IEverythingAvailabilityService, EverythingAvailabilityService>();
         services.AddTransient<IAppToolService, AppToolService>();

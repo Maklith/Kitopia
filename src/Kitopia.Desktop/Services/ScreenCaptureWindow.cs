@@ -9,49 +9,41 @@ namespace Kitopia.Desktop.Services;
 
 public class ScreenCaptureWindow : IScreenCaptureWindow
 {
-    public void CaptureScreen()
-    {
-        var results = ServiceManager.Services.GetService<IScreenCaptureManager>()!.CaptureAllScreenBytes();
-        var window = new Windows.ScreenCaptureWindow(results);
-        foreach (var result in results)
-        {
-            result.Source?.Dispose();
-        }
-        window.Show();
-
-        GC.Collect(2, GCCollectionMode.Aggressive);
-    }
+    public void CaptureScreen() => CreateCaptureWindow().Show();
 
     public void RequestUserSelectScreenInfo(Action<ScreenCaptureInfo> action)
     {
-        Dispatcher.UIThread.Invoke((() =>
+        Dispatcher.UIThread.Invoke(() =>
         {
-            var results = ServiceManager.Services.GetService<IScreenCaptureManager>()!.CaptureAllScreenBytes();
-            var window = new Windows.ScreenCaptureWindow(results);
-            foreach (var result in results)
-            {
-                result.Source?.Dispose();
-            }
-
+            var window = CreateCaptureWindow();
             window.SetToSelectMode(action.Invoke);
             window.Show();
-        }));
-
+        });
     }
 
     public void RequestUserSelectScreenBytes(Action<ScreenCaptureResult> action, Action cancle)
     {
         Dispatcher.UIThread.Invoke(() =>
         {
-            var results = ServiceManager.Services.GetService<IScreenCaptureManager>()!.CaptureAllScreenBytes();
-            var window = new Windows.ScreenCaptureWindow(results);
-            foreach (var result in results)
-            {
-                result.Source?.Dispose();
-            }
+            var window = CreateCaptureWindow();
             window.SetToSelectBytesMode(action.Invoke, cancle);
             window.Show();
         });
+    }
+
+    private static Windows.ScreenCaptureWindow CreateCaptureWindow()
+    {
+        var results = ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().CaptureAllScreenBytes();
+        try
+        {
+            // The window copies the pixels into its own bitmap during construction.
+            return new Windows.ScreenCaptureWindow(results);
+        }
+        finally
+        {
+            foreach (var result in results)
+                result.Source?.Dispose();
+        }
     }
 
     public async Task<ScreenCaptureResult> RequestUserSelectScreenBytesAsync(CancellationToken cancellationToken = default)
@@ -67,15 +59,7 @@ public class ScreenCaptureWindow : IScreenCaptureWindow
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (completion.Task.IsCompleted) return;
-            var results = ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().CaptureAllScreenBytes();
-            try
-            {
-                window = new Windows.ScreenCaptureWindow(results);
-            }
-            finally
-            {
-                foreach (var result in results) result.Source?.Dispose();
-            }
+            window = CreateCaptureWindow();
             window.SetToSelectBytesMode(result =>
             {
                 if (!completion.TrySetResult(result)) result.Source?.Dispose();

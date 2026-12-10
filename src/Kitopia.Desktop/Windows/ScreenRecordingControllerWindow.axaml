@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Kitopia.Desktop.Windows.ScreenRecordingControllerWindow"
+        Width="220" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True"
+        Title="{DynamicResource lang.kitopia.screen_recording_active}">
+    <Border Padding="16" Background="{DynamicResource SemiColorBackground0}">
+        <StackPanel Spacing="10">
+            <TextBlock Text="{DynamicResource lang.kitopia.screen_recording_active}" FontWeight="SemiBold" />
+            <TextBlock Name="ElapsedText" Text="00:00:00" FontSize="22" HorizontalAlignment="Center" />
+            <Button Name="StopButton" Content="{DynamicResource lang.kitopia.screen_recording_stop}" Click="StopButton_OnClick" />
+        </StackPanel>
+    </Border>
+</Window>

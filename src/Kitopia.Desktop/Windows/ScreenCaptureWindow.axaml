@@ -140,6 +140,7 @@
                     <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.scrolling_screenshot'}" Width="36" Height="36" Click="LongCaptureButton_OnClick">
                         <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" RenderTransform="rotate(90deg)" Glyph="&#xE8C2;" FontSize="20" Foreground="{DynamicResource SemiColorPrimary}" />
                     </Button>
+                    <controls1:ScreenRecordingToolbarControl Name="RecordingToolbar" SettingsConfirmed="RecordingSettingsConfirmed" />
                 </StackPanel>
 
                 <!-- Row 2: Settings -->
