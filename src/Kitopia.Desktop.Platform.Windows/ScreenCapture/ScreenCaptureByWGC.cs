@@ -170,7 +170,8 @@ public class ScreenCaptureByWgc : IScreenCapture {
     internal static unsafe ScreenCaptureResult CaptureFrames(ScreenCaptureInfo screenCaptureInfo, bool cursor,
         Action<Mat>? onFrame, CancellationToken stop, Action<ScreenCaptureFrameTimings>? frameTimings = null,
         Action<D3D11ColorConverter>? onGpuFrame = null, bool captureOnly = false, bool framePoolOnly = false,
-        bool debugDevice = false, WgcScreenshotStage stage = WgcScreenshotStage.Complete) {
+        bool debugDevice = false, WgcScreenshotStage stage = WgcScreenshotStage.Complete,
+        TimeSpan sampleInterval = default, CancellationToken finish = default) {
         if (captureOnly) stage = WgcScreenshotStage.CaptureFrame;
         stop.ThrowIfCancellationRequested();
         if (!GraphicsCaptureSession.IsSupported())
@@ -215,7 +216,6 @@ public class ScreenCaptureByWgc : IScreenCapture {
         finally {
             if (itemPointer != IntPtr.Zero) Marshal.Release(itemPointer);
         }
-        var itemLifetime = item;
         ComPtr<IDXGIAdapter1> adapter1 = default;
         ComPtr<ID3D11DeviceContext> context = default;
         ComPtr<ID3D11Device> d3DDevice = default;
@@ -258,8 +258,9 @@ public class ScreenCaptureByWgc : IScreenCapture {
             D3D11ColorConverter? colorConverter = stage < WgcScreenshotStage.InitializeConverter ? null : new D3D11ColorConverter(d3DDevice, context,
                 (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
                 screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
+            const int frameBufferCount = 2;
             using var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphicsDevice,
-                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized, 2, size);
+                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized, frameBufferCount, size);
             if (framePoolOnly)
                 return new ScreenCaptureResult { Info = screenCaptureInfo, Source = new Mat() };
             var session = framePool.CreateCaptureSession(item);
@@ -275,10 +276,18 @@ public class ScreenCaptureByWgc : IScreenCapture {
             try {
                 session.StartCapture();
                 var startTime = System.Diagnostics.Stopwatch.StartNew();
+                TimeSpan? finishObservedAt = null;
+                var drainedFrames = 0;
                 var receivedFrame = false;
                 while (true) {
                     var ready = frames.Reader.WaitToReadAsync(stop).AsTask();
-                    while (!Task.WaitAny([ready], 1000, stop).Equals(0)) {
+                    while (Task.WaitAny([ready], finish.CanBeCanceled ? 300 : 1000, stop) != 0) {
+                        // A static desktop may stop sending frames. Give a pending frame time to arrive after Finish.
+                        if (finish.IsCancellationRequested) {
+                            finishObservedAt ??= startTime.Elapsed;
+                            if (startTime.Elapsed - finishObservedAt >= TimeSpan.FromMilliseconds(300) && !ready.IsCompleted)
+                                return new ScreenCaptureResult { Info = screenCaptureInfo };
+                        }
                         Marshal.ThrowExceptionForHR(d3DDevice.GetDeviceRemovedReason());
                         if (!receivedFrame && startTime.Elapsed >= TimeSpan.FromSeconds(10))
                             throw new TimeoutException("The capture target did not produce a frame.");
@@ -290,6 +299,12 @@ public class ScreenCaptureByWgc : IScreenCapture {
                         stop.ThrowIfCancellationRequested();
                         var frame = framePool.TryGetNextFrame();
                         if (frame == null) break;
+                        var draining = false;
+                        if (finish.IsCancellationRequested) {
+                            // Start the settle window after any in-flight callback. Then process queued frames before returning.
+                            finishObservedAt ??= startTime.Elapsed;
+                            draining = startTime.Elapsed - finishObservedAt >= TimeSpan.FromMilliseconds(300);
+                        }
                         var recreateFramePool = false;
                         try {
                             var content = frame.ContentSize;
@@ -317,7 +332,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                         {
                             framePool.Recreate(graphicsDevice,
                                 hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized,
-                                2, size);
+                                frameBufferCount, size);
                             colorConverter?.Dispose();
                             colorConverter = new D3D11ColorConverter(d3DDevice, context,
                                 (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
@@ -350,8 +365,12 @@ public class ScreenCaptureByWgc : IScreenCapture {
                                 throw new InvalidOperationException("The recording region is empty.");
                             onFrame(mat);
                         }
+                        if (draining && ++drainedFrames == frameBufferCount)
+                            return new ScreenCaptureResult { Info = screenCaptureInfo };
                         frameTimings?.Invoke(new ScreenCaptureFrameTimings(readbackElapsed, conversionElapsed, hdr));
                         receivedFrame = true;
+                        if (sampleInterval > TimeSpan.Zero && !finish.IsCancellationRequested &&
+                            stop.WaitHandle.WaitOne(sampleInterval)) stop.ThrowIfCancellationRequested();
                     }
                 }
             }
@@ -387,7 +406,8 @@ public class ScreenCaptureByWgc : IScreenCapture {
             finally {
                 d3DDevice.Release();
                 adapter1.Release();
-                ((IWinRTObject)itemLifetime).NativeObject.Dispose();
+                // CsWinRT owns the cached GraphicsCaptureItem projection. Its native reference can be reused by another capture.
+                GC.KeepAlive(item);
             }
         }
     }

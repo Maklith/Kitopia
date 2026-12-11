@@ -33,7 +33,6 @@ using OpenCvSharp;
 using PluginCore;
 using PluginCore.ExMethod;
 using Serilog;
-using SharpHook;
 using Ursa.Controls;
 using Math = System.Math;
 using MouseButton = Avalonia.Input.MouseButton;
@@ -162,7 +161,8 @@ public partial class ScreenCaptureWindow : Window
     private bool _isClosed;
     private bool _isLongCapturing;
     private bool _isWaitingForLongCaptureClick;
-    private TaskCompletionSource<bool>? _longCaptureClickTaskSource;
+    private TaskCompletionSource<PixelPoint?>? _longCaptureClickTaskSource;
+    private LongScreenshotProgressWindow? _longCaptureProgress;
 
     private async void RecordingSettingsConfirmed(ScreenRecordingSettings settings)
     {
@@ -289,176 +289,211 @@ public partial class ScreenCaptureWindow : Window
 
     private async void LongCaptureButton_OnClick(object? sender, RoutedEventArgs e)
     {
+        if (_isLongCapturing || ServiceManager.Services.GetRequiredService<IScreenCaptureManager>() is not IScrollingScreenCapture capture)
+            return;
+        var captureInfo = GetSelectedScreenCaptureInfo();
+        if (captureInfo.RequestRect is not { Width: > 0, Height: > 0 } ||
+            !TryGetSelectedBitmapRect(out _, out var absoluteRect))
+        {
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
+                Lang.Get("lang.kitopia.select_a_region_first"), NotificationType.Warning);
+            return;
+        }
+
+        _isLongCapturing = true;
+        Mat? accumulator = null;
+        LongScreenshotProgressWindow? progress = null;
+        using var stop = new CancellationTokenSource();
         try
         {
-            if (_isLongCapturing) return;
-            _isLongCapturing = true;
+            ToolBar.IsVisible = false;
+            LongCaptureTooltip.IsVisible = true;
+            _isWaitingForLongCaptureClick = true;
+            _longCaptureClickTaskSource = new TaskCompletionSource<PixelPoint?>();
+            var confirmedAt = await _longCaptureClickTaskSource.Task;
+            _isWaitingForLongCaptureClick = false;
+            LongCaptureTooltip.IsVisible = false;
+            if (confirmedAt is null || _isClosed) return;
 
-            try
+            using var finish = new CancellationTokenSource();
+            var manual = 0;
+            Hide();
+            var input = capture.WatchInput(absoluteRect, confirmedAt.Value.X, confirmedAt.Value.Y, () =>
             {
-                // 1. Get current selection info
-                var captureInfo = GetSelectedScreenCaptureInfo();
-                if (!captureInfo.RequestRect.HasValue||captureInfo.RequestRect.Value.Width <= 0 || captureInfo.RequestRect.Value.Height <= 0) {
-                    ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"), Lang.Get("lang.kitopia.select_a_region_first"), NotificationType.Warning);
-                    _isLongCapturing = false;
+                if (Interlocked.Exchange(ref manual, 1) != 0) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (progress is { Completion.IsCompleted: false }) progress.ShowManualScrollHint();
+                });
+            }, () =>
+            {
+                Interlocked.Exchange(ref manual, 1);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (stop.IsCancellationRequested || !_isLongCapturing || _isClosed) return;
+                    if (progress is { Completion.IsCompleted: false }) progress.Close();
+                    stop.Cancel();
+                });
+            });
+            using var inputSubscription = input?.Subscription;
+
+            await Task.Delay(150);
+            if (_isClosed || stop.IsCancellationRequested) return;
+
+            var scrollStep = input?.ScrollDown;
+            progress = _longCaptureProgress = new LongScreenshotProgressWindow();
+            var selection = new PixelRect(absoluteRect.X, absoluteRect.Y, absoluteRect.Width, absoluteRect.Height);
+            var fitsOutside = progress.TryPositionOutside(selection, confirmedAt.Value);
+            progress.Show();
+            var excluded = progress.TryGetPlatformHandle() is { } handle && capture.TryExcludeWindowFromCapture(handle.Handle);
+            if (excluded) progress.EnableDragging();
+            if (!fitsOutside && !excluded)
+            {
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.scrolling_screenshot_no_preview_space"), NotificationType.Warning);
+                return;
+            }
+
+            var scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            var previewVersion = 0;
+            var processingFrame = 0;
+            var versionAtScroll = -1;
+            var unchangedScrolls = 0;
+            var scrolls = 0;
+            scrollTimer.Tick += (_, _) =>
+            {
+                if (_isClosed || progress.Completion.IsCompleted || Volatile.Read(ref manual) != 0 || scrollStep is null)
+                {
+                    scrollTimer.Stop();
                     return;
                 }
 
-                // 2. Wait for user to click the scrollable area
-                ToolBar.IsVisible = false;
-                LongCaptureTooltip.IsVisible = true;
-                _isWaitingForLongCaptureClick = true;
-                _longCaptureClickTaskSource = new TaskCompletionSource<bool>();
+                if (Volatile.Read(ref processingFrame) != 0) return;
 
-                var confirmed = await _longCaptureClickTaskSource.Task;
-
-                _isWaitingForLongCaptureClick = false;
-                LongCaptureTooltip.IsVisible = false;
-                if (!confirmed)
+                if (scrolls == 50 || (unchangedScrolls == 1 && previewVersion == versionAtScroll))
                 {
-                    if (IsVisible && !_isFinished)
-                        ToolBar.IsVisible = true;
+                    scrollTimer.Stop();
+                    progress.ShowAutoScrollHint(paused: true);
                     return;
                 }
-
-                // 3. Hide window to reveal content behind
-                this.Hide();
-            
-                await Task.Delay(500); // Wait for animation/hide
-
-                var captureManager = ServiceManager.Services.GetService<IScreenCaptureManager>();
-                var simulator = new EventSimulator();
-
-                // 4. Initial Capture
-                var accumulatorResult = captureManager!.CaptureScreenBytes(captureInfo);
-                var accumulator = accumulatorResult.Source;
-            
-                // Progress window
-                var effectiveSelectionRect = SelectBox.ContentRect;
-                var progressWindow = new LongScreenshotProgressWindow
-                {
-                    Width = effectiveSelectionRect.Width,
-                    Height = effectiveSelectionRect.Height,
-                    Position = new PixelPoint(captureInfo.RequestRect.Value.X, captureInfo.RequestRect.Value.Y- captureInfo.RequestRect.Value.Height)
-                };
-                progressWindow.Show();
-            
-                if (accumulator == null || accumulator.Empty())
-                {
-                    ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"), Lang.Get("lang.kitopia.initial_capture_failed"), NotificationType.Error);
-                    progressWindow.Close();
-                    this.Show();
-                    _isLongCapturing = false;
-                    return;
-                }
-            
-                progressWindow.UpdateImage(accumulator);
-
-                // Setup Global Hook to stop on any key
-#if WINDOWS
-                var hook = ServiceManager.Services.GetRequiredService<SimpleGlobalHook>();
-#else
-                using var hook = new SimpleGlobalHook();
-                _ = hook.RunAsync();
-#endif
-                EventHandler<MouseHookEventArgs> stopOnMouse = (_, _) => progressWindow.RequestStop();
-                EventHandler<KeyboardHookEventArgs> stopOnKey = (_, _) => progressWindow.RequestStop();
-                hook.MouseClicked += stopOnMouse;
-                hook.KeyPressed += stopOnKey;
 
                 try
                 {
-                    // 5. Scroll and Stitch Loop
-                    int maxScrolls = 50;
-            
-                    double stepRatio = captureInfo.RequestRect.Value.Height / 600.0;
-                    int stepMagnitude = (int)(120 * stepRatio);
-            
-                    if (stepMagnitude < 120) stepMagnitude = 120;
-                    if (stepMagnitude > 360) stepMagnitude = 360;
-
-                    short scrollStep = (short)-stepMagnitude;
-            
-                    for (int i = 0; i < maxScrolls; i++)
+                    if (!scrollStep())
                     {
-                        if (progressWindow.IsStopRequested) break;
-                
-                        simulator.SimulateMouseWheel(scrollStep);
-                        await Task.Delay(500);
-
-                        var newResult = captureManager.CaptureScreenBytes(captureInfo);
-                        var newFrame = newResult.Source;
-
-                        if (newFrame == null || newFrame.Empty())
-                        {
-                            break;
-                        }
-
-                        var stitched = ImageStitcher.StitchImages(accumulator, newFrame);
-                        newFrame.Dispose();
-
-                        if (stitched != null)
-                        {
-                            var oldAccumulator = accumulator;
-                            accumulator = stitched;
-                            oldAccumulator.Dispose();
-                            progressWindow.UpdateImage(accumulator);
-                        }
-                        else
-                        {
-                            break;
-                        }
+                        progress.ShowAutoScrollHint(paused: true);
+                        return;
                     }
                 }
-                finally
+                catch (Exception exception)
                 {
-                    hook.MouseClicked -= stopOnMouse;
-                    hook.KeyPressed -= stopOnKey;
-                }
-            
-                progressWindow.Close();
-            
-                // 7. Finish
-                bool copied;
-                using (accumulator)
-                {
-                    copied = await ServiceManager.Services.GetService<IClipboardService>()!
-                        .SetImageAsync(new ScreenCaptureResult
-                        {
-                            Info = captureInfo,
-                            Source = accumulator
-                        });
-                }
-
-                if (!copied)
-                {
-                    _ = ServiceManager.Services.GetService<IToastService>()!.Show(Lang.Get("lang.kitopia.screenshot_failed"), Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"),
-                        NotificationType.Error);
-                    this.Show();
+                    Logger.Warning(exception, "自动滚动失败，长截图切换为手动滚动");
+                    Interlocked.Exchange(ref manual, 1);
+                    scrollTimer.Stop();
+                    progress.ShowManualScrollHint();
                     return;
                 }
 
-                this.Close();
-                WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
-            
-                ServiceManager.Services.GetService<IToastService>()!.Show(Lang.Get("lang.kitopia.success"), Lang.Get("lang.kitopia.scrolling_screenshot_copied_to_clipboard"), NotificationType.Success);
+                progress.ShowAutoScrollHint(paused: false);
+                unchangedScrolls = previewVersion == versionAtScroll ? unchangedScrolls + 1 : 0;
+                versionAtScroll = previewVersion;
+                scrolls++;
+            };
+            if (scrollStep is null || Volatile.Read(ref manual) != 0) progress.ShowManualScrollHint();
 
-            }
-            catch (Exception ex)
+            var capturing = capture.CaptureAsync(captureInfo, frame =>
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"), Lang.Format("lang.kitopia.messages.scrolling_screenshot_failed_value", ex.Message), NotificationType.Error);
-                this.Show();
+                if (stop.IsCancellationRequested || frame.Empty()) return;
+                Volatile.Write(ref processingFrame, 1);
+                try
+                {
+                    if (accumulator is null) accumulator = frame.Clone();
+                    else if (!ImageStitcher.TryAppend(accumulator, frame)) return;
+
+                    var image = accumulator;
+                    Dispatcher.UIThread.Invoke(() =>
+                    {
+                        if (progress.Completion.IsCompleted) return;
+                        progress.UpdateImage(image);
+                        previewVersion++;
+                        if (!scrollTimer.IsEnabled && scrollStep is not null && scrolls < 50 && Volatile.Read(ref manual) == 0)
+                            scrollTimer.Start();
+                    });
+                }
+                finally
+                {
+                    Volatile.Write(ref processingFrame, 0);
+                }
+            }, finish.Token, stop.Token);
+            bool finishing;
+            try
+            {
+                if (await Task.WhenAny(progress.Completion, capturing) == capturing)
+                {
+                    await capturing;
+                    throw new InvalidOperationException("The scrolling capture session ended unexpectedly.");
+                }
+
+                finishing = await progress.Completion;
+                if (finishing && !_isClosed)
+                {
+                    finish.Cancel();
+                    await capturing;
+                    finishing = !stop.IsCancellationRequested;
+                }
             }
             finally
             {
-                _isLongCapturing = false;
+                scrollTimer.Stop();
+                stop.Cancel();
+                try { await capturing; }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             }
+
+            if (!finishing || _isClosed) return;
+            if (accumulator is null)
+            {
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
+                    Lang.Get("lang.kitopia.initial_capture_failed"), NotificationType.Error);
+                return;
+            }
+            var copied = await ServiceManager.Services.GetRequiredService<IClipboardService>()
+                .SetImageAsync(new ScreenCaptureResult { Info = captureInfo, Source = accumulator });
+            if (!copied)
+            {
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.screenshot_failed"),
+                    Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), NotificationType.Error);
+                return;
+            }
+
+            if (!_isClosed) Close();
+            WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
+            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.success"),
+                Lang.Get("lang.kitopia.scrolling_screenshot_copied_to_clipboard"), NotificationType.Success);
         }
-        catch (Exception exception)
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"), Lang.Format("lang.kitopia.messages.an_error_occurred_value", exception.Message), NotificationType.Error);
-            Logger.Error(exception, "长截图发生异常");
-            
+            Logger.Error(ex, "长截图发生异常");
+            if (!_isClosed)
+                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
+                    Lang.Format("lang.kitopia.messages.scrolling_screenshot_failed_value", ex.Message), NotificationType.Error);
+        }
+        finally
+        {
+            stop.Cancel();
+            if (progress is { Completion.IsCompleted: false }) progress.Close();
+            _longCaptureProgress = null;
+            accumulator?.Dispose();
+            _longCaptureClickTaskSource = null;
+            _isWaitingForLongCaptureClick = false;
+            _isLongCapturing = false;
+            if (!_isClosed && !_isFinished)
+            {
+                LongCaptureTooltip.IsVisible = false;
+                ToolBar.IsVisible = true;
+                if (!IsVisible) Show();
+            }
         }
     }
 
@@ -529,7 +564,8 @@ public partial class ScreenCaptureWindow : Window
         SelectBox.LocationOrSizeChanged -= LocationOrSizeChanged;
         StrokeWidth.ValueChanged -= StrokeWidthOnValueChanged;
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
-        _longCaptureClickTaskSource?.TrySetResult(false);
+        _longCaptureClickTaskSource?.TrySetResult(null);
+        if (_longCaptureProgress is { Completion.IsCompleted: false } progress) progress.Close();
         ReleaseBitmaps();
         WeakReferenceMessenger.Default.Unregister<string, string>(this, "ScreenCapture");
 
@@ -621,6 +657,12 @@ public partial class ScreenCaptureWindow : Window
 
     private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && _isWaitingForLongCaptureClick)
+        {
+            e.Handled = true;
+            _longCaptureClickTaskSource?.TrySetResult(null);
+            return;
+        }
         if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
         if (_isFinished || _isLongCapturing || _isWaitingForLongCaptureClick) return;
         if (_currentSelectionState is not (SelectionState.Selected or SelectionState.WindowSelecting)) return;
@@ -743,6 +785,18 @@ public partial class ScreenCaptureWindow : Window
             UpdateToolBar();
     }
 
+    private void ConfirmLongCapture(PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed &&
+            TryGetSelectedBitmapRect(out _, out var rect))
+        {
+            var point = this.PointToScreen(e.GetPosition(this));
+            if (new PixelRect(rect.X, rect.Y, rect.Width, rect.Height).Contains(point))
+                _longCaptureClickTaskSource?.TrySetResult(point);
+        }
+        e.Handled = true;
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -750,9 +804,7 @@ public partial class ScreenCaptureWindow : Window
         var updateKind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (_isWaitingForLongCaptureClick)
         {
-            if (updateKind == PointerUpdateKind.LeftButtonPressed)
-                _longCaptureClickTaskSource?.TrySetResult(true);
-            e.Handled = true;
+            ConfirmLongCapture(e);
             return;
         }
 
@@ -814,7 +866,7 @@ public partial class ScreenCaptureWindow : Window
         {
             _isWaitingForLongCaptureClick = false;
             LongCaptureTooltip.IsVisible = false;
-            _longCaptureClickTaskSource?.TrySetResult(false);
+            _longCaptureClickTaskSource?.TrySetResult(null);
             e.Handled = true;
             return true;
         }
@@ -1002,9 +1054,7 @@ public partial class ScreenCaptureWindow : Window
         var updateKind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (_isWaitingForLongCaptureClick)
         {
-            if (updateKind == PointerUpdateKind.LeftButtonPressed)
-                _longCaptureClickTaskSource?.TrySetResult(true);
-            e.Handled = true;
+            ConfirmLongCapture(e);
             return;
         }
 

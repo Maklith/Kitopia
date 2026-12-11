@@ -5,8 +5,9 @@
         mc:Ignorable="d" d:DesignWidth="300" d:DesignHeight="400"
         x:Class="Kitopia.Desktop.Windows.LongScreenshotProgressWindow"
         Title="{DynamicResource 'lang.kitopia.scrolling_screenshot_progress'}"
-        Width="300" Height="400"
+        Width="240" Height="220"
         WindowStartupLocation="Manual"
+        ShowActivated="False" ShowInTaskbar="False" CanResize="False"
         Topmost="True"
         WindowDecorations="None"
         Background="Transparent"
@@ -19,12 +20,15 @@
             BorderThickness="1"
             BoxShadow="{DynamicResource KitopiaModalBoxShadow}"
             Padding="12">
-        <Grid RowDefinitions="*,Auto">
-            <Image StretchDirection="Both" Name="PreviewImage" Grid.Row="0" Margin="0,0,0,12" Stretch="Uniform"/>
-            
-            <Button Name="StopButton" Grid.Row="1" Classes="Primary"
-                    Height="32" Padding="18,0" CornerRadius="6" FontSize="13"
-                    Content="{DynamicResource 'lang.kitopia.finish_stop'}" HorizontalAlignment="Center" Click="StopButton_Click"/>
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+            <TextBlock Name="PreviewHeader" Text="{DynamicResource 'lang.kitopia.scrolling_screenshot_auto_scroll'}"
+                       TextWrapping="Wrap" />
+            <Image Grid.Row="1" Name="PreviewImage" Stretch="Uniform" />
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                <Button Content="{DynamicResource 'lang.kitopia.cancel'}" Click="CancelButton_Click" />
+                <Button Name="FinishButton" Classes="Primary" IsEnabled="False"
+                        Content="{DynamicResource 'lang.kitopia.finish_stop'}" Click="FinishButton_Click" />
+            </StackPanel>
         </Grid>
     </Border>
 </Window>

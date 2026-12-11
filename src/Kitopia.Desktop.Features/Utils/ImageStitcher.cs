@@ -18,16 +18,49 @@ public static class ImageStitcher
     /// </remarks>
     public static Mat? StitchImages(Mat previous, Mat current)
     {
+        var newContentHeight = FindNewContentHeight(previous, current);
+        if (newContentHeight == 0) return null;
+        using var newContent = current.RowRange(current.Rows - newContentHeight, current.Rows);
+        var stitched = new Mat();
+        try
+        {
+            Cv2.VConcat(previous, newContent, stitched);
+            return stitched;
+        }
+        catch
+        {
+            stitched.Dispose();
+            throw;
+        }
+    }
+
+    public static bool TryAppend(Mat accumulator, Mat current)
+    {
+        var newContentHeight = FindNewContentHeight(accumulator, current);
+        if (newContentHeight == 0) return false;
+        using var newContent = current.RowRange(current.Rows - newContentHeight, current.Rows);
+        accumulator.PushBack(newContent);
+        return true;
+    }
+
+    private static int FindNewContentHeight(Mat previous, Mat current)
+    {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(current);
 
-        if (previous.Empty() || current.Empty() || previous.Cols != current.Cols ||
+        if (previous.Empty() || current.Empty() || previous.Cols != current.Cols || previous.Type() != current.Type() ||
             previous.Rows < MinimumImageHeight || current.Rows < MinimumImageHeight)
         {
-            return null;
+            return 0;
         }
 
-        using var previousGray = ConvertToGrayscale(previous);
+        // The overlap must be in the last viewport, even after the accumulator grows.
+        int searchStartY = Math.Max(0, previous.Rows - current.Rows);
+        using var viewport = new Mat(previous, new Rect(0, searchStartY, previous.Cols, previous.Rows - searchStartY));
+        if (viewport.Rows == current.Rows && Cv2.Norm(viewport, current, NormTypes.INF) == 0)
+            return 0;
+
+        using var searchRegion = ConvertToGrayscale(viewport);
         using var currentGray = ConvertToGrayscale(current);
 
         int templateHeight = Math.Clamp(current.Rows / 10, MinimumTemplateHeight, 96);
@@ -35,13 +68,8 @@ public static class ImageStitcher
         int templateX = (current.Cols - templateWidth) / 2;
         if (templateHeight >= current.Rows)
         {
-            return null;
+            return 0;
         }
-
-        // The new viewport can only overlap the viewport that produced the final portion of the accumulator.
-        int searchStartY = Math.Max(0, previous.Rows - current.Rows);
-        int searchHeight = previous.Rows - searchStartY;
-        using var searchRegion = new Mat(previousGray, new Rect(0, searchStartY, previous.Cols, searchHeight));
 
         var candidates = new List<MatchCandidate>();
         foreach (int sampleY in GetSampleRows(current.Rows, templateHeight))
@@ -70,22 +98,7 @@ public static class ImageStitcher
             candidates.Add(new MatchCandidate(candidateOffset, score));
         }
 
-        if (!TryGetConsensusOffset(candidates, out int offset))
-        {
-            return null;
-        }
-
-        int stitchedHeight = offset + current.Rows;
-        if (stitchedHeight <= previous.Rows)
-        {
-            return null;
-        }
-
-        var stitched = new Mat(stitchedHeight, previous.Cols, previous.Type());
-        previous.CopyTo(stitched[new Rect(0, 0, previous.Cols, previous.Rows)]);
-        using var newContent = new Mat(current, new Rect(0, previous.Rows - offset, current.Cols, stitchedHeight - previous.Rows));
-        newContent.CopyTo(stitched[new Rect(0, previous.Rows, previous.Cols, stitchedHeight - previous.Rows)]);
-        return stitched;
+        return TryGetConsensusOffset(candidates, out int offset) ? offset + current.Rows - previous.Rows : 0;
     }
 
     private static Mat ConvertToGrayscale(Mat source)

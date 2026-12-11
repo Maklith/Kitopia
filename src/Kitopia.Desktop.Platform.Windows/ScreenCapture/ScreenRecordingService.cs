@@ -82,7 +82,7 @@ public sealed class ScreenRecordingService : IScreenRecordingService
         {
             foreach (var handle in excludedWindowHandles)
             {
-                if (!SetWindowDisplayAffinity(handle, 0x00000011))
+                if (!User32.SetWindowDisplayAffinity(handle, ScreenCaptureManager.ExcludeFromCapture))
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
                         "Unable to exclude the recording controls from screen capture.");
                 affinityApplied.Add(handle);
@@ -171,12 +171,9 @@ public sealed class ScreenRecordingService : IScreenRecordingService
             }
             finally
             {
-                foreach (var handle in affinityApplied) SetWindowDisplayAffinity(handle, 0x00000000);
+                foreach (var handle in affinityApplied)
+                    User32.SetWindowDisplayAffinity(handle, User32.WindowDisplayAffinity.WDA_NONE);
             }
         }
     }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowDisplayAffinity(nint windowHandle, uint affinity);
 }

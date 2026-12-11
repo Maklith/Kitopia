@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Controls.Capture;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Windows;
@@ -592,7 +593,9 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
-    public Task RightClick_WhileWaitingForLongCaptureClick_CancelsWaitingAndRestoresToolBar()
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task LongCapture_WhileWaitingForConfirmation_CancelsAndRestoresToolBar(bool escape)
     {
         return RunSelectionTestAsync(window =>
         {
@@ -612,9 +615,17 @@ public sealed class ScreenCaptureSelectionInteractionTests
 
             Assert.IsFalse(toolBar.IsVisible);
             Assert.IsTrue(longCaptureTooltip.IsVisible);
+            window.MouseDown(new Point(50, 50), MouseButton.Left);
+            window.MouseUp(new Point(50, 50), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(longCaptureTooltip.IsVisible);
 
-            window.MouseDown(new Point(150, 150), MouseButton.Right);
-            window.MouseUp(new Point(150, 150), MouseButton.Right);
+            if (escape) window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            else
+            {
+                window.MouseDown(new Point(150, 150), MouseButton.Right);
+                window.MouseUp(new Point(150, 150), MouseButton.Right);
+            }
             Dispatcher.UIThread.RunJobs();
 
             Assert.IsTrue(window.IsVisible);
@@ -635,6 +646,172 @@ public sealed class ScreenCaptureSelectionInteractionTests
             Dispatcher.UIThread.RunJobs();
             Assert.IsFalse(window.IsVisible);
             return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    [DataRow(true, false, false, false, false)]
+    [DataRow(false, false, false, false, false)]
+    [DataRow(false, true, true, false, false)]
+    [DataRow(false, false, true, false, false)]
+    [DataRow(false, false, false, true, false)]
+    [DataRow(true, false, false, false, true)]
+    public Task LongCapture_AutoScrolls_ThenFinishesOrHandsOffToManual(
+        bool finish, bool cancelBeforeFirstFrame, bool useEscape, bool autoPause, bool scrollFailure)
+    {
+        return RunSelectionTestAsync(async window =>
+        {
+            const int width = 320;
+            const int height = 360;
+            const int scroll = 100;
+            var timeout = TimeSpan.FromSeconds(5);
+            using var document = new Mat(height + scroll * 2, width, MatType.CV_8UC4);
+            Cv2.Randu(document, Scalar.All(0), Scalar.All(255));
+            var offset = 0;
+            var captures = 0;
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var opened = new TaskCompletionSource<LongScreenshotProgressWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clipboard = new LongCaptureClipboard();
+            var autoScrolled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var scrollSteps = 0;
+            var capture = new TestCaptureManager
+            {
+                AutoScrollStep = () =>
+                {
+                    scrollSteps++;
+                    if (autoPause && scrollSteps == 1) Volatile.Write(ref offset, scroll);
+                    autoScrolled.TrySetResult();
+                    if (scrollFailure) throw new ArgumentException("The automatic scroll step failed.");
+                    return true;
+                },
+                ScrollingCapture = onFrame =>
+                {
+                    if (!cancelBeforeFirstFrame)
+                    {
+                        using var viewport = new Mat(document, new OpenCvSharp.Rect(0, Volatile.Read(ref offset), width, height));
+                        onFrame(viewport);
+                    }
+                    if (Interlocked.Increment(ref captures) == 3) paused.TrySetResult();
+                }
+            };
+            var previousServices = ServiceManager.Services;
+            using var services = new ServiceCollection()
+                .AddSingleton<IScreenCaptureManager>(capture)
+                .AddSingleton<IClipboardService>(clipboard)
+                .BuildServiceProvider();
+            using var visibility = Visual.IsVisibleProperty.Changed.Subscribe(change =>
+            {
+                if (change.Sender is LongScreenshotProgressWindow { IsVisible: true } preview)
+                    opened.TrySetResult(preview);
+                if (change.Sender == window && window.IsVisible && opened.Task.IsCompleted)
+                    restored.TrySetResult();
+            });
+            try
+            {
+                ServiceManager.Services = services;
+                window.MouseDown(new Point(100, 100), MouseButton.Left);
+                window.MouseMove(new Point(420, 460), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(new Point(420, 460), MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+
+                var toolbar = window.FindControl<Border>("ToolBar")!;
+                var longCapture = toolbar.GetVisualDescendants().OfType<Button>()
+                    .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.scrolling_screenshot")));
+                longCapture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.MouseDown(new Point(150, 150), MouseButton.Left);
+                var progress = await opened.Task.WaitAsync(timeout);
+                await paused.Task.WaitAsync(timeout);
+                Assert.IsTrue(progress.IsVisible);
+                Assert.IsFalse(clipboard.Image.Task.IsCompleted);
+
+                var previewImage = progress.FindControl<Image>("PreviewImage")!;
+                var finishButton = progress.FindControl<Button>("FinishButton")!;
+                Assert.AreEqual(!cancelBeforeFirstFrame, finishButton.IsEnabled);
+                if (autoPause)
+                {
+                    var header = progress.FindControl<TextBlock>("PreviewHeader")!;
+                    var pausedHint = Lang.Get("lang.kitopia.scrolling_screenshot_auto_scroll_paused");
+                    var autoPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var hintChanges = TextBlock.TextProperty.Changed.Subscribe(change =>
+                    {
+                        if (change.Sender == header && header.Text == pausedHint) autoPaused.TrySetResult();
+                    });
+                    if (header.Text != pausedHint) await autoPaused.Task.WaitAsync(timeout);
+                    Assert.IsTrue(progress.IsVisible);
+                    Assert.IsFalse(clipboard.Image.Task.IsCompleted);
+                    Volatile.Write(ref offset, scroll * 2);
+                    finishButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    using var result = await clipboard.Image.Task.WaitAsync(timeout);
+                    Assert.AreEqual(document.Rows, result.Rows);
+                    Assert.AreEqual(0, Cv2.Norm(document, result, NormTypes.L1));
+                    Assert.IsFalse(progress.IsVisible);
+                    Assert.IsFalse(window.IsVisible);
+                    Assert.IsTrue(capture.ScrollingCaptureStopped);
+                    Assert.IsNull(capture.PressEscape);
+                    return;
+                }
+
+                if (!cancelBeforeFirstFrame)
+                {
+                    await autoScrolled.Task.WaitAsync(timeout);
+                    if (!scrollFailure) capture.TakeOver!();
+                    var header = progress.FindControl<TextBlock>("PreviewHeader")!;
+                    var hint = Lang.Get("lang.kitopia.scrolling_screenshot_move_manually");
+                    var switched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var hintChanges = TextBlock.TextProperty.Changed.Subscribe(change =>
+                    {
+                        if (change.Sender == header && header.Text == hint) switched.TrySetResult();
+                    });
+                    if (header.Text != hint) await switched.Task.WaitAsync(timeout);
+                    await Task.Delay(550);
+                    Assert.IsTrue(progress.IsVisible);
+                    Assert.AreEqual(1, scrollSteps);
+
+                    var previewUpdated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var previewChanges = Image.SourceProperty.Changed.Subscribe(change =>
+                    {
+                        if (change.Sender == previewImage && previewImage.Source is not null) previewUpdated.TrySetResult();
+                    });
+                    Volatile.Write(ref offset, scroll);
+                    await previewUpdated.Task.WaitAsync(timeout);
+                }
+
+                if (finish)
+                {
+                    // Finish immediately after changing the viewport, before the next periodic sample.
+                    Volatile.Write(ref offset, scroll * 2);
+                    finishButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    using var result = await clipboard.Image.Task.WaitAsync(timeout);
+                    Assert.AreEqual(document.Rows, result.Rows);
+                    Assert.AreEqual(0, Cv2.Norm(document, result, NormTypes.L1));
+                    Assert.IsFalse(window.IsVisible);
+                }
+                else
+                {
+                    if (useEscape) capture.PressEscape!();
+                    else
+                    {
+                        progress.GetVisualDescendants().OfType<Button>()
+                            .Single(button => Equals(button.Content, Lang.Get("lang.kitopia.cancel")))
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    await restored.Task.WaitAsync(timeout);
+                    Assert.IsTrue(toolbar.IsVisible);
+                    Assert.IsFalse(clipboard.Image.Task.IsCompleted);
+                }
+
+                Assert.IsFalse(progress.IsVisible);
+                Assert.AreEqual(1, capture.ScrollingCaptureStarts);
+                Assert.AreEqual(cancelBeforeFirstFrame ? 0 : 1, scrollSteps);
+                Assert.IsTrue(capture.ScrollingCaptureStopped);
+                Assert.IsNull(capture.PressEscape);
+            }
+            finally
+            {
+                window.Close();
+                ServiceManager.Services = previousServices;
+            }
         });
     }
 
@@ -839,8 +1016,33 @@ public sealed class ScreenCaptureSelectionInteractionTests
         });
     }
 
-    private sealed class TestCaptureManager : IScreenCaptureManager
+    private sealed class LongCaptureClipboard : IClipboardService
     {
+        public TaskCompletionSource<Mat> Image { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> SetImageAsync(ScreenCaptureResult result)
+        {
+            Image.SetResult(result.Source.Clone());
+            return Task.FromResult(true);
+        }
+
+        public bool HasText() => throw new NotSupportedException();
+        public string? GetText() => throw new NotSupportedException();
+        public bool SetText(string text) => throw new NotSupportedException();
+        public bool HasFiles() => throw new NotSupportedException();
+        public IReadOnlyList<string> GetFiles() => throw new NotSupportedException();
+        public bool HasImage() => throw new NotSupportedException();
+        public Mat? GetImage() => throw new NotSupportedException();
+    }
+
+    private sealed class TestCaptureManager : IScreenCaptureManager, IScrollingScreenCapture
+    {
+        public Action<Action<Mat>>? ScrollingCapture { get; init; }
+        public Func<bool>? AutoScrollStep { get; init; }
+        public Action? TakeOver { get; private set; }
+        public Action? PressEscape { get; private set; }
+        public int ScrollingCaptureStarts { get; private set; }
+        public bool ScrollingCaptureStopped { get; private set; }
         public Mat? CapturedImage { get; init; }
         public Exception? WindowInfoFailure { get; init; }
 
@@ -861,5 +1063,36 @@ public sealed class ScreenCaptureSelectionInteractionTests
             }
         ]);
         public ScreenCaptureResult CaptureScreenBytes(ScreenCaptureInfo info) => throw new NotSupportedException();
+
+        public bool TryExcludeWindowFromCapture(nint windowHandle) => true;
+
+        public (IDisposable Subscription, Func<bool>? ScrollDown)? WatchInput(PluginCore.Rect selection, int anchorX, int anchorY,
+            Action takeOver, Action cancel)
+        {
+            TakeOver = takeOver;
+            PressEscape = cancel;
+            return (System.Reactive.Disposables.Disposable.Create(() => { TakeOver = null; PressEscape = null; }), AutoScrollStep);
+        }
+
+        public Task CaptureAsync(ScreenCaptureInfo info, Action<Mat> onFrame, CancellationToken finish,
+            CancellationToken cancellationToken) => Task.Run(async () =>
+            {
+                ScrollingCaptureStarts++;
+                try
+                {
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var finalSample = finish.IsCancellationRequested;
+                        ScrollingCapture?.Invoke(onFrame);
+                        if (finalSample) return;
+                        await Task.Delay(75, cancellationToken);
+                    }
+                }
+                finally
+                {
+                    ScrollingCaptureStopped = finish.IsCancellationRequested || cancellationToken.IsCancellationRequested;
+                }
+            }, cancellationToken);
     }
 }
