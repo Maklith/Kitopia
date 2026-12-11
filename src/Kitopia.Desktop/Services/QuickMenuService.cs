@@ -59,6 +59,7 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
         IReadOnlyList<string> selectedFiles = [];
         if (string.Equals(HotKeyModel.NormalizeProcessName(process), "explorer", StringComparison.OrdinalIgnoreCase) &&
             actions.Any(action => actionRegistry.Find(action.ActionId) is { } registered &&
+                                  (registered.Definition.Surfaces & ActionSurface.QuickMenu) != 0 &&
                                   RequiresSelectedFiles(registered)))
         {
             selectedFiles = (explorerFileSelection ?? ServiceManager.Services.GetRequiredService<ExplorerFileSelection>())
@@ -111,7 +112,8 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
 
     internal async Task DispatchActionAsync(QuickMenuAction action, HWND source, IReadOnlyList<string> selectedFiles)
     {
-        if (actionRegistry.Find(action.ActionId) is null)
+        if (actionRegistry.Find(action.ActionId) is not { } registered ||
+            (registered.Definition.Surfaces & ActionSurface.QuickMenu) == 0)
         {
             _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
                 Lang.Get("lang.kitopia.quick_menu.unavailable"), NotificationType.Warning);

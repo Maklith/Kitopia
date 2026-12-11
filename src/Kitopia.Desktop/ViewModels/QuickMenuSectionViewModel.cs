@@ -20,7 +20,8 @@ internal sealed partial class QuickMenuSectionViewModel : ObservableObject
         bool hasSelectedFiles, IActionRegistry actionRegistry)
     {
         ProcessName = processName;
-        _actions = actions;
+        _actions = actions.Where(action => actionRegistry.Find(action.ActionId) is not { } registered ||
+                                            (registered.Definition.Surfaces & ActionSurface.QuickMenu) != 0).ToArray();
         _hasSelectedFiles = hasSelectedFiles;
         _actionRegistry = actionRegistry;
         RefreshTiles();

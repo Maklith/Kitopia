@@ -117,7 +117,14 @@
                     <ItemsControl ItemsSource="{Binding Source={x:Static plugin1:PluginOverall.AllScreenCaptureActions}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="pluginCore:IAction" x:DataType="pluginCore:IAction">
-                                <Button ToolTip.Tip="{lang:Lang Value={Binding Definition.Description}}" Width="36" Height="36" Click="ExButton_OnClick">
+                                <Button Width="36" Height="36" Click="ExButton_OnClick">
+                                    <ToolTip.Tip>
+                                        <StackPanel>
+                                            <TextBlock FontWeight="SemiBold" Text="{lang:Lang Value={Binding Definition.Name}}" />
+                                            <TextBlock IsVisible="{Binding Definition.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                       Text="{lang:Lang Value={Binding Definition.Description}}" />
+                                        </StackPanel>
+                                    </ToolTip.Tip>
                                     <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" Glyph="{Binding Definition.IconSymbol,Converter={StaticResource IntToIconSymbol}}" FontSize="20" />
                                 </Button>
                             </DataTemplate>

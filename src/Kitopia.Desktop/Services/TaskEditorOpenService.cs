@@ -1,8 +1,13 @@
 #region
 
 using System;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Microsoft.Extensions.DependencyInjection;
 using CustomScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 using TaskEditor = Kitopia.Desktop.Windows.TaskEditors.TaskEditor;
@@ -21,12 +26,22 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
         });
     }
 
-    public void Open(CustomScenarioModel name)
+    public void Open(CustomScenarioModel scenario)
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+                desktop.Windows.OfType<TaskEditor>().FirstOrDefault(window =>
+                    window.DataContext is TaskEditorViewModel editor && editor.Scenario.Uuid == scenario.Uuid) is { } existing)
+            {
+                if (existing.WindowState == WindowState.Minimized)
+                    existing.WindowState = WindowState.Normal;
+                existing.Activate();
+                return;
+            }
+
             var taskEditor = services.GetRequiredService<TaskEditor>();
-            taskEditor.LoadTask(name);
+            taskEditor.LoadTask(scenario);
             taskEditor.Show();
         });
     }

@@ -1,6 +1,9 @@
 using Kitopia.Desktop.Features.CustomScenario.CustomScenarioValueSerializer;
 using Kitopia.Desktop.Features.Utils;
+using OpenCvSharp;
+using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.SearchWindow.InputData;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
 
@@ -13,6 +16,11 @@ public static class CustomScenarioGlobe
         { typeof(int).FullName!, "lang.kitopia.types.integer" },
         { typeof(double).FullName!, "lang.kitopia.decimal" },
         { typeof(object).FullName!, "lang.kitopia.any" },
+        { typeof(ScreenCaptureResult).FullName!, "lang.kitopia.capture_data" },
+        { typeof(Mat).FullName!, "lang.kitopia.image_data" },
+        { typeof(IReadOnlyList<string>).FullName!, "lang.kitopia.scenario_input_file_paths" },
+        { typeof(nint).FullName!, "lang.kitopia.scenario_input_window_handle" },
+        { typeof(InputData[]).FullName!, "lang.kitopia.scenario_input_search_items" },
         { typeof(NodeConnectorClass).FullName!, "lang.kitopia.node_type" }
     };
 
@@ -36,19 +44,17 @@ public static class CustomScenarioGlobe
         { typeof(Dictionary<string, object?>), new ActionInputDictionaryCustomScenarioValueSerializer() }
     };
 
-    public static IEnumerable<CustomScenarioValueTuple> GetAllCouldUseTypeInValue
+    public static IEnumerable<CustomScenarioValueTuple> GetValueTypes(bool forInput)
     {
-        get
+        IEnumerable<Type> types = JsonConverters.Keys.Prepend(typeof(string));
+        if (forInput)
+            types = types.Concat([typeof(ScreenCaptureResult), typeof(Mat), typeof(IReadOnlyList<string>),
+                typeof(nint), typeof(InputData[])]);
+
+        foreach (var type in types.Distinct())
         {
-            foreach (var type in JsonConverters.Keys.Prepend(typeof(string)).Distinct())
-            {
-                if (type == typeof(NodeConnectorClass) || type == typeof(Dictionary<string, object?>)) continue;
-                yield return new CustomScenarioValueTuple
-                {
-                    Type = type,
-                    Value = GetTypeNameKey(type.FullName!)
-                };
-            }
+            if (type == typeof(NodeConnectorClass) || type == typeof(Dictionary<string, object?>)) continue;
+            yield return new CustomScenarioValueTuple { Type = type, Value = GetTypeNameKey(type.FullName!) };
         }
     }
 

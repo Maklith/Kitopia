@@ -1,10 +1,36 @@
-<u:UrsaWindow xmlns="https://github.com/avaloniaui" xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia" xmlns:localization="clr-namespace:Kitopia.Feature.Localization;assembly=Kitopia.Feature" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:controls1="clr-namespace:Kitopia.Desktop.Controls" xmlns:taskEditor1="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features" xmlns:generic="clr-namespace:System.Collections.Generic;assembly=System.Runtime" xmlns:controls2="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia" xmlns:u="https://irihi.tech/ursa" xmlns:settingsExpander="clr-namespace:Kitopia.Desktop.Controls.SettingsExpander" xmlns:customScenario1="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features" xmlns:taskEditor="clr-namespace:Kitopia.Desktop.Converter.TaskEditor" xmlns:converter="clr-namespace:Kitopia.Desktop.Converter" xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors" xmlns:kitopiaAvalonia="clr-namespace:Kitopia.Desktop" xmlns:customScenario="clr-namespace:PluginCore.CustomScenario;assembly=PluginCore" mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450" x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskEditor" Title="{DynamicResource 'lang.kitopia.scenario_editor'}" WindowStartupLocation="CenterScreen" Classes="acrylic" Name="TaskEditorWindow" WindowState="Maximized" x:DataType="taskEditor1:TaskEditorViewModel" Height="720" Width="1280">
+<u:UrsaWindow xmlns="https://github.com/avaloniaui"
+              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+              xmlns:controls1="clr-namespace:Kitopia.Desktop.Controls"
+              xmlns:taskEditor1="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
+              xmlns:generic="clr-namespace:System.Collections.Generic;assembly=System.Runtime"
+              xmlns:controls2="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+              xmlns:u="https://irihi.tech/ursa"
+              xmlns:customScenario1="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
+              xmlns:taskEditor="clr-namespace:Kitopia.Desktop.Converter.TaskEditor"
+              xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
+              xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors"
+              xmlns:kitopiaAvalonia="clr-namespace:Kitopia.Desktop"
+              xmlns:customScenario="clr-namespace:PluginCore.CustomScenario;assembly=PluginCore"
+              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="720"
+              x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskEditor"
+              Title="{DynamicResource 'lang.kitopia.scenario_editor'}"
+              WindowStartupLocation="CenterScreen"
+              Classes="acrylic"
+              Name="TaskEditorWindow"
+              WindowState="Maximized"
+              x:DataType="taskEditor1:TaskEditorViewModel"
+              Height="720"
+              Width="1280">
     <u:UrsaWindow.Resources>
         <converter:IfNullVisibilityHidden x:Key="IfNullVisibilityHidden" />
-
-
         <taskEditor:ScenarioMethodCategoryGroupCtr x:Key="ScenarioMethodCategoryGroupCtr" />
     </u:UrsaWindow.Resources>
+    <u:UrsaWindow.Styles>
+        <StyleInclude Source="avares://Kitopia.Desktop/Windows/TaskEditors/TaskEditorStyles.axaml" />
+    </u:UrsaWindow.Styles>
     <Interaction.Behaviors>
         <EventTriggerBehavior EventName="Closing">
             <InvokeCommandAction Command="{Binding ReloadScenarioCommand}" PassEventArgsToCommand="True" />
@@ -17,291 +43,595 @@
         </EventTriggerBehavior>
     </Interaction.Behaviors>
 
+    <u:UrsaWindow.TitleBarContent>
+        <u:TitleBar>
+            <u:TitleBar.LeftContent>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Border Width="20" Height="20" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource KitopiaAvatarBackground}">
+                        <Image Width="16" Height="16" RenderOptions.BitmapInterpolationMode="HighQuality">
+                            <Image.Source>
+                                <MultiBinding Converter="{StaticResource PathToImageConverter}">
+                                    <Binding Path="Scenario.Icon" />
+                                    <Binding Path="Scenario" />
+                                </MultiBinding>
+                            </Image.Source>
+                        </Image>
+                    </Border>
+                    <TextBlock Text="{Binding Scenario.Name}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource SemiColorText0}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="·"
+                               FontSize="12"
+                               Foreground="{DynamicResource SemiColorText3}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_editor'}"
+                               FontSize="12"
+                               Foreground="{DynamicResource SemiColorText2}"
+                               VerticalAlignment="Center" />
+                    <Ellipse Width="6"
+                             Height="6"
+                             Fill="{DynamicResource KitopiaPrimaryBrush}"
+                             IsVisible="{Binding IsModified}"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+            </u:TitleBar.LeftContent>
+        </u:TitleBar>
+    </u:UrsaWindow.TitleBarContent>
+
     <Grid Margin="0,40,0,0">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="4*" />
-            <ColumnDefinition Width="10" />
-            <ColumnDefinition Width="11*" />
+            <ColumnDefinition Width="360" MinWidth="290" MaxWidth="520" />
+            <ColumnDefinition Width="8" />
+            <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <Button Grid.Row="0" Grid.Column="0" IsVisible="False" x:Name="Add"
+                Content="{DynamicResource 'lang.kitopia.add'}"
+                Command="{Binding AddNodesCommand}" />
 
-        <Button Grid.Row="0" Grid.Column="0" IsVisible="False" x:Name="Add" Content="{DynamicResource 'lang.kitopia.add'}" Command="{Binding AddNodesCommand}" />
-        <!-- 左边部分 -->
-        <Border x:Name="Border" Grid.Column="0" Padding="0,0,0,0" Margin="0">
+        <!-- 左侧栏：分段标签页（设置 / 变量 / 节点） -->
+        <Border x:Name="Border" Grid.Column="0" Margin="12,4,0,12">
+            <TabControl Classes="kitopia-segmented-tabs" SelectedIndex="0">
+                <!-- Tab 1: 情景设置 -->
+                <TabItem Header="{DynamicResource 'lang.kitopia.settings'}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,4,0">
+                        <StackPanel Spacing="12">
+                            <!-- 情景信息卡片 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_information'}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
 
-            <ListBox x:Name="ListBox" Margin="3,0,0,0" ScrollViewer.VerticalSnapPointsAlignment="Center" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.VerticalSnapPointsType="MandatorySingle">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Button Grid.Column="0"
+                                                Width="56"
+                                                Height="56"
+                                                Padding="0"
+                                                CornerRadius="12"
+                                                Background="{DynamicResource KitopiaAvatarBackground}"
+                                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                                BorderThickness="1"
+                                                ToolTip.Tip="{DynamicResource 'lang.kitopia.scenario_icon'}"
+                                                Command="{Binding ChangeIconCommand}"
+                                                CommandParameter="{Binding $self}">
+                                            <Image Focusable="False" Width="42" Height="42">
+                                                <Image.Source>
+                                                    <MultiBinding Converter="{StaticResource PathToImageConverter}">
+                                                        <Binding Path="Scenario.Icon" />
+                                                        <Binding Path="Scenario" />
+                                                    </MultiBinding>
+                                                </Image.Source>
+                                            </Image>
+                                        </Button>
 
-                <ListBox.ItemContainerTheme>
-                    <ControlTheme TargetType="ListBoxItem">
-                        <Setter Property="Template">
-                            <ControlTemplate>
-                                <ContentPresenter Name="PART_ContentPresenter" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" CornerRadius="{TemplateBinding CornerRadius}" />
-                            </ControlTemplate>
+                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_name'}"
+                                                       FontSize="12"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource SemiColorText2}" />
+                                            <TextBox Text="{Binding Scenario.Name}"
+                                                     Height="34"
+                                                     CornerRadius="6"
+                                                     VerticalContentAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
 
-                        </Setter>
-                    </ControlTheme>
-                </ListBox.ItemContainerTheme>
-                <Expander Header="{DynamicResource 'lang.kitopia.scenario_information'}" IsExpanded="True" HorizontalContentAlignment="Stretch">
-                    <Expander.Content>
-                        <StackPanel HorizontalAlignment="Stretch">
-                            <settingsExpander:SettingsExpander Header="{DynamicResource 'lang.kitopia.scenario_name'}">
-                                <settingsExpander:SettingsExpander.Footer>
-                                    <TextBox MinWidth="80" Text="{Binding Scenario.Name}" />
-                                </settingsExpander:SettingsExpander.Footer>
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                            </settingsExpander:SettingsExpander>
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.description'}">
-                                <settingsExpander:SettingsExpander.Footer>
-                                    <TextBox TextWrapping="Wrap" MinWidth="80" Text="{Binding Scenario.Description}" />
-                                </settingsExpander:SettingsExpander.Footer>
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                            </settingsExpander:SettingsExpander>
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.scenario_icon'}">
-                                <settingsExpander:SettingsExpander.Footer>
-                                    <Button Command="{Binding ChangeIconCommand}" CommandParameter="{Binding $self}">
-                                        <Image HorizontalAlignment="Left" Focusable="False" Width="48" Height="48" ZIndex="1">
-                                            <Image.Source>
-                                                <MultiBinding Converter="{StaticResource PathToImageConverter}">
-                                                    <Binding Path="Scenario.Icon" />
-                                                    <Binding Path="Scenario" />
-                                                </MultiBinding>
-                                            </Image.Source>
-                                        </Image>
-
-                                    </Button>
-                                </settingsExpander:SettingsExpander.Footer>
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                            </settingsExpander:SettingsExpander>
-                        </StackPanel>
-                    </Expander.Content>
-                </Expander>
-
-                <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.has_inputs'}" BorderThickness="0">
-
-                    <settingsExpander:SettingsExpander.Footer>
-                        <ToggleSwitch IsChecked="{Binding Scenario.IsHaveInputValue,Mode=TwoWay}" />
-                    </settingsExpander:SettingsExpander.Footer>
-
-
-                    <settingsExpander:SettingsExpander.IconSource>
-                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                    </settingsExpander:SettingsExpander.IconSource>
-                    <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.InputValue}" ValueType="InputValue"></taskEditors:TaskEditorValueNodeShow>
-
-
-                </settingsExpander:SettingsExpander>
-
-
-                <Expander Header="{DynamicResource 'lang.kitopia.tick_controls'}" IsExpanded="True">
-                    <Expander.Content>
-                        <StackPanel>
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.interval_seconds'}">
-                                <settingsExpander:SettingsExpander.Footer>
-                                    <u:NumericFloatUpDown Minimum="0.1" Value="{Binding Scenario.TickIntervalSecond}" />
-
-                                </settingsExpander:SettingsExpander.Footer>
-
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                            </settingsExpander:SettingsExpander>
-                        </StackPanel>
-
-
-                    </Expander.Content>
-                </Expander>
-                <Expander Header="{DynamicResource 'lang.kitopia.variables'}" FontSize="15" IsExpanded="True" FontWeight="Medium">
-                    <Expander.Content>
-                        <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.Values}" ValueType="StoredValue"></taskEditors:TaskEditorValueNodeShow>
-                    </Expander.Content>
-                </Expander>
-                <Expander Header="{DynamicResource 'lang.kitopia.temporary_variables_not_saved'}" FontSize="15" IsExpanded="True" FontWeight="Medium">
-                    <Expander.Content>
-                        <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.TempValue}" ValueType="TempValue">
-                        </taskEditors:TaskEditorValueNodeShow>
-
-
-                    </Expander.Content>
-                </Expander>
-                <Expander Header="{DynamicResource 'lang.kitopia.trigger'}" IsExpanded="True">
-                    <Expander.Content>
-
-                        <StackPanel>
-
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.manual_trigger'}" BorderThickness="0">
-                                <settingsExpander:SettingsExpander.Footer>
-                                    <ToggleSwitch IsChecked="{Binding Scenario.ExecutionManual,Mode=TwoWay}" />
-                                </settingsExpander:SettingsExpander.Footer>
-
-
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                                <StackPanel>
-                                    <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.keyword'}" BorderThickness="0">
-                                        <settingsExpander:SettingsExpander.IconSource>
-                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                        </settingsExpander:SettingsExpander.IconSource>
-                                        <controls1:ListShow AddCommand="{Binding AddKeyCommand}" DelCommand="{Binding DelKeyCommand}" ItemsSource="{Binding Scenario.Keys}" WithAdd="True" />
-
-                                    </settingsExpander:SettingsExpander>
-
-
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.description'}"
+                                                   FontSize="12"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource SemiColorText2}" />
+                                        <TextBox Text="{Binding Scenario.Description}"
+                                                 TextWrapping="Wrap"
+                                                 AcceptsReturn="True"
+                                                 MinHeight="64"
+                                                 CornerRadius="6"
+                                                 Padding="10,8" />
+                                    </StackPanel>
                                 </StackPanel>
+                            </Border>
 
-                            </settingsExpander:SettingsExpander>
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.automatic_trigger'}" BorderThickness="0">
+                            <!-- 可用入口卡片 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_entries'}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
 
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
+                                    <Border Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="10,8">
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_entries_description'}"
+                                                   FontSize="11.5"
+                                                   LineHeight="17"
+                                                   Foreground="{DynamicResource SemiColorText2}"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
 
-                                <ItemsControl Margin="15,0,0,0" ItemsSource="{Binding Source={x:Static customScenario1:CustomScenarioGlobe.Triggers}}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <DataTemplate.DataType>
-                                                <x:Type TypeName="generic:KeyValuePair" x:TypeArguments="x:String, customScenario:CustomScenarioTriggerInfo" />
-                                            </DataTemplate.DataType>
-                                            <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
-                                                <StackPanel.Resources>
-                                                    <taskEditor:AutoTriggersCtr x:Key="AutoTriggersCtr" />
-                                                </StackPanel.Resources>
-                                                <CheckBox IsChecked="{Binding Path=$parent[Expander].((taskEditor1:TaskEditorViewModel)DataContext).Scenario,Converter={StaticResource AutoTriggersCtr},                                                               ConverterParameter={Binding .}}" />
-                                                <TextBlock VerticalAlignment="Center" Text="{lang:Lang Value={Binding Value.Name}}" />
+                                    <ItemsControl ItemsSource="{Binding ActionSurfaceOptions}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Spacing="6" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="taskEditor1:TaskEditorViewModel+ActionSurfaceOption">
+                                                <StackPanel Spacing="2">
+                                                    <CheckBox Content="{lang:Lang Value={Binding Label}}"
+                                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                              IsEnabled="{Binding CanSelect}"
+                                                              FontSize="13">
+                                                        <CheckBox.Styles>
+                                                            <Style Selector="CheckBox:disabled">
+                                                                <Setter Property="Opacity" Value="0.6" />
+                                                            </Style>
+                                                        </CheckBox.Styles>
+                                                    </CheckBox>
+                                                    <TextBlock Margin="26,0,0,2"
+                                                               FontSize="11.5"
+                                                               LineHeight="16"
+                                                               Foreground="{DynamicResource SemiColorText2}"
+                                                               IsVisible="{Binding !IsCompatible}"
+                                                               TextWrapping="Wrap"
+                                                               Text="{DynamicResource 'lang.kitopia.scenario_entry_inputs_unavailable'}" />
+                                                    <TextBlock Margin="26,0,0,2"
+                                                               FontSize="11.5"
+                                                               LineHeight="16"
+                                                               Foreground="{DynamicResource SemiColorText2}"
+                                                               IsVisible="{Binding !CanAddWithoutConflict}"
+                                                               TextWrapping="Wrap"
+                                                               Text="{DynamicResource 'lang.kitopia.scenario_entry_conflicts_with_selected'}" />
+                                                    <TextBlock Margin="26,0,0,2"
+                                                               FontSize="11.5"
+                                                               LineHeight="16"
+                                                               Foreground="{DynamicResource KitopiaPrimaryBrush}"
+                                                               IsVisible="{Binding RequiresInputAdapter}"
+                                                               TextWrapping="Wrap"
+                                                               Text="{DynamicResource 'lang.kitopia.scenario_entry_input_adapter'}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
 
-                                                <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" ToolTip.Tip="{lang:Lang Value={Binding Value.Description}}" ToolTip.ShowDelay="0" IsVisible="{Binding Value.Description, Converter={StaticResource IfNullVisibilityHidden}}" />
+                            <!-- 触发条件卡片 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="{DynamicResource 'lang.kitopia.trigger'}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+
+                                    <!-- 手动触发 & 关键词 -->
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                                    Glyph=""
+                                                                    FontSize="14"
+                                                                    Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                                <TextBlock Text="{DynamicResource 'lang.kitopia.manual_trigger'}"
+                                                           FontSize="13"
+                                                           FontWeight="Medium"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
                                             </StackPanel>
-                                        </DataTemplate>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Scenario.ExecutionManual, Mode=TwoWay}" />
+                                        </Grid>
 
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                        <Border Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="10">
+                                            <StackPanel Spacing="8">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                                        Glyph=""
+                                                                        FontSize="13"
+                                                                        Foreground="{DynamicResource SemiColorText2}" />
+                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.keyword'}"
+                                                               FontSize="12.5"
+                                                               FontWeight="Medium"
+                                                               Foreground="{DynamicResource SemiColorText1}" />
+                                                </StackPanel>
+                                                <controls1:ListShow AddCommand="{Binding AddKeyCommand}"
+                                                                    DelCommand="{Binding DelKeyCommand}"
+                                                                    ItemsSource="{Binding Scenario.Keys}"
+                                                                    WithAdd="True" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
 
-                            </settingsExpander:SettingsExpander>
-                            <settingsExpander:SettingsExpander Margin="0" Header="{DynamicResource 'lang.kitopia.hotkey_trigger'}" BorderThickness="0">
-                                <settingsExpander:SettingsExpander.IconSource>
-                                    <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                </settingsExpander:SettingsExpander.IconSource>
-                                <StackPanel Margin="0" Orientation="Vertical">
-                                    <settingsExpander:SettingsExpander Header="{DynamicResource 'lang.kitopia.activation_hotkey'}" Description="{DynamicResource 'lang.kitopia.edit_activation_hotkey'}">
-                                        <settingsExpander:SettingsExpander.Footer>
-                                            <Panel>
-                                                <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}" ToolTip.ShowDelay="100">
-                                                    <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand }" HotKeyModel="{Binding Scenario.RunHotKey}" IsEnabled="{Binding IsSaveInLocal}" />
+                                    <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+
+                                    <!-- 自动触发 -->
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                                Glyph=""
+                                                                FontSize="14"
+                                                                Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                            <TextBlock Text="{DynamicResource 'lang.kitopia.automatic_trigger'}"
+                                                       FontSize="13"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                        </StackPanel>
+
+                                        <ItemsControl ItemsSource="{Binding Source={x:Static customScenario1:CustomScenarioGlobe.Triggers}}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="6" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DataTemplate.DataType>
+                                                        <x:Type TypeName="generic:KeyValuePair" x:TypeArguments="x:String, customScenario:CustomScenarioTriggerInfo" />
+                                                    </DataTemplate.DataType>
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                                                        <Grid.Resources>
+                                                            <taskEditor:AutoTriggersCtr x:Key="AutoTriggersCtr" />
+                                                        </Grid.Resources>
+                                                        <CheckBox Grid.Column="0"
+                                                                  Click="AutoTriggerCheckBox_OnClick">
+                                                            <CheckBox.IsChecked>
+                                                                <MultiBinding Converter="{StaticResource AutoTriggersCtr}" Mode="OneWay">
+                                                                    <Binding Path="$parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).Scenario" />
+                                                                    <Binding Path="Key" />
+                                                                </MultiBinding>
+                                                            </CheckBox.IsChecked>
+                                                        </CheckBox>
+                                                        <TextBlock Grid.Column="1"
+                                                                   VerticalAlignment="Center"
+                                                                   FontSize="13"
+                                                                   Foreground="{DynamicResource SemiColorText0}"
+                                                                   Text="{lang:Lang Value={Binding Value.Name}}" />
+                                                        <controls1:FontIcon Grid.Column="2"
+                                                                            FontFamily="{StaticResource FluentFont}"
+                                                                            Glyph=""
+                                                                            FontSize="13"
+                                                                            Foreground="{DynamicResource SemiColorText2}"
+                                                                            VerticalAlignment="Center"
+                                                                            ToolTip.Tip="{lang:Lang Value={Binding Value.Description}}"
+                                                                            ToolTip.ShowDelay="0"
+                                                                            IsVisible="{Binding Value.Description, Converter={StaticResource IfNullVisibilityHidden}}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+
+                                    <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
+
+                                    <!-- 快捷键触发 -->
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                                Glyph=""
+                                                                FontSize="14"
+                                                                Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                            <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_trigger'}"
+                                                       FontSize="13"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                        </StackPanel>
+
+                                        <Border Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="10">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{DynamicResource 'lang.kitopia.activation_hotkey'}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock Text="{DynamicResource 'lang.kitopia.edit_activation_hotkey'}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource SemiColorText2}"
+                                                           TextWrapping="Wrap" />
+                                                <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}"
+                                                                    ToolTip.ShowDelay="100">
+                                                    <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand}"
+                                                                          HotKeyModel="{Binding Scenario.RunHotKey}"
+                                                                          IsEnabled="{Binding IsSaveInLocal}" />
                                                 </u:DisableContainer>
+                                            </StackPanel>
+                                        </Border>
 
-                                            </Panel>
-
-
-                                        </settingsExpander:SettingsExpander.Footer>
-
-                                        <settingsExpander:SettingsExpander.IconSource>
-                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                        </settingsExpander:SettingsExpander.IconSource>
-                                    </settingsExpander:SettingsExpander>
-                                    <settingsExpander:SettingsExpander Header="{DynamicResource 'lang.kitopia.stop_hotkey'}" Description="{DynamicResource 'lang.kitopia.edit_stop_hotkey'}">
-                                        <settingsExpander:SettingsExpander.Footer>
-                                            <Panel>
-                                                <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}" ToolTip.ShowDelay="100">
-                                                    <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand }" HotKeyModel="{Binding Scenario.StopHotKey}" IsEnabled="{Binding IsSaveInLocal}" />
+                                        <Border Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="10">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{DynamicResource 'lang.kitopia.stop_hotkey'}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock Text="{DynamicResource 'lang.kitopia.edit_stop_hotkey'}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource SemiColorText2}"
+                                                           TextWrapping="Wrap" />
+                                                <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}"
+                                                                    ToolTip.ShowDelay="100">
+                                                    <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand}"
+                                                                          HotKeyModel="{Binding Scenario.StopHotKey}"
+                                                                          IsEnabled="{Binding IsSaveInLocal}" />
                                                 </u:DisableContainer>
-                                            </Panel>
-                                        </settingsExpander:SettingsExpander.Footer>
-
-                                        <settingsExpander:SettingsExpander.IconSource>
-                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" />
-                                        </settingsExpander:SettingsExpander.IconSource>
-                                    </settingsExpander:SettingsExpander>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </StackPanel>
-                            </settingsExpander:SettingsExpander>
+                            </Border>
+
+                            <!-- Tick 控制卡片 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                                Glyph=""
+                                                                FontSize="14"
+                                                                Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                            <TextBlock Text="{DynamicResource 'lang.kitopia.tick_controls'}"
+                                                       FontSize="13.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.interval_seconds'}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SemiColorText2}" />
+                                    </StackPanel>
+                                    <u:NumericFloatUpDown Grid.Column="1"
+                                                          Minimum="0.1"
+                                                          Width="110"
+                                                          Height="32"
+                                                          CornerRadius="6"
+                                                          Value="{Binding Scenario.TickIntervalSecond}" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
-                    </Expander.Content>
-                </Expander>
-                <ContentPresenter x:Name="ContentPresenter">
-                    <ContentPresenter.Resources>
-                        <taskEditors:NodeTemplatesSelector x:Key="ScenarioMethodNode" TemplateType="View" />
-                    </ContentPresenter.Resources>
-                    <ContentPresenter.Styles>
-                        <Style Selector="controls2|Node.View">
+                    </ScrollViewer>
+                </TabItem>
 
-                        </Style>
-                    </ContentPresenter.Styles>
-                    <ContentPresenter.Content>
-                        <Binding Path="ScenarioMethodCategoryGroup" Converter="{StaticResource ScenarioMethodCategoryGroupCtr}" ConverterParameter="{StaticResource ScenarioMethodNode}" UpdateSourceTrigger="PropertyChanged" />
-                    </ContentPresenter.Content>
+                <!-- Tab 2: 变量与输入 -->
+                <TabItem Header="{DynamicResource 'lang.kitopia.variables'}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,4,0">
+                        <StackPanel Spacing="12">
+                            <!-- 入参 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                            Glyph=""
+                                                            FontSize="15"
+                                                            Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.has_inputs'}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                    </StackPanel>
+                                    <taskEditors:TaskEditorValueNodeShow Values="{Binding InputValues}" ValueType="InputValue" />
+                                </StackPanel>
+                            </Border>
 
-                </ContentPresenter>
+                            <!-- 持久化变量 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                            Glyph=""
+                                                            FontSize="15"
+                                                            Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.variables'}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                    </StackPanel>
+                                    <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.Values}" ValueType="StoredValue" />
+                                </StackPanel>
+                            </Border>
 
+                            <!-- 临时变量 -->
+                            <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="14"
+                                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                            Glyph=""
+                                                            FontSize="15"
+                                                            Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Text="{DynamicResource 'lang.kitopia.temporary_variables_not_saved'}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SemiColorText0}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.TempValue}" ValueType="TempValue" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
 
-            </ListBox>
-
-
+                <!-- Tab 3: 节点库 -->
+                <TabItem Header="{DynamicResource 'lang.kitopia.node_type'}">
+                    <ScrollViewer Classes="kitopia-node-palette"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,4,0">
+                        <ContentPresenter x:Name="ContentPresenter">
+                            <ContentPresenter.Resources>
+                                <taskEditors:NodeTemplatesSelector x:Key="ScenarioMethodNode" TemplateType="View" />
+                            </ContentPresenter.Resources>
+                            <ContentPresenter.Content>
+                                <Binding Path="ScenarioMethodCategoryGroup"
+                                         Converter="{StaticResource ScenarioMethodCategoryGroupCtr}"
+                                         ConverterParameter="{StaticResource ScenarioMethodNode}"
+                                         UpdateSourceTrigger="PropertyChanged" />
+                            </ContentPresenter.Content>
+                        </ContentPresenter>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
         </Border>
-        <!-- 拖动部分 -->
-        <GridSplitter Grid.Row="0" Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
-        <!-- 右边部分 -->
-        <Border Grid.Column="2">
-            <Grid ShowGridLines="True">
-                <Grid ZIndex="-2">
-                    <Grid.Background>
-                        <SolidColorBrush Color="{DynamicResource NodifyEditor.BackgroundColor}" Opacity="0.5" />
-                    </Grid.Background>
-                </Grid>
-                <controls2:NodifyEditor x:Name="Editor" d:DataContext="{}" DragDrop.AllowDrop="True" PendingConnection="{Binding PendingConnection}" DisconnectConnectorCommand="{Binding DisconnectConnectorCommand}" Connections="{Binding Scenario.Connections}" ItemsSource="{Binding Scenario.Nodes}">
 
+        <!-- 分隔拖拽条 -->
+        <GridSplitter Grid.Row="0" Grid.Column="1"
+                      Width="8"
+                      Background="Transparent"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch" />
+        <Border Grid.Row="0" Grid.Column="1"
+                Width="3"
+                Height="36"
+                CornerRadius="2"
+                Background="{DynamicResource SemiColorBorder}"
+                IsHitTestVisible="False"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center" />
+
+        <!-- 右侧节点画布区 -->
+        <Border Grid.Column="2"
+                Margin="0,4,12,12"
+                CornerRadius="12"
+                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                BorderThickness="1"
+                ClipToBounds="True">
+            <Grid>
+                <Border ZIndex="-2"
+                        Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                        Opacity="0.65" />
+
+                <controls2:NodifyEditor x:Name="Editor"
+                                        Background="Transparent"
+                                        DragDrop.AllowDrop="True"
+                                        PendingConnection="{Binding PendingConnection}"
+                                        DisconnectConnectorCommand="{Binding DisconnectConnectorCommand}"
+                                        Connections="{Binding Scenario.Connections}"
+                                        ItemsSource="{Binding Scenario.Nodes}">
                     <controls2:NodifyEditor.Resources>
                         <kitopiaAvalonia:FlowToDirectionConverter x:Key="FlowToDirectionConverter" />
                     </controls2:NodifyEditor.Resources>
                     <controls2:NodifyEditor.GridLineTemplate>
                         <DataTemplate>
-                            <controls2:LargeGridLine Width="{Binding $parent[controls2:NodifyEditor].Bounds.Width}" OffsetX="{Binding $parent[controls2:NodifyEditor].OffsetX}" OffsetY="{Binding $parent[controls2:NodifyEditor].OffsetY}" Zoom="{Binding $parent[controls2:NodifyEditor].Zoom}" Height="{Binding $parent[controls2:NodifyEditor].Bounds.Height}" ZIndex="-2">
-                                <controls2:LargeGridLine.Brush>
-                                    <SolidColorBrush Color="Gainsboro" Opacity="0.5" />
-                                </controls2:LargeGridLine.Brush>
-                            </controls2:LargeGridLine>
+                            <controls2:LargeGridLine Width="{Binding $parent[controls2:NodifyEditor].Bounds.Width}"
+                                                     Height="{Binding $parent[controls2:NodifyEditor].Bounds.Height}"
+                                                     OffsetX="{Binding $parent[controls2:NodifyEditor].OffsetX}"
+                                                     OffsetY="{Binding $parent[controls2:NodifyEditor].OffsetY}"
+                                                     Zoom="{Binding $parent[controls2:NodifyEditor].Zoom}"
+                                                     Spacing="24"
+                                                     Thickness="0.8"
+                                                     Brush="{DynamicResource GridLinesColorBrush}"
+                                                     ZIndex="-2" />
                         </DataTemplate>
                     </controls2:NodifyEditor.GridLineTemplate>
-
 
                     <controls2:NodifyEditor.ConnectionTemplate>
                         <DataTemplate DataType="{x:Type customScenario1:ConnectionItem}">
                             <Grid>
-                                <controls2:Connection Source="{Binding Source.Anchor}" Focusable="True" SplitCommand="{Binding SplitConnectionCommand }" Target="{Binding Target.Anchor}">
+                                <controls2:Connection Source="{Binding Source.Anchor}"
+                                                      Focusable="True"
+                                                      SplitCommand="{Binding SplitConnectionCommand}"
+                                                      Target="{Binding Target.Anchor}"
+                                                      Opacity="0.85">
                                     <controls2:Connection.ContextFlyout>
                                         <MenuFlyout>
                                             <!-- ReSharper disable once Xaml.RedundantResource -->
-                                            <MenuItem Header="{DynamicResource 'lang.kitopia.delete_connection'}" Foreground="{DynamicResource SemiColorText0}" Command="{Binding $parent[Window].((taskEditor1:TaskEditorViewModel)DataContext).DelConnectionCommand}" CommandParameter="{Binding }" />
+                                            <MenuItem Header="{DynamicResource 'lang.kitopia.delete_connection'}"
+                                                      Foreground="{DynamicResource SemiColorText0}"
+                                                      Command="{Binding $parent[controls2:NodifyEditor].((taskEditor1:TaskEditorViewModel)DataContext).DelConnectionCommand}"
+                                                      CommandParameter="{Binding}" />
                                         </MenuFlyout>
                                     </controls2:Connection.ContextFlyout>
-                                    <controls2:Connection.Stroke>
-                                        <SolidColorBrush Color="{DynamicResource SemiBlue5Color}" Opacity="0.5" />
-                                    </controls2:Connection.Stroke>
                                 </controls2:Connection>
                             </Grid>
-
                         </DataTemplate>
                     </controls2:NodifyEditor.ConnectionTemplate>
 
                     <controls2:NodifyEditor.PendingConnectionTemplate>
                         <DataTemplate DataType="{x:Type taskEditor1:PendingConnectionViewModel}">
-                            <controls2:PendingConnection StartedCommand="{Binding StartCommand}" CompletedCommand="{Binding FinishCommand}" EnablePreview="True" EnableSnapping="True" Direction="{Binding Source,Converter={StaticResource FlowToDirectionConverter}}" PreviewTarget="{Binding PreviewTarget, Mode=TwoWay}">
-                                <controls2:PendingConnection.Stroke>
-                                    <SolidColorBrush Color="{DynamicResource SemiBlue5Color}" Opacity="0.5" />
-                                </controls2:PendingConnection.Stroke>
-                                <controls2:PendingConnection.Background>
-                                    <SolidColorBrush Color="{DynamicResource SemiBlue5Color}" Opacity="0.8" />
-                                </controls2:PendingConnection.Background>
-                                <TextBlock Text="{Binding PreviewText}" />
+                            <controls2:PendingConnection StartedCommand="{Binding StartCommand}"
+                                                         CompletedCommand="{Binding FinishCommand}"
+                                                         EnablePreview="True"
+                                                         EnableSnapping="True"
+                                                         Direction="{Binding Source, Converter={StaticResource FlowToDirectionConverter}}"
+                                                         PreviewTarget="{Binding PreviewTarget, Mode=TwoWay}">
+                                <TextBlock FontSize="12"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource SemiColorText0}"
+                                           Text="{Binding PreviewText}" />
                             </controls2:PendingConnection>
-
                         </DataTemplate>
                     </controls2:NodifyEditor.PendingConnectionTemplate>
                     <controls2:NodifyEditor.DataTemplates>
@@ -309,36 +639,127 @@
                     </controls2:NodifyEditor.DataTemplates>
                 </controls2:NodifyEditor>
 
+                <!-- 顶部居中悬浮工具栏 -->
+                <Border Padding="6,5"
+                        Margin="0,14,0,0"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Center"
+                        ZIndex="10"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Background="{DynamicResource KitopiaPopoverCardBrush}"
+                        BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                        BoxShadow="{DynamicResource KitopiaModalBoxShadow}">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.remove_disconnected_nodes'}"
+                                ToolTip.ShowDelay="100"
+                                Height="32"
+                                Width="32"
+                                Padding="0"
+                                CornerRadius="6"
+                                Theme="{DynamicResource BorderlessButton}"
+                                Command="{Binding CleanUnusedNodeCommand}">
+                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                Foreground="{DynamicResource SemiColorText1}"
+                                                Glyph=""
+                                                FontSize="16" />
+                        </Button>
+
+                        <Border Width="1" Height="18" Background="{DynamicResource SemiColorBorder}" Margin="2,0" />
+
+                        <Button ToolTip.ShowOnDisabled="True"
+                                ToolTip.ShowDelay="100"
+                                Height="32"
+                                Padding="10,0"
+                                CornerRadius="6"
+                                Theme="{DynamicResource BorderlessButton}"
+                                IsVisible="{Binding !Scenario.IsRunning}"
+                                Command="{Binding VerifyNodeCommand}">
+                            <Button.Styles>
+                                <Style Selector="Button:enabled">
+                                    <Setter Property="ToolTip.Tip" Value="{DynamicResource 'lang.kitopia.run_test'}" />
+                                </Style>
+                                <Style Selector="Button:disabled">
+                                    <Setter Property="ToolTip.Tip" Value="{DynamicResource 'lang.kitopia.scenario_manual_run_requires_entry'}" />
+                                </Style>
+                            </Button.Styles>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <controls1:FontIcon Foreground="{DynamicResource SemiColorSuccess}"
+                                                    FontFamily="{StaticResource FluentFont}"
+                                                    FontSize="16"
+                                                    Glyph="" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.run'}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource SemiColorText0}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.stop_test'}"
+                                ToolTip.ShowDelay="100"
+                                Height="32"
+                                Padding="10,0"
+                                CornerRadius="6"
+                                Theme="{DynamicResource BorderlessButton}"
+                                IsVisible="{Binding Scenario.IsRunning}"
+                                Command="{Binding StopCustomScenarioCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <controls1:FontIcon Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                                                    FontFamily="{StaticResource FluentFont}"
+                                                    FontSize="16"
+                                                    Glyph="" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.stop'}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Border Width="1" Height="18" Background="{DynamicResource SemiColorBorder}" Margin="2,0" />
+
+                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.save'}"
+                                ToolTip.ShowDelay="100"
+                                Height="32"
+                                Padding="10,0"
+                                CornerRadius="6"
+                                Theme="{DynamicResource BorderlessButton}"
+                                Command="{Binding SaveCustomScenarioCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                    Foreground="{DynamicResource SemiColorText0}"
+                                                    Glyph=""
+                                                    FontSize="16" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.save'}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource SemiColorText0}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.exit_and_save'}"
+                                ToolTip.ShowDelay="100"
+                                Classes="Primary"
+                                Height="32"
+                                Padding="12,0"
+                                CornerRadius="6"
+                                Command="{Binding SaveAndQuitCustomScenarioCommand}"
+                                CommandParameter="{Binding $parent[u:UrsaWindow]}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
+                                                    Glyph=""
+                                                    FontSize="15" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.exit_and_save'}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Border>
-        <Grid Grid.Column="2" ZIndex="10">
-            <Border Padding="6" Margin="0,12,0,0" VerticalAlignment="Top" HorizontalAlignment="Center" BorderThickness="1" CornerRadius="8" Background="{DynamicResource KitopiaCardBackgroundBrush}" BorderBrush="{DynamicResource SemiColorBorder}" BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
-                <StackPanel Orientation="Horizontal" Spacing="4">
-                    <StackPanel.Resources>
-                        <converter:ReverseBoolToVisibilityConverter x:Key="ReverseBoolToVisibilityConverter" />
-                    </StackPanel.Resources>
-                    <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.remove_disconnected_nodes'}" ToolTip.ShowDelay="100" FontWeight="Normal" Height="32" Width="32" Padding="0" CornerRadius="6" Theme="{DynamicResource BorderlessButton}" Command="{Binding CleanUnusedNodeCommand}">
-                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" FontSize="18" />
-                    </Button>
-                    <ItemsControl IsVisible="{Binding Scenario.IsHaveInputValue,Converter={StaticResource ReverseBoolToVisibilityConverter}}">
-                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.run_test'}" ToolTip.ShowDelay="100" FontWeight="Normal" Height="32" Width="32" Padding="0" CornerRadius="6" Theme="{DynamicResource BorderlessButton}" IsVisible="{Binding Scenario.IsRunning,Converter={StaticResource ReverseBoolToVisibilityConverter}}" Foreground="{DynamicResource SemiColorSuccess}" Command="{Binding VerifyNodeCommand}">
-                            <controls1:FontIcon Foreground="{DynamicResource SemiColorSuccess}" FontFamily="{StaticResource FluentFont}" FontSize="18" Glyph="" />
-                        </Button>
-                        <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.stop_test'}" ToolTip.ShowDelay="100" FontWeight="Normal" Height="32" Width="32" Padding="0" CornerRadius="6" Theme="{DynamicResource BorderlessButton}" IsVisible="{Binding Scenario.IsRunning}" Command="{Binding StopCustomScenarioCommand}">
-                            <controls1:FontIcon Foreground="{DynamicResource SemiColorDanger}" FontFamily="{StaticResource FluentFont}" FontSize="18" Glyph="" />
-                        </Button>
-                    </ItemsControl>
-
-                    <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.save'}" ToolTip.ShowDelay="100" FontWeight="Normal" Height="32" Width="32" Padding="0" CornerRadius="6" Theme="{DynamicResource BorderlessButton}" Command="{Binding SaveCustomScenarioCommand}">
-                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" FontSize="18" />
-                    </Button>
-                    <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.exit_and_save'}" ToolTip.ShowDelay="100" FontWeight="Normal" Height="32" Width="32" Padding="0" CornerRadius="6" Theme="{DynamicResource BorderlessButton}" Command="{Binding SaveAndQuitCustomScenarioCommand}" CommandParameter="{Binding $parent[u:UrsaWindow]}">
-                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="" FontSize="18" />
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Grid>
     </Grid>
-
-
 </u:UrsaWindow>

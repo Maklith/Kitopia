@@ -14,6 +14,8 @@ using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
+using Mat = OpenCvSharp.Mat;
+using PluginCore.SearchWindow.InputData;
 
 namespace KitopiaTest.CustomScenario;
 
@@ -256,7 +258,7 @@ public sealed class ScenarioExecutionTests
     }
 
     [TestMethod]
-    public void InputVariableGet_OutputsTheValue()
+    public void InputVariableGet_OutputsTheValueAndFailsWhenDefinitionIsRemoved()
     {
         var node = new ScenarioMethod(ScenarioMethodType.InputVariableGet)
             { ValueName = "name", ValueDataType = typeof(string) }.GenerateNode();
@@ -267,6 +269,11 @@ public sealed class ScenarioExecutionTests
             new ObservableDictionary<string, CustomScenarioValue>(),
             new ObservableDictionary<string, CustomScenarioValue>(), inputs));
         Assert.AreEqual("Kitopia", node.Output[1].InputObject.Value);
+
+        inputs.Remove("name");
+        Assert.IsFalse(node.Invoke(CancellationToken.None, [],
+            new ObservableDictionary<string, CustomScenarioValue>(),
+            new ObservableDictionary<string, CustomScenarioValue>(), inputs));
     }
 
     [TestMethod]
@@ -363,11 +370,241 @@ public sealed class ScenarioExecutionTests
     [TestMethod]
     public void VariableTypes_StringIsAvailableAndFlowIsExcluded()
     {
-        var types = CustomScenarioGlobe.GetAllCouldUseTypeInValue.Select(value => value.Type).ToArray();
+        var types = CustomScenarioGlobe.GetValueTypes(forInput: false).Select(value => value.Type).ToArray();
 
         CollectionAssert.Contains(types, typeof(string));
         CollectionAssert.Contains(types, typeof(int));
         CollectionAssert.DoesNotContain(types, typeof(NodeConnectorClass));
+        CollectionAssert.DoesNotContain(types, typeof(ScreenCaptureResult));
+        CollectionAssert.Contains(CustomScenarioGlobe.GetValueTypes(forInput: true).Select(value => value.Type).ToArray(),
+            typeof(ScreenCaptureResult));
+    }
+
+    [TestMethod]
+    public async Task Editor_InputRequirementsChange_UpdatesEntryCompatibility()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            try
+            {
+                var screenshot = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.ScreenCapture);
+                var quickMenu = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.QuickMenu);
+                editor.InputValues.Add("capture", new CustomScenarioValue(typeof(ScreenCaptureResult), null!));
+                Assert.IsTrue(screenshot.IsCompatible);
+                Assert.IsFalse(quickMenu.IsCompatible);
+                Assert.IsFalse(quickMenu.CanSelect);
+                Assert.IsFalse(quickMenu.IsSelected);
+                Assert.IsTrue(editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Home)
+                    .RequiresInputAdapter);
+                editor.InputValues.Add("paths", new CustomScenarioValue(typeof(IReadOnlyList<string>), null!));
+                Assert.IsFalse(screenshot.IsCompatible);
+                Assert.IsFalse(screenshot.CanSelect);
+                editor.InputValues.Clear();
+                Assert.IsTrue(editor.VerifyNodeCommand.CanExecute(null));
+                Assert.IsTrue(screenshot.IsCompatible);
+                Assert.IsFalse(quickMenu.CanSelect);
+                Assert.IsTrue(editor.IsModified);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow(ActionSurface.Search, false)]
+    [DataRow(ActionSurface.QuickMenu, false)]
+    [DataRow(ActionSurface.Explorer, true)]
+    [DataRow(ActionSurface.ScreenCapture, true)]
+    public async Task Editor_SelectEntry_AddsInputsAndRemovesThemWhenDeselected(ActionSurface surface, bool homeAvailable)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            try
+            {
+                var entry = editor.ActionSurfaceOptions.Single(option => option.Surface == surface);
+                var home = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Home);
+                Assert.IsFalse(entry.IsSelected);
+                Assert.AreEqual(homeAvailable, entry.CanSelect);
+                if (!homeAvailable) home.IsSelected = false;
+                Assert.IsTrue(entry.CanSelect);
+                entry.IsSelected = true;
+                (string Name, Type Type)[] expected = surface switch
+                {
+                    ActionSurface.Search => [("text", typeof(string)), ("inputs", typeof(InputData[]))],
+                    ActionSurface.QuickMenu => [("sourceWindow", typeof(nint))],
+                    ActionSurface.Explorer => [("files", typeof(IReadOnlyList<string>))],
+                    _ => [("capture", typeof(ScreenCaptureResult)), ("image", typeof(Mat))]
+                };
+                Assert.AreEqual(homeAvailable, editor.VerifyNodeCommand.CanExecute(null));
+                Assert.IsTrue(entry.IsSelected);
+                Assert.AreEqual(expected.Length, editor.InputValues.Count);
+                foreach (var (name, type) in expected)
+                    Assert.AreEqual(type, editor.InputValues[name].SerializeType);
+                Assert.AreEqual(homeAvailable, home.IsSelected);
+                Assert.AreEqual(homeAvailable, home.RequiresInputAdapter);
+                Assert.IsTrue(editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Scenario).IsSelected);
+                Assert.IsTrue(editor.IsModified);
+
+                entry.IsSelected = false;
+                Assert.AreEqual(0, editor.InputValues.Count);
+                Assert.IsTrue(editor.VerifyNodeCommand.CanExecute(null));
+                entry.IsSelected = true;
+                Assert.AreEqual(expected.Length, editor.InputValues.Count);
+                foreach (var (name, type) in expected)
+                    Assert.AreEqual(type, editor.InputValues[name].SerializeType);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Editor_SelectEntryThatWouldDisableExistingEntry_IsRejected()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            try
+            {
+                var home = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Home);
+                var quickMenu = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.QuickMenu);
+
+                Assert.IsTrue(home.IsSelected);
+                Assert.IsFalse(quickMenu.CanSelect);
+                quickMenu.IsSelected = true;
+
+                Assert.IsFalse(quickMenu.IsSelected);
+                Assert.IsTrue(home.IsSelected);
+                Assert.IsEmpty(editor.InputValues);
+                Assert.IsFalse(editor.IsModified);
+
+                home.IsSelected = false;
+                Assert.IsTrue(quickMenu.CanSelect);
+                quickMenu.IsSelected = true;
+                Assert.IsTrue(quickMenu.IsSelected);
+                Assert.IsFalse(home.CanSelect);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Editor_DeselectingEntryPreservesManualInputs()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            try
+            {
+                var manualInput = new CustomScenarioValue(typeof(string), null!);
+                editor.InputValues.Add("customText", manualInput);
+                var search = editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Search);
+
+                Assert.IsTrue(search.CanSelect);
+                search.IsSelected = true;
+                Assert.AreSame(manualInput, editor.InputValues["customText"]);
+                Assert.AreEqual(typeof(InputData[]), editor.InputValues["inputs"].SerializeType);
+
+                search.IsSelected = false;
+
+                Assert.AreEqual(1, editor.InputValues.Count);
+                Assert.AreSame(manualInput, editor.InputValues["customText"]);
+
+                search.IsSelected = true;
+                editor.InputValues.Remove("inputs");
+                var manualItems = new CustomScenarioValue(typeof(InputData[]), null!);
+                editor.InputValues.Add("inputs", manualItems);
+                search.IsSelected = false;
+
+                Assert.AreEqual(2, editor.InputValues.Count);
+                Assert.AreSame(manualItems, editor.InputValues["inputs"]);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow(ActionSurface.ScreenCapture)]
+    [DataRow(ActionSurface.Explorer)]
+    public async Task Editor_SelectEntry_ReusesTypedInputsAndAvoidsNameCollisions(ActionSurface surface)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            try
+            {
+                var existing = new CustomScenarioValue(surface == ActionSurface.ScreenCapture
+                    ? typeof(ScreenCaptureResult) : typeof(string[]), null!);
+                editor.InputValues.Add("image", existing);
+                editor.ActionSurfaceOptions.Single(option => option.Surface == surface).IsSelected = true;
+                Assert.AreSame(existing, editor.InputValues["image"]);
+                Assert.AreEqual(surface == ActionSurface.ScreenCapture ? 2 : 1, editor.InputValues.Count);
+                if (surface == ActionSurface.ScreenCapture)
+                    Assert.AreEqual(typeof(Mat), editor.InputValues["image2"].SerializeType);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Editor_LoadExistingScenario_UsesDeclaredInputsWithoutInjectingEntryDefaults(bool hasInputs)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            var initial = editor.Scenario;
+            using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
+            if (hasInputs) scenario.InputValue.Add("region", new CustomScenarioValue(typeof(ScreenCaptureResult), null!));
+            try
+            {
+                editor.Load(scenario);
+                Assert.AreEqual(hasInputs ? 1 : 0, editor.InputValues.Count);
+                Assert.IsFalse(scenario.IsHaveInputValue);
+                Assert.AreEqual(!hasInputs, editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.QuickMenu).IsSelected);
+                Assert.IsTrue(editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Search).IsSelected);
+                Assert.AreEqual(hasInputs, editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.Home).RequiresInputAdapter);
+                Assert.AreEqual(hasInputs, editor.IsModified);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                initial.Dispose();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
     }
 
     [TestMethod]

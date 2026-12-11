@@ -1,0 +1,514 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+        xmlns:viewModelBase="clr-namespace:NodifyM.Avalonia.ViewModelBase;assembly=NodifyM.Avalonia">
+    <Styles.Resources>
+        <ControlTemplate x:Key="KitopiaConnectorThumbTemplate" TargetType="TemplatedControl">
+            <Ellipse Width="12"
+                     Height="12"
+                     Stroke="{TemplateBinding BorderBrush}"
+                     Fill="{TemplateBinding Background}"
+                     StrokeThickness="2" />
+        </ControlTemplate>
+
+        <SolidColorBrush x:Key="NodifyEditor.BackgroundBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="NodifyEditor.SelectionRectangleStrokeBrush" Color="{DynamicResource KitopiaAccentColor}" />
+        <SolidColorBrush x:Key="NodifyEditor.SelectionRectangleBackgroundBrush" Color="{DynamicResource KitopiaAccentColor}" Opacity="0.12" />
+        <SolidColorBrush x:Key="NodifyEditor.AlignmentLineBrush" Color="{DynamicResource KitopiaAccentColor}" Opacity="0.75" />
+        <SolidColorBrush x:Key="GridLinesColorBrush" Color="{DynamicResource SemiGrey2Color}" Opacity="0.22" />
+    </Styles.Resources>
+
+    <!-- Nodify Editor Canvas -->
+    <Style Selector="controls|NodifyEditor">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="AlignmentLineTemplate">
+            <DataTemplate DataType="viewModelBase:AlignmentLineViewModel">
+                <Line StrokeThickness="1"
+                      Stroke="{DynamicResource NodifyEditor.AlignmentLineBrush}"
+                      StartPoint="{Binding Start}"
+                      EndPoint="{Binding End}"
+                      IsVisible="{Binding IsVisible}" />
+            </DataTemplate>
+        </Setter>
+        <Setter Property="Template">
+            <ControlTemplate TargetType="controls:NodifyEditor">
+                <Border BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}">
+                    <Canvas Background="{TemplateBinding Background}">
+                        <Rectangle x:Name="SelectionRent"
+                                   IsVisible="False"
+                                   Stroke="{DynamicResource NodifyEditor.SelectionRectangleStrokeBrush}"
+                                   Fill="{DynamicResource NodifyEditor.SelectionRectangleBackgroundBrush}"
+                                   StrokeThickness="1.5" />
+                        <ItemsPresenter RenderTransform="{TemplateBinding ViewTranslateTransform}"
+                                        ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        <ContentPresenter ZIndex="-2" ContentTemplate="{TemplateBinding GridLineTemplate}" />
+                        <ContentPresenter Name="PendingConnection"
+                                          Content="{TemplateBinding PendingConnection}"
+                                          ContentTemplate="{TemplateBinding PendingConnectionTemplate}" />
+                        <ItemsControl ItemsSource="{TemplateBinding Connections}"
+                                      ItemTemplate="{TemplateBinding ConnectionTemplate}"
+                                      IsTabStop="False">
+                            <ItemsControl.Styles>
+                                <Style Selector="ItemsControl">
+                                    <Setter Property="ZIndex" Value="-1" />
+                                </Style>
+                            </ItemsControl.Styles>
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="{Binding $parent[Canvas].Bounds.Width}"
+                                            Height="{Binding $parent[Canvas].Bounds.Height}"
+                                            RenderTransform="{Binding $parent[controls:NodifyEditor].ViewTranslateTransform}" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                        <ItemsControl ItemsSource="{TemplateBinding AlignmentLine}"
+                                      ItemTemplate="{TemplateBinding AlignmentLineTemplate}"
+                                      IsTabStop="False">
+                            <ItemsControl.Styles>
+                                <Style Selector="ItemsControl">
+                                    <Setter Property="ZIndex" Value="2" />
+                                </Style>
+                            </ItemsControl.Styles>
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="{Binding $parent[Canvas].Bounds.Width}"
+                                            Height="{Binding $parent[Canvas].Bounds.Height}"
+                                            RenderTransform="{Binding $parent[controls:NodifyEditor].ViewTranslateTransform}" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </Canvas>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <!-- Node Card (Fluent Design 2 Layer 1 Card) -->
+    <Style Selector="controls|Node">
+        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        <Setter Property="ContentBrush">
+            <Setter.Value>
+                <SolidColorBrush Color="Transparent" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="HeaderBrush" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="FooterBrush" Value="{DynamicResource KitopiaPopoverCanvasBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="MinWidth" Value="160" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="Location" x:DataType="viewModelBase:NodeViewModelBase" Value="{Binding Location}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="NodeRootBorder"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        Padding="{TemplateBinding Padding}"
+                        BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
+                        CornerRadius="10">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                            <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                        </Transitions>
+                    </Border.Transitions>
+                    <Grid>
+                        <Grid.Styles>
+                            <Style Selector="Thumb">
+                                <Setter Property="Width" Value="10" />
+                                <Setter Property="Height" Value="10" />
+                                <Setter Property="IsVisible" Value="False" />
+                                <Setter Property="Template">
+                                    <ControlTemplate>
+                                        <Ellipse Width="{TemplateBinding Width}"
+                                                 Height="{TemplateBinding Height}"
+                                                 Fill="{TemplateBinding Background}" />
+                                    </ControlTemplate>
+                                </Setter>
+                            </Style>
+                        </Grid.Styles>
+
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Header -->
+                        <Border Name="NodeHeaderBorder"
+                                IsVisible="{TemplateBinding Header, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                Background="{TemplateBinding HeaderBrush}"
+                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                BorderThickness="0,0,0,1"
+                                CornerRadius="9,9,0,0"
+                                Padding="12,8">
+                            <ContentPresenter Name="HeaderContentPresenter"
+                                              HorizontalAlignment="Stretch"
+                                              Content="{TemplateBinding Header}" />
+                        </Border>
+
+                        <!-- Body -->
+                        <Grid Grid.Row="1" Margin="0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ItemsControl ItemsSource="{TemplateBinding Input}"
+                                          VerticalAlignment="Top"
+                                          ItemTemplate="{TemplateBinding InputConnectorTemplate}"
+                                          Focusable="False" />
+
+                            <Border Grid.Column="1"
+                                    MinWidth="12"
+                                    Background="{TemplateBinding ContentBrush}">
+                                <ContentPresenter Content="{TemplateBinding Content}" />
+                            </Border>
+
+                            <ItemsControl ItemsSource="{TemplateBinding Output}"
+                                          VerticalAlignment="Top"
+                                          ItemTemplate="{TemplateBinding OutputConnectorTemplate}"
+                                          Grid.Column="2"
+                                          Focusable="False" />
+                        </Grid>
+
+                        <!-- Footer -->
+                        <Border IsVisible="{TemplateBinding Footer, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                Background="{TemplateBinding FooterBrush}"
+                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                CornerRadius="0,0,9,9"
+                                Grid.Row="2"
+                                Padding="12,6">
+                            <ContentPresenter Name="FooterContentPresenter"
+                                              HorizontalAlignment="Center"
+                                              Content="{TemplateBinding Footer}" />
+                        </Border>
+
+                        <!-- Resize Thumbs -->
+                        <Thumb Name="PART_TopLeft" Cursor="TopLeftCorner" Grid.Row="0" Grid.RowSpan="3"
+                               HorizontalAlignment="Left" VerticalAlignment="Top"
+                               Margin="-5,-5,0,0" Background="{TemplateBinding BorderBrush}" />
+                        <Thumb Name="PART_TopRight" Cursor="TopRightCorner" Grid.Row="0" Grid.RowSpan="3"
+                               HorizontalAlignment="Right" VerticalAlignment="Top"
+                               Margin="0,-5,-5,0" Background="{TemplateBinding BorderBrush}" />
+                        <Thumb Name="PART_BottomLeft" Cursor="BottomLeftCorner" Grid.Row="0" Grid.RowSpan="3"
+                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                               Margin="-5,0,0,-5" Background="{TemplateBinding BorderBrush}" />
+                        <Thumb Name="PART_BottomRight" Cursor="BottomRightCorner" Grid.Row="0" Grid.RowSpan="3"
+                               HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                               Margin="0,0,-5,-5" Background="{TemplateBinding BorderBrush}" />
+                    </Grid>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="controls|Node.Editor">
+        <Setter Property="MinWidth" Value="180" />
+    </Style>
+
+    <Style Selector="controls|Node.View">
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="controls|Node.View /template/ Border#NodeHeaderBorder">
+        <Setter Property="Padding" Value="10,6" />
+    </Style>
+
+    <Style Selector="controls|Node.Status0">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <Style Selector="controls|Node.Status1">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeSuccessForeground}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+
+    <Style Selector="controls|Node.Status2">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+
+    <Style Selector="controls|Node.Status3">
+        <Setter Property="BorderBrush" Value="#D97706" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+
+    <Style Selector="controls|Node[IsSelected=False]:pointerover">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
+    </Style>
+
+    <Style Selector="controls|Node[IsSelected=False]:pointerover /template/ Border#NodeRootBorder">
+        <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
+    </Style>
+
+    <Style Selector="controls|Node.View:pointerover">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="controls|Node[IsSelected=True]">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <Style Selector="controls|Node[IsSelected=True] /template/ Border#NodeRootBorder">
+        <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
+    </Style>
+
+    <Style Selector="controls|Node[IsSelected=True][IsResize=True] /template/ Thumb">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+
+    <!-- NodeInput & NodeOutput Connectors -->
+    <Style Selector="controls|NodeInput">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="ConnectorTemplate" Value="{StaticResource KitopiaConnectorThumbTemplate}" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="controls:NodeInput">
+                <Grid Background="{TemplateBinding Background}">
+                    <Border IsVisible="False"
+                            x:Name="Highlight"
+                            Background="{DynamicResource KitopiaPrimaryLightBrush}" />
+                    <StackPanel Orientation="Horizontal"
+                                Margin="{TemplateBinding Padding}">
+                        <TemplatedControl x:Name="PART_Connector"
+                                          Focusable="False"
+                                          Margin="0,0,5,0"
+                                          VerticalAlignment="Center"
+                                          Background="Transparent"
+                                          BorderBrush="{TemplateBinding BorderBrush}"
+                                          Template="{TemplateBinding ConnectorTemplate}" />
+                        <ContentPresenter Content="{TemplateBinding Header}" />
+                    </StackPanel>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="controls|NodeInput:pointerover /template/ TemplatedControl#PART_Connector">
+        <Setter Property="RenderTransform" Value="scale(1.15)" />
+    </Style>
+
+    <Style Selector="controls|NodeOutput">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="ConnectorTemplate" Value="{StaticResource KitopiaConnectorThumbTemplate}" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="controls:NodeOutput">
+                <Grid Background="{TemplateBinding Background}">
+                    <Border IsVisible="False"
+                            x:Name="Highlight"
+                            Background="{DynamicResource KitopiaPrimaryLightBrush}" />
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Header}" />
+                        <TemplatedControl x:Name="PART_Connector"
+                                          Focusable="False"
+                                          Margin="5,0,0,0"
+                                          VerticalAlignment="Center"
+                                          Background="Transparent"
+                                          BorderBrush="{TemplateBinding BorderBrush}"
+                                          Template="{TemplateBinding ConnectorTemplate}" />
+                    </StackPanel>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="controls|NodeOutput:pointerover /template/ TemplatedControl#PART_Connector">
+        <Setter Property="RenderTransform" Value="scale(1.15)" />
+    </Style>
+
+    <!-- KnotNode & Standalone Connector -->
+    <Style Selector="controls|KnotNode">
+        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="{x:Type controls:KnotNode}">
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        Padding="{TemplateBinding Padding}"
+                        BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
+                        CornerRadius="9999">
+                    <ContentPresenter Cursor="Arrow"
+                                      x:Name="PART_Connector"
+                                      x:DataType="viewModelBase:KnotNodeViewModel"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="controls|Connector">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Width" Value="12" />
+        <Setter Property="Height" Value="12" />
+    </Style>
+
+    <!-- Connections -->
+    <Style Selector="controls|Connection">
+        <Setter Property="StrokeThickness" Value="2.2" />
+        <Setter Property="Stroke" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Fill" Value="{DynamicResource KitopiaPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="controls|Connection:pointerover">
+        <Setter Property="StrokeThickness" Value="3" />
+        <Setter Property="Stroke" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
+        <Setter Property="Fill" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
+    </Style>
+
+    <Style Selector="controls|PendingConnection">
+        <Setter Property="StrokeThickness" Value="2.2" />
+        <Setter Property="Stroke" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="controls:PendingConnection">
+                <Canvas Width="{Binding $parent[Canvas].Bounds.Width}"
+                        Height="{Binding $parent[Canvas].Bounds.Height}"
+                        RenderTransform="{Binding $parent[controls:NodifyEditor].ViewTranslateTransform}"
+                        x:DataType="Canvas">
+                    <controls:Connection
+                        Source="{Binding RelativeSource={RelativeSource AncestorType=controls:PendingConnection}, Path=SourceAnchor}"
+                        Target="{Binding RelativeSource={RelativeSource AncestorType=controls:PendingConnection}, Path=TargetAnchor}"
+                        Stroke="{TemplateBinding Stroke}"
+                        StrokeThickness="{TemplateBinding StrokeThickness}"
+                        StrokeDashArray="{TemplateBinding StrokeDashArray}"
+                        Direction="{TemplateBinding Direction}"
+                        Spacing="0"
+                        ArrowSize="0 0"
+                        SourceOffsetMode="None"
+                        TargetOffsetMode="None" />
+                    <Border Background="{TemplateBinding Background}"
+                            Canvas.Left="{Binding TargetAnchor.X, RelativeSource={RelativeSource TemplatedParent}}"
+                            Canvas.Top="{Binding TargetAnchor.Y, RelativeSource={RelativeSource TemplatedParent}}"
+                            IsVisible="{TemplateBinding EnablePreview}"
+                            Padding="{TemplateBinding Padding}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BoxShadow="{DynamicResource KitopiaModalBoxShadow}"
+                            CornerRadius="6"
+                            Margin="15">
+                        <ContentPresenter Content="{TemplateBinding Content}" />
+                    </Border>
+                </Canvas>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <!-- Segmented Sidebar TabControl -->
+    <Style Selector="TabControl.kitopia-segmented-tabs">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="ItemsPanel">
+            <ItemsPanelTemplate>
+                <UniformGrid Columns="3" />
+            </ItemsPanelTemplate>
+        </Setter>
+        <Setter Property="Template">
+            <ControlTemplate TargetType="TabControl">
+                <Grid RowDefinitions="Auto,*">
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="4"
+                            Margin="0,0,0,10">
+                        <ItemsPresenter Name="PART_ItemsPresenter"
+                                        ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </Border>
+                    <ContentPresenter Grid.Row="1"
+                                      Name="PART_SelectedContentHost"
+                                      Content="{TemplateBinding SelectedContent}"
+                                      ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="TabControl.kitopia-segmented-tabs TabItem">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="TabItem">
+                <Border Name="PART_TabBorder"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}"
+                        MinHeight="{TemplateBinding MinHeight}">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                        </Transitions>
+                    </Border.Transitions>
+                    <ContentPresenter Name="PART_ContentPresenter"
+                                      Content="{TemplateBinding Header}"
+                                      ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="TabControl.kitopia-segmented-tabs TabItem:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaControlHoverBackgroundBrush}" />
+    </Style>
+
+    <Style Selector="TabControl.kitopia-segmented-tabs TabItem:selected">
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- Node Library Category Expanders -->
+    <Style Selector="ScrollViewer.kitopia-node-palette Expander">
+        <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+
+    <Style Selector="ScrollViewer.kitopia-node-palette Expander Expander">
+        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCanvasBrush}" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="Margin" Value="0,2" />
+    </Style>
+</Styles>

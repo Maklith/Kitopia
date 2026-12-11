@@ -14,8 +14,10 @@ using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
+using OpenCvSharp;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.SearchWindow.InputData;
 using Serilog;
 
 #endregion
@@ -53,9 +55,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     [JsonIgnore] [ObservableProperty] private bool _hasInit = true;
     [JsonIgnore] [ObservableProperty] private string? _initError;
-    [JsonIgnore] [ObservableProperty] private ObservableDictionary<string, CustomScenarioValue> _inputValue = new();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRunManually))]
+    private ObservableDictionary<string, CustomScenarioValue> _inputValue = new();
 
-    [JsonIgnore] [ObservableProperty] private bool _isHaveInputValue;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRunManually))]
+    private bool _isHaveInputValue;
 
     [JsonIgnore] [ObservableProperty] private ObservableCollection<string> _keys = new();
 
@@ -91,6 +97,15 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     public string Uuid { get; init; } = Guid.NewGuid()
         .ToString();
 
+    internal const ActionSurface DefaultActionSurfaces =
+        ActionSurface.Home | ActionSurface.Search | ActionSurface.QuickMenu | ActionSurface.Scenario;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ActionSurface? ActionSurfaces { get; set; }
+
+    [JsonInclude]
+    internal HashSet<string> AutoCreatedInputNames { get; private set; } = new(StringComparer.Ordinal);
+
     [JsonIgnore]
     public ActionDefinition Definition => new()
     {
@@ -100,12 +115,85 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         Category = "lang.kitopia.scenarios",
         IconSymbol = 0xe065,
         Order = 500,
-        Surfaces = ActionSurface.Home | ActionSurface.Search | ActionSurface.QuickMenu | ActionSurface.Scenario,
+        Surfaces = (ActionSurfaces ?? DefaultActionSurfaces) & CompatibleActionSurfaces,
         Inputs = IsHaveInputValue
-            ? InputValue.Select(pair => new ActionInputDefinition(pair.Key, ActionInputType.Value,
-                Required: true, RequestIfMissing: true)).ToArray()
+            ? InputValue.Select(pair =>
+            {
+                var type = GetActionInputType(pair.Value.SerializeType);
+                return new ActionInputDefinition(pair.Key, type, Required: true,
+                    Multiple: type == ActionInputType.Files,
+                    RequestIfMissing: type is ActionInputType.Files or ActionInputType.Image or ActionInputType.ScreenCapture);
+            }).ToArray()
             : []
     };
+
+    [JsonIgnore]
+    public bool CanRunManually => (CompatibleActionSurfaces & ActionSurface.Home) != 0;
+
+    internal ActionSurface CompatibleActionSurfaces => GetCompatibleActionSurfaces(
+        IsHaveInputValue ? InputValue.Values.Select(input => input.SerializeType) : []);
+
+    internal static ActionSurface GetCompatibleActionSurfaces(IEnumerable<Type> inputTypes)
+    {
+        var compatible = DefaultActionSurfaces | ActionSurface.Explorer | ActionSurface.ScreenCapture;
+        foreach (var type in inputTypes)
+        {
+            compatible &= GetActionInputType(type) switch
+            {
+                ActionInputType.ScreenCapture or ActionInputType.Image =>
+                    ActionSurface.Home | ActionSurface.Search | ActionSurface.ScreenCapture | ActionSurface.Scenario,
+                ActionInputType.Files => DefaultActionSurfaces | ActionSurface.Explorer,
+                ActionInputType.Window => ActionSurface.QuickMenu | ActionSurface.Scenario,
+                ActionInputType.Text => ActionSurface.Search | ActionSurface.Scenario,
+                _ when type == typeof(InputData[]) => ActionSurface.Search | ActionSurface.Scenario,
+                _ => ActionSurface.Scenario
+            };
+        }
+        return compatible;
+    }
+
+    private static ActionInputType GetActionInputType(Type type)
+    {
+        if (type == typeof(ScreenCaptureResult)) return ActionInputType.ScreenCapture;
+        if (type == typeof(Mat)) return ActionInputType.Image;
+        if (type == typeof(string[]) || type == typeof(IReadOnlyList<string>)) return ActionInputType.Files;
+        if (type == typeof(nint)) return ActionInputType.Window;
+        return type == typeof(string) ? ActionInputType.Text : ActionInputType.Value;
+    }
+
+    internal ActionContext BindSurfaceInputs(ActionContext context)
+    {
+        if (!IsHaveInputValue || context.Origin == ActionOrigin.Scenario || context.Values.Count == 0)
+            return context;
+
+        var values = new Dictionary<string, object?>(context.Values, StringComparer.Ordinal);
+        var searchInputs = context.GetValue<InputData[]>("inputs");
+        foreach (var (name, input) in InputValue)
+        {
+            if (context.GetValue(name) is { } supplied &&
+                (input.SerializeType.IsInstanceOfType(supplied) ||
+                 input.SerializeType == typeof(string[]) && supplied is IReadOnlyList<string>))
+                continue;
+
+            var suppliedBySurface = GetActionInputType(input.SerializeType) switch
+            {
+                ActionInputType.ScreenCapture => context.GetValue("capture"),
+                ActionInputType.Image => context.GetValue<Mat>("image") ?? searchInputs?
+                    .Where(item => item.InputType == InputType.图像).Select(item => item.Data).OfType<Mat>().FirstOrDefault(),
+                ActionInputType.Files => context.GetValue<IReadOnlyList<string>>("files") ?? searchInputs?
+                    .Where(item => item.InputType is InputType.文件 or InputType.目录)
+                    .Select(item => item.Data).OfType<string>().ToArray(),
+                ActionInputType.Window => context.GetValue("sourceWindow"),
+                ActionInputType.Text => context.GetValue("text"),
+                _ when input.SerializeType == typeof(InputData[]) => searchInputs,
+                _ => null
+            };
+            if (suppliedBySurface is not null) values[name] = suppliedBySurface;
+            else values.Remove(name);
+        }
+
+        return new ActionContext(context.Origin, values, context.Query);
+    }
 
     public ActionAvailability GetAvailability(ActionContext context) =>
         _disposed ? ActionAvailability.Unavailable("情景已卸载。") :
@@ -158,6 +246,29 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
         set => TempValue = value ?? new ObservableDictionary<string, CustomScenarioValue>();
     }
+    internal bool SaveEditedEntries(ActionSurface surfaces,
+        ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreatedInputNames)
+    {
+        lock (_runGate)
+        {
+            var previousSurfaces = ActionSurfaces;
+            var previousInputs = InputValue;
+            var previousHasInputs = IsHaveInputValue;
+            var previousAutoCreatedInputNames = AutoCreatedInputNames;
+            ActionSurfaces = surfaces;
+            InputValue = inputs;
+            IsHaveInputValue = inputs.Count != 0;
+            AutoCreatedInputNames = autoCreatedInputNames;
+            if (CustomScenarioManger.Save(this)) return true;
+
+            ActionSurfaces = previousSurfaces;
+            InputValue = previousInputs;
+            IsHaveInputValue = previousHasInputs;
+            AutoCreatedInputNames = previousAutoCreatedInputNames;
+            return false;
+        }
+    }
+
     public event EventHandler Saved;
 
     internal void NotifySaved() {
@@ -292,7 +403,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
 
     private void CustomScenarioPropertyChangedEventHandler(object? s, PropertyChangedEventArgs e) {
-        if (e.PropertyName == nameof(IsRunning)) return;
+        if (e.PropertyName is nameof(IsRunning) or nameof(LastRun) or nameof(InputValue) or nameof(IsHaveInputValue) or
+            nameof(CanRunManually)) return;
         if (s is CustomScenario) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
                 { Type = 1, Name = nameof(e), CustomScenario = this });
@@ -427,6 +539,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 value = oldValue.Value;
 
             var type = definition.SerializeType;
+            if (type == typeof(string[]) && value is IReadOnlyList<string> paths && value is not string[])
+                value = paths.ToArray();
+
             if ((value is null && type.IsValueType && Nullable.GetUnderlyingType(type) is null) ||
                 (value is not null && !type.IsInstanceOfType(value)))
                 return false;

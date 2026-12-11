@@ -8,6 +8,7 @@ using Kitopia.Desktop.Features.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
+using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
 namespace Kitopia.Desktop.Features.Services.Plugin;
 
@@ -44,10 +45,17 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
         return true;
     }
 
-    public async ValueTask ExecuteAsync(
+    public ValueTask ExecuteAsync(string actionId, ActionContext context, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(actionId, context, cancellationToken, manualScenario: null);
+
+    internal ValueTask RunScenarioManuallyAsync(Scenario scenario, CancellationToken cancellationToken) =>
+        ExecuteAsync(scenario.Definition.Id, new ActionContext(ActionOrigin.Home), cancellationToken, scenario);
+
+    private async ValueTask ExecuteAsync(
         string actionId,
         ActionContext context,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        Scenario? manualScenario)
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
@@ -66,18 +74,25 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
             ActionOrigin.Startup => ActionSurface.Explorer,
             _ => ActionSurface.None
         };
-        if ((action.Definition.Surfaces & allowedSurfaces) == 0)
+        var definition = action.Definition;
+        if (manualScenario is not null ? !ReferenceEquals(action, manualScenario) || !manualScenario.CanRunManually :
+            (definition.Surfaces & allowedSurfaces) == 0)
             throw new InvalidOperationException($"Action '{actionId}' is not available from {context.Origin}.");
+
+        if (action is Scenario scenario)
+            context = scenario.BindSurfaceInputs(context);
 
         var availability = action.GetAvailability(context);
         if (!availability.IsAvailable)
             throw new InvalidOperationException(availability.Reason ?? $"Action '{actionId}' is not available.");
 
         var values = new Dictionary<string, object?>(context.Values);
-        Mat? ownedCapture = null;
+        List<Mat>? ownedImages = null;
+        ScreenCaptureResult? sharedCapture = null;
+        var autoCreatedInputs = (action as Scenario)?.AutoCreatedInputNames;
         try
         {
-            foreach (var input in action.Definition.Inputs)
+            foreach (var input in definition.Inputs)
             {
                 values.TryGetValue(input.Name, out var value);
                 if (value is not null && !IsValid(input, value))
@@ -90,16 +105,22 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
                     {
                         var files = await Dispatcher.UIThread.InvokeAsync(() =>
                             services.GetRequiredService<IFeatureFilePicker>().PickFilesAsync(
-                                action.Definition.Name, input.Multiple, cancellationToken));
+                                definition.Name, input.Multiple, cancellationToken));
                         value = files;
                     }
                     else if (input.Type is ActionInputType.ScreenCapture or ActionInputType.Image)
                     {
-                        var capture = await Dispatcher.UIThread.InvokeAsync(() =>
-                            services.GetRequiredService<IScreenCaptureWindow>()
-                                .RequestUserSelectScreenBytesAsync(cancellationToken));
-                        ownedCapture = capture.Source;
-                        value = input.Type == ActionInputType.Image ? capture.Source : capture;
+                        var shareCapture = autoCreatedInputs?.Contains(input.Name) == true;
+                        var capture = shareCapture ? sharedCapture : null;
+                        if (capture is null)
+                        {
+                            capture = await Dispatcher.UIThread.InvokeAsync(() =>
+                                services.GetRequiredService<IScreenCaptureWindow>()
+                                    .RequestUserSelectScreenBytesAsync(cancellationToken));
+                            if (capture.Value.Source is { } image) (ownedImages ??= []).Add(image);
+                            if (shareCapture) sharedCapture = capture;
+                        }
+                        value = input.Type == ActionInputType.Image ? capture.Value.Source : capture.Value;
                     }
                     values[input.Name] = value;
                     if (!IsPresent(input, value)) throw new OperationCanceledException(cancellationToken);
@@ -115,7 +136,8 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
         }
         finally
         {
-            ownedCapture?.Dispose();
+            if (ownedImages is not null)
+                foreach (var image in ownedImages) image.Dispose();
         }
     }
 

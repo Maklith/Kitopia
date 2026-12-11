@@ -97,8 +97,16 @@
                                             <Button Classes="Primary" Content="{DynamicResource 'lang.kitopia.run'}"
                                                     Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
                                                     IsVisible="{Binding IsRunning,Converter={StaticResource reverseBoolToVisibilityConverter}}"
+                                                    IsEnabled="{Binding CanRunManually}"
+                                                    ToolTip.ShowOnDisabled="True"
                                                     Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RunCustomScenarioCommand}"
-                                                    CommandParameter="{Binding }" />
+                                                    CommandParameter="{Binding }">
+                                                <Button.Styles>
+                                                    <Style Selector="Button:disabled">
+                                                        <Setter Property="ToolTip.Tip" Value="{DynamicResource 'lang.kitopia.scenario_manual_run_requires_entry'}" />
+                                                    </Style>
+                                                </Button.Styles>
+                                            </Button>
                                             <Button Content="{DynamicResource 'lang.kitopia.upload'}" ToolTip.Tip="{DynamicResource 'lang.kitopia.upload_to_marketplace'}"
                                                     Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
                                                     Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).UploadScenarioCommand}"

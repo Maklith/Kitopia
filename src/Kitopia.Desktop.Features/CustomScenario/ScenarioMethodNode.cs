@@ -464,8 +464,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.InputVariableGet:
             {
-                if (inputValues.TryGetValue(ScenarioMethod.ValueName, out var input))
-                    Output[1].InputObject.Value = input.Value;
+                if (!inputValues.TryGetValue(ScenarioMethod.ValueName, out var input)) return false;
+                Output[1].InputObject.Value = input.Value;
 
                 break;
             }

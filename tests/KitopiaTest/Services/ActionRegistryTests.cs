@@ -1,3 +1,5 @@
+using Avalonia.Headless;
+using PluginCore.CustomScenario;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Microsoft.Extensions.DependencyInjection;
@@ -194,6 +196,67 @@ public sealed class ActionRegistryTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public async Task Execute_HomeScenarioFileInput_UsesExistingFilePicker()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(async () =>
+        {
+            using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
+            scenario.InputValue.Add("selectedFiles", new CustomScenarioValue(typeof(string[]), null!));
+            string[] files = ["first.txt", "second.txt"];
+            var picker = new RecordingPicker { Files = files };
+            using var services = new ServiceCollection().AddSingleton<IFeatureFilePicker>(picker).BuildServiceProvider();
+            var registry = new ActionRegistry(services);
+            var action = new TestAction("test/home-files", surfaces: ActionSurface.Home, inputs: scenario.Definition.Inputs);
+            using var registration = registry.Register(action);
+
+            await registry.ExecuteAsync(action.Definition.Id, new ActionContext(ActionOrigin.Home));
+
+            Assert.AreEqual(1, picker.Calls);
+            Assert.AreEqual(1, action.Executions);
+            Assert.AreSame(files, action.Context!.GetValue("selectedFiles"));
+            Assert.IsTrue(action.Definition.Inputs.Single().Multiple);
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task Execute_HomeActionWithIndependentImageInputs_CollectsAndDisposesBothImages()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(async () =>
+        {
+            using var first = new OpenCvSharp.Mat(4, 4, OpenCvSharp.MatType.CV_8UC4, OpenCvSharp.Scalar.Black);
+            using var second = first.Clone();
+            var picker = new ImagePicker(new Queue<OpenCvSharp.Mat>([first, second]));
+            using var services = new ServiceCollection().AddSingleton<IScreenCaptureWindow>(picker).BuildServiceProvider();
+            var registry = new ActionRegistry(services);
+            var action = new TestAction("test/compare", surfaces: ActionSurface.Home,
+                inputs: [new("first", ActionInputType.Image, Required: true, RequestIfMissing: true),
+                    new("second", ActionInputType.Image, Required: true, RequestIfMissing: true)])
+            {
+                Run = (_, _) =>
+                {
+                    Assert.IsFalse(first.IsDisposed);
+                    Assert.IsFalse(second.IsDisposed);
+                    return ValueTask.CompletedTask;
+                }
+            };
+            using var registration = registry.Register(action);
+
+            await registry.ExecuteAsync(action.Definition.Id, new(ActionOrigin.Home));
+
+            Assert.AreSame(first, action.Context!.GetValue("first"));
+            Assert.AreSame(second, action.Context.GetValue("second"));
+            Assert.IsTrue(first.IsDisposed);
+            Assert.IsTrue(second.IsDisposed);
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task Execute_AsynchronousFailureReachesCallerWithoutCompletingEarly()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
@@ -234,9 +297,20 @@ public sealed class ActionRegistryTests
         Assert.AreEqual(1, action.Executions);
     }
 
+    private sealed class ImagePicker(Queue<OpenCvSharp.Mat> images) : IScreenCaptureWindow
+    {
+        public void RequestUserSelectScreenBytes(Action<ScreenCaptureResult> action, Action canceled) =>
+            action(new ScreenCaptureResult { Source = images.Dequeue() });
+
+        public void CaptureScreen() => throw new NotSupportedException();
+        public void RequestUserSelectScreenInfo(Action<ScreenCaptureInfo> action) => throw new NotSupportedException();
+        public Task<ScreenCaptureInfo> GetScreenCaptureInfo() => throw new NotSupportedException();
+    }
+
     private sealed class RecordingPicker : IFeatureFilePicker
     {
         public int Calls { get; private set; }
+        public IReadOnlyList<string>? Files { get; init; }
         public Task<IReadOnlyList<string>> PickFoldersAsync(string title, bool allowMultiple, CancellationToken cancellationToken = default)
         {
             Calls++;
@@ -246,6 +320,7 @@ public sealed class ActionRegistryTests
         public Task<IReadOnlyList<string>> PickFilesAsync(string title, bool allowMultiple, CancellationToken cancellationToken = default)
         {
             Calls++;
+            if (Files is not null) return Task.FromResult(Files);
             throw new AssertFailedException("Noninteractive origins must never open a picker.");
         }
     }

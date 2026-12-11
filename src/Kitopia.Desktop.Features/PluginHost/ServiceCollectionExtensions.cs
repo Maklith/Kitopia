@@ -14,12 +14,13 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton<IActionRegistry>(provider =>
+        services.AddSingleton(provider =>
         {
             var registry = new ActionRegistry(provider);
             foreach (var action in KitopiaActions.Create(provider)) registry.Register(action);
             return registry;
         });
+        services.AddSingleton<IActionRegistry>(provider => provider.GetRequiredService<ActionRegistry>());
         services.AddSingleton<IPluginManger, PluginMangerService>();
         services.AddTransient<IPluginToolService, PluginToolService>();
         services.AddSingleton<ICustomScenarioPluginIntegration, CustomScenarioPluginIntegration>();

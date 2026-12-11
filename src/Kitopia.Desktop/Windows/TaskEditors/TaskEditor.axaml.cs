@@ -1,14 +1,17 @@
 #region
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using NodifyM.Avalonia.Events;
+using PluginCore.CustomScenario;
 using Ursa.Controls;
 using CustomScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 using DragDrop = Avalonia.Input.DragDrop;
@@ -28,13 +31,13 @@ public partial class TaskEditor : UrsaWindow
         InitializeComponent();
         Editor.AddHandler(DragDrop.DropEvent, NodifyEditor_Drop);
         Editor.AddHandler(KeyDownEvent, Editor_KeyDown);
-        
+
         // Track pointer position more reliably using Tunneling and handledEventsToo: true
         this.AddHandler(PointerMovedEvent, (sender, args) =>
         {
             _lastMousePosition = args.GetPosition(Editor);
         }, RoutingStrategies.Tunnel, true);
-        
+
         WeakReferenceMessenger.Default.Register<RequestNodeSearchMessage>(this, OnNodeSearchRequested);
     }
 
@@ -47,11 +50,11 @@ public partial class TaskEditor : UrsaWindow
         var searchWin = new TaskNodeSearchWindow();
         var vm = new TaskNodeSearchViewModel(message.Source, (TaskEditorViewModel)DataContext, canvasLocation);
         searchWin.DataContext = vm;
-        
+
         var visualEditor = (Visual)Editor;
         var screenPos = visualEditor.PointToScreen(point);
         searchWin.Position = screenPos;
-        
+
         searchWin.Show(this);
     }
 
@@ -118,5 +121,39 @@ public partial class TaskEditor : UrsaWindow
             var vm = (TaskEditorViewModel)DataContext;
             vm.SplitConnection(connection, e.SplitLocation);
         }
+    }
+
+    private void AutoTriggerCheckBox_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { DataContext: KeyValuePair<string, CustomScenarioTriggerInfo> trigger } checkBox ||
+            DataContext is not TaskEditorViewModel vm)
+        {
+            return;
+        }
+
+        var isEnabled = checkBox.IsChecked == true;
+        var scenario = vm.Scenario;
+        if (isEnabled == scenario.AutoTriggers.Contains(trigger.Key))
+        {
+            return;
+        }
+
+        WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
+        {
+            Type = 1,
+            Name = trigger.Key,
+            CustomScenario = scenario
+        });
+
+        if (isEnabled)
+        {
+            scenario.AutoTriggers.Add(trigger.Key);
+        }
+        else
+        {
+            scenario.AutoTriggers.Remove(trigger.Key);
+        }
+
+        vm.IsModified = true;
     }
 }

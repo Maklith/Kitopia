@@ -89,6 +89,8 @@ public partial class TaskEditorValueNodeShow : UserControl
                 values1.Remove(str.Key);
             });
         });
+        ValueTypeProperty.Changed.AddClassHandler<TaskEditorValueNodeShow>((control, _) =>
+            control.ValueTypePicker.ItemsSource = CustomScenarioGlobe.GetValueTypes(control.ValueType == ValueType.InputValue));
         ValueTypeToAddProperty.Changed.AddClassHandler<TaskEditorValueNodeShow>((x, e) =>
         {
             if (x.AddCommand is RelayCommand cmd)
@@ -104,6 +106,7 @@ public partial class TaskEditorValueNodeShow : UserControl
     public TaskEditorValueNodeShow()
     {
         InitializeComponent();
+        ValueTypePicker.ItemsSource = CustomScenarioGlobe.GetValueTypes(ValueType == ValueType.InputValue);
     }
 
     public ValueType ValueType

@@ -9,6 +9,7 @@ using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Plugin;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
@@ -41,8 +42,9 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private async Task RunCustomScenario(Scenario scenario, CancellationToken cancellationToken)
     {
-        await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(
-            $"scenario/{scenario.Uuid}", new ActionContext(ActionOrigin.Home), cancellationToken);
+        if (!scenario.CanRunManually) return;
+        await ServiceManager.Services.GetRequiredService<ActionRegistry>()
+            .RunScenarioManuallyAsync(scenario, cancellationToken);
     }
 
     [RelayCommand]

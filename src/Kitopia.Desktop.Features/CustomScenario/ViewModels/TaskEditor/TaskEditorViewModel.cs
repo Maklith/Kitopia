@@ -11,11 +11,14 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
-using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
+using Mat = OpenCvSharp.Mat;
+using PluginCore.SearchWindow.InputData;
+using ScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
 #endregion
 
@@ -24,6 +27,7 @@ namespace Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 public partial class TaskEditorViewModel : ObservableRecipient
 {
     private const string DragDataMarker = "KitopiaPointItem";
+    private bool _isApplyingEntryInputs;
     public static object? CurrentDragPayload { get; private set; }
 
     [ObservableProperty]
@@ -31,12 +35,56 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [NotifyCanExecuteChangedFor(nameof(SaveAndQuitCustomScenarioCommand))]
     private bool _isModified;
 
-    [ObservableProperty] private Scenario _scenario = new() { IsActive = true };
+    [ObservableProperty] private ScenarioModel _scenario = new() { IsActive = true };
+
+    [ObservableProperty] private ObservableDictionary<string, CustomScenarioValue> _inputValues = new();
+    private readonly HashSet<string> _autoCreatedInputNames = new(StringComparer.Ordinal);
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(VerifyNodeCommand))]
+    private bool _canRunManually = true;
+
+    public sealed partial class ActionSurfaceOption(ActionSurface surface, string label) : ObservableObject
+    {
+        public ActionSurface Surface { get; } = surface;
+        public string Label { get; } = label;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(CanSelect))]
+        private bool _isSelected = surface is ActionSurface.Home or ActionSurface.Scenario;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(CanSelect))]
+        private bool _isCompatible = true;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(CanSelect))]
+        private bool _canAddWithoutConflict = true;
+
+        public bool CanSelect => IsSelected || IsCompatible && CanAddWithoutConflict;
+
+        [ObservableProperty] private bool _requiresInputAdapter;
+    }
+
+    public IReadOnlyList<ActionSurfaceOption> ActionSurfaceOptions { get; } =
+    [
+        new(ActionSurface.Home, "lang.kitopia.home"),
+        new(ActionSurface.Search, "lang.kitopia.quick_search"),
+        new(ActionSurface.QuickMenu, "lang.kitopia.mouse_quick_menu"),
+        new(ActionSurface.Explorer, "lang.kitopia.scenario_explorer_entry"),
+        new(ActionSurface.Scenario, "lang.kitopia.scenario_action_entry"),
+        new(ActionSurface.ScreenCapture, "lang.kitopia.scenario_screenshot_entry")
+    ];
 
     private Window _window;
 
     public TaskEditorViewModel()
     {
+        InputValues.PropertyChanged += OnScenarioInputsChanged;
+        foreach (var option in ActionSurfaceOptions)
+            option.PropertyChanged += OnActionSurfaceOptionChanged;
+        RefreshActionSurfaceOptions();
+
         PendingConnection = new PendingConnectionViewModel(this);
         var nodify2 = new ScenarioMethodNode
         {
@@ -214,12 +262,14 @@ public partial class TaskEditorViewModel : ObservableRecipient
         OnPropertyChanged(nameof(ScenarioMethodCategoryGroup));
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRunManually))]
     private async Task VerifyNode(CancellationToken cancellationToken)
     {
-        if (!CustomScenarioManger.Save(Scenario)) return;
-        await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(
-            $"scenario/{Scenario.Uuid}", new ActionContext(ActionOrigin.Home), cancellationToken);
+        if (!CanRunManually || !SaveScenario()) return;
+        IsModified = false;
+        OnPropertyChanged(nameof(IsSaveInLocal));
+        await ServiceManager.Services.GetRequiredService<ActionRegistry>()
+            .RunScenarioManuallyAsync(Scenario, cancellationToken);
     }
 
     [RelayCommand]
@@ -315,11 +365,27 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         CleanUnusedNode();
 
-        if (CustomScenarioManger.Save(Scenario))
+        if (SaveScenario())
         {
             IsModified = false;
             OnPropertyChanged(nameof(IsSaveInLocal));
         }
+    }
+
+    private bool SaveScenario()
+    {
+        var selected = ActionSurfaceOptions.Where(option => option.IsSelected)
+            .Aggregate(ActionSurface.None, (surfaces, option) => surfaces | option.Surface);
+        return Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
+            new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal));
+    }
+
+    private static ObservableDictionary<string, CustomScenarioValue> CopyInputValues(
+        ObservableDictionary<string, CustomScenarioValue> source)
+    {
+        var inputs = new ObservableDictionary<string, CustomScenarioValue>();
+        foreach (var (name, input) in source) inputs.Add(name, input);
+        return inputs;
     }
 
     [RelayCommand(CanExecute = nameof(IsModified))]
@@ -336,7 +402,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             {
                 Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (CustomScenarioManger.Save(Scenario))
+                    if (SaveScenario())
                     {
                         OnPropertyChanged(nameof(IsSaveInLocal));
                         IsModified = false;
@@ -346,7 +412,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             }
         };
         ServiceManager.Services.GetService<IToastService>()!.Show(
-            dialog.ToToastRequest());
+            dialog.ToToastRequest(), window ?? _window);
     }
 
     [RelayCommand]
@@ -376,9 +442,26 @@ public partial class TaskEditorViewModel : ObservableRecipient
     }
 
 
-    public void Load(Scenario customScenario)
+    public void Load(ScenarioModel customScenario)
     {
         Scenario = customScenario;
+        InputValues.PropertyChanged -= OnScenarioInputsChanged;
+        InputValues = CopyInputValues(Scenario.InputValue);
+        InputValues.PropertyChanged += OnScenarioInputsChanged;
+        _autoCreatedInputNames.Clear();
+        _autoCreatedInputNames.UnionWith(Scenario.AutoCreatedInputNames);
+        var selected = Scenario.ActionSurfaces ?? ScenarioModel.DefaultActionSurfaces;
+        foreach (var option in ActionSurfaceOptions)
+        {
+            option.PropertyChanged -= OnActionSurfaceOptionChanged;
+            option.IsSelected = (selected & option.Surface) != 0;
+            option.PropertyChanged += OnActionSurfaceOptionChanged;
+        }
+        var inputsChanged = Scenario.IsHaveInputValue != (InputValues.Count > 0);
+        RefreshActionSurfaceOptions();
+        IsModified = inputsChanged || ActionSurfaceOptions.Any(option =>
+            option.IsSelected != ((selected & option.Surface) != 0));
+
         foreach (var scenarioConnection in Scenario.Connections) scenarioConnection.Init(SplitConnection);
         foreach (var node in Scenario.Nodes.OfType<ScenarioMethodNode>().Where(node =>
                      node.ScenarioMethod.HasLocalItemInputs && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
@@ -397,8 +480,130 @@ public partial class TaskEditorViewModel : ObservableRecipient
             OnRootScenarioMethodCategoryGroupOnPropertyChanged;
     }
 
+    private void OnActionSurfaceOptionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isApplyingEntryInputs || e.PropertyName != nameof(ActionSurfaceOption.IsSelected) ||
+            sender is not ActionSurfaceOption option)
+            return;
+
+        _isApplyingEntryInputs = true;
+        try
+        {
+            if (option.IsSelected && (!option.IsCompatible || !option.CanAddWithoutConflict))
+            {
+                option.IsSelected = false;
+                return;
+            }
+
+            IsModified = true;
+            if (option.IsSelected)
+            {
+                var inputTypes = InputValues.Values.Select(input => input.SerializeType).ToArray();
+                foreach (var (name, type) in GetMissingEntryInputs(option.Surface, inputTypes))
+                {
+                    var inputName = name;
+                    var suffix = 2;
+                    while (InputValues.ContainsKey(inputName)) inputName = name + suffix++;
+                    _autoCreatedInputNames.Add(inputName);
+                    InputValues.Add(inputName, new CustomScenarioValue(type, null!));
+                }
+            }
+            else
+            {
+                RemoveUnusedAutoCreatedInputs();
+            }
+        }
+        finally
+        {
+            _isApplyingEntryInputs = false;
+        }
+        RefreshActionSurfaceOptions();
+    }
+
+    private static (string Name, Type Type)[] GetEntryInputs(ActionSurface surface) => surface switch
+    {
+        ActionSurface.Search => [("text", typeof(string)), ("inputs", typeof(InputData[]))],
+        ActionSurface.QuickMenu => [("sourceWindow", typeof(nint))],
+        ActionSurface.Explorer => [("files", typeof(IReadOnlyList<string>))],
+        ActionSurface.ScreenCapture => [("capture", typeof(ScreenCaptureResult)), ("image", typeof(Mat))],
+        _ => []
+    };
+
+    private static bool CanReuseInput(Type existingType, Type requestedType) =>
+        existingType == requestedType ||
+        requestedType == typeof(IReadOnlyList<string>) && existingType == typeof(string[]);
+
+    private static IEnumerable<(string Name, Type Type)> GetMissingEntryInputs(ActionSurface surface,
+        IReadOnlyList<Type> inputTypes) => GetEntryInputs(surface)
+        .Where(input => !inputTypes.Any(type => CanReuseInput(type, input.Type)));
+
+    private void RemoveUnusedAutoCreatedInputs()
+    {
+        var requiredTypes = ActionSurfaceOptions.Where(option => option.IsSelected)
+            .SelectMany(option => GetEntryInputs(option.Surface))
+            .Select(input => input.Type)
+            .ToArray();
+
+        foreach (var name in _autoCreatedInputNames.ToArray())
+        {
+            if (InputValues.TryGetValue(name, out var input) &&
+                requiredTypes.Any(type => CanReuseInput(input.SerializeType, type))) continue;
+            _autoCreatedInputNames.Remove(name);
+            InputValues.Remove(name);
+        }
+    }
+
+    private void OnScenarioInputsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(InputValues.Count) or "Item[]") || _isApplyingEntryInputs) return;
+
+        IsModified = true;
+        _autoCreatedInputNames.IntersectWith(InputValues.Keys);
+        RefreshActionSurfaceOptions();
+    }
+
+    private void RefreshActionSurfaceOptions()
+    {
+        var inputTypes = InputValues.Values.Select(input => input.SerializeType).ToArray();
+        var compatible = ScenarioModel.GetCompatibleActionSurfaces(inputTypes);
+        if (ActionSurfaceOptions.Any(option => option.IsSelected && (compatible & option.Surface) == 0))
+        {
+            _isApplyingEntryInputs = true;
+            try
+            {
+                foreach (var option in ActionSurfaceOptions)
+                    if ((compatible & option.Surface) == 0) option.IsSelected = false;
+                RemoveUnusedAutoCreatedInputs();
+            }
+            finally
+            {
+                _isApplyingEntryInputs = false;
+            }
+            inputTypes = InputValues.Values.Select(input => input.SerializeType).ToArray();
+            compatible = ScenarioModel.GetCompatibleActionSurfaces(inputTypes);
+        }
+
+        CanRunManually = (compatible & ActionSurface.Home) != 0;
+        var selected = ActionSurfaceOptions.Where(option => option.IsSelected)
+            .Aggregate(ActionSurface.None, (surfaces, option) => surfaces | option.Surface);
+        foreach (var option in ActionSurfaceOptions)
+        {
+            option.IsCompatible = (compatible & option.Surface) != 0;
+            option.RequiresInputAdapter = option.Surface == ActionSurface.Home && option.IsCompatible &&
+                inputTypes.Length > 0;
+            var projected = ScenarioModel.GetCompatibleActionSurfaces(inputTypes.Concat(
+                GetMissingEntryInputs(option.Surface, inputTypes).Select(input => input.Type)));
+            var requested = selected | option.Surface;
+            option.CanAddWithoutConflict = !option.IsCompatible || option.IsSelected ||
+                (projected & requested) == requested;
+        }
+    }
+
     private void Window_Closed(object? sender, EventArgs e)
     {
+        foreach (var option in ActionSurfaceOptions)
+            option.PropertyChanged -= OnActionSurfaceOptionChanged;
+        InputValues.PropertyChanged -= OnScenarioInputsChanged;
         _window.Closed -= Window_Closed;
         WeakReferenceMessenger.Default.UnregisterAll(this);
         ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.PropertyChanged -=
@@ -423,7 +628,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 {
                     Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        if (CustomScenarioManger.Save(Scenario))
+                        if (SaveScenario())
                         {
                             IsModified = false;
                             _window.Close();
@@ -599,10 +804,10 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand(CanExecute = nameof(InputValueCanAdd))]
     private void AddInputValue()
     {
-        if (InputValueValue != null && Scenario.InputValue.ContainsKey(InputValueValue)) return;
+        if (InputValueValue != null && InputValues.ContainsKey(InputValueValue)) return;
 
 
-        Scenario.InputValue.Add(InputValueValue, new CustomScenarioValue(InputValueType.Type, null));
+        InputValues.Add(InputValueValue, new CustomScenarioValue(InputValueType.Type, null));
         OnPropertyChanged(nameof(Scenario));
         InputValueValue = null;
         IsModified = true;
@@ -611,7 +816,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelInputValue(string key)
     {
-        if (Scenario.InputValue.ContainsKey(key)) Scenario.InputValue.Remove(key);
+        InputValues.Remove(key);
 
         IsModified = true;
     }

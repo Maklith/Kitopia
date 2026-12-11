@@ -9,29 +9,40 @@ using CustomScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenar
 
 namespace Kitopia.Desktop.Converter.TaskEditor;
 
-public class AutoTriggersCtr : IValueConverter
+public class AutoTriggersCtr : IValueConverter, IMultiValueConverter
 {
-    public CustomScenarioModel CustomScenario;
+    public CustomScenarioModel? CustomScenario;
 
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    public object? Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is CustomScenarioModel customScenario)
+        if (values is [CustomScenarioModel customScenario, string key, ..])
         {
             CustomScenario = customScenario;
-            var keyValuePair = parameter;
-            var key = ((KeyValuePair<string, CustomScenarioTriggerInfo>)keyValuePair).Key;
             return customScenario.AutoTriggers.Contains(key);
         }
 
         return false;
     }
 
-    public object ConvertBack(object value, Type targetType, object? parameter, CultureInfo culture)
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is bool b)
+        if (value is CustomScenarioModel customScenario &&
+            parameter is KeyValuePair<string, CustomScenarioTriggerInfo> keyValuePair)
         {
-            var keyValuePair = parameter;
-            var key = ((KeyValuePair<string, CustomScenarioTriggerInfo>)keyValuePair).Key;
+            CustomScenario = customScenario;
+            return customScenario.AutoTriggers.Contains(keyValuePair.Key);
+        }
+
+        return false;
+    }
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is bool b &&
+            CustomScenario is not null &&
+            parameter is KeyValuePair<string, CustomScenarioTriggerInfo> keyValuePair)
+        {
+            var key = keyValuePair.Key;
             if (b == CustomScenario.AutoTriggers.Contains(key)) return CustomScenario;
 
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
