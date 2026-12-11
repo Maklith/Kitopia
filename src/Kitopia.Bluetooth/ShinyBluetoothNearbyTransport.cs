@@ -456,9 +456,12 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 }
             }
             else throw new IOException("Bluetooth connection is closed.");
-            if (message.Kind == HelloReply || (message.Kind == Hello && !peer.InitialHelloSent))
+            if (message.Kind == HelloReply || (message.Kind == Hello && !peer.FirstHelloLogged))
+            {
+                if (message.Kind == Hello) peer.FirstHelloLogged = true;
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
                     $"Sent GATT hello kind={message.Kind} on {peer.Key}, bytes={bytes.Length}, fragments={sentFragments}.");
+            }
             if (message.Kind == Text)
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
                     $"Sent text frame {message.RequestId:N} on {(peer.Client is null ? "host" : "client")} connection, bytes={bytes.Length}.");
@@ -503,6 +506,7 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
         public IBluetoothGattWriter? Writer;
         public int? NegotiatedPayloadSize { get; set; }
         public volatile bool InitialHelloSent;
+        public bool FirstHelloLogged { get; set; }
         public string? DeviceId { get; set; }
         public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
         public BleMessageReassembler Reassembler { get; } = new(MaximumWireBytes);
