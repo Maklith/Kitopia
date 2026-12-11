@@ -136,6 +136,8 @@
                         </ItemsControl.ItemsPanel>
                     </ItemsControl>
 
+                    <controls1:ScreenRecordingToolbarControl Name="RecordingToolbar" SettingsConfirmed="RecordingSettingsConfirmed" />
+
                     <Border Width="1" Height="24" Background="{DynamicResource SemiColorBorder}" Margin="4,0" />
                     
                     <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.cancel'}" Width="36" Height="36" Click="Close_Click">
@@ -147,7 +149,6 @@
                     <Button ToolTip.Tip="{DynamicResource 'lang.kitopia.scrolling_screenshot'}" Width="36" Height="36" Click="LongCaptureButton_OnClick">
                         <controls1:FontIcon VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20" FontFamily="{StaticResource FluentFont}" RenderTransform="rotate(90deg)" Glyph="&#xE8C2;" FontSize="20" Foreground="{DynamicResource SemiColorPrimary}" />
                     </Button>
-                    <controls1:ScreenRecordingToolbarControl Name="RecordingToolbar" SettingsConfirmed="RecordingSettingsConfirmed" />
                 </StackPanel>
 
                 <!-- Row 2: Settings -->
