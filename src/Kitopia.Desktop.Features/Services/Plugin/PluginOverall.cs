@@ -42,15 +42,16 @@ public static class PluginOverall
 
     static PluginOverall() => OnnxModelInfos.Add(BuiltInFeatureSource, OcrModelPackage.CreateModelInfos().ToList());
 
-    public static void InitializeContextMenu()
+    public static void InitializeContextMenu(IActionRegistry? registry = null, IExplorerContextMenuConfiger? configer = null)
     {
-        var registry = ServiceManager.Services?.GetService<IActionRegistry>();
+        registry ??= ServiceManager.Services?.GetService<IActionRegistry>();
         if (registry is null) return;
-        registry.ActionsChanged += (_, _) => UpdateContextMenu(registry);
-        UpdateContextMenu(registry);
+        configer ??= ServiceManager.Services?.GetService<IExplorerContextMenuConfiger>();
+        registry.ActionsChanged += (_, _) => UpdateContextMenu(registry, configer);
+        UpdateContextMenu(registry, configer);
     }
 
-    private static void UpdateContextMenu(IActionRegistry registry)
+    private static void UpdateContextMenu(IActionRegistry registry, IExplorerContextMenuConfiger? configer)
     {
         var executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Kitopia.Desktop.exe");
         var items = registry.GetActions(ActionSurface.Explorer).Select(action => new ContextMenuItem
@@ -60,6 +61,6 @@ public static class PluginOverall
             Command = executable,
             Arguments = StartupArgumentManager.GenerateActionCmd(action.Definition.Id, "{all}")
         }).ToList();
-        ServiceManager.Services?.GetService<IExplorerContextMenuConfiger>()?.OverwriteMenuItems(items);
+        (configer ?? ServiceManager.Services?.GetService<IExplorerContextMenuConfiger>())?.OverwriteMenuItems(items);
     }
 }

@@ -27,20 +27,27 @@ public static class PluginManager
     private static readonly ConcurrentDictionary<string, PluginDownloadProgress> ActiveDownloads = new(StringComparer.OrdinalIgnoreCase);
     public static IReadOnlyDictionary<string, PluginDownloadProgress> Downloads => ActiveDownloads;
     private static readonly Dictionary<string, (WeakReference Context, bool Succeeded)> PendingUnloads = new();
+    private static IServiceProvider? _hostServices;
+    private static IServiceProvider? HostServices => _hostServices ?? ServiceManager.Services;
     // All mutations run on the UI dispatcher. This flag rejects overlapping async operations.
     private static bool _operationInProgress;
 
-    public static async Task InitAsync(CancellationToken cancellationToken = default)
+    public static Task InitAsync(CancellationToken cancellationToken = default) => InitAsync(null, cancellationToken);
+
+    public static async Task InitAsync(IServiceProvider? hostServices, CancellationToken cancellationToken = default)
     {
-        PluginKitopia.ServiceProvider = ServiceManager.Services;
-        PluginKitopia.ISearchItemTool = ServiceManager.Services.GetRequiredService<ISearchItemTool>();
-        PluginKitopia.IClipboardService = ServiceManager.Services.GetRequiredService<IClipboardService>();
-        PluginKitopia.IToastService = ServiceManager.Services.GetRequiredService<IToastService>();
+        var services = hostServices ?? ServiceManager.Services
+            ?? throw new InvalidOperationException("应用服务尚未初始化。");
+        _hostServices = services;
+        PluginKitopia.ServiceProvider = services;
+        PluginKitopia.ISearchItemTool = services.GetRequiredService<ISearchItemTool>();
+        PluginKitopia.IClipboardService = services.GetRequiredService<IClipboardService>();
+        PluginKitopia.IToastService = services.GetRequiredService<IToastService>();
         PluginKitopia.TypeNames = CustomScenarioGlobe.TypeNames;
         PluginKitopia._i18n = CustomScenarioGlobe.TypeNames;
         PluginKitopia.ToolTipConverters = CustomScenarioGlobe.ToolTipConverters;
         PluginKitopia.JsonConverters = CustomScenarioGlobe.JsonConverters;
-        PluginKitopia.InferenceSessionManager = ServiceManager.Services.GetRequiredService<IInferenceSessionManager>();
+        PluginKitopia.InferenceSessionManager = services.GetRequiredService<IInferenceSessionManager>();
         PluginKitopia.Logger = LogManager.Logger;
         await RunOperationAsync(async () =>
         {
@@ -149,7 +156,7 @@ public static class PluginManager
             return await Dispatcher.UIThread.InvokeAsync(() => RunOperationAsync(operation, refreshScenarios));
         if (_operationInProgress)
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_in_progress"), Lang.Get("lang.kitopia.wait_for_the_current_plugin_operation_to_finish"));
+            HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_in_progress"), Lang.Get("lang.kitopia.wait_for_the_current_plugin_operation_to_finish"));
             return false;
         }
         _operationInProgress = true;
@@ -159,7 +166,7 @@ public static class PluginManager
         catch (Exception exception)
         {
             Logger.Error(exception, "插件操作失败");
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_failed"), exception.Message);
+            HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_failed"), exception.Message);
             return false;
         }
         finally
@@ -172,7 +179,7 @@ public static class PluginManager
                 WeakReferenceMessenger.Default.Send(new PluginsReloaded());
                 if (refreshScenarios) CustomScenarioManger.ReCheck(true);
                 if (refreshScenarios && !semanticWasAvailable && EmbeddingGemmaModelPackage.IsComplete())
-                    ServiceManager.Services.GetService<IIndexMaintenanceService>()?.QueueBackgroundIndexing();
+                    HostServices?.GetService<IIndexMaintenanceService>()?.QueueBackgroundIndexing();
             }
             catch (Exception exception) { Logger.Error(exception, "刷新插件界面或情景失败"); }
             finally { _operationInProgress = false; }
@@ -216,7 +223,7 @@ public static class PluginManager
             info.UnloadFailed = false;
         }
         ValidateDependencies(info, AllPluginInfos, EnablePlugins.Keys);
-        var plugin = new Plugin(info);
+        var plugin = new Plugin(info, HostServices, EnabledView);
         try
         {
             plugin.Load();
@@ -614,7 +621,8 @@ public static class PluginManager
             _ = RemovePluginsAsync(info.ToPlgString(), false);
             return;
         }
-        ServiceManager.Services.GetRequiredService<IToastService>().Show(new DialogContent
+        (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
+            .GetRequiredService<IToastService>().Show(new DialogContent
         {
             Title = Lang.Format(delete ? "lang.kitopia.plugins.delete_title" : "lang.kitopia.plugins.disable_title", info.PluginBaseInfo.Name),
             Content = Lang.Format("lang.kitopia.plugins.affected", string.Join("\n", affected.Select(item => item.PluginBaseInfo.Name))),
@@ -632,7 +640,7 @@ public static class PluginManager
             var unloaded = await UnloadCoreAsync(info);
             ConfigManger.Config.EnabledPluginInfos.RemoveAll(item => item.NameSign == info.ToPlgString());
             if (!unloaded)
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_unload_failed"),
+                HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_unload_failed"),
                     Lang.Format("lang.kitopia.messages.plugin_value_is_still_in_use_restart_to_finish_value", info.PluginBaseInfo.Name, (delete ? Lang.Get("lang.kitopia.delete") : Lang.Get("lang.kitopia.deactivate"))));
             if (!delete) continue;
             File.Delete(Path.Combine(info.Path, ".update"));

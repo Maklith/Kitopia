@@ -13,13 +13,19 @@ public class AssemblyLoadContextH : AssemblyLoadContext
 {
     private readonly AssemblyDependencyResolver _resolver;
     private readonly Dictionary<string, string> _dependencies;
+    private readonly Func<string, AssemblyLoadContextH?>? _dependencyContextResolver;
     private Assembly? _assembly;
     private readonly string _pluginPath;
 
-    public AssemblyLoadContextH(string pluginPath, string name, Dictionary<string, string> dependencies) : base(isCollectible: true, name: name)
+    public AssemblyLoadContextH(
+        string pluginPath,
+        string name,
+        Dictionary<string, string> dependencies,
+        Func<string, AssemblyLoadContextH?>? dependencyContextResolver = null) : base(isCollectible: true, name: name)
     {
         _resolver = new AssemblyDependencyResolver(pluginPath);
         _dependencies = dependencies;
+        _dependencyContextResolver = dependencyContextResolver;
         _pluginPath = pluginPath;
         Unloading += sender =>
         {
@@ -85,9 +91,9 @@ public class AssemblyLoadContextH : AssemblyLoadContext
 
         foreach (var dependency in _dependencies.Keys)
         {
-            if (PluginManager.GetEnablePlugins().TryGetValue(dependency, out var plugin) &&
-                plugin.AssemblyLoadContext.Assembly.GetName().Name == name)
-                return plugin.AssemblyLoadContext.Assembly;
+            if (_dependencyContextResolver?.Invoke(dependency) is { } dependencyContext &&
+                dependencyContext.Assembly.GetName().Name == name)
+                return dependencyContext.Assembly;
         }
         var assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
         if (assemblyPath is not null) return LoadFromAssemblyPath(assemblyPath);
@@ -100,11 +106,11 @@ public class AssemblyLoadContextH : AssemblyLoadContext
                 // 跳过 Kitopia 核心依赖
                 if (dependency.Key == "Kitopia") continue;
 
-                if (PluginManager.GetEnablePlugins().TryGetValue(dependency.Key, out var plugin))
+                if (_dependencyContextResolver?.Invoke(dependency.Key) is { } dependencyContext)
                 {
                     try
                     {
-                        var assembly = plugin.AssemblyLoadContext?.LoadFromAssemblyName(assemblyName);
+                        var assembly = dependencyContext.LoadFromAssemblyName(assemblyName);
                         if (assembly != null)
                         {
                             return assembly;

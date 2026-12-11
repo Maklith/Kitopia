@@ -1,9 +1,9 @@
 #region
 
+using System;
 using Avalonia.Threading;
-using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
-using PluginCore;
+using Microsoft.Extensions.DependencyInjection;
 using CustomScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 using TaskEditor = Kitopia.Desktop.Windows.TaskEditors.TaskEditor;
 
@@ -11,13 +11,13 @@ using TaskEditor = Kitopia.Desktop.Windows.TaskEditors.TaskEditor;
 
 namespace Kitopia.Desktop.Services;
 
-public class TaskEditorOpenService : ITaskEditorOpenService
+public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenService
 {
     public void Open()
     {
         Dispatcher.UIThread.Post(() =>
         {
-            ((TaskEditor)ServiceManager.Services!.GetService(typeof(TaskEditor))!)!.Show();
+            services.GetRequiredService<TaskEditor>().Show();
         });
     }
 
@@ -25,7 +25,7 @@ public class TaskEditorOpenService : ITaskEditorOpenService
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var taskEditor = ((TaskEditor)ServiceManager.Services!.GetService(typeof(TaskEditor))!)!;
+            var taskEditor = services.GetRequiredService<TaskEditor>();
             taskEditor.LoadTask(name);
             taskEditor.Show();
         });

@@ -1,0 +1,269 @@
+using System;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Kitopia.Desktop.Abstractions;
+using Kitopia.Desktop.Abstractions.FileSystem;
+using Kitopia.Desktop.Abstractions.Shell;
+using Kitopia.Desktop.Abstractions.TextSelection;
+using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Ocr;
+using Kitopia.Desktop.Features.PluginHost;
+using Kitopia.Desktop.Features.Search;
+using Kitopia.Desktop.Features.Search.ProcessUsage;
+using Kitopia.Desktop.Features.Search.Services;
+using Kitopia.Desktop.Features.Search.ViewModels;
+using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Account;
+using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.MQTT;
+using Kitopia.Desktop.Features.Services.Onnx;
+using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.ViewModel.Account;
+using Kitopia.Desktop.Features.ViewModel.Main;
+using Kitopia.Desktop.Features.ViewModel.Pages;
+using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
+using Kitopia.Desktop.Features.ViewModel.Windows;
+using Kitopia.Desktop.Ocr;
+using Kitopia.Desktop.Pages;
+using Kitopia.Desktop.Services;
+using Kitopia.Desktop.ViewModels;
+using Kitopia.Desktop.Windows;
+using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
+using Kitopia.Feature.Avalonia.DeviceCommunication.Views;
+using Kitopia.Feature.DeviceCommunication.Diagnostics;
+using Kitopia.Feature.DeviceCommunication.Discovery;
+using Kitopia.Feature.DeviceCommunication.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
+using PluginCore.Media;
+using PluginCore.Onnx;
+#if WINDOWS
+using Kitopia.Desktop.Platform.Windows;
+using Kitopia.Desktop.Platform.Windows.AppTools;
+using Kitopia.Desktop.Platform.Windows.Bluetooth;
+using Kitopia.Desktop.Platform.Windows.Everything;
+using Kitopia.Desktop.Platform.Windows.ScreenCapture;
+using Kitopia.Desktop.Platform.Windows.Services;
+using SharpHook;
+#endif
+#if LINUX
+using Kitopia.Desktop.Platform.Linux;
+#endif
+using DesktopOcrService = Kitopia.Desktop.Features.Ocr.IOcrService;
+using ScreenCaptureWindow = Kitopia.Desktop.Services.ScreenCaptureWindow;
+using SharedApplication = Kitopia.Feature.DeviceCommunication.Application;
+using SharedCodecs = Kitopia.Feature.DeviceCommunication.Codecs;
+using SharedDeviceCommunication = Kitopia.Feature.DeviceCommunication;
+using SharedMessageAppService = Kitopia.Feature.DeviceCommunication.Application.IMessageAppService;
+using SharedProtocol = Kitopia.Feature.DeviceCommunication.Protocol;
+using SharedSecurity = Kitopia.Feature.DeviceCommunication.Security;
+using SharedSessions = Kitopia.Feature.DeviceCommunication.Sessions;
+using SharedTransport = Kitopia.Feature.DeviceCommunication.Transport;
+using TaskEditor = Kitopia.Desktop.Windows.TaskEditors.TaskEditor;
+
+namespace Kitopia.Desktop.Startup;
+
+internal static class DesktopServiceCollectionExtensions
+{
+    public static IServiceCollection AddDesktopCoreServices(this IServiceCollection services)
+    {
+        services.AddDesktopPluginHost();
+        services.AddSingleton<IToastService, ToastService>();
+        services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
+        services.AddSingleton<IThemeChange, ThemeChange>();
+        services.AddSingleton<IFeatureFilePicker, DesktopFeatureFilePicker>();
+
+        services.AddSingleton<ConfigManger>();
+        services.AddSingleton<IConfigService>(provider => provider.GetRequiredService<ConfigManger>());
+        services.AddSingleton<PluginCore.Config.IConfigProvider>(provider => provider.GetRequiredService<ConfigManger>());
+        services.AddSingleton<IAccountService, AccountService>();
+        services.AddSingleton<AccountCardViewModel>();
+        services.AddSingleton<INavigationService>(provider =>
+            new NavigationService(provider.GetService<IWindowTool>()));
+#if WINDOWS
+        services.AddSingleton<GitHubUpdateService>();
+#endif
+        return services;
+    }
+
+    public static IServiceCollection AddDesktopSearchAndAiServices(this IServiceCollection services)
+    {
+        services.AddSingleton<ISearchItemChooseService, SearchItemChooseService>();
+        services.AddSingleton<IMouseQuickWindowService, MouseQuickWindowService>();
+        services.AddTransient<ISearchWindowService, SearchWindowService>();
+        services.AddTransient<IScreenCaptureWindow, ScreenCaptureWindow>();
+
+        services.AddSingleton<IndexTranslationService>();
+        services.AddSingleton<BingTranslationService>();
+        services.AddSingleton<TranslationService>();
+        services.AddSingleton<ITranslationService>(provider => provider.GetRequiredService<TranslationService>());
+        services.AddSingleton<ISelectionTextTranslator>(provider => provider.GetRequiredService<TranslationService>());
+
+        services.AddSingleton<DesktopOcrService, PaddleOcrService>();
+        services.AddSingleton<PluginCore.IOcrService>(provider => provider.GetRequiredService<DesktopOcrService>());
+        services.AddSingleton<IIndexService, IndexService>();
+        services.AddSingleton<IIndexMaintenanceService, IndexMaintenanceService>();
+#if WINDOWS
+        services.AddSingleton<IProcessUsageService>(_ => new ProcessUsageService(AppToolService.ReadProcessTimes));
+#else
+        services.AddSingleton<IProcessUsageService, ProcessUsageService>();
+#endif
+        services.AddTransient<IInferenceSessionManager, InferenceSessionManager>();
+        services.AddSingleton<IOnnxRuntimeProbe>(_ => new OnnxRuntimeProbe(
+            Environment.ProcessPath ?? throw new InvalidOperationException("The application executable path is unavailable."),
+            typeof(DesktopServiceCollectionExtensions).Assembly.Location,
+            MqttManager.Port));
+
+        return services;
+    }
+
+    public static IServiceCollection AddDesktopDeviceCommunication(this IServiceCollection services)
+    {
+        DeviceCommunicationDiagnostics.Current = new DesktopDeviceCommunicationDiagnostics(LogManager.Logger);
+
+        services.AddSingleton<SharedApplication.IChatNotificationSink, DesktopChatNotificationSink>();
+        services.AddSingleton<IDeviceIdentityStore, DesktopDeviceIdentityStore>();
+        services.AddSingleton<SharedCodecs.IDeviceIdentityProvider, DeviceIdentityProvider>();
+        services.AddSingleton<IDeviceCommunicationSettings, DesktopDeviceCommunicationSettings>();
+        services.AddSingleton<SharedTransport.ILocalDataEndpointProvider, DesktopLocalDataEndpointProvider>();
+        services.AddSingleton<DeviceDiscoveryService>();
+        services.AddSingleton<IDeviceDiscoveryService>(provider => provider.GetRequiredService<DeviceDiscoveryService>());
+        services.AddSingleton<SharedTransport.IRemoteIdentityResolver, DesktopRemoteIdentityResolver>();
+        services.AddSingleton<SharedSecurity.DeviceTransportSecurity>();
+        services.AddSingleton<SharedSessions.IFileTransferSessionStore, SharedSessions.FileTransferSessionStore>();
+        services.AddSingleton<SharedCodecs.MessageCodecRegistry>();
+        services.AddSingleton<SharedApplication.IncomingMessageBuffer>();
+        services.AddSingleton<SharedApplication.IIncomingMessageSink, DesktopIncomingMessageSink>();
+        services.AddSingleton<SharedApplication.FileTransferPayloadHandler>();
+        services.AddSingleton<SharedDeviceCommunication.DeviceMessageDispatcher>();
+        services.AddSingleton<SharedProtocol.ProtocolSession>(provider =>
+        {
+            var dispatcher = provider.GetRequiredService<SharedDeviceCommunication.DeviceMessageDispatcher>();
+            return new SharedProtocol.ProtocolSession(dispatcher.DispatchAsync, dispatcher.DispatchAttachmentAsync);
+        });
+        services.AddSingleton<SharedTransport.ILocalDataListener, SharedTransport.LocalDataListenerHost>();
+        services.AddSingleton<SharedDeviceCommunication.DeviceTransportService>();
+        services.AddSingleton<SharedMessageAppService, SharedApplication.MessageAppService>();
+        services.AddSingleton<SharedDeviceCommunication.IDeviceCommunicationRuntime,
+            SharedDeviceCommunication.DeviceCommunicationRuntime>();
+        services.AddSingleton<SharedApplication.IChatAttachmentStore, DesktopChatAttachmentStore>();
+        services.AddSingleton<SharedApplication.IChatPlatformService, DesktopChatPlatformService>();
+
+        services.AddSingleton<DeviceCommunicationPageViewModel>(provider => new DeviceCommunicationPageViewModel(
+            provider.GetRequiredService<IDeviceDiscoveryService>(),
+            provider.GetRequiredService<SharedMessageAppService>(),
+            provider.GetRequiredService<SharedApplication.IChatAttachmentStore>(),
+            provider.GetRequiredService<SharedApplication.IChatPlatformService>(),
+            provider.GetRequiredService<IDeviceCommunicationSettings>(),
+            provider.GetRequiredService<SharedApplication.IChatNotificationSink>(),
+            provider.GetService<SharedApplication.IChatClipboardService>(),
+            autoSelectFirstConversation: true,
+            bluetooth: provider.GetService<SharedTransport.IBluetoothTextChatService>()));
+        services.AddKeyedTransient<UserControl, DeviceCommunicationPage>("DeviceChatPage",
+            (provider, _) => new DeviceCommunicationPage { DataContext = provider.GetService<DeviceCommunicationPageViewModel>() });
+
+        return services;
+    }
+
+    public static IServiceCollection AddDesktopUiAndScenarios(this IServiceCollection services)
+    {
+        services.AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>();
+        services.AddTransient<IScenarioUploadService, ScenarioUploadService>();
+
+        services.AddTransient<IFileLocksmithWindow, FileLocksmithWindow>(_ =>
+            Dispatcher.UIThread.Invoke(() => new FileLocksmithWindow()));
+
+        services.AddTransient<TaskEditorViewModel>();
+        services.AddTransient<TaskEditor>(provider => new TaskEditor { DataContext = provider.GetService<TaskEditorViewModel>() });
+        services.AddSingleton<MainWindowViewModel>();
+        services.AddSingleton<MainWindow>(provider => new MainWindow { DataContext = provider.GetService<MainWindowViewModel>() });
+        services.AddSingleton<SearchWindowViewModel>(_ => new SearchWindowViewModel { IsActive = true });
+        services.AddSingleton<ISearchFeatureService>(provider => provider.GetRequiredService<SearchWindowViewModel>());
+        services.AddSingleton<SearchWindow>(provider => new SearchWindow { DataContext = provider.GetService<SearchWindowViewModel>() });
+        services.AddTransient<MouseQuickWindowViewModel>();
+        services.AddTransient<MouseQuickWindow>(provider => new MouseQuickWindow { DataContext = provider.GetService<MouseQuickWindowViewModel>() });
+
+        services.AddSingleton<HomePageViewModel>(provider =>
+            new HomePageViewModel(provider.GetRequiredService<IActionRegistry>()) { IsActive = true });
+        services.AddKeyedSingleton<UserControl, HomePage>("HomePage",
+            (provider, _) => new HomePage { DataContext = provider.GetService<HomePageViewModel>() });
+        services.AddSingleton<CustomScenariosManagerPageViewModel>(_ => new CustomScenariosManagerPageViewModel { IsActive = true });
+        services.AddKeyedSingleton<UserControl, CustomScenariosManagerPage>("CustomScenariosManagerPage",
+            (provider, _) => new CustomScenariosManagerPage { DataContext = provider.GetService<CustomScenariosManagerPageViewModel>() });
+        services.AddSingleton<HotKeyManagerPageViewModel>(_ => new HotKeyManagerPageViewModel());
+        services.AddKeyedSingleton<UserControl, HotKeyManagerPage>("HotKeyManagerPage",
+            (provider, _) => new HotKeyManagerPage { DataContext = provider.GetService<HotKeyManagerPageViewModel>() });
+        services.AddKeyedTransient<UserControl, PluginManagerPage>("PluginManagerPage",
+            (provider, _) => new PluginManagerPage { DataContext = provider.GetService<PluginManagerPageViewModel>() });
+        services.AddKeyedSingleton<UserControl, PluginSettingSelectPage>("PluginSettingSelectPage",
+            (provider, _) => new PluginSettingSelectPage { DataContext = provider.GetService<PluginSettingViewModel>() });
+        services.AddKeyedTransient<UserControl, MarketPage>("MarketPage",
+            (provider, _) => new MarketPage { DataContext = provider.GetService<MarketPageViewModel>() });
+        services.AddTransient<OnnxModelManagerPageViewModel>();
+        services.AddKeyedTransient<UserControl, OnnxModelManagerPage>("OnnxModelManagerPage",
+            (provider, _) => new OnnxModelManagerPage { DataContext = provider.GetService<OnnxModelManagerPageViewModel>() });
+        services.AddTransient<IndexStatusPageViewModel>();
+        services.AddKeyedTransient<UserControl, IndexStatusPage>("IndexStatusPage",
+            (provider, _) => new IndexStatusPage { DataContext = provider.GetRequiredService<IndexStatusPageViewModel>() });
+        services.AddSingleton<SettingPage>(_ => new SettingPage());
+
+        return services;
+    }
+
+    public static IServiceCollection AddDesktopPlatformServices(this IServiceCollection services)
+    {
+#if WINDOWS
+        services.AddSingleton<IQuickMenuService, QuickMenuService>();
+        services.AddSingleton<ExplorerFileSelection>();
+        services.AddSingleton<SimpleGlobalHook>();
+        services.AddSingleton<IEventSimulator, EventSimulator>();
+        services.AddSingleton<IHotKetImpl, HotKeyImpl>();
+        services.AddTransient<IScreenCaptureManager, ScreenCaptureManager>();
+        services.AddTransient<IScreenCapture, ScreenCaptureByWgc>();
+        services.AddSingleton<IScreenRecordingService, ScreenRecordingService>();
+
+        services.AddTransient<IEverythingAvailabilityService, EverythingAvailabilityService>();
+        services.AddTransient<IAppToolService, AppToolService>();
+        services.AddSingleton<ISearchItemTool, SearchItemTool>();
+        services.AddSingleton<IDesktopPlatformInfo, WindowsDesktopPlatformInfo>();
+        services.AddSingleton<IDesktopShell, ShellUtils>();
+        services.AddTransient<IClipboardService, ClipboardWindow>();
+        services.AddTransient<SharedApplication.IChatClipboardService, DesktopChatClipboardService>();
+        services.AddSingleton<IWindowTool, WindowToolServiceWindow>();
+        services.AddSingleton<ITextSelectionService, WindowsTextSelectionService>();
+        services.AddSingleton<SelectionTranslationWindowViewModel>();
+        services.AddSingleton<SelectionTranslationWindow>();
+        services.AddSingleton<ISelectionTranslationService, SelectionTranslationService>();
+        services.AddSingleton<IApplicationService, ApplicationService>();
+        services.AddTransient<IImageTool, ImageTool>();
+        services.AddTransient<IExplorerContextMenuService, ExplorerContextMenuService>();
+        services.AddTransient<IExplorerContextMenuConfiger, ExplorerContextMenuConfiger>();
+        services.AddTransient<IFileLockService, FileLocksmithService>();
+        services.AddTransient<ILanFileShareWindow, LanFileShareWindow>(_ =>
+            Dispatcher.UIThread.Invoke(() => new LanFileShareWindow()));
+#endif
+#if LINUX
+        services.AddTransient<IAppToolService, AppToolLinuxService>();
+        services.AddSingleton<ISearchItemTool, SearchItemTool>();
+        services.AddSingleton<IDesktopPlatformInfo, LinuxDesktopPlatformInfo>();
+        services.AddSingleton<IDesktopShell, LinuxDesktopShell>();
+        services.AddTransient<IFileLockService, LinuxFileLockService>();
+#endif
+        return services;
+    }
+
+    public static IServiceProvider BuildDesktopServiceProvider(this IServiceCollection services)
+    {
+#if WINDOWS
+        return services.BuildWithWindowsBluetooth();
+#elif LINUX
+        return services.BuildWithLinuxBluetooth();
+#else
+        return services.BuildServiceProvider();
+#endif
+    }
+}

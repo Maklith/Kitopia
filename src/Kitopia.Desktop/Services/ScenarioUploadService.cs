@@ -15,13 +15,15 @@ using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Utils;
-using Microsoft.Extensions.DependencyInjection;
+
+
 using PluginCore;
 using Ursa.Controls;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed partial class ScenarioUploadService : ObservableObject, IScenarioUploadService, IDialogContext
+public sealed partial class ScenarioUploadService(IToastService toastService, IAccountService accountService)
+    : ObservableObject, IScenarioUploadService, IDialogContext
 {
     private CustomScenario? _scenario;
     private ScenarioMarketItem? _marketItem;
@@ -201,7 +203,7 @@ public sealed partial class ScenarioUploadService : ObservableObject, IScenarioU
             }
             IsBusy = false;
             Close();
-            await ServiceManager.Services.GetRequiredService<IToastService>().Show(
+            await toastService.Show(
                 IsInformationEdit ? Lang.Get("lang.kitopia.scenario_information_saved") : Lang.Get("lang.kitopia.scenario_version_uploaded"),
                 IsInformationEdit ? (IsPublic ? Lang.Get("lang.kitopia.public_information_submitted_for_review") : Lang.Get("lang.kitopia.scenario_information_saved_privately")) :
                     $"{result.Name} · v{result.LatestReleaseVersion}\n{(result.LatestReleaseStatus == 3 ? Lang.Get("lang.kitopia.submitted_for_review") : Lang.Get("lang.kitopia.saved_as_a_private_version"))}");
@@ -220,5 +222,5 @@ public sealed partial class ScenarioUploadService : ObservableObject, IScenarioU
     }
 
     [RelayCommand]
-    private void Authorize() => ServiceManager.Services.GetRequiredService<IAccountService>().OpenBrowserLogin();
+    private void Authorize() => accountService.OpenBrowserLogin();
 }

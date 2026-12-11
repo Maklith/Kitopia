@@ -5,6 +5,7 @@
 using System;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -27,7 +28,22 @@ namespace Kitopia.Desktop;
 
 public partial class App : Application
 {
+    private readonly IServiceProvider? _services;
+    private readonly Func<Task>? _startupAsync;
     private DispatcherTimer? _foregroundIndexTimer;
+
+    public App()
+    {
+    }
+
+    public App(IServiceProvider services, Func<Task>? startupAsync = null)
+    {
+        _services = services;
+        _startupAsync = startupAsync;
+    }
+
+    private IServiceProvider Services => _services ?? ServiceManager.Services
+        ?? throw new InvalidOperationException("应用服务尚未初始化。");
 #if WINDOWS
     // Windows 11 24H2 replaced the battery-only status with Off/Standard/High Savings.
     private static readonly Guid EnergySaverSettingGuid = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)
@@ -56,14 +72,14 @@ public partial class App : Application
         {
             Lang.Current.PropertyChanged += OnLanguageChanged;
             desktop.Exit += (_, _) => Lang.Current.PropertyChanged -= OnLanguageChanged;
-            desktop.MainWindow = ServiceManager.Services.GetService<MainWindow>();
+            desktop.MainWindow = Services.GetService<MainWindow>();
 #if WINDOWS
             InitializeWindowEffects(desktop.MainWindow!);
             desktop.Exit += (_, _) => StopWindowEffects(desktop.MainWindow!);
 #endif
             DataContext = new AppViewModel();
-            var index = ServiceManager.Services.GetRequiredService<IIndexService>();
-            var navigation = ServiceManager.Services.GetRequiredService<INavigationService>();
+            var index = Services.GetRequiredService<IIndexService>();
+            var navigation = Services.GetRequiredService<INavigationService>();
             _foregroundIndexTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             _foregroundIndexTimer.Tick += (_, _) =>
             {
@@ -88,6 +104,8 @@ public partial class App : Application
                 index.SetForegroundPause(isKitopiaForeground && !isIndexPageForeground);
             };
             _foregroundIndexTimer.Start();
+            if (_startupAsync is { } startupAsync)
+                desktop.Startup += (_, _) => _ = Task.Run(startupAsync);
         }
         else if (ApplicationLifetime is ISingleViewApplicationLifetime singleViewPlatform)
         {

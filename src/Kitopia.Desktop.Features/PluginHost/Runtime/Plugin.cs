@@ -29,9 +29,13 @@ public class Plugin
     private AssemblyLoadContextH? _plugin;
     private IPlugin? _pluginService;
     private bool _enabled;
+    private readonly IServiceProvider? _hostServices;
+    private readonly IReadOnlyDictionary<string, Plugin>? _enabledPlugins;
 
     public IServiceProvider? ServiceProvider { get; private set; }
     internal AssemblyLoadContextH AssemblyLoadContext => _plugin!;
+    private IServiceProvider? HostServices => _hostServices ?? ServiceManager.Services;
+    private IReadOnlyDictionary<string, Plugin> EnabledPlugins => _enabledPlugins ?? PluginManager.GetEnablePlugins();
     private readonly List<string> _hotKeyIds = new();
     private readonly List<IDisposable> _actionRegistrations = new();
 
@@ -48,21 +52,31 @@ public class Plugin
             if (callback is null)
                 throw new InvalidOperationException($"未找到快捷键 {model.SignName} 的触发方法。");
             _hotKeyIds.Add(model.UUID);
-            if (!ServiceManager.Services.GetRequiredService<IHotKetImpl>().Register(model, callback))
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.hotkey_registration_failed"), model.SignName);
+            var services = HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。");
+            if (!services.GetRequiredService<IHotKetImpl>().Register(model, callback))
+                services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.hotkey_registration_failed"), model.SignName);
         }
     }
 
-    public Plugin(PluginLocalInfo pluginInfo)
+    public Plugin(
+        PluginLocalInfo pluginInfo,
+        IServiceProvider? hostServices = null,
+        IReadOnlyDictionary<string, Plugin>? enabledPlugins = null)
     {
         PluginInfo = pluginInfo;
+        _hostServices = hostServices;
+        _enabledPlugins = enabledPlugins;
     }
 
     internal void Load()
     {
         var pluginInfo = PluginInfo;
-        _plugin = new AssemblyLoadContextH(pluginInfo.FullPath, pluginInfo.FullPath.Split(Path.DirectorySeparatorChar)
-            .Last() + "_plugin", pluginInfo.PluginBaseInfo.Dependencies);
+        _plugin = new AssemblyLoadContextH(
+            pluginInfo.FullPath,
+            pluginInfo.FullPath.Split(Path.DirectorySeparatorChar).Last() + "_plugin",
+            pluginInfo.PluginBaseInfo.Dependencies,
+            dependencyName => EnabledPlugins.TryGetValue(dependencyName, out var dependency) ? dependency.AssemblyLoadContext : null);
+
         Logger.Debug($"加载插件:{pluginInfo.FullPath}");
         PluginCore.Localization.Lang.Lookup = Lang.Get;
         PluginCore.Localization.Lang.BindingSource = Lang.Current;
@@ -202,7 +216,7 @@ public class Plugin
             foreach (var dependency in PluginInfo.PluginBaseInfo.Dependencies)
             {
                 if (dependency.Key == "Kitopia") continue;
-                if (PluginManager.GetEnablePlugins().TryGetValue(dependency.Key, out var plugin) &&
+                if (EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                     plugin.ServiceProvider != null)
                 {
                     dependencyServiceProviders.Add(dependency.Key, plugin.ServiceProvider);
@@ -211,7 +225,7 @@ public class Plugin
         }
 
         foreach (var dependency in PluginInfo.PluginBaseInfo.OptionalDependencies ?? [])
-            if (PluginManager.GetEnablePlugins().TryGetValue(dependency.Key, out var plugin) &&
+            if (EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                 PluginDependencyService.VersionInRange(plugin.PluginInfo.PluginBaseInfo.Version, dependency.Value) &&
                 plugin.ServiceProvider != null)
                 dependencyServiceProviders[dependency.Key] = plugin.ServiceProvider;
@@ -219,7 +233,8 @@ public class Plugin
         // Treat a partially completed callback as enabled so the unload path can still clean it up.
         _enabled = true;
         _pluginService!.OnEnabled(ServiceProvider!, dependencyServiceProviders);
-        var actionRegistry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+        var actionRegistry = (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
+            .GetRequiredService<IActionRegistry>();
         foreach (var actionType in _dll.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
                      !type.ContainsGenericParameters && typeof(IAction).IsAssignableFrom(type)))
         {
@@ -234,7 +249,7 @@ public class Plugin
             !dependencies.ContainsKey(changedDependency)) return;
         var providers = new Dictionary<string, IServiceProvider>();
         foreach (var dependency in dependencies)
-            if ((!removing || dependency.Key != changedDependency) && PluginManager.GetEnablePlugins().TryGetValue(dependency.Key, out var plugin) &&
+            if ((!removing || dependency.Key != changedDependency) && EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                 PluginDependencyService.VersionInRange(plugin.PluginInfo.PluginBaseInfo.Version, dependency.Value) &&
                 plugin.ServiceProvider != null)
                 providers[dependency.Key] = plugin.ServiceProvider;
@@ -358,7 +373,8 @@ public class Plugin
         foreach (var uuid in _hotKeyIds)
             Cleanup(() =>
             {
-                var hotkeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
+                var hotkeys = (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
+                    .GetRequiredService<IHotKetImpl>();
                 if (!hotkeys.Remove(uuid) && hotkeys.GetByUuid(uuid) is not null)
                     throw new InvalidOperationException($"快捷键 {uuid} 无法注销。");
             });

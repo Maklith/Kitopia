@@ -7,7 +7,7 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Services;
 
-public class ScreenCaptureWindow : IScreenCaptureWindow
+public class ScreenCaptureWindow(IScreenCaptureManager? screenCaptureManager = null) : IScreenCaptureWindow
 {
     public void CaptureScreen() => CreateCaptureWindow().Show();
 
@@ -31,9 +31,10 @@ public class ScreenCaptureWindow : IScreenCaptureWindow
         });
     }
 
-    private static Windows.ScreenCaptureWindow CreateCaptureWindow()
+    private Windows.ScreenCaptureWindow CreateCaptureWindow()
     {
-        var results = ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().CaptureAllScreenBytes();
+        var manager = screenCaptureManager ?? ServiceManager.Services.GetRequiredService<IScreenCaptureManager>();
+        var results = manager.CaptureAllScreenBytes();
         try
         {
             // The window copies the pixels into its own bitmap during construction.

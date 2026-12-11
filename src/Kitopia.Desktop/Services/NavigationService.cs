@@ -11,7 +11,7 @@ using Serilog;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed class NavigationService : INavigationService
+public sealed class NavigationService(IWindowTool? windowTool = null) : INavigationService
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<NavigationService>();
     private readonly Stack<string> _history = new();
@@ -84,7 +84,7 @@ public sealed class NavigationService : INavigationService
             mainWindow.Activate();
             if (mainWindow.TryGetPlatformHandle() is { } handle)
             {
-                ServiceManager.Services?.GetService<IWindowTool>()?.SetForegroundWindow(handle.Handle);
+                (windowTool ?? ServiceManager.Services?.GetService<IWindowTool>())?.SetForegroundWindow(handle.Handle);
             }
             return NavigationResult.Ok();
         }

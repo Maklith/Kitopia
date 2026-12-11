@@ -51,26 +51,17 @@ public sealed class PluginOverallFeatureTests
     public async Task SettingsAction_FromSearch_NavigatesThenOpensMainWindowOnUiThread()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(PluginOverallFeatureTests));
-        var originalServices = ServiceManager.Services;
         var navigation = new RecordingNavigationService();
         using var services = new ServiceCollection()
             .AddSingleton<INavigationService>(navigation)
             .BuildServiceProvider();
 
-        try
+        await session.Dispatch(async () =>
         {
-            ServiceManager.Services = services;
-            await session.Dispatch(async () =>
-            {
-                var action = KitopiaActions.Create().Single(item => item.Definition.Id == "kitopia/settings");
-                await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Search)));
-                return true;
-            }, CancellationToken.None);
-        }
-        finally
-        {
-            ServiceManager.Services = originalServices;
-        }
+            var action = KitopiaActions.Create(services).Single(item => item.Definition.Id == "kitopia/settings");
+            await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Search)));
+            return true;
+        }, CancellationToken.None);
 
         CollectionAssert.AreEqual(new[] { "navigate:settings", "open:window/main" }, navigation.Calls);
         Assert.IsTrue(navigation.CallsOnUiThread.All(onUiThread => onUiThread));
@@ -80,26 +71,17 @@ public sealed class PluginOverallFeatureTests
     public async Task SettingsAction_FromScenario_NavigatesWithoutOpeningMainWindow()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(PluginOverallFeatureTests));
-        var originalServices = ServiceManager.Services;
         var navigation = new RecordingNavigationService();
         using var services = new ServiceCollection()
             .AddSingleton<INavigationService>(navigation)
             .BuildServiceProvider();
 
-        try
+        await session.Dispatch(async () =>
         {
-            ServiceManager.Services = services;
-            await session.Dispatch(async () =>
-            {
-                var action = KitopiaActions.Create().Single(item => item.Definition.Id == "kitopia/settings");
-                await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Scenario)));
-                return true;
-            }, CancellationToken.None);
-        }
-        finally
-        {
-            ServiceManager.Services = originalServices;
-        }
+            var action = KitopiaActions.Create(services).Single(item => item.Definition.Id == "kitopia/settings");
+            await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Scenario)));
+            return true;
+        }, CancellationToken.None);
 
         CollectionAssert.AreEqual(new[] { "navigate:settings" }, navigation.Calls);
         Assert.IsTrue(navigation.CallsOnUiThread.All(onUiThread => onUiThread));

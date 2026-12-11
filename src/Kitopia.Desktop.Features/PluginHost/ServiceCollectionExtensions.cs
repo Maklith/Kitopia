@@ -17,7 +17,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IActionRegistry>(provider =>
         {
             var registry = new ActionRegistry(provider);
-            foreach (var action in KitopiaActions.Create()) registry.Register(action);
+            foreach (var action in KitopiaActions.Create(provider)) registry.Register(action);
             return registry;
         });
         services.AddSingleton<IPluginManger, PluginMangerService>();

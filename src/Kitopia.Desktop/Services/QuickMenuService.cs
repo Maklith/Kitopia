@@ -22,7 +22,8 @@ using Vanara.PInvoke;
 namespace Kitopia.Desktop.Services;
 
 public sealed class QuickMenuService(IConfigService configService, IWindowTool windowTool, IToastService toast,
-    SimpleGlobalHook inputHook, IHotKetImpl hotkeys, IActionRegistry actionRegistry) : IQuickMenuService
+    SimpleGlobalHook inputHook, IHotKetImpl hotkeys, IActionRegistry actionRegistry,
+    ExplorerFileSelection? explorerFileSelection = null) : IQuickMenuService
 {
     private QuickMenuWindow? _window;
     private QuickMenuEditorWindow? _editor;
@@ -60,7 +61,7 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
             actions.Any(action => actionRegistry.Find(action.ActionId) is { } registered &&
                                   RequiresSelectedFiles(registered)))
         {
-            selectedFiles = ServiceManager.Services.GetRequiredService<ExplorerFileSelection>()
+            selectedFiles = (explorerFileSelection ?? ServiceManager.Services.GetRequiredService<ExplorerFileSelection>())
                 .GetSelection(source).Paths;
         }
 

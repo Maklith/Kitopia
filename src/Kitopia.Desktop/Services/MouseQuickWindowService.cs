@@ -7,7 +7,6 @@ using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Windows;
 using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 #if WINDOWS
 using Kitopia.Desktop.Platform.Windows;
 using Vanara.PInvoke;
@@ -15,7 +14,7 @@ using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed class MouseQuickWindowService : IMouseQuickWindowService
+public sealed class MouseQuickWindowService(IServiceProvider services) : IMouseQuickWindowService
 {
     private MouseQuickWindow? _window;
 
@@ -38,7 +37,7 @@ public sealed class MouseQuickWindowService : IMouseQuickWindowService
                     files = selectedFiles;
                 else
                 {
-                    var selection = ServiceManager.Services.GetRequiredService<ExplorerFileSelection>()
+                    var selection = services.GetRequiredService<ExplorerFileSelection>()
                         .GetSelection((HWND)originalWindowHandle);
                     files = selection.Paths;
                     anchorBounds = selection.Bounds;
@@ -47,7 +46,7 @@ public sealed class MouseQuickWindowService : IMouseQuickWindowService
                 IReadOnlyList<string> files = Array.Empty<string>();
 #endif
                 if (files.Count == 0) return;
-                var window = ServiceManager.Services.GetRequiredService<MouseQuickWindow>();
+                var window = services.GetRequiredService<MouseQuickWindow>();
                 _window = window;
                 window.Closed += (_, _) => { if (ReferenceEquals(_window, window)) _window = null; };
 #if WINDOWS

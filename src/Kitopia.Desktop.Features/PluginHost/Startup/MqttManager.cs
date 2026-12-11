@@ -38,14 +38,18 @@ public class MqttManager
     public static TaskCompletionSource PluginsReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         
     private static FileStream? _portFile;
-    
+    private static IServiceProvider? _hostServices;
+    private static IServiceProvider HostServices => _hostServices ?? ServiceManager.Services
+        ?? throw new InvalidOperationException("应用服务尚未初始化。");
+
     /// <summary>
     /// 初始化MQTT服务器
     /// Initialize MQTT server
     /// </summary>
     /// <returns>异步任务 / Asynchronous task. Returns true if startup args were sent to another instance.</returns>
-    public static async Task<bool> Init(string[] args)
+    public static async Task<bool> Init(string[] args, IServiceProvider? hostServices = null)
     {
+        if (hostServices is not null) _hostServices = hostServices;
         _portFile = await AcquirePortFileAsync(KitopiaPaths.PortFilePath, args);
         if (_portFile is null) return true;
         try
@@ -165,12 +169,13 @@ public class MqttManager
     }
     
     // Static method to handle local args if we are the server
-    public static async Task ProcessLocalArgs(string[] args)
+    public static async Task ProcessLocalArgs(string[] args, IServiceProvider? hostServices = null)
     {
+        if (hostServices is not null) _hostServices = hostServices;
         var result = StartupArgumentManager.Parse(args);
         if (!string.IsNullOrWhiteSpace(result.ActionId))
         {
-            var registry = ServiceManager.Services.GetService<IActionRegistry>();
+            var registry = HostServices.GetService<IActionRegistry>();
             var values = result.Values.Count > 0 ? result.Values : string.IsNullOrEmpty(result.Value)
                 ? [] : [result.Value];
             await registry!.ExecuteAsync(result.ActionId, new ActionContext(ActionOrigin.Explorer,
@@ -189,14 +194,14 @@ public class MqttManager
         {
             await PluginsReady.Task;
             var inputValues = ExtractActionValues(jObject, jObject["value"]?.ToString() ?? string.Empty);
-            await ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
+            await HostServices.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
                 new ActionContext(ActionOrigin.Explorer,
                     new Dictionary<string, object?> { ["files"] = inputValues }));
             return;
         }
 
-        var searchFeature = ServiceManager.Services.GetService<ISearchFeatureService>()!;
-        var toast = ServiceManager.Services.GetService<IToastService>();
+        var searchFeature = HostServices.GetService<ISearchFeatureService>()!;
+        var toast = HostServices.GetService<IToastService>();
         var value = jObject["value"]?.ToString() ?? string.Empty;
         var values = ExtractActionValues(jObject, value);
 
@@ -213,7 +218,7 @@ public class MqttManager
                         {
                             desktop.MainWindow.Show();
                             desktop.MainWindow.WindowState = WindowState.Normal;
-                            ServiceManager.Services.GetService<IWindowTool>()
+                            HostServices.GetService<IWindowTool>()
                                 .SetForegroundWindow(desktop.MainWindow.TryGetPlatformHandle().Handle);
                         }
                     }
@@ -405,7 +410,7 @@ public class MqttManager
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                var lanFileShareWindow = ServiceManager.Services.GetService<ILanFileShareWindow>();
+                var lanFileShareWindow = HostServices.GetService<ILanFileShareWindow>();
                 if (lanFileShareWindow == null)
                 {
                     toast.Show(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.the_sharing_window_is_unavailable"));
@@ -422,7 +427,7 @@ public class MqttManager
                 break;
             case StartupAction.FileLocksmith:
             {
-                var windowService = ServiceManager.Services.GetService<IFileLocksmithWindow>();
+                var windowService = HostServices.GetService<IFileLocksmithWindow>();
                 if (windowService != null)
                 {
                     var targetList = values.Count > 0
@@ -454,7 +459,7 @@ public class MqttManager
                     code = value;
                 }
 
-                var accountService = ServiceManager.Services.GetService<IAccountService>();
+                var accountService = HostServices.GetService<IAccountService>();
                 if (accountService != null)
                 {
                     if (!string.IsNullOrWhiteSpace(code))
@@ -478,7 +483,7 @@ public class MqttManager
                         var platformHandle = desktop.MainWindow.TryGetPlatformHandle();
                         if (platformHandle is not null)
                         {
-                            ServiceManager.Services.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
+                            HostServices.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
                         }
                     }
                 });
@@ -519,7 +524,7 @@ public class MqttManager
             var platformHandle = mainWindow.TryGetPlatformHandle();
             if (platformHandle is not null)
             {
-                ServiceManager.Services.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
+                HostServices.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
             }
 
             await toast.Show(request, mainWindow);
@@ -528,7 +533,7 @@ public class MqttManager
 
     private static async Task ImportScenarioFromUrlAsync(long id, string? version)
     {
-        var toast = ServiceManager.Services.GetRequiredService<IToastService>();
+        var toast = HostServices.GetRequiredService<IToastService>();
         try
         {
             var imported = await ScenarioMarketService.ImportAsync(id, version: version);
@@ -543,7 +548,7 @@ public class MqttManager
 
     private static async Task InstallPluginFromUrlAsync(OnlinePluginInfo plugin, string version)
     {
-        var toast = ServiceManager.Services.GetRequiredService<IToastService>();
+        var toast = HostServices.GetRequiredService<IToastService>();
         var installed = await PluginManager.DownloadPluginAndEnable(plugin.NameSign, version);
         await toast.Show(Lang.Get("lang.kitopia.url_operation"), Lang.Format(installed
             ? "lang.kitopia.plugins.install_succeeded"

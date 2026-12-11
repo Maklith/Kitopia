@@ -26,6 +26,8 @@ public partial class MainWindowViewModel : ObservableRecipient
     private readonly INavigationService _navigationService;
     private readonly IAccountService? _accountService;
     private readonly IIndexService? _indexService;
+    private readonly IMessageAppService? _messageAppService;
+    private readonly IApplicationService? _applicationService;
 
     [ObservableProperty] private object? _content;
     [ObservableProperty] private bool _settingPage;
@@ -37,11 +39,73 @@ public partial class MainWindowViewModel : ObservableRecipient
     [ObservableProperty] private Bitmap? _userAvatarBitmap;
 
     public MainWindowViewModel(INavigationService navigationService, IAccountService? accountService = null,
-        IIndexService? indexService = null)
+        IIndexService? indexService = null, IMessageAppService? messageAppService = null,
+        IApplicationService? applicationService = null)
     {
         _navigationService = navigationService;
         _accountService = accountService;
         _indexService = indexService;
+        _messageAppService = messageAppService;
+        _applicationService = applicationService;
+        MenuItems =
+        [
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.home",
+                Key = "home",
+                MenuIconGlyph = "\uf481",
+                MenuIconFilledGlyph = "\uf488"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.marketplace",
+                Key = "market",
+                MenuIconGlyph = "\uf151",
+                MenuIconFilledGlyph = "\uf151"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.plugins",
+                Key = "plugin",
+                MenuIconGlyph = "\uf60a",
+                MenuIconFilledGlyph = "\uf614"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.scenarios",
+                Key = "scenario",
+                MenuIconGlyph = "\ue065",
+                MenuIconFilledGlyph = "\ue065"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.hotkeys",
+                Key = "hotkey",
+                MenuIconGlyph = "\uf4b9",
+                MenuIconFilledGlyph = "\uf4c3"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.models",
+                Key = "onnx/model-manager",
+                MenuIconGlyph = "\uf83b",
+                MenuIconFilledGlyph = "\uf853"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.device_chat",
+                Key = "device/chat",
+                MenuIconGlyph = "\ue975",
+                MenuIconFilledGlyph = "\ue975"
+            },
+            new MenuItemViewModel(navigationService)
+            {
+                MenuHeader = "lang.kitopia.index_status",
+                Key = "index/status",
+                MenuIconGlyph = "\uf105",
+                MenuIconFilledGlyph = "\uf105"
+            }
+        ];
         if (_indexService is not null)
         {
             _indexService.StatusChanged += OnIndexStatusChanged;
@@ -125,65 +189,7 @@ public partial class MainWindowViewModel : ObservableRecipient
         oldBitmap?.Dispose();
     }
 
-    public ObservableCollection<MenuItemViewModel> MenuItems { get; } = new()
-    {
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.home",
-            Key = "home",
-            MenuIconGlyph = "\uf481",
-            MenuIconFilledGlyph = "\uf488"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.marketplace",
-            Key = "market",
-            MenuIconGlyph = "\uf151",
-            MenuIconFilledGlyph = "\uf151"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.plugins",
-            Key = "plugin",
-            MenuIconGlyph = "\uf60a",
-            MenuIconFilledGlyph = "\uf614"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.scenarios",
-            Key = "scenario",
-            MenuIconGlyph = "\ue065",
-            MenuIconFilledGlyph = "\ue065"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.hotkeys",
-            Key = "hotkey",
-            MenuIconGlyph = "\uf4b9",
-            MenuIconFilledGlyph = "\uf4c3"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.models",
-            Key = "onnx/model-manager",
-            MenuIconGlyph = "\uf83b",
-            MenuIconFilledGlyph = "\uf853"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.device_chat",
-            Key = "device/chat",
-            MenuIconGlyph = "\ue975",
-            MenuIconFilledGlyph = "\ue975"
-        },
-        new MenuItemViewModel
-        {
-            MenuHeader = "lang.kitopia.index_status",
-            Key = "index/status",
-            MenuIconGlyph = "\uf105",
-            MenuIconFilledGlyph = "\uf105"
-        }
-    };
+    public ObservableCollection<MenuItemViewModel> MenuItems { get; }
 
     private void OnPageNavigated(string route)
     {
@@ -196,7 +202,7 @@ public partial class MainWindowViewModel : ObservableRecipient
         {
             try
             {
-                var messageAppService = ServiceManager.Services?.GetService<IMessageAppService>();
+                var messageAppService = _messageAppService ?? ServiceManager.Services?.GetService<IMessageAppService>();
                 messageAppService?.UpdateDisplayContext(false, false, null);
             }
             catch
@@ -232,7 +238,9 @@ public partial class MainWindowViewModel : ObservableRecipient
     [RelayCommand]
     public async Task Exit()
     {
-        await ServiceManager.Services.GetService<IApplicationService>()!.StopAsync();
+        var applicationService = _applicationService ?? ServiceManager.Services?.GetService<IApplicationService>();
+        if (applicationService is not null)
+            await applicationService.StopAsync();
     }
 }
 
@@ -241,9 +249,9 @@ public partial class MenuItemViewModel : ObservableObject
     private readonly INavigationService? _navigationService;
     [ObservableProperty] private bool _isSelected;
 
-    public MenuItemViewModel()
+    public MenuItemViewModel(INavigationService? navigationService = null)
     {
-        _navigationService = ServiceManager.Services?.GetService(typeof(INavigationService)) as INavigationService;
+        _navigationService = navigationService ?? ServiceManager.Services?.GetService(typeof(INavigationService)) as INavigationService;
         if (_navigationService is not null)
         {
             _navigationService.PageNavigated += route => { IsSelected = route == Key; };
