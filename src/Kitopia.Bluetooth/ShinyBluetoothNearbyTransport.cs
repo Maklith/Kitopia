@@ -456,7 +456,7 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 }
             }
             else throw new IOException("Bluetooth connection is closed.");
-            if (message.Kind is Hello or HelloReply)
+            if (message.Kind == HelloReply || (message.Kind == Hello && !peer.InitialHelloSent))
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
                     $"Sent GATT hello kind={message.Kind} on {peer.Key}, bytes={bytes.Length}, fragments={sentFragments}.");
             if (message.Kind == Text)
