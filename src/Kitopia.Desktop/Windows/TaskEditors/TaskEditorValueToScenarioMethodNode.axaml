@@ -3,7 +3,36 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors"
+             xmlns:nodify="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskEditorValueToScenarioMethodNode">
-    <ContentControl Content="{Binding $parent[taskEditors:TaskEditorValueToScenarioMethodNode].Node}"></ContentControl>
+    <!-- Keep the View node and its drag behavior, but leave connectors on the canvas. -->
+    <UserControl.Styles>
+        <Style Selector="nodify|Node.View">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="ToolTip.Tip" Value="{DynamicResource lang.kitopia.editor.drag}" />
+            <Setter Property="Template">
+                <ControlTemplate TargetType="nodify:Node">
+                    <Border CornerRadius="6" Background="{DynamicResource KitopiaPrimaryLightBrush}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,4">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
+                            <controls:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="&#xe572;" FontSize="16"
+                                               Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                            <TextBlock Classes="value-action" FontSize="12" FontWeight="Medium"
+                                       Foreground="{DynamicResource KitopiaPrimaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="taskEditors|TaskEditorValueToScenarioMethodNode[ValueForward=Get] nodify|Node.View /template/ TextBlock.value-action">
+            <Setter Property="Text" Value="{DynamicResource lang.kitopia.get}" />
+        </Style>
+        <Style Selector="taskEditors|TaskEditorValueToScenarioMethodNode[ValueForward=Set] nodify|Node.View /template/ TextBlock.value-action">
+            <Setter Property="Text" Value="{DynamicResource lang.kitopia.editor.set}" />
+        </Style>
+    </UserControl.Styles>
+    <ContentControl HorizontalContentAlignment="Stretch"
+                    Content="{Binding $parent[taskEditors:TaskEditorValueToScenarioMethodNode].Node}" />
 </UserControl>

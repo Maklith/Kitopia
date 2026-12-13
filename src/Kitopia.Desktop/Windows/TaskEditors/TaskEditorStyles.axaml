@@ -110,7 +110,7 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         Padding="{TemplateBinding Padding}"
                         BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
-                        CornerRadius="10">
+                        CornerRadius="12">
                     <Border.Transitions>
                         <Transitions>
                             <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
@@ -145,7 +145,7 @@
                                 Background="{TemplateBinding HeaderBrush}"
                                 BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
                                 BorderThickness="0,0,0,1"
-                                CornerRadius="9,9,0,0"
+                                CornerRadius="11,11,0,0"
                                 Padding="12,8">
                             <ContentPresenter Name="HeaderContentPresenter"
                                               HorizontalAlignment="Stretch"
@@ -183,7 +183,7 @@
                                 Background="{TemplateBinding FooterBrush}"
                                 BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
                                 BorderThickness="0,1,0,0"
-                                CornerRadius="0,0,9,9"
+                                CornerRadius="0,0,11,11"
                                 Grid.Row="2"
                                 Padding="12,6">
                             <ContentPresenter Name="FooterContentPresenter"
@@ -419,6 +419,34 @@
         </Setter>
     </Style>
 
+    <ContainerQuery Name="EditorToolbar" Query="max-width: 570">
+        <Style Selector="StackPanel.toolbar-detail, TextBlock.toolbar-detail">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+    </ContainerQuery>
+
+    <Style Selector="TextBlock.section-title">
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBlock.entry-detail">
+        <Setter Property="Margin" Value="26,0,0,4" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LineHeight" Value="17" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style Selector="TabControl.kitopia-segmented-tabs TextBox.field, TabControl.kitopia-segmented-tabs ComboBox.field">
+        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+
     <!-- Segmented Sidebar TabControl -->
     <Style Selector="TabControl.kitopia-segmented-tabs">
         <Setter Property="Padding" Value="0" />
@@ -429,31 +457,26 @@
         </Setter>
         <Setter Property="Template">
             <ControlTemplate TargetType="TabControl">
-                <Grid RowDefinitions="Auto,*">
-                    <Border Grid.Row="0"
-                            Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="4"
-                            Margin="0,0,0,10">
+                <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                    <Border Theme="{DynamicResource KitopiaCard}" Padding="6">
                         <ItemsPresenter Name="PART_ItemsPresenter"
                                         ItemsPanel="{TemplateBinding ItemsPanel}" />
                     </Border>
-                    <ContentPresenter Grid.Row="1"
-                                      Name="PART_SelectedContentHost"
-                                      Content="{TemplateBinding SelectedContent}"
-                                      ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+                    <Border Grid.Row="1" Theme="{DynamicResource KitopiaCard}" Padding="0" ClipToBounds="True">
+                        <ContentPresenter Name="PART_SelectedContentHost"
+                                          Content="{TemplateBinding SelectedContent}"
+                                          ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+                    </Border>
                 </Grid>
             </ControlTemplate>
         </Setter>
     </Style>
 
     <Style Selector="TabControl.kitopia-segmented-tabs TabItem">
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="MinHeight" Value="30" />
-        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="MinHeight" Value="38" />
+        <Setter Property="Padding" Value="4,6" />
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
@@ -495,20 +518,17 @@
 
     <!-- Node Library Category Expanders -->
     <Style Selector="ScrollViewer.kitopia-node-palette Expander">
-        <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="4,8" />
         <Setter Property="Margin" Value="0,0,0,6" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>
 
     <Style Selector="ScrollViewer.kitopia-node-palette Expander Expander">
-        <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCanvasBrush}" />
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="Padding" Value="4,6" />
         <Setter Property="Margin" Value="0,2" />
     </Style>
 </Styles>

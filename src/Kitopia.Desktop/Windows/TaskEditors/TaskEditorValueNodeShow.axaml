@@ -18,13 +18,17 @@
         <converter:EnumEqualCtr x:Key="EnumEqualCtr" />
         <taskEditor:NodeTypeNameConverter x:Key="NodeTypeNameConverter" />
     </UserControl.Resources>
-    <StackPanel Spacing="8">
+    <StackPanel>
         <ListBox Margin="0"
+                 Padding="0"
+                 BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  Background="Transparent"
                  x:Name="ValueListBox"
                  ItemsSource="{Binding $parent[taskEditors:TaskEditorValueNodeShow].Values}">
             <ListBox.ItemContainerTheme>
                 <ControlTheme TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                     <Setter Property="Template">
                         <ControlTemplate>
                             <ContentPresenter Name="PART_ContentPresenter"
@@ -46,13 +50,7 @@
                     <DataTemplate.DataType>
                         <x:Type TypeName="generic:KeyValuePair" x:TypeArguments="x:String, customScenario:CustomScenarioValue" />
                     </DataTemplate.DataType>
-                    <Border BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="10"
-                            Margin="0,0,0,8"
-                            ToolTip.ShowDelay="0"
-                            Background="{DynamicResource KitopiaPopoverCanvasBrush}">
+                    <Border Margin="0,0,0,12" ToolTip.ShowDelay="300">
                         <ToolTip.Tip>
                             <MultiBinding Converter="{StaticResource ToolTipConverter}">
                                 <Binding Path="Value" />
@@ -69,11 +67,12 @@
                             </MenuFlyout>
                         </Border.ContextFlyout>
 
-                        <StackPanel Spacing="8">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                        <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding Key}"
-                                           FontSize="13"
+                                           ToolTip.Tip="{Binding Key}"
+                                           FontSize="14"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource SemiColorText0}"
                                            TextTrimming="CharacterEllipsis"
@@ -81,9 +80,10 @@
                                 <Border Grid.Column="1"
                                         Background="{DynamicResource KitopiaBadgeNeutralBackground}"
                                         CornerRadius="4"
-                                        Padding="6,2"
+                                        MaxWidth="120" Padding="8,2"
                                         VerticalAlignment="Center">
-                                    <TextBlock FontSize="11"
+                                    <TextBlock FontSize="12" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Value.SerializeType}"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
                                                Text="{lang:Lang Value={Binding Value.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
@@ -93,22 +93,20 @@
                                         Height="24"
                                         Padding="0"
                                         CornerRadius="6"
-                                        Theme="{DynamicResource BorderlessButton}"
+                                        Theme="{DynamicResource KitopiaDangerSubtleButton}"
                                         ToolTip.Tip="{DynamicResource 'lang.kitopia.delete_variable'}"
                                         Command="{Binding $parent[taskEditors:TaskEditorValueNodeShow].DelCommand}"
                                         CommandParameter="{Binding}">
-                                    <controls:FontIcon FontSize="11"
-                                                       Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
-                                                       Glyph="&#xf36a;" />
+                                    <controls:FontIcon FontFamily="{StaticResource FluentFont}" FontSize="16" Glyph="&#xf34c;" />
                                 </Button>
                             </Grid>
 
-                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                                <Grid.DataTemplates>
+                            <UniformGrid Rows="1">
+                                <UniformGrid.DataTemplates>
                                     <taskEditors:NodeTemplatesSelector TemplateType="View" />
-                                </Grid.DataTemplates>
+                                </UniformGrid.DataTemplates>
                                 <taskEditors:TaskEditorValueToScenarioMethodNode
-                                    Grid.Column="0"
+                                    Margin="0,0,4,0"
                                     ValueForward="Set"
                                     Source="{Binding}"
                                     ValueType="{Binding $parent[taskEditors:TaskEditorValueNodeShow].ValueType}"
@@ -120,26 +118,27 @@
                                     </taskEditors:TaskEditorValueToScenarioMethodNode.Styles>
                                 </taskEditors:TaskEditorValueToScenarioMethodNode>
                                 <taskEditors:TaskEditorValueToScenarioMethodNode
-                                    Grid.Column="1"
                                     ValueForward="Get"
                                     Source="{Binding}"
                                     ValueType="{Binding $parent[taskEditors:TaskEditorValueNodeShow].ValueType}" />
-                            </Grid>
+                            </UniformGrid>
                         </StackPanel>
                     </Border>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" VerticalAlignment="Center" HorizontalAlignment="Stretch">
-            <TextBox Grid.Column="0"
+            <TextBox Grid.Column="0" Classes="field"
                      PlaceholderText="{DynamicResource 'lang.kitopia.variable_name'}"
                      HorizontalAlignment="Stretch"
                      Height="34"
                      CornerRadius="6"
                      VerticalContentAlignment="Center"
                      Text="{Binding $parent[taskEditors:TaskEditorValueNodeShow].ValueNameToAdd, Mode=TwoWay}" />
-            <ComboBox x:Name="ValueTypePicker"
+            <ComboBox x:Name="ValueTypePicker" Classes="field"
                       Grid.Column="1"
+                      PlaceholderText="{DynamicResource lang.kitopia.editor.type}"
+                      MinWidth="84" MaxWidth="120"
                       VerticalAlignment="Center"
                       Height="34"
                       CornerRadius="6"
@@ -147,7 +146,7 @@
                       SelectedItem="{Binding $parent[taskEditors:TaskEditorValueNodeShow].ValueTypeToAdd}">
                 <ComboBox.ItemTemplate>
                     <DataTemplate DataType="customScenario1:CustomScenarioValueTuple">
-                        <TextBlock Text="{lang:Lang Value={Binding Value}}" ToolTip.Tip="{Binding Type}" />
+                        <TextBlock Text="{lang:Lang Value={Binding Value}}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Type}" />
                     </DataTemplate>
                 </ComboBox.ItemTemplate>
                 <ComboBox.Styles>
@@ -159,7 +158,8 @@
             <Button Command="{Binding $parent[taskEditors:TaskEditorValueNodeShow].AddCommand}"
                     Grid.Column="2"
                     CommandParameter="{Binding $self.Parent}"
-                    Classes="Primary"
+                    Theme="{DynamicResource KitopiaStandardButton}"
+                    ToolTip.Tip="{DynamicResource lang.kitopia.add}"
                     Height="34"
                     Width="34"
                     Padding="0"
