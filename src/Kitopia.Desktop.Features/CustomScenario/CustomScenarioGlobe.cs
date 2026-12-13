@@ -48,7 +48,7 @@ public static class CustomScenarioGlobe
     {
         IEnumerable<Type> types = JsonConverters.Keys.Prepend(typeof(string));
         if (forInput)
-            types = types.Concat([typeof(ScreenCaptureResult), typeof(Mat), typeof(IReadOnlyList<string>),
+            types = types.Concat([typeof(ScreenCaptureResult), typeof(IReadOnlyList<string>),
                 typeof(nint), typeof(InputData[])]);
 
         foreach (var type in types.Distinct())

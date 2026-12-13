@@ -17,7 +17,7 @@ public sealed class ImagePin : IAction
         Id = "kitopiaex/image-pin", Name = "lang.kitopiaex.pin_captured_image",
         Description = "lang.kitopiaex.select_a_screen_region_and_pin_it_in_a_movable_window",
         Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xf602, Order = 140,
-        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture | ActionSurface.Scenario,
         Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
             new("capture", ActionInputType.ScreenCapture)]
     };

@@ -37,12 +37,13 @@ public sealed class SaveImageToFile : IAction
         finally { GC.KeepAlive(context); }
     }
 
+    internal static string DefaultDirectory => string.IsNullOrWhiteSpace(Config.INSTANCE?.ImageSaveDirectory)
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
+        : Config.INSTANCE.ImageSaveDirectory;
+
     internal static string GetSavePath()
     {
-        var directory = Config.INSTANCE?.ImageSaveDirectory;
-        if (string.IsNullOrWhiteSpace(directory))
-            directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        directory = Path.GetFullPath(directory);
+        var directory = Path.GetFullPath(DefaultDirectory);
         Directory.CreateDirectory(directory);
         return Path.Combine(directory, $"Kitopia{Guid.NewGuid():N}.png");
     }

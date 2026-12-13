@@ -1,17 +1,24 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Windows.TaskEditors;
 using Kitopia.Feature.Localization;
+using KitopiaEx.CustomScenarioMethods;
+using KitopiaEx.ImageCompression;
+using Microsoft.Extensions.DependencyInjection;
 using NodifyM.Avalonia.Controls;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.CustomScenario.Attribute.Scenario;
 
 namespace KitopiaTest.CustomScenario;
 
@@ -20,6 +27,206 @@ namespace KitopiaTest.CustomScenario;
 public sealed class TaskEditorLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public async Task Canvas_FixedPaths_BrowseButtonsMatchPortsAndFileListCanBeCleared()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        // Dispatch has Action and Func<Task<T>> overloads. Await the picker checks and window cleanup.
+        await session.Dispatch<bool>(async () =>
+        {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
+            try
+            {
+                var catalog = new TaskNodeSearchViewModel(null, model, default);
+                var paths = new Dictionary<string, ConnectorItem>();
+                foreach (var binding in new[] { "filePath", "directory", "outputPath", "files" })
+                {
+                    var entry = catalog.FilteredNodes.Single(item => item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                        item.Node.Input.Single().BindingName == binding);
+                    catalog.ConfirmSelect(entry);
+                    var node = (ScenarioMethodNode)model.Scenario.Nodes.Last();
+                    node.Location = new Point(320, paths.Count * 145 + 30);
+                    paths.Add(binding, node.Input.Single());
+                }
+                var method = typeof(FileNodes).GetMethod(nameof(FileNodes.Copy))!;
+                var copy = new ScenarioMethod(method, new PluginLocalInfo(), method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+                    ScenarioMethodType.PluginMethod, services).GenerateNode();
+                copy.Location = new Point(730, 50);
+                model.Scenario.Nodes.Add(copy);
+                paths.Add("source", copy.Input[1]);
+                paths.Add("destination", copy.Input[2]);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var buttons = canvas.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                foreach (var (binding, input) in paths.Where(pair => pair.Key != "files"))
+                {
+                    var browse = buttons.Single(b => b.DataContext == input && Equals(b.Content, "…"));
+                    var label = binding switch
+                    {
+                        "directory" => "lang.kitopia.select_folder",
+                        "outputPath" or "destination" => "lang.kitopia.save_as",
+                        _ => "lang.kitopia.select_file"
+                    };
+                    Assert.AreEqual(Lang.Get(label), ToolTip.GetTip(browse), binding);
+                }
+                var list = paths["files"];
+                var select = buttons.Single(b => b.DataContext == list && Equals(b.Content, Lang.Get("lang.kitopia.nodes.select_files")));
+                list.InputObject.Value = new[] { "z.txt", "a.txt" };
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(Lang.Format("lang.kitopia.nodes.selected_files", 2), select.Content);
+                Assert.AreEqual($"z.txt{Environment.NewLine}a.txt", ToolTip.GetTip(select));
+                var clear = buttons.Single(b => b.DataContext == list && Equals(b.Content, Lang.Get("lang.kitopia.clear")));
+                var point = clear.TranslatePoint(new Point(clear.Bounds.Width / 2, clear.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsEmpty((IReadOnlyList<string>)list.InputObject.Value!);
+                Assert.IsNull(model.PendingConnection.Source);
+                var interaction = new InteractionNodes();
+                var cancelled = new CancellationToken(true);
+                await Assert.ThrowsAsync<OperationCanceledException>(() => interaction.PickFile(cancelled));
+                await Assert.ThrowsAsync<OperationCanceledException>(() => interaction.PickSavePath("test.txt", cancelled));
+                return true;
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Canvas_CompressPictureFormat_ClickSelectsFormatAndOnlyPortStartsConnection()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
+            try
+            {
+                var method = typeof(FfmpegNodes).GetMethod(nameof(FfmpegNodes.CompressPicture))!;
+                var plugin = new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex" } };
+                var node = new ScenarioMethod(method, plugin, method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+                    ScenarioMethodType.PluginMethod, services).GenerateNode();
+                node.Location = new Avalonia.Point(80, 40);
+                model.Graph.Nodes.Add(node);
+                var format = node.Input.Single(port => port.BindingName == "format");
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var combo = canvas.GetVisualDescendants().OfType<ComboBox>().Single(c => c.DataContext == format);
+                Assert.AreEqual(ImageCompressionFormat.WebP, combo.SelectedItem);
+                var arrow = combo.TranslatePoint(new Avalonia.Point(combo.Bounds.Width - 12, combo.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(arrow);
+                window.MouseDown(arrow, MouseButton.Left);
+                window.MouseUp(arrow, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(model.PendingConnection.Source);
+                Assert.IsTrue(combo.IsDropDownOpen);
+
+                var png = combo.ContainerFromItem(ImageCompressionFormat.PNG)!;
+                var popup = TopLevel.GetTopLevel(png)!;
+                var option = png.TranslatePoint(new Avalonia.Point(png.Bounds.Width / 2, png.Bounds.Height / 2), popup)!.Value;
+                popup.MouseMove(option);
+                popup.MouseDown(option, MouseButton.Left);
+                popup.MouseUp(option, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(combo.IsDropDownOpen);
+                Assert.AreEqual(ImageCompressionFormat.PNG, format.InputObject.Value);
+                Assert.IsNull(model.PendingConnection.Source);
+
+                var port = canvas.GetVisualDescendants().OfType<NodeInput>().Single(p => p.DataContext == format);
+                var thumb = port.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "PART_Connector");
+                var point = thumb.TranslatePoint(new Avalonia.Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseMove(point.WithX(point.X - 12), RawInputModifiers.LeftMouseButton);
+                Assert.AreSame(format, model.PendingConnection.Source);
+                window.MouseUp(point, MouseButton.Left);
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Canvas_ConnectedEditorsRestoreValuesAndAdvancedOutputsStayVisibleWhenWired()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1100, Height = 800 };
+            try
+            {
+                model.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.ScreenCapture).IsSelected = true;
+                var start = (ScenarioMethodNode)model.Scenario.Nodes[0];
+                var advanced = start.Output.Single(port => port.InputObject.SerializeType == typeof(nint));
+                var library = new TaskNodeSearchViewModel(null, model, default);
+                var integer = library.FilteredNodes.Single(item => item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                    item.Node.Output.Single().InputObject.SerializeType == typeof(int));
+                library.ConfirmSelect(integer);
+                var source = (ScenarioMethodNode)model.Scenario.Nodes.Last();
+                library.ConfirmSelect(integer);
+                var target = (ScenarioMethodNode)model.Scenario.Nodes.Last();
+                var input = target.Input.Single();
+                input.InputObject.Value = 42;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var port = canvas.GetVisualDescendants().OfType<NodeInput>().Single(p => p.DataContext == input);
+                var editor = port.GetVisualDescendants().OfType<Ursa.Controls.NumericIntUpDown>().Single();
+                Assert.IsTrue(editor.IsEffectivelyVisible);
+                model.Connect(source.Output.Single(), input);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(editor.IsEffectivelyVisible);
+                Assert.IsTrue(port.IsEffectivelyVisible);
+                model.DisconnectConnectorCommand.Execute(input);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(editor.IsEffectivelyVisible);
+                Assert.AreEqual(42, input.InputObject.Value);
+                bool Visible() => canvas.GetVisualDescendants().OfType<NodeOutput>()
+                    .Any(p => p.DataContext == advanced && p.IsEffectivelyVisible);
+                Assert.IsFalse(Visible());
+                start.ShowAdvanced = true;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(Visible());
+                var equal = new ScenarioMethod(ScenarioMethodType.Equal).GenerateNode();
+                model.Scenario.Nodes.Add(equal);
+                model.Connect(advanced, equal.Input[1]);
+                start.ShowAdvanced = false;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(Visible());
+                model.DisconnectConnectorCommand.Execute(advanced);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(Visible());
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
 
     [TestMethod]
     public async Task Variables_NarrowSidebar_ShowsFullWidthInputsAndBothVariableActions()
@@ -39,6 +246,11 @@ public sealed class TaskEditorLayoutTests
             try
             {
                 model.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.ScreenCapture).IsSelected = true;
+                var start = (ScenarioMethodNode)model.Scenario.Nodes[0];
+                Assert.AreEqual(typeof(ScreenCaptureResult), start.Output.Single(port => port.BindingName != null).InputObject.SerializeType);
+                Assert.IsEmpty(model.ManualInputs);
+                model.InputValues.Add("manual", new CustomScenarioValue(typeof(ScreenCaptureResult), null!));
+                Assert.AreEqual("manual", model.ManualInputs.Single().Key);
                 model.Scenario.Values.Add("long_variable_name_for_layout", new CustomScenarioValue(typeof(string), null!));
                 model.Scenario.TempValue.Add("counter", new CustomScenarioValue(typeof(object), null!));
                 var sidebar = window.FindControl<Border>("Border")!;
@@ -70,7 +282,7 @@ public sealed class TaskEditorLayoutTests
                         .Where(action => action.IsEffectivelyVisible).ToArray();
                     CollectionAssert.AreEquivalent(new[]
                     {
-                        ScenarioMethodType.InputVariableGet, ScenarioMethodType.InputVariableGet,
+                        ScenarioMethodType.InputVariableGet,
                         ScenarioMethodType.VariableGet, ScenarioMethodType.VariableSet,
                         ScenarioMethodType.TempVariableGet, ScenarioMethodType.TempVariableSet
                     }, actions.Select(a => ((ScenarioMethodNode)a.Node).ScenarioMethod.Type).ToArray());

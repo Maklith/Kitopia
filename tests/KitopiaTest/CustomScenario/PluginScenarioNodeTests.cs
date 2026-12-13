@@ -246,7 +246,11 @@ public sealed class PluginScenarioNodeTests
             node.Title = "My save node";
             node.Output.RemoveAt(1);
             if (defaultSave) node.Input.RemoveAt(2);
-            else node.Input[2].InputObject.Value = "custom.png";
+            else
+            {
+                node.Input[2].BindingName = null;
+                node.Input[2].InputObject.Value = "custom.png";
+            }
 
             ((IJsonOnDeserialized)node).OnDeserialized();
             ((IJsonOnDeserialized)node).OnDeserialized();
@@ -259,6 +263,7 @@ public sealed class PluginScenarioNodeTests
             Assert.AreSame(node, node.Output[1].Source);
             Assert.AreEqual(typeof(string), node.Output[1].InputObject.SerializeType);
             Assert.IsTrue(node.Input[2].InputObject.IsSelf);
+            Assert.AreEqual("path", node.Input[2].BindingName);
             if (defaultSave) Assert.IsNull(node.Input[2].InputObject.Value);
             captureInput.InputObject.Value = new ScreenCaptureResult { Source = image };
             var values = new ObservableDictionary<string, CustomScenarioValue>();
@@ -299,6 +304,34 @@ public sealed class PluginScenarioNodeTests
         {
             PluginHost.ServiceProvider = previousServices;
             KitopiaEx.Config.INSTANCE = previousConfig;
+        }
+    }
+
+    [TestMethod]
+    public void Reveal_ExistingFileAndFolder_UsesHostFileManager()
+    {
+        var previous = PluginHost.ISearchItemTool;
+        var search = new RecordingSearchItemTool();
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            PluginHost.ISearchItemTool = search;
+            var nodes = new FileNodes();
+            var path = Path.Combine(directory.FullName, "test.txt");
+            Assert.ThrowsExactly<FileNotFoundException>(() => nodes.Reveal(path));
+            Assert.IsNull(search.Revealed);
+            File.WriteAllText(path, "test");
+            nodes.Reveal(path);
+            Assert.AreEqual(path, search.Revealed?.OnlyKey);
+            Assert.AreEqual(FileType.文件, search.Revealed?.FileType);
+            nodes.Reveal(directory.FullName);
+            Assert.AreEqual(FileType.文件夹, search.Revealed?.FileType);
+            Assert.AreEqual(directory.FullName, search.Revealed?.OnlyKey);
+        }
+        finally
+        {
+            PluginHost.ISearchItemTool = previous;
+            directory.Delete(true);
         }
     }
 
@@ -371,7 +404,8 @@ public sealed class PluginScenarioNodeTests
         }
         public void OpenFile(SearchViewItem? item, params object[] inputValues) => throw new NotSupportedException();
         public void IgnoreItem(SearchViewItem? item) => throw new NotSupportedException();
-        public void OpenFolder(SearchViewItem? item) => throw new NotSupportedException();
+        public SearchViewItem? Revealed { get; private set; }
+        public void OpenFolder(SearchViewItem? item) => Revealed = item;
         public void RunAsAdmin(SearchViewItem? item) => throw new NotSupportedException();
         public void Star(SearchViewItem item) => throw new NotSupportedException();
         public void Pin(SearchViewItem? item) => throw new NotSupportedException();

@@ -441,11 +441,17 @@ public sealed class ScenarioExecutionTests
                     ActionSurface.Search => [("text", typeof(string)), ("inputs", typeof(InputData[]))],
                     ActionSurface.QuickMenu => [("sourceWindow", typeof(nint))],
                     ActionSurface.Explorer => [("files", typeof(IReadOnlyList<string>))],
-                    _ => [("capture", typeof(ScreenCaptureResult)), ("image", typeof(Mat))]
+                    _ => [("capture", typeof(ScreenCaptureResult))]
                 };
                 Assert.AreEqual(homeAvailable, editor.VerifyNodeCommand.CanExecute(null));
                 Assert.IsTrue(entry.IsSelected);
                 Assert.AreEqual(expected.Length, editor.InputValues.Count);
+                Assert.IsEmpty(editor.ManualInputs);
+                var start = (ScenarioMethodNode)editor.Scenario.Nodes[0];
+                CollectionAssert.AreEqual(expected.Select(pair => pair.Name).ToArray(),
+                    start.Output.Skip(1).Where(port => port.EntrySource == null).Select(port => port.BindingName).ToArray());
+                Assert.AreEqual(surface switch { ActionSurface.ScreenCapture or ActionSurface.Search => 2,
+                    ActionSurface.Explorer => 1, _ => 0 }, start.Output.Count(port => port.EntrySource != null));
                 foreach (var (name, type) in expected)
                     Assert.AreEqual(type, editor.InputValues[name].SerializeType);
                 Assert.AreEqual(homeAvailable, home.IsSelected);
@@ -455,6 +461,7 @@ public sealed class ScenarioExecutionTests
 
                 entry.IsSelected = false;
                 Assert.AreEqual(0, editor.InputValues.Count);
+                Assert.AreEqual(1, start.Output.Count);
                 Assert.IsTrue(editor.VerifyNodeCommand.CanExecute(null));
                 entry.IsSelected = true;
                 Assert.AreEqual(expected.Length, editor.InputValues.Count);
@@ -563,9 +570,9 @@ public sealed class ScenarioExecutionTests
                 editor.InputValues.Add("image", existing);
                 editor.ActionSurfaceOptions.Single(option => option.Surface == surface).IsSelected = true;
                 Assert.AreSame(existing, editor.InputValues["image"]);
-                Assert.AreEqual(surface == ActionSurface.ScreenCapture ? 2 : 1, editor.InputValues.Count);
-                if (surface == ActionSurface.ScreenCapture)
-                    Assert.AreEqual(typeof(Mat), editor.InputValues["image2"].SerializeType);
+                Assert.AreEqual(1, editor.InputValues.Count);
+                Assert.AreSame(existing, editor.ManualInputs["image"]);
+                Assert.AreEqual("image", ((ScenarioMethodNode)editor.Scenario.Nodes[0]).Output[1].BindingName);
             }
             finally
             {

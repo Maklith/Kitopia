@@ -5,6 +5,7 @@ using Kitopia.Desktop.Abstractions;
 using Kitopia.Desktop.Abstractions.FileSystem;
 using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Abstractions.TextSelection;
+using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
@@ -104,6 +105,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddSingleton<ISelectionTextTranslator>(provider => provider.GetRequiredService<TranslationService>());
 
         services.AddSingleton<DesktopOcrService, PaddleOcrService>();
+        services.AddTransient<IOcrResultWindow, OcrResultShowWindow>();
         services.AddSingleton<PluginCore.IOcrService>(provider => provider.GetRequiredService<DesktopOcrService>());
         services.AddSingleton<IIndexService, IndexService>();
         services.AddSingleton<IIndexMaintenanceService, IndexMaintenanceService>();
@@ -191,6 +193,7 @@ internal static class DesktopServiceCollectionExtensions
             new HomePageViewModel(provider.GetRequiredService<IActionRegistry>()) { IsActive = true });
         services.AddKeyedSingleton<UserControl, HomePage>("HomePage",
             (provider, _) => new HomePage { DataContext = provider.GetService<HomePageViewModel>() });
+        services.AddSingleton<DeviceScenarioNodes>();
         services.AddSingleton<CustomScenariosManagerPageViewModel>(_ => new CustomScenariosManagerPageViewModel { IsActive = true });
         services.AddKeyedSingleton<UserControl, CustomScenariosManagerPage>("CustomScenariosManagerPage",
             (provider, _) => new CustomScenariosManagerPage { DataContext = provider.GetService<CustomScenariosManagerPageViewModel>() });

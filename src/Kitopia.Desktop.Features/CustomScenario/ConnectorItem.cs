@@ -68,6 +68,49 @@ public partial class ConnectorItem : ObservableRecipient
     /// </summary>
     public string? Title { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BindingName { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOptional { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsAdvanced { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EntrySource { get; init; }
+
+    [JsonIgnore]
+    public object? RuntimeValue => IsConnected && ConnectorType == ConnectorType.Input && InputObject.IsSelf
+        ? _connectedValue : InputObject.Value;
+    private object? _connectedValue;
+
+    [JsonIgnore]
+    public ScenarioPreview? Preview
+    {
+        get;
+        internal set => SetProperty(ref field, value);
+    }
+
+    partial void OnIsConnectedChanged(bool value)
+    {
+        if (value || ConnectorType == ConnectorType.Output) return;
+        _connectedValue = null;
+        Preview = null;
+        if (!InputObject.IsSelf) InputObject.Value = null;
+    }
+
+    internal void Receive(object? value, ScenarioPreview? preview = null)
+    {
+        Preview = preview;
+        if (value is int number && InputObject.SerializeType == typeof(double)) value = (double)number;
+        if (InputObject.IsSelf && IsConnected && ConnectorType == ConnectorType.Input)
+        {
+            _connectedValue = value;
+        }
+        else InputObject.Value = value;
+    }
+
     /// <summary>
     /// 支持的接口列表 / List of supported interfaces
     /// </summary>

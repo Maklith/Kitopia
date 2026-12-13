@@ -5,6 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors"
+             xmlns:vm="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              xmlns:customScenario1="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
              xmlns:customScenario="clr-namespace:PluginCore.CustomScenario;assembly=PluginCore"
@@ -25,7 +26,15 @@
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  Background="Transparent"
                  x:Name="ValueListBox"
-                 ItemsSource="{Binding $parent[taskEditors:TaskEditorValueNodeShow].Values}">
+                 Classes.Entry="{Binding $parent[taskEditors:TaskEditorValueNodeShow].ValueType, Converter={StaticResource EnumEqualCtr}, ConverterParameter=1}">
+            <ListBox.Styles>
+                <Style Selector="ListBox#ValueListBox">
+                    <Setter Property="ItemsSource" Value="{Binding $parent[taskEditors:TaskEditorValueNodeShow].Values}" />
+                </Style>
+                <Style Selector="ListBox#ValueListBox.Entry">
+                    <Setter Property="ItemsSource" Value="{Binding $parent[taskEditors:TaskEditorValueNodeShow].((vm:TaskEditorViewModel)DataContext).ManualInputs}" />
+                </Style>
+            </ListBox.Styles>
             <ListBox.ItemContainerTheme>
                 <ControlTheme TargetType="ListBoxItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />

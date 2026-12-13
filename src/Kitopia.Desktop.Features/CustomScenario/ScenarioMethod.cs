@@ -64,6 +64,7 @@ public class ScenarioMethod
         {
             if (Type == ScenarioMethodType.PluginMethod)
             {
+                if (!IsFromPlugin) return MethodId!;
                 var sb = new StringBuilder("|");
                 var typeJsonConverter = new TypeJsonConverter();
 
@@ -89,9 +90,68 @@ public class ScenarioMethod
     }
 
 
-    public string MethodTitle => IsFromPlugin
+    public string MethodTitle => Method is not null
         ? Attribute.Name
         : Type.ToString();
+
+    internal static string InputLabel(Type type) => type == typeof(ScreenCaptureResult) ? "lang.kitopia.nodes.picture" :
+        type == typeof(string) ? "lang.kitopia.nodes.text" : CustomScenarioGlobe.GetTypeNameKey(type.FullName!);
+
+    public string? DescriptionKey { get; init; }
+
+    internal static ScenarioMethodNode CreateActionNode(IAction action)
+    {
+        var definition = action.Definition;
+        var ocr = definition.Id == "kitopia/ocr";
+        var node = new ScenarioMethodNode
+        {
+            Title = ocr ? "lang.kitopia.nodes.ocr" : definition.Name,
+            ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Action)
+            {
+                ValueName = definition.Id,
+                DescriptionKey = ocr ? "lang.kitopia.nodes.ocr.description" : definition.Description
+            }
+        };
+        node.Input.Add(new ConnectorItem { Source = node, Title = "lang.kitopia.stream_input",
+            InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!) });
+        node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
+            Title = "lang.kitopia.stream_output", InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!) });
+        if (ocr) node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
+            Title = "lang.kitopia.nodes.text", InputObject = new CustomScenarioValue(typeof(string), null!) });
+
+        foreach (var input in definition.Inputs)
+        {
+            if (IsCaptureAlias(definition, input)) continue;
+            var type = input.Type switch
+            {
+                ActionInputType.Text => typeof(string),
+                ActionInputType.Files => typeof(IReadOnlyList<string>),
+                ActionInputType.Window => typeof(nint),
+                ActionInputType.SearchItem => typeof(SearchViewItem),
+                ActionInputType.Image or ActionInputType.ScreenCapture => typeof(ScreenCaptureResult),
+                _ => action is CustomScenario scenario ? scenario.InputValue[input.Name].SerializeType : typeof(object)
+            };
+            var named = action is CustomScenario child && !child.AutoCreatedInputNames.Contains(input.Name) ||
+                        input.Type is ActionInputType.Value or ActionInputType.SearchItem ||
+                        definition.Inputs.Count(other => other.Type == input.Type) > 1;
+            node.Input.Add(new ConnectorItem
+            {
+                Source = node, Title = named ? input.Name : InputLabel(type), BindingName = input.Name,
+                IsOptional = !input.Required,
+                InputObject = new CustomScenarioValue(type, null!)
+                {
+                    IsSelf = type == typeof(string) || type == typeof(bool) || type == typeof(int) || type == typeof(double),
+                    Value = type.IsValueType && type != typeof(ScreenCaptureResult) && type != typeof(nint)
+                        ? Activator.CreateInstance(type) : null
+                }
+            });
+        }
+        return node;
+    }
+
+    internal static bool IsCaptureAlias(ActionDefinition definition, ActionInputDefinition input) =>
+        input is { Name: "capture", Type: ActionInputType.ScreenCapture, Required: false } &&
+        definition.Inputs.Any(other => other is { Name: "image", Type: ActionInputType.Image });
 
     internal static string? GetMethodId(ScenarioMethodAttribute? attribute)
     {
@@ -125,7 +185,7 @@ public class ScenarioMethod
             ScenarioMethod = this,
             Title = MethodTitle
         };
-        if (IsFromPlugin)
+        if (Type == ScenarioMethodType.PluginMethod && Method is not null)
         {
             if (Attribute.SupportsLocalItemInputs)
             {
@@ -187,6 +247,9 @@ public class ScenarioMethod
                     var connectorItem = new ConnectorItem
                     {
                         Source = pointItem,
+                        BindingName = parameterInfo.Name,
+                        IsAdvanced = IsSelf && parameterInfo.HasDefaultValue && index >= 3 &&
+                            parameterInfo.Name != "outputDirectory" && !Equals(defaultValue, ""),
                         InputObject = new CustomScenarioValue
                         {
                             SerializeType = parameterInfo.ParameterType,

@@ -12,7 +12,6 @@
                     xmlns:customScenario="clr-namespace:PluginCore.CustomScenario;assembly=PluginCore"
                     xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors">
     <converter:EnumEqualCtr x:Key="NodeStatusBorderCtr" />
-    <customScenario:ToolTipConverter x:Key="ToolTipConverter" />
     <taskEditor:NodeTypeNameConverter x:Key="NodeTypeNameConverter" />
     <converter:IfNullVisibilityHidden x:Key="IfNullVisibilityHidden" />
     <DataTemplates x:Key="NodifyEditorNodeTemplates">
@@ -71,6 +70,8 @@
                     <Style Selector="controls2|Node.Editor">
                         <Setter Property="ContextFlyout">
                             <MenuFlyout>
+                                <MenuItem Header="{DynamicResource lang.kitopia.nodes.pin}" ToggleType="CheckBox"
+                                          IsChecked="{Binding PinPreview, Mode=TwoWay}" />
                                 <!-- ReSharper disable once Xaml.RedundantResource -->
                                 <MenuItem Header="{DynamicResource 'lang.kitopia.copy_node'}"
                                           Foreground="{DynamicResource SemiColorText0}"
@@ -85,11 +86,26 @@
                         </Setter>
                     </Style>
                 </controls2:Node.Styles>
-                <controls2:Node.Resources>
-                    <taskEditor:InterfacesToString x:Key="InterfacesToString" />
-                </controls2:Node.Resources>
+                <controls2:Node.Footer>
+                    <StackPanel Spacing="4" Margin="8,4">
+                        <ProgressBar IsIndeterminate="True" Height="3"
+                                     IsVisible="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=4}" />
+                        <TextBlock Text="{Binding RunError}" IsVisible="{Binding RunError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   MaxWidth="280" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding RunError}" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                        <CheckBox Content="{DynamicResource lang.kitopia.nodes.advanced}" IsVisible="{Binding HasAdvanced}"
+                                  IsChecked="{Binding ShowAdvanced, Mode=TwoWay}" />
+                        <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" IsVisible="{Binding PinPreview}" />
+                    </StackPanel>
+                </controls2:Node.Footer>
                 <controls2:Node.Header>
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <ToolTip.Tip>
+                            <StackPanel Spacing="6" MaxWidth="320">
+                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                                <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" />
+                            </StackPanel>
+                        </ToolTip.Tip>
                         <Ellipse Grid.Column="0"
                                  Width="7"
                                  Height="7"
@@ -147,19 +163,14 @@
                 </controls2:Node.Header>
                 <controls2:Node.InputConnectorTemplate>
                     <DataTemplate DataType="{x:Type customScenario1:ConnectorItem}">
-                        <ContentPresenter Content="{Binding .}" Name="ContentPresenter1">
-                            <ContentPresenter.ContextFlyout>
-                                <MenuFlyout>
-                                    <!-- ReSharper disable once Xaml.RedundantResource -->
-                                    <MenuItem Foreground="{DynamicResource SemiColorText0}"
-                                              Command="{Binding $parent[controls2:NodifyEditor].((taskEditor1:TaskEditorViewModel)DataContext).SwitchConnectorCommand}"
-                                              CommandParameter="{Binding #ContentPresenter1}">
-                                        <MenuItem.Header>
-                                            <TextBlock Text="{DynamicResource 'lang.kitopia.toggle_input_connector'}" />
-                                        </MenuItem.Header>
-                                    </MenuItem>
-                                </MenuFlyout>
-                            </ContentPresenter.ContextFlyout>
+                        <ContentPresenter Content="{Binding .}">
+                            <ContentPresenter.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="!IsAdvanced" />
+                                    <Binding Path="IsConnected" />
+                                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
+                                </MultiBinding>
+                            </ContentPresenter.IsVisible>
                             <ContentPresenter.DataTemplates>
                                 <taskEditors:NodeInputDataTemplateSelector TemplateType="nodify" />
                             </ContentPresenter.DataTemplates>
@@ -169,16 +180,27 @@
 
                 <controls2:Node.OutputConnectorTemplate>
                     <DataTemplate DataType="{x:Type customScenario1:ConnectorItem}">
+                        <ContentPresenter Content="{Binding .}">
+                            <ContentPresenter.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="!IsAdvanced" />
+                                    <Binding Path="IsConnected" />
+                                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
+                                </MultiBinding>
+                            </ContentPresenter.IsVisible>
+                            <ContentPresenter.ContentTemplate>
+                                <DataTemplate DataType="customScenario1:ConnectorItem">
                         <controls2:NodeOutput x:Name="NodeOutput"
+                                              BorderBrush="{Binding InputObject.SerializeType, Converter={x:Static taskEditor:NodeTypeNameConverter.PortBrush}}"
                                               ToolTip.ShowDelay="0"
                                               VerticalAlignment="Center"
                                               IsConnected="{Binding IsConnected}"
                                               Anchor="{Binding Anchor, Mode=TwoWay}">
                             <ToolTip.Tip>
-                                <MultiBinding Converter="{StaticResource ToolTipConverter}" ConverterParameter="lang.kitopia.not_set">
-                                    <Binding Path="InputObject.Value" />
-                                    <ReflectionBinding Source="{x:Static localization:Lang.Current}" Path="Keys" />
-                                </MultiBinding>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{lang:Lang Value={Binding InputObject.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
+                                    <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" />
+                                </StackPanel>
                             </ToolTip.Tip>
                             <controls2:NodeOutput.Header>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="6">
@@ -186,27 +208,12 @@
                                                FontSize="12.5"
                                                Foreground="{DynamicResource SemiColorText0}"
                                                Text="{lang:Lang Value={Binding Title}}" />
-                                    <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                            CornerRadius="4"
-                                            Padding="6,2"
-                                            VerticalAlignment="Center">
-                                        <TextBlock VerticalAlignment="Center"
-                                                   FontSize="11"
-                                                   FontWeight="Medium"
-                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
-                                                   Text="{lang:Lang Value={Binding InputObject.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
-                                    </Border>
-                                    <controls:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                       Glyph=""
-                                                       FontSize="12"
-                                                       Foreground="{DynamicResource SemiColorText2}"
-                                                       VerticalAlignment="Center"
-                                                       ToolTip.Tip="{Binding Interfaces, Converter={StaticResource InterfacesToString}}"
-                                                       ToolTip.ShowDelay="0"
-                                                       IsVisible="{Binding Interfaces, Converter={StaticResource IfNullVisibilityHidden}}" />
                                 </StackPanel>
                             </controls2:NodeOutput.Header>
                         </controls2:NodeOutput>
+                                </DataTemplate>
+                            </ContentPresenter.ContentTemplate>
+                        </ContentPresenter>
                     </DataTemplate>
                 </controls2:Node.OutputConnectorTemplate>
             </controls2:Node>

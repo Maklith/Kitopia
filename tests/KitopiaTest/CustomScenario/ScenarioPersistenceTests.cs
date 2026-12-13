@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Reflection;
+using KitopiaEx.CustomScenarioMethods;
+using PluginCore.CustomScenario.Attribute.Scenario;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Avalonia.Headless;
@@ -22,6 +25,52 @@ namespace KitopiaTest.CustomScenario;
 [DoNotParallelize]
 public sealed class ScenarioPersistenceTests
 {
+    [TestMethod]
+    public async Task FixedPaths_RoundTrip_KeepPickerKindsAndOrderedValuesButDiscardRuntimeOutput()
+    {
+        var previous = ServiceManager.Services;
+        using var services = CreateServices();
+        ServiceManager.Services = services;
+        using var scenario = NewScenario();
+        try
+        {
+            var constants = ScenarioMethodCategoryGroup.ForEditor(null, scenario).Childrens["lang.kitopia.scenarios.base_types"];
+            string[] files = ["z 1.txt", "资料/a,b.txt"];
+            Dictionary<string, object> paths = new()
+            {
+                ["filePath"] = files[0], ["directory"] = "资料", ["outputPath"] = "new.png", ["files"] = files
+            };
+            foreach (var (binding, value) in paths)
+            {
+                var template = constants.Methods.Values.Single(node => node.Input.Single().BindingName == binding);
+                var node = (ScenarioMethodNode)template.Copy();
+                node.Input.Single().InputObject.Value = value;
+                node.Output.Single().InputObject.Value = binding == "files" ? new[] { "transient" } : "transient";
+                scenario.Nodes.Add(node);
+            }
+            var json = JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions);
+            Assert.DoesNotContain("transient", json);
+            using var loaded = JsonSerializer.Deserialize<Kitopia.Desktop.Features.CustomScenario.CustomScenario>(json, ConfigManger.DefaultOptions)!;
+            Assert.HasCount(paths.Count, loaded.Nodes);
+            foreach (var node in loaded.Nodes.Cast<ScenarioMethodNode>())
+            {
+                var input = node.Input.Single();
+                Assert.IsTrue(input.OnlySelfInput);
+                Assert.IsTrue(input.InputObject.IsSelf);
+                Assert.IsTrue(await node.InvokeAsync(CancellationToken.None, [], loaded.Values, loaded.TempValue, loaded.InputValue));
+                var result = node.Output.Single().RuntimeValue;
+                if (input.BindingName == "files")
+                    CollectionAssert.AreEqual(files, ((IReadOnlyList<string>)result!).ToArray());
+                else
+                    Assert.AreEqual(paths[input.BindingName!], result);
+            }
+        }
+        finally
+        {
+            ServiceManager.Services = previous;
+        }
+    }
+
     [TestMethod]
     public void Save_SerializationFailure_PreservesFileAndUnsavedState()
     {
@@ -260,7 +309,9 @@ public sealed class ScenarioPersistenceTests
                 var loaded = CustomScenarioManger.CustomScenarios.Single(item => item.Uuid == scenario.Uuid);
                 Assert.IsTrue(loaded.IsHaveInputValue);
                 Assert.AreEqual(typeof(ScreenCaptureResult), loaded.InputValue["capture"].SerializeType);
-                Assert.AreEqual(typeof(Mat), loaded.InputValue["image"].SerializeType);
+                Assert.AreEqual(1, loaded.InputValue.Count);
+                var port = ((ScenarioMethodNode)loaded.Nodes[0]).Output.Single(output => output.BindingName == "capture");
+                Assert.AreEqual(typeof(ScreenCaptureResult), port.InputObject.SerializeType);
                 Assert.IsTrue(loaded.Definition.Inputs.All(input => input.Required && input.RequestIfMissing));
                 var registry = provider.GetRequiredService<IActionRegistry>();
                 Assert.AreSame(loaded, registry.GetActions(ActionSurface.Home).Single());
@@ -314,6 +365,15 @@ public sealed class ScenarioPersistenceTests
             {
                 editor.InputValues.Add("region", new CustomScenarioValue(typeof(Mat), null!));
                 editor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.ScreenCapture).IsSelected = true;
+                var start = (ScenarioMethodNode)original.Nodes[0];
+                var knot = new KnotNodeViewModel();
+                knot.Connector = new ConnectorItem
+                {
+                    Source = knot, ConnectorType = ConnectorType.Both,
+                    InputObject = new CustomScenarioValue(typeof(ScreenCaptureResult), null!)
+                };
+                original.Nodes.Add(knot);
+                editor.Connect(start.Output.Single(port => port.BindingName == "capture"), knot.Connector);
                 editor.SaveCustomScenarioCommand.Execute(null);
                 CustomScenarioManger.CustomScenarios.Remove(original);
                 CustomScenarioManger.Load(new FileInfo(path));
@@ -322,6 +382,7 @@ public sealed class ScenarioPersistenceTests
                 var screenshot = reopenedEditor.ActionSurfaceOptions.Single(option => option.Surface == ActionSurface.ScreenCapture);
                 Assert.IsTrue(screenshot.IsSelected);
                 Assert.AreEqual(typeof(ScreenCaptureResult), loaded.InputValue["capture"].SerializeType);
+                var savedEdge = loaded.Connections.Single();
 
                 screenshot.IsSelected = false;
 
@@ -329,6 +390,8 @@ public sealed class ScenarioPersistenceTests
                 CollectionAssert.AreEquivalent(new[] { "region", "capture" }, loaded.InputValue.Keys.ToArray());
                 CollectionAssert.AreEqual(new[] { "capture" }, loaded.AutoCreatedInputNames.ToArray());
                 Assert.IsTrue(reopenedEditor.IsModified);
+                Assert.IsEmpty(reopenedEditor.Graph.Connections);
+                Assert.AreSame(savedEdge, loaded.Connections.Single());
                 await loaded.RunAsync(new Dictionary<string, object?>
                 {
                     ["region"] = image,
@@ -338,14 +401,28 @@ public sealed class ScenarioPersistenceTests
                     File.ReadAllText(path), ConfigManger.DefaultOptions)!;
                 Assert.AreEqual(ActionSurface.Home | ActionSurface.Scenario | ActionSurface.ScreenCapture, persisted.ActionSurfaces);
                 CollectionAssert.AreEquivalent(new[] { "region", "capture" }, persisted.InputValue.Keys.ToArray());
+                Assert.AreSame(image, ((ScreenCaptureResult)savedEdge.Target.RuntimeValue!).Source);
+                Assert.AreSame(((ScenarioMethodNode)persisted.Nodes[0]).Output.Single(port => port.BindingName == "capture"),
+                    persisted.Connections.Single().Source);
                 Assert.AreNotEqual(default, loaded.LastRun);
 
+                var draft = reopenedEditor.Graph;
+                loaded.Values.Add("unsupported", new CustomScenarioValue(typeof(Guid), Guid.NewGuid()) { IsSelf = true });
                 reopenedEditor.SaveCustomScenarioCommand.Execute(null);
+                Assert.IsTrue(reopenedEditor.IsModified);
+                Assert.AreSame(draft, reopenedEditor.Graph);
+                Assert.AreSame(savedEdge, loaded.Connections.Single());
+                Assert.IsTrue(loaded.InputValue.ContainsKey("capture"));
+                loaded.Values.Remove("unsupported");
+                reopenedEditor.SaveCustomScenarioCommand.Execute(null);
+                Assert.AreSame(loaded, reopenedEditor.Graph);
 
                 Assert.IsFalse(reopenedEditor.IsModified);
                 Assert.AreEqual(ActionSurface.Home | ActionSurface.Scenario, loaded.ActionSurfaces);
                 CollectionAssert.AreEqual(new[] { "region" }, loaded.InputValue.Keys.ToArray());
                 Assert.IsEmpty(loaded.AutoCreatedInputNames);
+                Assert.IsEmpty(loaded.Connections);
+                Assert.IsFalse(((ScenarioMethodNode)loaded.Nodes[0]).Output.Any(port => port.BindingName == "capture"));
             }
             finally
             {
@@ -399,12 +476,68 @@ public sealed class ScenarioPersistenceTests
             scenario.Definition.Surfaces);
     }
 
+    [TestMethod]
+    [DataRow("success")]
+    [DataRow("failure")]
+    [DataRow("cancel")]
+    public async Task Run_ProcessedImageReleasedButEntryAndPreviewSurvive(string outcome)
+    {
+        using var scenario = NewScenario();
+        using var input = new Mat(12, 24, MatType.CV_8UC4, Scalar.White);
+        using var cancellation = new CancellationTokenSource();
+        var previous = ServiceManager.Services;
+        using var services = CreateServices();
+        ServiceManager.Services = services;
+        try
+        {
+            var start = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+            var entry = new ConnectorItem { Source = start, BindingName = "capture", ConnectorType = ConnectorType.Output,
+                InputObject = new CustomScenarioValue(typeof(ScreenCaptureResult), null!) };
+            start.ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default);
+            start.Input.Clear();
+            start.Output.Add(entry);
+            scenario.Nodes.Add(start);
+            scenario.Nodes.Add(new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode());
+            scenario.IsHaveInputValue = true;
+            scenario.InputValue.Add("capture", new CustomScenarioValue(typeof(ScreenCaptureResult), null!));
+            var method = typeof(OpenCvNodes).GetMethod(nameof(OpenCvNodes.Grayscale))!;
+            var plugin = new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex" } };
+            var gray = new ScenarioMethod(method, plugin, method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+                ScenarioMethodType.PluginMethod, services).GenerateNode();
+            scenario.Nodes.Add(gray);
+            scenario.Connections.Add(new ConnectionItem { Source = entry, Target = gray.Input[1] });
+            Mat? result = null;
+            gray.Output[1].PropertyChanged += (_, e) => {
+                if (e.PropertyName != nameof(ConnectorItem.Preview) || gray.Output[1].Preview == null) return;
+                result = ((ScreenCaptureResult)gray.Output[1].RuntimeValue!).Source;
+                if (outcome == "cancel") cancellation.Cancel();
+                if (outcome == "failure") throw new InvalidOperationException("downstream failure");
+            };
+            var run = scenario.RunAsync(new Dictionary<string, object?> { ["capture"] = new ScreenCaptureResult { Source = input } }, cancellation.Token);
+            if (outcome == "cancel") await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+            else if (outcome == "failure") await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => run);
+            else await run;
+            Assert.IsNotNull(result);
+            Assert.IsTrue(result.IsDisposed);
+            Assert.IsFalse(input.IsDisposed);
+            using var preview = OpenCvSharp.Cv2.ImDecode(gray.Output[1].Preview!.Thumbnail!, OpenCvSharp.ImreadModes.Unchanged);
+            Assert.AreEqual(24, preview.Width);
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(scenario);
+            File.Delete(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
+            ServiceManager.Services = previous;
+        }
+    }
+
     private static Kitopia.Desktop.Features.CustomScenario.CustomScenario NewScenario() => new()
     {
         Name = "persistence-test-" + Guid.NewGuid().ToString("N")
     };
 
     private static ServiceProvider CreateServices() => new ServiceCollection()
+        .AddSingleton<OpenCvNodes>()
         .AddSingleton<IPluginManger, PluginMangerService>()
         .AddSingleton<IToastService, SilentToastService>()
         .AddSingleton<IActionRegistry, ActionRegistry>()

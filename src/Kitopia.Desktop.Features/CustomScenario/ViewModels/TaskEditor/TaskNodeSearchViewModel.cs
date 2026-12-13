@@ -21,7 +21,7 @@ public class NodeSearchItemViewModel
 
 public partial class TaskNodeSearchViewModel : ObservableObject
 {
-    private readonly ConnectorItem _sourceConnector;
+    private readonly ConnectorItem? _sourceConnector;
     private readonly TaskEditorViewModel _editorViewModel;
     private readonly Point _location;
     private readonly List<ScenarioMethodNode> _allCompatibleNodes = new();
@@ -40,7 +40,7 @@ public partial class TaskNodeSearchViewModel : ObservableObject
     // Action to close the window
     public Action? CloseAction { get; set; }
 
-    public TaskNodeSearchViewModel(ConnectorItem sourceConnector, TaskEditorViewModel editorViewModel, Point location)
+    public TaskNodeSearchViewModel(ConnectorItem? sourceConnector, TaskEditorViewModel editorViewModel, Point location)
     {
         _sourceConnector = sourceConnector;
         _editorViewModel = editorViewModel;
@@ -60,7 +60,7 @@ public partial class TaskNodeSearchViewModel : ObservableObject
 
     private void LoadCompatibleNodes()
     {
-        var rootGroup = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+        var rootGroup = _editorViewModel.ScenarioMethodCategoryGroup;
         TraverseAndCollect(rootGroup);
 
         FilterNodes();
@@ -84,6 +84,7 @@ public partial class TaskNodeSearchViewModel : ObservableObject
 
     private bool IsCompatible(ScenarioMethodNode node)
     {
+        if (_sourceConnector is null) return true;
         IEnumerable<ConnectorItem> targetConnectors = _sourceConnector.ConnectorType == ConnectorType.Output 
             ? node.Input 
             : node.Output;
@@ -115,46 +116,18 @@ public partial class TaskNodeSearchViewModel : ObservableObject
         {
             if (_pinyinSearchItems is null || _searchLanguage != Lang.Current.Language)
             {
-                _pinyinSearchItems = IndexService.CreatePinyinSearchItems(_allCompatibleNodes, node => Lang.Get(node.Title));
+                _pinyinSearchItems = IndexService.CreatePinyinSearchItems(_allCompatibleNodes, node => Lang.Get(node.Title ?? ""));
                 _searchLanguage = Lang.Current.Language;
             }
             results = IndexService.SearchPinyinItems(_pinyinSearchItems, SearchText);
+            results.AddRange(_allCompatibleNodes.Except(results).Where(node =>
+                node.Description.Contains(SearchText, StringComparison.OrdinalIgnoreCase) ||
+                node.ScenarioMethod?.Method?.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase) == true ||
+                node.ScenarioMethod?.MethodId?.Contains(SearchText, StringComparison.OrdinalIgnoreCase) == true).ToArray());
         }
 
-        var wrapperList = new List<NodeSearchItemViewModel>();
-        var groups = results.GroupBy(x => x.Title);
-
-        foreach (var group in groups)
-        {
-            var items = group.ToList();
-            if (items.Count > 1)
-            {
-                // Disambiguate
-                foreach (var item in items)
-                {
-                    var wrapper = new NodeSearchItemViewModel(item);
-                    var inputs = string.Join(", ", item.Input.Skip(1).Select(i => i.InputObject.SerializeType.Name));
-                    var outputs = string.Join(", ", item.Output.Select(o => o.InputObject.SerializeType.Name));
-                    
-                    if (string.IsNullOrEmpty(inputs)) inputs = "None";
-                    if (string.IsNullOrEmpty(outputs)) outputs = "None";
-
-                    wrapper.Detail = $"In: {inputs} | Out: {outputs}";
-                    wrapperList.Add(wrapper);
-                }
-            }
-            else
-            {
-                wrapperList.Add(new NodeSearchItemViewModel(items[0]));
-            }
-        }
-
-        FilteredNodes = new ObservableCollection<NodeSearchItemViewModel>(wrapperList);
-        
-        if (FilteredNodes.Count > 0)
-        {
-            SelectedNode = FilteredNodes[0];
-        }
+        FilteredNodes = new(results.Select(node => new NodeSearchItemViewModel(node) { Detail = node.Description }));
+        SelectedNode = FilteredNodes.FirstOrDefault();
     }
 
     [RelayCommand]
@@ -165,6 +138,13 @@ public partial class TaskNodeSearchViewModel : ObservableObject
 
         var newNode = (ScenarioMethodNode)nodeToUse.Node.Copy();
         newNode.Location = _location;
+        _editorViewModel.Graph.Nodes.Add(newNode);
+        _editorViewModel.IsModified = true;
+        if (_sourceConnector is null)
+        {
+            CloseAction?.Invoke();
+            return;
+        }
         
         ConnectorItem? bestTarget = null;
         
@@ -184,8 +164,6 @@ public partial class TaskNodeSearchViewModel : ObservableObject
             }
         }
 
-        _editorViewModel.Scenario.Nodes.Add(newNode);
-        
         if (bestTarget != null)
         {
              _editorViewModel.Connect(_sourceConnector, bestTarget);

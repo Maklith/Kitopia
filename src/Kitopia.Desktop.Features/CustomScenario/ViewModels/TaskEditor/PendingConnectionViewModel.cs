@@ -37,7 +37,7 @@ public partial class PendingConnectionViewModel : ObservableRecipient
                 var reverse = Source.ConnectorType == ConnectorType.Input || con.ConnectorType == ConnectorType.Output;
                 var source = reverse ? con : Source;
                 var target = reverse ? Source : con;
-                if (ScenarioGraph.WouldCreateCycle(_editor.Scenario.Connections, source, target))
+                if (ScenarioGraph.WouldCreateCycle(_editor.Graph.Connections, source, target))
                 {
                     PreviewText = Lang.Get("lang.kitopia.connection_would_create_a_cycle");
                     break;

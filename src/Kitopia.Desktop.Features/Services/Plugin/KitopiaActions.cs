@@ -157,21 +157,20 @@ internal static class KitopiaActions
         {
             var capture = context.GetValue<ScreenCaptureResult>("capture");
             if (capture.Source is null)
-            {
-                capture = await Services.GetRequiredService<IScreenCaptureWindow>()
-                    .RequestUserSelectScreenBytesAsync(cancellationToken);
-            }
-            if (capture.Source is null)
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.the_capture_contains_no_readable_image_data"));
 
-            var ocr = Services.GetRequiredService<PluginCore.IOcrService>();
-            var regions = await ocr.RecognizeAsync(capture.Source, cancellationToken);
-            var text = string.Join(Environment.NewLine, regions.Select(region => region.Text));
-            if (string.IsNullOrWhiteSpace(text))
+            var regions = await Services.GetRequiredService<PluginCore.IOcrService>()
+                .RecognizeAsync(capture.Source, cancellationToken);
+            if (!regions.Any(region => !string.IsNullOrWhiteSpace(region.Text)))
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.no_text_was_recognized"));
 
-            Services.GetRequiredService<IClipboardService>().SetText(text);
-            await Services.GetRequiredService<IToastService>().Show(Lang.Get("lang.kitopia.ocr"), text);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Services.GetRequiredService<Ocr.IOcrResultWindow>().Show(capture.Source, regions);
+            });
+            context.GetValue<Action<string>>("recognizedText")?.Invoke(
+                string.Join(Environment.NewLine, regions.Select(region => region.Text)));
         }
     }
 
@@ -213,7 +212,7 @@ internal static class KitopiaActions
 
     private sealed class IndexAddAction(IServiceProvider? services) : BuiltInAction(Definition(
         "kitopia/index-add", "lang.kitopia.add_to_index", "lang.kitopia.manage_the_local_index_and_everything_search",
-        "lang.kitopia.files_and_devices", 0xf3ae, 205, ActionSurface.Explorer,
+        "lang.kitopia.files_and_devices", 0xf3ae, 205, ActionSurface.Explorer | ActionSurface.Scenario,
         new ActionInputDefinition("files", ActionInputType.Files, Required: true, Multiple: true)), services)
     {
         public override ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)

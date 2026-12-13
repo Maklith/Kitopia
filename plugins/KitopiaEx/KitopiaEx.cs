@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Threading;
 using KitopiaEx.Actions;
 using KitopiaEx.BatchRename;
@@ -63,6 +64,8 @@ public class KitopiaEx : IPlugin
             
         });
         Kitopia.JsonConverters.TryAdd(typeof(ScreenCaptureInfo), new ScreenCaptureInfoCustomScenarioValueSerializer());
+        Kitopia.ToolTipConverters.TryAdd(typeof(OcrResult[]), value => string.Join("\n",
+            ((OcrResult[])value).Take(8).Select(region => $"{region.SPoint} → {region.EPoint}  {region.Text}")));
     }
 
     public void OnDisabled()
@@ -77,6 +80,7 @@ public class KitopiaEx : IPlugin
         Kitopia.JsonConverters.Remove(typeof(ScreenCaptureInfo));
         Kitopia.ToolTipConverters.Remove(typeof(ScreenCaptureInfo));
         Kitopia.ToolTipConverters.Remove(typeof(ScreenCaptureResult));
+        Kitopia.ToolTipConverters.Remove(typeof(OcrResult[]));
     }
 
     public void OnOptionalDependenciesChanged(Dictionary<string, IServiceProvider> dependencyServiceProviders)
@@ -106,6 +110,26 @@ public class KitopiaEx : IPlugin
         services.AddSingleton<ScreenCaptureExs.SaveImageToFile>();
         services.AddSingleton<ScreenCaptureExs.Translate>();
         services.AddSingleton<CustomScenarioMethods.Ocr>();
+        services.AddSingleton<OpenCvNodes>();
+        services.AddSingleton<AdvancedImageNodes>();
+        services.AddSingleton<AdvancedMediaNodes>();
+        services.AddSingleton<DesktopInteractionNodes>();
+        services.AddSingleton<FileManagementNodes>();
+        services.AddSingleton<MouseNodes>();
+        services.AddSingleton<TextEncodingNodes>();
+        services.AddSingleton<MathNodes>();
+        services.AddSingleton<WaitDebugNodes>();
+        services.AddSingleton<FfmpegNodes>();
+        services.AddSingleton<TextNodes>();
+        services.AddSingleton<WebNodes>();
+        services.AddSingleton<RegexNodes>();
+        services.AddSingleton<ListNodes>();
+        services.AddSingleton<JsonNodes>();
+        services.AddSingleton<LogicNodes>();
+        services.AddSingleton<DateTimeNodes>();
+        services.AddSingleton<FileNodes>();
+        services.AddSingleton<InteractionNodes>();
+        services.AddSingleton<WindowNodes>();
         services.AddSingleton<QrCoder>();
 
         services.AddSingleton<SearchItemScenarioMethod>();

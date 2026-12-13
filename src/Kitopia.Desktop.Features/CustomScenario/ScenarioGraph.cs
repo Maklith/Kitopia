@@ -20,7 +20,8 @@ internal static class ScenarioGraph
         if (sourceType == typeof(NodeConnectorClass) || targetType == typeof(NodeConnectorClass))
             return sourceType == targetType;
 
-        return sourceType == typeof(object) || targetType.IsAssignableFrom(sourceType);
+        return !target.OnlySelfInput && (sourceType == typeof(object) || targetType.IsAssignableFrom(sourceType) ||
+            sourceType == typeof(int) && targetType == typeof(double));
     }
 
     public static bool HasCycle(IEnumerable<ConnectionItem> connections)

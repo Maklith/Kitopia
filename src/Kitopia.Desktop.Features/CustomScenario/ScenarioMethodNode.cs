@@ -5,12 +5,14 @@ using System.Text.Json.Serialization;
 using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Kitopia.Desktop.Features.JsonConverter;
+using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using NodifyM.Avalonia.ViewModelBase;
 using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
+using PluginCore.SearchWindow.InputData;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
 
@@ -30,7 +32,8 @@ public enum NodeStatus
     Error,
 
     /// <summary>初步验证状态 / Preliminary verified state</summary>
-    PreliminaryVerified
+    PreliminaryVerified,
+    Running
 }
 
 [JsonDerivedType(typeof(ScenarioNodeBase), "base")]
@@ -44,7 +47,8 @@ public partial class ScenarioNodeBase : ObservableRecipient,INodePosition
     private Point _location;
 
     [ObservableProperty] private string _title;
-    [ObservableProperty] private NodeStatus status = NodeStatus.Unverified;
+    [ObservableProperty, JsonIgnore] [property: JsonIgnore] private NodeStatus status = NodeStatus.Unverified;
+    [ObservableProperty, JsonIgnore] [property: JsonIgnore] private string? _runError;
 
     public virtual bool Invoke(CancellationToken cancellationToken, ObservableCollection<ConnectionItem> connections,
         ObservableDictionary<string, CustomScenarioValue> values,
@@ -119,8 +123,7 @@ public partial class KnotNodeViewModel : ScenarioNodeBase
         ObservableDictionary<string, CustomScenarioValue> inputValues)
     {
         foreach (var b in connections.Where(e => e.Source == connector))
-            b.Target.InputObject.Value =
-                b.Source.InputObject.Value; //将连接的值传递给下一个节点
+            b.Target.Receive(b.Source.InputObject.Value, b.Source.Preview);
 
         return true;
     }
@@ -153,12 +156,12 @@ public partial class KnotNodeViewModel : ScenarioNodeBase
         {
             Anchor = new Point(Connector.Anchor.X, Connector.Anchor.Y),
             Source = item,
-            Title = Title,
+            Title = Connector.Title,
+            ConnectorType = Connector.ConnectorType,
             InputObject = new CustomScenarioValue
             {
                 ShowType = Connector.InputObject.ShowType,
-                SerializeType = Connector.InputObject.SerializeType,
-                Value = Connector.InputObject.Value
+                SerializeType = Connector.InputObject.SerializeType
             }
         };
         return item;
@@ -176,9 +179,37 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     [JsonConverter(typeof(ScenarioMethodJsonCtr))]
     public ScenarioMethod ScenarioMethod { get; set; }
 
+    [ObservableProperty] private bool _pinPreview;
+    [ObservableProperty] private bool _showAdvanced;
+    [JsonIgnore] public bool HasAdvanced => Input.Any(port => port.IsAdvanced) || Output.Any(port => port.IsAdvanced);
+
+    internal void RefreshEntryOptions() => OnPropertyChanged(nameof(HasAdvanced));
+
+    [JsonIgnore]
+    public ScenarioPreview? Preview => Output.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
+        Input.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
+        Output.FirstOrDefault(port => port.Preview != null)?.Preview;
+
+    [JsonIgnore]
+    public string Description
+    {
+        get
+        {
+            var key = ScenarioMethod?.DescriptionKey ?? $"{Title}.description";
+            var text = Lang.Get(key);
+            if (!string.IsNullOrWhiteSpace(text) && (!key.StartsWith("lang.") || text != key) &&
+                !text.EndsWith(".description", StringComparison.Ordinal)) return text;
+            var inputs = string.Join(", ", Input.Where(port => port.InputObject.SerializeType != typeof(NodeConnectorClass))
+                .Select(port => Lang.Get(port.Title ?? "")));
+            var outputs = string.Join(", ", Output.Where(port => port.InputObject.SerializeType != typeof(NodeConnectorClass))
+                .Select(port => Lang.Get(port.Title ?? "")));
+            return string.Join(" → ", new[] { inputs, outputs }.Where(part => part.Length > 0));
+        }
+    }
+
     void IJsonOnDeserialized.OnDeserialized()
     {
-        if (ScenarioMethod is not { IsFromPlugin: true, Method: not null, Attribute: not null }) return;
+        if (ScenarioMethod is not { Method: not null, Attribute: not null }) return;
         var previous = ScenarioMethod.Attribute;
         var current = ScenarioMethod.Method.GetCustomAttributes<ScenarioMethodAttribute>()
             .FirstOrDefault(attribute => ScenarioMethod.GetMethodId(attribute) == ScenarioMethod.MethodId);
@@ -224,6 +255,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             else
             {
                 var connector = Input[index++];
+                connector.BindingName ??= parameter.Name;
                 UpgradeParameter(connector, parameter.Name);
                 if (ScenarioMethod.HasLocalItemInputs && index == 2)
                 {
@@ -275,11 +307,30 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         {
             case ScenarioMethodType.Action:
             {
-                var actionId = Input.Count > 1 ? Input[1].InputObject.Value as string : null;
+                if (!string.IsNullOrEmpty(ScenarioMethod.ValueName))
+                {
+                    var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                    var id = ScenarioMethod.ValueName;
+                    var definition = registry.Find(id)?.Definition ?? throw new KeyNotFoundException(Lang.Get(Title));
+                    var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    foreach (var parameter in definition.Inputs)
+                    {
+                        var name = ScenarioMethod.IsCaptureAlias(definition, parameter) ? "image" : parameter.Name;
+                        var value = Input.FirstOrDefault(port => port.BindingName == name)?.RuntimeValue;
+                        if (value is null) continue;
+                        parameters[parameter.Name] = parameter.Type == ActionInputType.Image && value is ScreenCaptureResult capture
+                            ? capture.Source : value;
+                    }
+                    if (id == "kitopia/ocr") parameters["recognizedText"] = (Action<string>)(text => Output[1].InputObject.Value = text);
+                    await registry.ExecuteAsync(id, new ActionContext(ActionOrigin.Scenario, parameters), cancellationToken)
+                        .ConfigureAwait(false);
+                    break;
+                }
+                var actionId = Input.Count > 1 ? Input[1].RuntimeValue as string : null;
                 if (string.IsNullOrWhiteSpace(actionId))
                     throw new InvalidOperationException("情景动作节点缺少 actionId。");
 
-                var configuredInput = Input.Count > 2 ? Input[2].InputObject.Value : null;
+                var configuredInput = Input.Count > 2 ? Input[2].RuntimeValue : null;
                 var configuredInputs = configuredInput switch
                 {
                     string json => ParseActionInputs(json),
@@ -330,7 +381,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
                     if (ScenarioMethod.HasLocalItemInputs && parameterInfo.ParameterType == typeof(object[]))
                     {
-                        list.Add(Input.Skip(index).Select(connector => connector.InputObject.Value).ToArray());
+                        list.Add(Input.Skip(index).Select(connector => connector.RuntimeValue).ToArray());
                         index = Input.Count;
                         continue;
                     }
@@ -346,10 +397,10 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
                         while (Input.Count > index && Input[index].AutoUnboxIndex == autoUnboxIndex)
                         {
-                            var item = Input[index].InputObject;
+                            var item = Input[index];
                             var property = parameterInfo.ParameterType.GetProperty(Input[index].AutoUnboxPropertyName);
                             if (property is null) return false;
-                            property.SetValue(instance, item.Value);
+                            property.SetValue(instance, item.RuntimeValue);
                             index++;
                         }
 
@@ -365,7 +416,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                     }
 
                     var input = Input[index++];
-                    var inputObject = input.InputObject.Value;
+                    var inputObject = input.RuntimeValue;
                     if (inputObject is not null)
                     {
                         if (!parameterInfo.ParameterType.IsInstanceOfType(inputObject)) return false;
@@ -430,14 +481,14 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.Equal:
             {
-                Output[0].InputObject.Value = Equals(Input[1].InputObject.Value, Input[2].InputObject.Value);
+                Output[0].InputObject.Value = Equals(Input[1].RuntimeValue, Input[2].RuntimeValue);
 
                 break;
             }
             case ScenarioMethodType.VariableSet:
             {
                 if (values.ContainsKey(ScenarioMethod.ValueName))
-                    values[ScenarioMethod.ValueName].Value = Input[1].InputObject.Value!;
+                    values[ScenarioMethod.ValueName].Value = Input[1].RuntimeValue!;
 
                 break;
             }
@@ -451,7 +502,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             case ScenarioMethodType.TempVariableSet:
             {
                 if (tempValues.ContainsKey(ScenarioMethod.ValueName))
-                    tempValues[ScenarioMethod.ValueName].Value = Input[1].InputObject.Value!;
+                    tempValues[ScenarioMethod.ValueName].Value = Input[1].RuntimeValue!;
 
                 break;
             }
@@ -471,7 +522,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.Condition:
             {
-                if (Input[1].InputObject.Value is not bool condition) return false;
+                if (Input[1].RuntimeValue is not bool condition) return false;
                 Output[0].IsNotUsed = !condition;
                 Output[0].InputObject.Value = condition ? "当前流" : "未使用的流";
                 Output[1].IsNotUsed = condition;
@@ -485,43 +536,68 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 {
                     List<object> parameterList = new();
                     for (var index = 2; index < Input.Count; index++)
-                        parameterList.Add(Input[index].InputObject.Value!);
+                        parameterList.Add(Input[index].RuntimeValue!);
 
                     ServiceManager.Services.GetService<ISearchItemTool>()
-                        .OpenSearchItemByOnlyKey((string)Input[1].InputObject.Value,
+                        .OpenSearchItemByOnlyKey((string)Input[1].RuntimeValue!,
                             parameterList.ToArray());
                 }
                 else
                 {
                     ServiceManager.Services.GetService<ISearchItemTool>()
-                        .OpenSearchItemByOnlyKey((string)Input[1].InputObject.Value);
+                        .OpenSearchItemByOnlyKey((string)Input[1].RuntimeValue!);
                 }
 
                 break;
             }
             case ScenarioMethodType.Default:
             {
-                if (Input == null || Input.Count == 0) break;
+                if (Input.Count == 0)
+                {
+                    foreach (var port in Output)
+                    {
+                        if ((port.BindingName ?? port.EntrySource) is not { } name || !inputValues.TryGetValue(name, out var entry)) continue;
+                        if (port.EntrySource is null) port.InputObject.Value = entry.Value;
+                        else port.InputObject.Value = entry.Value switch
+                        {
+                            ScreenCaptureResult image when port.InputObject.SerializeType == typeof(nint) => image.Info.WindowInfo?.Hwnd,
+                            ScreenCaptureResult image => image.Info,
+                            InputData[] items when port.InputObject.SerializeType == typeof(ScreenCaptureResult) =>
+                                items.FirstOrDefault(item => item.InputType == InputType.图像 && item.Data is OpenCvSharp.Mat)?.Data is OpenCvSharp.Mat mat
+                                    ? new ScreenCaptureResult { Source = mat } : null,
+                            InputData[] items => items.Where(item => item.InputType is InputType.文件 or InputType.目录)
+                                .Select(item => item.Data).OfType<string>().ToArray(),
+                            IReadOnlyList<string> files when files.Count > 0 => Path.GetDirectoryName(files[0]),
+                            _ => null
+                        };
+                    }
+                    break;
+                }
 
                 var connectorItem =
                     Input.FirstOrDefault(e => e.InputObject.ShowType != typeof(NodeConnectorClass));
                 if (connectorItem == null) break;
 
-                foreach (var item in Output) item.InputObject.Value = connectorItem.InputObject.Value;
+                foreach (var item in Output) item.InputObject.Value = connectorItem.RuntimeValue;
 
                 break;
             }
         }
 
-        //将节点数据赋值给下一个节点
+        foreach (var port in Input)
+            if (!port.IsConnected && port.InputObject.IsSelf) port.Preview = ScenarioPreview.Create(port.RuntimeValue);
+
+        // Capture a bounded snapshot while the source is alive; downstream previews share it.
         foreach (var connectorItem in Output)
         {
             if (connectorItem.InputObject.ShowType == typeof(NodeConnectorClass)) continue;
 
+            connectorItem.Preview = ScenarioPreview.Create(connectorItem.InputObject.Value);
             foreach (var sourceOrNextConnectorItem in connectorItem.GetSourceOrNextConnectorItems(connections, false))
-                sourceOrNextConnectorItem.InputObject.Value = connectorItem.InputObject.Value;
+                sourceOrNextConnectorItem.Receive(connectorItem.InputObject.Value, connectorItem.Preview);
         }
 
+        OnPropertyChanged(nameof(Preview));
         InvokeTime = DateTime.Now - start;
         return true;
     }
@@ -630,6 +706,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         {
             Title = Title,
             ScenarioMethod = ScenarioMethod,
+            ShowAdvanced = ShowAdvanced,
+            PinPreview = PinPreview,
             Location = new Point(Location.X, Location.Y)
         };
 
@@ -640,11 +718,14 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 Anchor = new Point(connectorItem.Anchor.X, connectorItem.Anchor.Y),
                 Source = item,
                 Title = connectorItem.Title,
+                BindingName = connectorItem.BindingName,
+                IsOptional = connectorItem.IsOptional,
+                IsAdvanced = connectorItem.IsAdvanced,
                 InputObject = new CustomScenarioValue
                 {
                     ShowType = connectorItem.InputObject.ShowType,
                     SerializeType = connectorItem.InputObject.SerializeType,
-                    Value = connectorItem.InputObject.Value,
+                    Value = connectorItem.InputObject.IsSelf ? connectorItem.InputObject.Value : null,
                     IsSelf = connectorItem.InputObject.IsSelf
                 },
                 AutoUnboxIndex = connectorItem.AutoUnboxIndex,
@@ -665,16 +746,17 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 Anchor = new Point(connectorItem.Anchor.X, connectorItem.Anchor.Y),
                 Source = item,
                 Title = connectorItem.Title,
+                BindingName = connectorItem.BindingName,
+                EntrySource = connectorItem.EntrySource,
+                IsAdvanced = connectorItem.IsAdvanced,
                 InputObject = new CustomScenarioValue
                 {
                     ShowType = connectorItem.InputObject.ShowType,
-                    SerializeType = connectorItem.InputObject.SerializeType,
-                    Value = connectorItem.InputObject.Value
+                    SerializeType = connectorItem.InputObject.SerializeType
                 },
 
                 AutoUnboxIndex = connectorItem.AutoUnboxIndex,
                 AutoUnboxPropertyName = connectorItem.AutoUnboxPropertyName,
-                IsConnected = connectorItem.IsConnected,
                 ConnectorType = connectorItem.ConnectorType
             };
             output.Add(connectorItem1);
@@ -703,13 +785,18 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
     public override bool InputDataIsEnough(ObservableCollection<ConnectionItem> connections)
     {
+        RunError = null;
         foreach (var connectorItem in Input)
             if (!connectorItem.IsConnected)
             {
                 if (connectorItem.InputObject.SerializeType.FullName != typeof(NodeConnectorClass).FullName!)
                 {
                     //当前节点有一个输入参数不存在,验证失败
-                    if (!connectorItem.InputObject.IsSelf) return false;
+                    if (!connectorItem.InputObject.IsSelf && !connectorItem.IsOptional)
+                    {
+                        RunError = Lang.Format("lang.kitopia.nodes.missing", Lang.Get(connectorItem.Title ?? ""));
+                        return false;
+                    }
                 }
                 else
                 {
@@ -735,14 +822,20 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
     public override void ResetData()
     {
+        RunError = null;
+        InvokeTime = TimeSpan.Zero;
         foreach (var connectorItem in Output) {
+            connectorItem.Preview = null;
             connectorItem.InputObject.Value = null;
             connectorItem.IsNotUsed = false;
         }
 
         foreach (var connectorItem in Input)
-            if (!connectorItem.InputObject.IsSelf)
-                connectorItem.InputObject.Value = null;
+        {
+            connectorItem.Preview = null;
+            if (!connectorItem.InputObject.IsSelf || connectorItem.IsConnected) connectorItem.Receive(null);
+        }
+        OnPropertyChanged(nameof(Preview));
 
         Status = NodeStatus.Unverified;
     }

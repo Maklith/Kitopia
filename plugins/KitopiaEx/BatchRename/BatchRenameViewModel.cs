@@ -318,7 +318,7 @@ public sealed partial class BatchRenameViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanStart), IncludeCancelCommand = true)]
-    private async Task StartAsync(CancellationToken cancellationToken)
+    internal async Task StartAsync(CancellationToken cancellationToken)
     {
         RefreshPreview();
         if (!CanStart) return;

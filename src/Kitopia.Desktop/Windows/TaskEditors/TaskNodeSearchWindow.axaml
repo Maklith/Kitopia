@@ -10,8 +10,8 @@
         x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskNodeSearchWindow"
         x:DataType="vm:TaskNodeSearchViewModel"
         Title="Search Node"
-        Width="310"
-        Height="400"
+        Width="380"
+        Height="440"
         SystemDecorations="None"
         ShowInTaskbar="False"
         Topmost="True"
@@ -64,6 +64,8 @@
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource SemiColorText0}" />
                                     <TextBlock Text="{Binding Detail}"
+                                               MaxWidth="315" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Detail}"
                                                FontSize="11.5"
                                                Foreground="{DynamicResource SemiColorText2}"
                                                IsVisible="{Binding Detail, Converter={x:Static cv:StringConverters.IsNotNullOrEmpty}}" />

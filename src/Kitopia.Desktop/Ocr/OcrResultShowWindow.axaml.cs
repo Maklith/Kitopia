@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
+using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,7 +25,7 @@ using Rect = Avalonia.Rect;
 
 namespace Kitopia.Desktop.Ocr;
 
-public partial class OcrResultShowWindow : UrsaWindow
+public partial class OcrResultShowWindow : UrsaWindow, IOcrResultWindow
 {
     private readonly ScaleTransform _scaleTransform = new();
     private bool _inSelectMode;
@@ -33,6 +34,7 @@ public partial class OcrResultShowWindow : UrsaWindow
     public OcrResultShowWindow()
     {
         InitializeComponent();
+        Closed += (_, _) => (Image.Source as IDisposable)?.Dispose();
         ItemsControl.RenderTransform = _scaleTransform;
         ItemsControl.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Absolute);
         Image.SizeChanged += OnSizeChanged;
@@ -43,65 +45,22 @@ public partial class OcrResultShowWindow : UrsaWindow
         };
     }
 
-    public static void ShowForCapture(ScreenCaptureResult captureResult)
+    void IOcrResultWindow.Show(Mat image, IReadOnlyList<OcrTextRegion> regions)
     {
-        if (captureResult.Source is not { IsDisposed: false } source)
-            return;
-
-        try
-        {
-            _ = RecognizeAndShowAsync(source.Clone());
-        }
-        catch (Exception exception)
-        {
-            _ = ShowToastAsync("文字提取失败", exception.Message, NotificationType.Error);
-        }
-    }
-
-    public void SetData(Mat image, IReadOnlyList<OcrTextRegion> regions)
-    {
-        Image.Source = image.ToAWriteableBitmap();
+        using var converted = new Mat();
+        if (image.Type() == MatType.CV_8UC3 || image.Type() == MatType.CV_8UC1)
+            Cv2.CvtColor(image, converted, image.Channels() == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA);
+        else if (image.Type() != MatType.CV_8UC4)
+            throw new ArgumentException(nameof(image));
+        else if (!image.IsContinuous())
+            image.CopyTo(converted);
+        Image.Source = (converted.Empty() ? image : converted).ToAWriteableBitmap();
         ItemsControl.ItemsSource = regions.Select(region => new OcrResult(
             region.Text,
             new Point(region.Left, region.Top),
             new Point(region.Left + region.Width, region.Top + region.Height))).ToArray();
         UpdateImageScale();
-    }
-
-    private static async Task RecognizeAndShowAsync(Mat image)
-    {
-        try
-        {
-            using (image)
-            {
-                var services = ServiceManager.Services;
-                var ocr = services?.GetService<PluginCore.IOcrService>();
-                if (ocr is null || !ocr.IsAvailable)
-                {
-                    await ShowToastAsync("文字提取", "本地 OCR 模型不可用。", NotificationType.Warning);
-                    return;
-                }
-
-                var regions = await ocr.RecognizeAsync(image);
-                if (regions.Count == 0)
-                {
-                    await ShowToastAsync("文字提取", "未识别到文字。", NotificationType.Information);
-                    return;
-                }
-
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    var window = new OcrResultShowWindow();
-                    window.SetData(image, regions);
-                    window.Show();
-                });
-            }
-        }
-        catch (Exception exception)
-        {
-            await ShowToastAsync("文字提取失败", exception.InnerException?.Message ?? exception.Message,
-                NotificationType.Error);
-        }
+        Show();
     }
 
     private static Task ShowToastAsync(string title, string message, NotificationType type) =>

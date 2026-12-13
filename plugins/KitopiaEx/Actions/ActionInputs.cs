@@ -11,8 +11,8 @@ namespace KitopiaEx.Actions;
 
 internal static class ActionInputs
 {
-    internal const ActionSurface CommonSurfaces = ActionSurface.Home | ActionSurface.Search |
-        ActionSurface.QuickMenu | ActionSurface.Scenario;
+    // Window launchers stay on interactive surfaces. Only opt in to scenarios for intentional UI nodes.
+    internal const ActionSurface CommonSurfaces = ActionSurface.Home | ActionSurface.Search | ActionSurface.QuickMenu;
 
     internal static IReadOnlyList<string> Files(ActionContext context) =>
         context.GetValue<IReadOnlyList<string>>("files") ??
@@ -28,7 +28,7 @@ internal static class ActionInputs
 
     internal static ActionAvailability ImageAvailability(ActionContext context) =>
         context.Origin == ActionOrigin.Scenario && !HasImage(context)
-            ? ActionAvailability.Unavailable(Lang.Get("lang.kitopiaex.image_required"))
+            ? ActionAvailability.Unavailable(Lang.Get("lang.kitopiaex.no_image_data"))
             : ActionAvailability.Available;
 
     internal static Mat Image(ActionContext context) =>

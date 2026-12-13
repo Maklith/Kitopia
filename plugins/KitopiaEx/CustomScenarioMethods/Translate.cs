@@ -1,38 +1,54 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using KitopiaEx.Ocr;
 using KitopiaEx.Translate;
+using PluginCore;
 using PluginCore.CustomScenario.Attribute.Scenario;
 
 namespace KitopiaEx.CustomScenarioMethods;
 
+[ScenarioMethodCategory("lang.kitopiaex.translate")]
 public class Translate
 {
-    [ScenarioMethod("lang.kitopiaex.translate_ocr_results", $"{nameof(dResult)}=lang.kitopiaex.ocr_result_data",$"{nameof(sourceTranslateLang)}=lang.kitopiaex.source_language",$"{nameof(translateLang)}=lang.kitopiaex.target_language", "return=lang.kitopiaex.ocr_result_data", Id = "翻译文字提取结果")]
-    public async Task<IEnumerable<OcrResult>> TranslateOcrResults(IEnumerable<OcrResult> dResult,[SelfInput]SourceTranslateLang sourceTranslateLang,[SelfInput]TargetTranslateLang translateLang, CancellationToken ct)
+    private const string Source = "sourceTranslateLang=lang.kitopiaex.source_language";
+    private const string Target = "translateLang=lang.kitopiaex.target_language";
+    private const string Translation = "return=lang.kitopiaex.translated_text";
+
+    [ScenarioMethod("lang.kitopiaex.translate_ocr_results", "dResult=lang.kitopiaex.ocr_result_data", Source, Target,
+        "return=lang.kitopiaex.translated_regions", Id = "翻译文字提取结果")]
+    public async Task<IEnumerable<OcrResult>> TranslateOcrResults(IEnumerable<OcrResult> dResult,
+        [SelfInput] SourceTranslateLang sourceTranslateLang = SourceTranslateLang.自动检测,
+        [SelfInput] TargetTranslateLang translateLang = TargetTranslateLang.简体中文, CancellationToken ct = default)
     {
-        System.ArgumentNullException.ThrowIfNull(dResult);
+        ArgumentNullException.ThrowIfNull(dResult);
         ct.ThrowIfCancellationRequested();
-        List<OcrResult> result = new List<OcrResult>();
-        
-        
+        var result = new List<OcrResult>();
         foreach (var item in dResult)
         {
-                
-            result.Add(item with { Text = await TranslateApi.GetTranslation(item.Text,sourceTranslateLang,translateLang, ct).ConfigureAwait(false) });
+            var text = await TranslateApi.GetTranslation(item.Text, sourceTranslateLang, translateLang, ct)
+                .ConfigureAwait(false);
+            result.Add(item with { Text = text });
         }
 
         return result;
     }
-    
-    [ScenarioMethod("lang.kitopiaex.translate_text", $"{nameof(dResult)}=lang.kitopiaex.text",$"{nameof(sourceTranslateLang)}=lang.kitopiaex.source_language",$"{nameof(translateLang)}=lang.kitopiaex.target_language", "return=lang.kitopiaex.text", Id = "翻译文字")]
-    public Task<string> TranslateOcrResults(string dResult,[SelfInput]SourceTranslateLang sourceTranslateLang,[SelfInput]TargetTranslateLang translateLang, CancellationToken? ct=null)
+
+    [ScenarioMethod("lang.kitopiaex.translate_text", "dResult=lang.kitopiaex.original_text", Source, Target,
+        Translation, Id = "翻译文字")]
+    public Task<string> TranslateOcrResults(string dResult,
+        [SelfInput] SourceTranslateLang sourceTranslateLang = SourceTranslateLang.自动检测,
+        [SelfInput] TargetTranslateLang translateLang = TargetTranslateLang.简体中文, CancellationToken? ct = null) =>
+        TranslateApi.GetTranslation(dResult, sourceTranslateLang, translateLang, ct ?? CancellationToken.None);
+
+    [ScenarioMethod("lang.kitopiaex.translate_image", "image=lang.kitopiaex.image_data", Source, Target,
+        Translation, Id = "translate.image")]
+    public async Task<string> TranslateImage(ScreenCaptureResult image,
+        [SelfInput] SourceTranslateLang sourceTranslateLang = SourceTranslateLang.自动检测,
+        [SelfInput] TargetTranslateLang translateLang = TargetTranslateLang.简体中文, CancellationToken ct = default)
     {
-        return TranslateApi.GetTranslation(dResult,sourceTranslateLang,translateLang, ct ?? CancellationToken.None);
-            
-        
+        var text = await Ocr.ExtractTextAsync(image, ct).ConfigureAwait(false);
+        return await TranslateApi.GetTranslation(text, sourceTranslateLang, translateLang, ct).ConfigureAwait(false);
     }
-    
-    
 }

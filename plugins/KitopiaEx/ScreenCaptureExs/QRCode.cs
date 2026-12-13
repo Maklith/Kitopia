@@ -17,7 +17,7 @@ public sealed class QRCode : IAction
         Id = "kitopiaex/qr-code", Name = "lang.kitopiaex.read_qr_code",
         Description = "lang.kitopiaex.select_a_screen_region_read_its_qr_code_and_copy_the_content",
         Category = "lang.kitopia.screenshots_and_images", IconSymbol = 0xf635, Order = 130,
-        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture,
+        Surfaces = ActionInputs.CommonSurfaces | ActionSurface.ScreenCapture | ActionSurface.Scenario,
         Inputs = [new("image", ActionInputType.Image, Required: true, RequestIfMissing: true),
             new("capture", ActionInputType.ScreenCapture)]
     };

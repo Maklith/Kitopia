@@ -4,6 +4,7 @@ using PluginCore.CustomScenario.Attribute.Scenario;
 
 namespace KitopiaEx.CustomScenarioMethods;
 
+[ScenarioMethodCategory("lang.kitopiaex.local_items")]
 public class SearchItemScenarioMethod
 {
     [ScenarioMethod("lang.kitopiaex.open_or_run_local_item", $"{nameof(item)}=lang.kitopiaex.local_item",

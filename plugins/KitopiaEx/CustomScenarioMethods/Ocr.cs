@@ -1,6 +1,6 @@
-using PluginCore.Localization;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,9 +10,8 @@ using KitopiaEx.Ocr;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
-using PluginCore.CustomScenario.Attribute;
 using PluginCore.CustomScenario.Attribute.Scenario;
-using PluginCore.ExMethod;
+using PluginCore.Localization;
 using Point = Avalonia.Point;
 
 namespace KitopiaEx.CustomScenarioMethods;
@@ -20,37 +19,41 @@ namespace KitopiaEx.CustomScenarioMethods;
 [ScenarioMethodCategory("lang.kitopiaex.ocr")]
 public class Ocr
 {
-    [ScenarioMethod("lang.kitopiaex.extract_text", $"{nameof(dResult)}=lang.kitopiaex.capture_data", "return=lang.kitopiaex.ocr_result_data", Id = "文字提取")]
-    public IEnumerable<OcrResult> OcrImg(ScreenCaptureResult dResult, CancellationToken ct)
+    [ScenarioMethod("lang.kitopiaex.extract_plain_text", "image=lang.kitopiaex.image_data",
+        "return=lang.kitopiaex.text", Id = "ocr.text")]
+    public static async Task<string> ExtractTextAsync(ScreenCaptureResult image, CancellationToken ct)
     {
-        if (dResult.Source is null)
-        {
-            throw new Exception(Lang.Get("lang.kitopiaex.no_image_data"));
-        }
-
-        return OcrImgBase(dResult.Source, ct);
+        var regions = await RecognizeAsync(image.Source, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return string.Join("\n", regions.Select(region => region.Text));
     }
 
-    internal IEnumerable<OcrResult> OcrImgBase(Mat image, CancellationToken ct) =>
-        OcrImgBaseAsync(image, ct).GetAwaiter().GetResult();
+    [ScenarioMethod("lang.kitopiaex.extract_text", "dResult=lang.kitopiaex.image_data",
+        "return=lang.kitopiaex.ocr_result_data", Id = "文字提取")]
+    public IEnumerable<OcrResult> OcrImg(ScreenCaptureResult dResult, CancellationToken ct) =>
+        OcrImgBaseAsync(dResult.Source, ct).GetAwaiter().GetResult();
 
-    internal async Task<IEnumerable<OcrResult>> OcrImgBaseAsync(Mat image, CancellationToken ct)
+    private static Task<IReadOnlyList<OcrTextRegion>> RecognizeAsync(Mat? image, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var service = Kitopia.ServiceProvider.GetService<IOcrService>();
-        if (service is null || !service.IsAvailable)
-        {
+        if (image is null || image.IsDisposed || image.Empty())
+            throw new ArgumentException(Lang.Get("lang.kitopiaex.no_image_data"), nameof(image));
+        if (Kitopia.ServiceProvider.GetService<IOcrService>() is not { IsAvailable: true } service)
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.the_host_local_ocr_model_is_unavailable"));
-        }
 
-        return (await service.RecognizeAsync(image, ct).ConfigureAwait(false))
-            .Select(region => new OcrResult
-            {
-                SPoint = new Point(region.Left, region.Top),
-                EPoint = new Point(region.Left + region.Width, region.Top + region.Height),
-                Text = region.Text
-            })
-            .ToArray();
+        return service.RecognizeAsync(image, ct);
+    }
+
+    internal async Task<IEnumerable<OcrResult>> OcrImgBaseAsync(Mat? image, CancellationToken ct)
+    {
+        var regions = await RecognizeAsync(image, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return regions.Select(region => new OcrResult
+        {
+            SPoint = new Point(region.Left, region.Top),
+            EPoint = new Point(region.Left + region.Width, region.Top + region.Height),
+            Text = region.Text
+        }).ToArray();
     }
 
     [ScenarioMethod("lang.kitopiaex.join_ocr_text", "ocrResults=lang.kitopiaex.ocr_result_data",
@@ -76,7 +79,8 @@ public class Ocr
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.unable_to_copy_text_to_clipboard"));
     }
 
-    [ScenarioMethod("lang.kitopiaex.show_ocr_results", $"{nameof(dResult)}=lang.kitopiaex.capture_data", $"{nameof(ocrResults)}=lang.kitopiaex.ocr_result_data", Id = "文字提取结果显示")]
+    [ScenarioMethod("lang.kitopiaex.show_ocr_results", "dResult=lang.kitopiaex.image_data",
+        "ocrResults=lang.kitopiaex.ocr_result_data", Id = "文字提取结果显示")]
     public void OcrResultShow(ScreenCaptureResult dResult, IEnumerable<OcrResult> ocrResults, CancellationToken ct)
     {
         if (dResult.Source != null) OcrResultShowBase(dResult.Source, ocrResults, ct);
@@ -85,69 +89,52 @@ public class Ocr
     internal void OcrResultShowBase(Mat img, IEnumerable<OcrResult> ocrResults, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Dispatcher.UIThread.Invoke((() =>
+        Dispatcher.UIThread.Invoke(() =>
         {
             ct.ThrowIfCancellationRequested();
-            var ocrResultShowWindow = new OcrResultShowWindow();
-            ocrResultShowWindow.Image.Source = img.ToAWriteableBitmap();
-            ocrResultShowWindow.ItemsControl.ItemsSource = ocrResults;
-            ocrResultShowWindow.Show();
-        }));
+            var window = new OcrResultShowWindow();
+            Image.UpdateWindowImage(window.Image, img);
+            window.ItemsControl.ItemsSource = ocrResults;
+            window.Closed += (_, _) => (window.Image.Source as Bitmap)?.Dispose();
+            window.Show();
+        });
     }
 
-    [ScenarioMethod("lang.kitopiaex.get_ocr_result_window", "return=lang.kitopiaex.ocr_result_window", Id = "获取文字提取结果显示实例")]
+    [Category("lang.kitopiaex.advanced_windows")]
+    [ScenarioMethod("lang.kitopiaex.get_ocr_result_window", "return=lang.kitopiaex.ocr_result_window",
+        Id = "获取文字提取结果显示实例")]
     public OcrResultShowWindow OcrResultShowIn(CancellationToken ct)
     {
-        OcrResultShowWindow ocrResultShowWindow = null;
-        ct.Register(() =>
+        ct.ThrowIfCancellationRequested();
+        return Dispatcher.UIThread.Invoke(() =>
         {
-            Dispatcher.UIThread.InvokeAsync((() => ocrResultShowWindow.Close()));
+            ct.ThrowIfCancellationRequested();
+            var window = new OcrResultShowWindow();
+            var registration = ct.Register(() => Dispatcher.UIThread.Post(window.Close));
+            window.Closed += (_, _) =>
+            {
+                registration.Dispose();
+                (window.Image.Source as Bitmap)?.Dispose();
+            };
+            window.Show();
+            return window;
         });
-        Dispatcher.UIThread.Invoke((() =>
-        {
-            ocrResultShowWindow = new OcrResultShowWindow();
-            ocrResultShowWindow.Show();
-        }));
-        return ocrResultShowWindow;
     }
 
-    [ScenarioMethod("lang.kitopiaex.set_ocr_results", $"{nameof(screenCapture)}=lang.kitopiaex.capture_data", $"{nameof(ocrResults)}=lang.kitopiaex.ocr_result_data", Id = "设置文字提取结果")]
+    [Category("lang.kitopiaex.advanced_windows")]
+    [ScenarioMethod("lang.kitopiaex.set_ocr_results", "imagePin=lang.kitopiaex.ocr_result_window",
+        "screenCapture=lang.kitopiaex.image_data", "ocrResults=lang.kitopiaex.ocr_result_data", Id = "设置文字提取结果")]
     public void SetOcrResultShowWindowData(OcrResultShowWindow imagePin, ScreenCaptureResult screenCapture,
         IEnumerable<OcrResult> ocrResults, CancellationToken ct)
     {
-        if (imagePin == null) return;
-        Dispatcher.UIThread.Invoke((() =>
+        ct.ThrowIfCancellationRequested();
+        if (imagePin is null || screenCapture.Source is not { } source) return;
+        Dispatcher.UIThread.Invoke(() =>
         {
-            if (imagePin.Image.Source is null)
-            {
-                imagePin.Image.Source = screenCapture.Source.ToAWriteableBitmap();
-            }
-            else if (imagePin.Image.Source is WriteableBitmap writeableBitmap)
-            {
-                if (writeableBitmap.Size.Width != screenCapture.Source.Width ||
-                    writeableBitmap.Size.Height != screenCapture.Source.Height)
-                {
-                    imagePin.Image.Source = screenCapture.Source.ToAWriteableBitmap();
-                }
-                else
-                {
-                    if (!screenCapture.Source.IsContinuous())
-                    {
-                        screenCapture.Source = screenCapture.Source.Clone();
-                    }
-
-                    using var l = writeableBitmap.Lock();
-                    unsafe
-                    {
-                        var destinationSizeInBytes = screenCapture.Source.Width * 4 * screenCapture.Source.Height;
-                        Buffer.MemoryCopy(screenCapture.Source.DataPointer, (void*)l.Address,
-                            destinationSizeInBytes, destinationSizeInBytes);
-                    }
-                }
-            }
-
+            ct.ThrowIfCancellationRequested();
+            Image.UpdateWindowImage(imagePin.Image, source);
             imagePin.ItemsControl.ItemsSource = ocrResults;
             imagePin.UpdateImageScale();
-        }));
+        });
     }
 }

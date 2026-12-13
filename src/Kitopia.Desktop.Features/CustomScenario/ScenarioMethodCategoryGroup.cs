@@ -1,6 +1,7 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
 
@@ -22,44 +23,37 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         valueScenarioMethodCategoryGroup.Name = "基本数据类型";
         valueScenarioMethodCategoryGroup.DisplayName = "lang.kitopia.scenarios.base_types";
         scenarioMethodCategoryGroup.Childrens.Add("基本数据类型", valueScenarioMethodCategoryGroup);
-        foreach (var (key, value) in CustomScenarioGlobe._baseType)
+        foreach (var (key, type) in CustomScenarioGlobe._baseType)
+            AddConstant(key, type, CustomScenarioGlobe.GetTypeNameKey(type.FullName!));
+
+        AddConstant("filePath", typeof(string), "lang.kitopia.nodes.fixed_file", pathPicker: true);
+        AddConstant("files", typeof(IReadOnlyList<string>), "lang.kitopia.nodes.fixed_files", pathPicker: true);
+        AddConstant("directory", typeof(string), "lang.kitopia.nodes.fixed_folder", pathPicker: true);
+        AddConstant("outputPath", typeof(string), "lang.kitopia.nodes.fixed_save_path", pathPicker: true);
+
+        void AddConstant(string key, Type type, string title, bool pathPicker = false)
         {
-            var String = new ScenarioMethodNode
+            var node = new ScenarioMethodNode
             {
                 ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default),
-                Title = CustomScenarioGlobe.GetTypeNameKey(value.FullName!)
+                Title = title
             };
-            ObservableCollection<ConnectorItem> StringoutItems = new()
+            node.Input.Add(new ConnectorItem
             {
-                new ConnectorItem
+                Source = node, Title = title, BindingName = pathPicker ? key : null, OnlySelfInput = pathPicker,
+                InputObject = new CustomScenarioValue
                 {
-                    Source = String,
-                    InputObject = new CustomScenarioValue
-                    {
-                        SerializeType = value
-                    },
-                    Title = CustomScenarioGlobe.GetTypeNameKey(value.FullName),
-
-                    ConnectorType = ConnectorType.Output
+                    SerializeType = type, IsSelf = true,
+                    Value = type.IsValueType ? Activator.CreateInstance(type) :
+                        type == typeof(IReadOnlyList<string>) ? Array.Empty<string>() : pathPicker ? "" : null
                 }
-            };
-            String.Output = StringoutItems;
-            ObservableCollection<ConnectorItem> StringinItems = new()
+            });
+            node.Output.Add(new ConnectorItem
             {
-                new ConnectorItem
-                {
-                    Source = String,
-                    InputObject = new CustomScenarioValue
-                    {
-                        SerializeType = value,
-                        Value = value.IsValueType ? Activator.CreateInstance(value) : null,
-                        IsSelf = true
-                    },
-                    Title = CustomScenarioGlobe.GetTypeNameKey(value.FullName)
-                }
-            };
-            String.Input = StringinItems;
-            valueScenarioMethodCategoryGroup.Methods.Add(key, String);
+                Source = node, Title = title, ConnectorType = ConnectorType.Output,
+                InputObject = new CustomScenarioValue { SerializeType = type }
+            });
+            valueScenarioMethodCategoryGroup.Methods.Add(key, node);
         }
 
         //节点控制
@@ -83,17 +77,44 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         var scenarioMethodNode5 = new ScenarioMethod(ScenarioMethodType.OpenRunLocalProject).GenerateNode();
         controlScenarioMethodCategoryGroup.Methods.Add("OpenRunLocalProject", scenarioMethodNode5);
 
-        var actionScenarioMethodCategoryGroup = new ScenarioMethodCategoryGroup
-        {
-            Name = "动作",
-            DisplayName = "动作",
-            Parent = scenarioMethodCategoryGroup
-        };
-        scenarioMethodCategoryGroup.Childrens.Add("动作", actionScenarioMethodCategoryGroup);
-        actionScenarioMethodCategoryGroup.Methods.Add("Action",
-            new ScenarioMethod(ScenarioMethodType.Action).GenerateNode());
-
         return rootScenarioMethodCategoryGroup;
+    }
+
+    internal static ScenarioMethodCategoryGroup ForEditor(IActionRegistry? registry, CustomScenario current)
+    {
+        var root = new ScenarioMethodCategoryGroup();
+        void AddMethods(ScenarioMethodCategoryGroup source)
+        {
+            foreach (var (key, method) in source.Methods)
+            {
+                var category = method.ScenarioMethod?.Method?.GetCustomAttributes(typeof(CategoryAttribute), false)
+                    .OfType<CategoryAttribute>().FirstOrDefault()?.Category ?? source.DisplayName ?? source.Name ?? "Kitopia";
+                if (!root.Childrens.TryGetValue(category, out var group))
+                    root.Childrens[category] = group = new ScenarioMethodCategoryGroup { Name = category, Parent = root };
+                group.Methods[$"{method.ScenarioMethod?.PluginInfo}:{key}"] = method;
+            }
+            foreach (var child in source.Childrens.Values) AddMethods(child);
+        }
+        AddMethods(RootScenarioMethodCategoryGroup);
+        if (ServiceManager.Services?.GetService<IServiceProviderIsService>()?.IsService(typeof(DeviceScenarioNodes)) == true)
+        {
+            const string devices = "lang.kitopia.nodes.device.category";
+            if (!root.Childrens.TryGetValue(devices, out var deviceGroup))
+                root.Childrens[devices] = deviceGroup = new ScenarioMethodCategoryGroup { Name = devices, Parent = root };
+            foreach (var method in DeviceScenarioNodes.CreateMethods(ServiceManager.Services))
+                deviceGroup.Methods[method.MethodId!] = method.GenerateNode();
+        }
+        if (registry is null) return root;
+        foreach (var action in registry.GetActions(ActionSurface.Scenario))
+        {
+            var definition = action.Definition;
+            if (definition.Id == current.Definition.Id) continue;
+            var category = string.IsNullOrWhiteSpace(definition.Category) ? "Kitopia" : definition.Category;
+            if (!root.Childrens.TryGetValue(category, out var group))
+                root.Childrens[category] = group = new ScenarioMethodCategoryGroup { Name = category, Parent = root };
+            group.Methods[definition.Id] = ScenarioMethod.CreateActionNode(action);
+        }
+        return root;
     }
 
     public static ScenarioMethodCategoryGroup GetScenarioMethodCategoryGroupByAttribute(

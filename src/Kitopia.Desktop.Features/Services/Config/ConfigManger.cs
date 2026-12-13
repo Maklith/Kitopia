@@ -111,7 +111,7 @@ public class ConfigManger : IConfigService, IConfigProvider
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
         Converters =
         {
-            new CustomScenarioInputValueJsonConverter(),
+            new CustomScenarioInputValueJsonConverter { IncludeVariableValues = true },
             new INodeInputJsonConverter()
         }
 

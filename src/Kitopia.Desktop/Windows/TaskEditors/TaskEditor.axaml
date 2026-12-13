@@ -222,7 +222,7 @@
                                                Foreground="{DynamicResource SemiColorText0}" />
                                 </StackPanel>
 
-                                <ItemsControl ItemsSource="{Binding Source={x:Static customScenario1:CustomScenarioGlobe.Triggers}}">
+                                <ItemsControl x:Name="TriggerList" ItemsSource="{Binding Source={x:Static customScenario1:CustomScenarioGlobe.Triggers}}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <StackPanel Spacing="6" />
@@ -344,10 +344,12 @@
                                     <TextBlock Classes="section-title" Text="{DynamicResource lang.kitopia.editor.inputs}" />
                                     <Border Grid.Column="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center"
                                             Background="{DynamicResource KitopiaBadgeNeutralBackground}">
-                                        <TextBlock Text="{Binding InputValues.Count}" FontSize="12" FontWeight="Medium"
+                                        <TextBlock Text="{Binding ManualInputs.Count}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
                                     </Border>
                                 </Grid>
+                                <TextBlock Text="{DynamicResource lang.kitopia.nodes.entry_hint}" TextWrapping="Wrap"
+                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
                                 <taskEditors:TaskEditorValueNodeShow Values="{Binding InputValues}" ValueType="InputValue" />
                             </StackPanel>
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
@@ -422,9 +424,9 @@
                     <StackPanel VerticalAlignment="Center" ClipToBounds="True">
                         <StackPanel Classes="toolbar-detail" Orientation="Horizontal" Spacing="8">
                             <TextBlock Theme="{DynamicResource KitopiaPageKickerText}"
-                                       Text="{lang:Lang lang.kitopia.editor.nodes, Value={Binding Scenario.Nodes.Count}}" />
+                                       Text="{lang:Lang lang.kitopia.editor.nodes, Value={Binding Graph.Nodes.Count}}" />
                             <TextBlock Theme="{DynamicResource KitopiaPageKickerText}"
-                                       Text="{lang:Lang lang.kitopia.editor.connections, Value={Binding Scenario.Connections.Count}}" />
+                                       Text="{lang:Lang lang.kitopia.editor.connections, Value={Binding Graph.Connections.Count}}" />
                         </StackPanel>
                         <TextBlock Classes="section-title" Text="{Binding Scenario.Name}" ToolTip.Tip="{Binding Scenario.Name}"
                                    TextTrimming="CharacterEllipsis" />
@@ -490,8 +492,8 @@
                                             DragDrop.AllowDrop="True"
                                             PendingConnection="{Binding PendingConnection}"
                                             DisconnectConnectorCommand="{Binding DisconnectConnectorCommand}"
-                                            Connections="{Binding Scenario.Connections}"
-                                            ItemsSource="{Binding Scenario.Nodes}">
+                                            Connections="{Binding Graph.Connections}"
+                                            ItemsSource="{Binding Graph.Nodes}">
                         <controls2:NodifyEditor.ViewTranslateTransform>
                             <TranslateTransform />
                         </controls2:NodifyEditor.ViewTranslateTransform>

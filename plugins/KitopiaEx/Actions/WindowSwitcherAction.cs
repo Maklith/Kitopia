@@ -14,7 +14,7 @@ public sealed class WindowSwitcherAction : IAction
     {
         Id = "kitopiaex/window-switcher", Name = "lang.kitopiaex.window_switcher",
         Description = "lang.kitopiaex.window_switcher.description", Category = "lang.kitopia.search_and_windows",
-        IconSymbol = 0xf60a, Order = 50, Surfaces = ActionInputs.CommonSurfaces,
+        IconSymbol = 0xf60a, Order = 50, Surfaces = ActionInputs.CommonSurfaces | ActionSurface.Scenario,
         Inputs = [new("sourceWindow", ActionInputType.Window, Required: true, RequestIfMissing: true)]
     };
 

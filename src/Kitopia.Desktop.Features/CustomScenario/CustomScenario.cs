@@ -37,6 +37,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     private readonly object _runGate = new();
     private Task? _runTask;
+    private readonly HashSet<Mat> _runImages = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
     private ObservableCollection<ScenarioNodeBase> _nodes = new();
     private readonly HashSet<ScenarioNodeBase> _attachedNodes = new();
@@ -168,6 +169,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
         var values = new Dictionary<string, object?>(context.Values, StringComparer.Ordinal);
         var searchInputs = context.GetValue<InputData[]>("inputs");
+        var image = context.GetValue<Mat>("image") ?? searchInputs?
+            .Where(item => item.InputType == InputType.图像).Select(item => item.Data).OfType<Mat>().FirstOrDefault();
         foreach (var (name, input) in InputValue)
         {
             if (context.GetValue(name) is { } supplied &&
@@ -177,9 +180,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
             var suppliedBySurface = GetActionInputType(input.SerializeType) switch
             {
-                ActionInputType.ScreenCapture => context.GetValue("capture"),
-                ActionInputType.Image => context.GetValue<Mat>("image") ?? searchInputs?
-                    .Where(item => item.InputType == InputType.图像).Select(item => item.Data).OfType<Mat>().FirstOrDefault(),
+                ActionInputType.ScreenCapture => context.GetValue("capture") ??
+                    (image is null ? null : new ScreenCaptureResult { Source = image }),
+                ActionInputType.Image => image ?? context.GetValue<ScreenCaptureResult>("capture").Source,
                 ActionInputType.Files => context.GetValue<IReadOnlyList<string>>("files") ?? searchInputs?
                     .Where(item => item.InputType is InputType.文件 or InputType.目录)
                     .Select(item => item.Data).OfType<string>().ToArray(),
@@ -247,10 +250,22 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         set => TempValue = value ?? new ObservableDictionary<string, CustomScenarioValue>();
     }
     internal bool SaveEditedEntries(ActionSurface surfaces,
-        ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreatedInputNames)
+        ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreatedInputNames,
+        CustomScenario? graphDraft)
     {
         lock (_runGate)
         {
+            var previousNodes = Nodes;
+            var previousConnections = Connections;
+            if (graphDraft != null)
+            {
+                if (IsRunning || _runTask is { IsCompleted: false }) return false;
+                // Transfer subscriptions together with the graph. Only one scenario owns each input handler.
+                var editedNodes = graphDraft.Nodes;
+                graphDraft.Nodes = [];
+                Nodes = editedNodes;
+                Connections = graphDraft.Connections;
+            }
             var previousSurfaces = ActionSurfaces;
             var previousInputs = InputValue;
             var previousHasInputs = IsHaveInputValue;
@@ -261,6 +276,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             AutoCreatedInputNames = autoCreatedInputNames;
             if (CustomScenarioManger.Save(this)) return true;
 
+            if (graphDraft != null)
+            {
+                var editedNodes = Nodes;
+                Nodes = previousNodes;
+                Connections = previousConnections;
+                graphDraft.Nodes = editedNodes;
+            }
             ActionSurfaces = previousSurfaces;
             InputValue = previousInputs;
             IsHaveInputValue = previousHasInputs;
@@ -403,7 +425,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
 
     private void CustomScenarioPropertyChangedEventHandler(object? s, PropertyChangedEventArgs e) {
-        if (e.PropertyName is nameof(IsRunning) or nameof(LastRun) or nameof(InputValue) or nameof(IsHaveInputValue) or
+        if (e.PropertyName is nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
+            nameof(ScenarioNodeBase.Status) or nameof(ScenarioNodeBase.RunError) or nameof(ConnectorItem.IsNotUsed) or
+            nameof(IsRunning) or nameof(LastRun) or nameof(InputValue) or nameof(IsHaveInputValue) or
             nameof(CanRunManually)) return;
         if (s is CustomScenario) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
@@ -582,6 +606,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 do {
                     token.ThrowIfCancellationRequested();
                     await ExecutePhaseAsync(Nodes[1], inputs, token, initialized);
+                    ReleaseRunImages(initialized);
                 } while (await timer.WaitForNextTickAsync(token));
             }
 
@@ -600,11 +625,36 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (propagateErrors) throw;
         }
         finally {
-            lock (_runGate) {
-                IsRunning = false;
-                cancellation.Dispose();
+            try { ReleaseRunImages(null); }
+            finally {
+                lock (_runGate) {
+                    IsRunning = false;
+                    cancellation.Dispose();
+                }
             }
         }
+    }
+
+    private void ReleaseRunImages(IReadOnlySet<ScenarioNodeBase>? initialized) {
+        if (_runImages.Count == 0) return;
+        // Tick phases can still consume initialization outputs and values kept across ticks.
+        HashSet<Mat>? retained = initialized is null ? null : new(ReferenceEqualityComparer.Instance);
+        if (initialized is not null)
+            foreach (var node in initialized.OfType<ScenarioMethodNode>())
+                foreach (var output in node.Output)
+                    if (output.RuntimeValue is ScreenCaptureResult { Source: { } source }) retained!.Add(source);
+
+        foreach (var variable in Values.Values.Concat(TempValue.Values)) {
+            if (variable.Value is not ScreenCaptureResult { Source: { } source } || !_runImages.Contains(source)) continue;
+            if (retained is null) variable.Value = null;
+            else retained.Add(source);
+        }
+
+        _runImages.RemoveWhere(image => {
+            if (retained?.Contains(image) == true) return false;
+            image.Dispose();
+            return true;
+        });
     }
 
     internal HashSet<ScenarioNodeBase> ExecutePhase(ScenarioNodeBase start,
@@ -698,15 +748,31 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
 
         token.ThrowIfCancellationRequested();
+        node.Status = NodeStatus.Running;
         try {
             if (!await node.InvokeAsync(token, Connections, Values, TempValue, inputs).ConfigureAwait(false)) {
                 node.Status = NodeStatus.Error;
+                node.RunError ??= Lang.Get("lang.kitopia.nodes.invalid");
                 return false;
             }
         }
-        catch {
-            node.Status = NodeStatus.Error;
+        catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            node.Status = NodeStatus.Unverified;
             throw;
+        }
+        catch (Exception exception) {
+            node.Status = NodeStatus.Error;
+            node.RunError = exception.GetBaseException().Message;
+            throw;
+        }
+        finally {
+            // New image results transfer to the run; entry images and pass-through results are borrowed.
+            if (IsRunning && node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.PluginMethod } method)
+                foreach (var output in method.Output)
+                    if (output.RuntimeValue is ScreenCaptureResult { Source: { } image } &&
+                        !method.Input.Any(port => port.RuntimeValue is ScreenCaptureResult input
+                            ? ReferenceEquals(input.Source, image) : ReferenceEquals(port.RuntimeValue, image)))
+                        _runImages.Add(image);
         }
 
         node.Status = NodeStatus.Verified;

@@ -1,8 +1,19 @@
 #region
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Controls;
+using Avalonia.Controls.Notifications;
 using Avalonia.Controls.Templates;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
+using Avalonia.Layout;
+using Avalonia.Platform.Storage;
+using Kitopia.Feature.Localization;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
+using NodifyM.Avalonia.Controls;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Metadata;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -27,11 +38,26 @@ public class NodeInputDataTemplateSelector : IDataTemplate
     {
         if (item is ConnectorItem pointItem)
         {
-            // Check the type of the item and return the corresponding data template from the resources
-            if (!pointItem.InputObject.IsSelf || pointItem.InputObject.ShowType == null ||
-                pointItem.InputObject.ShowType.BaseType == null)
+            if (TemplateType == "show" || !pointItem.InputObject.IsSelf || pointItem.InputObject.ShowType == null)
                 return GetTemplate("InputTemplate")
                     .Build(item);
+
+            var editor = BuildEditor(pointItem);
+            if (editor is null) return GetTemplate("InputTemplate").Build(item);
+            if (pointItem.OnlySelfInput) return editor;
+            var port = (NodeInput)GetTemplate("InputTemplate").Build(item)!;
+            var label = (Control)port.Header!;
+            label.Bind(Control.IsVisibleProperty, new Binding(nameof(ConnectorItem.IsConnected)) { Source = pointItem });
+            editor.Bind(Control.IsVisibleProperty, new Binding("!IsConnected") { Source = pointItem });
+            port.Header = new Grid { Children = { label, editor } };
+            return port;
+        }
+        return null;
+    }
+
+    private Control? BuildEditor(ConnectorItem pointItem)
+    {
+            var item = pointItem;
 
             if (pointItem.IsPluginInputConnector)
             {
@@ -51,18 +77,66 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                 return control;
             }
 
-            if (pointItem.InputObject.ShowType.BaseType.FullName == "System.Enum")
+            if (pointItem.InputObject.ShowType.IsEnum)
             {
                 var control = GetTemplate("EnumTemplate").Build(item);
                 var childOfType = control.GetChildOfType<ComboBox>("ComboBox");
                 childOfType.ItemsSource = pointItem.InputObject.ShowType.GetEnumValues();
+                // ComboBox opens on release. Do not let NodeInput capture the pointer on press.
+                childOfType.PointerPressed += static (_, e) =>
+                {
+                    if (e.GetCurrentPoint(null).Properties.IsLeftButtonPressed) e.Handled = true;
+                };
                 return control;
+            }
+
+            if (pointItem.InputObject.ShowType == typeof(IReadOnlyList<string>) && pointItem.BindingName == "files")
+            {
+                var select = CreateBrowseButton(item);
+                select.Bind(Button.ContentProperty, new Binding("InputObject.Value")
+                {
+                    Source = item,
+                    Converter = new FuncValueConverter<IReadOnlyList<string>, string>(paths => paths is { Count: > 0 }
+                        ? Lang.Format("lang.kitopia.nodes.selected_files", paths.Count)
+                        : Lang.Get("lang.kitopia.nodes.select_files"))
+                });
+                select.Bind(ToolTip.TipProperty, new Binding("InputObject.Value")
+                {
+                    Source = item,
+                    Converter = new FuncValueConverter<IReadOnlyList<string>, string?>(paths => paths is { Count: > 0 }
+                        ? string.Join(Environment.NewLine, paths.Take(10)) + (paths.Count > 10 ? "\n…" : "") : null)
+                });
+                var clear = new Button { Content = Lang.Get("lang.kitopia.clear"), Height = 28 };
+                clear.Click += (_, _) => item.InputObject.Value = Array.Empty<string>();
+                return new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Avalonia.Thickness(10, 4),
+                    Children = { select, clear }
+                };
             }
 
             switch (pointItem.InputObject.ShowType.FullName!)
             {
                 case "System.String":
-                    return GetTemplate("StringTemplate").Build(item);
+                    var text = (Grid)GetTemplate("StringTemplate").Build(item)!;
+                    if (pointItem.Source is not ScenarioMethodNode node) return text;
+                    var method = node.ScenarioMethod.Method;
+                    if (method is null && node.ScenarioMethod.Type != ScenarioMethodType.Default) return text;
+                    var name = pointItem.BindingName;
+                    var folder = name is "directory" or "outputDirectory";
+                    var save = name is "destination" or "outputPath" || name == "path" && method is not null &&
+                        (method.Name.StartsWith("Save", StringComparison.Ordinal) || method.Name.StartsWith("Create", StringComparison.Ordinal));
+                    if (!folder && !save && name is not ("path" or "source") && name?.EndsWith("Path", StringComparison.Ordinal) != true) return text;
+
+                    var browse = CreateBrowseButton(item, folder, save);
+                    browse.Content = "…";
+                    browse.Width = 30;
+                    browse.Padding = new Avalonia.Thickness(0);
+                    ToolTip.SetTip(browse, Lang.Get(folder ? "lang.kitopia.select_folder" : save ? "lang.kitopia.save_as" : "lang.kitopia.select_file"));
+                    text.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+                    Grid.SetColumn(browse, 2);
+                    text.Children.Add(browse);
+                    return text;
                 case "System.Int32":
                     return GetTemplate("IntTemplate").Build(item);
                 case "System.Double":
@@ -72,11 +146,44 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                 case "PluginCore.SearchViewItem":
                     return GetTemplate("SearchItemTemplate").Build(item);
                 default:
-                    return GetTemplate("InputTemplate").Build(item);
+                    return null;
             }
-        }
+    }
 
-        return null;
+    private static Button CreateBrowseButton(ConnectorItem item, bool folder = false, bool save = false)
+    {
+        var button = new Button { Height = 28 };
+        button.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(button)?.StorageProvider is not { } storage) return;
+            var multiple = item.InputObject.ShowType == typeof(IReadOnlyList<string>);
+            IReadOnlyList<IStorageItem> selected = [];
+            try
+            {
+                if (save)
+                {
+                    using var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions());
+                    if (file is not null) item.InputObject.Value = LocalPath(file);
+                    return;
+                }
+                selected = folder ? await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions())
+                    : await storage.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = multiple });
+                if (selected.Count > 0)
+                    item.InputObject.Value = multiple ? selected.Select(LocalPath).ToArray() : LocalPath(selected[0]);
+            }
+            catch (Exception error)
+            {
+                _ = ServiceManager.Services?.GetService<IToastService>()?.Show("Kitopia",
+                    Lang.Format("lang.kitopia.nodes.picker_error", error.Message), NotificationType.Error);
+            }
+            finally
+            {
+                foreach (var entry in selected) entry.Dispose();
+            }
+        };
+        return button;
+
+        static string LocalPath(IStorageItem entry) => entry.TryGetLocalPath() ?? throw new NotSupportedException(entry.Name);
     }
 
     public bool Match(object? data)

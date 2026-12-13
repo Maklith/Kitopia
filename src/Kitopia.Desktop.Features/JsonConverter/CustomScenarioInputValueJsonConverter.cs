@@ -7,6 +7,8 @@ namespace Kitopia.Desktop.Features.JsonConverter;
 
 public class CustomScenarioInputValueJsonConverter : JsonConverter<CustomScenarioValue>
 {
+    public bool IncludeVariableValues { get; init; }
+
     private static readonly JsonSerializerOptions TypeOptions = new()
     {
         Converters = { new TypeJsonConverter() }
@@ -30,6 +32,8 @@ public class CustomScenarioInputValueJsonConverter : JsonConverter<CustomScenari
         {
             if (serializeType == typeof(string))
                 value = storedValue.GetString();
+            else if (isSelf && serializeType == typeof(IReadOnlyList<string>))
+                value = storedValue.Deserialize<string[]>();
             else if (serializeType == typeof(object))
                 value = null;
             else if (CustomScenarioGlobe.JsonConverters.TryGetValue(serializeType, out var converter))
@@ -62,13 +66,22 @@ public class CustomScenarioInputValueJsonConverter : JsonConverter<CustomScenari
         writer.WritePropertyName("ShowType");
         typeJsonConverter.Write(writer, value.ShowType, options);
         writer.WritePropertyName("Value");
-        if (value.SerializeType == typeof(object))
+        if (!value.IsSelf && !IncludeVariableValues)
+        {
+            // Connected inputs and node outputs hold transient results, not editable settings.
+            writer.WriteNullValue();
+        }
+        else if (value.SerializeType == typeof(object))
         {
             writer.WriteStringValue("");
         }
         else if (value.SerializeType == typeof(string))
         {
             writer.WriteStringValue(value.Value?.ToString());
+        }
+        else if (value.IsSelf && value.SerializeType == typeof(IReadOnlyList<string>))
+        {
+            JsonSerializer.Serialize(writer, (IReadOnlyList<string>?)value.Value);
         }
         else if (CustomScenarioGlobe.JsonConverters.TryGetValue(value.SerializeType, out var jsonConverter))
         {

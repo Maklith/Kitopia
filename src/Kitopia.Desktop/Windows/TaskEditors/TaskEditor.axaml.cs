@@ -7,6 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using NodifyM.Avalonia.Controls;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
@@ -31,6 +33,16 @@ public partial class TaskEditor : UrsaWindow
         InitializeComponent();
         Editor.AddHandler(DragDrop.DropEvent, NodifyEditor_Drop);
         Editor.AddHandler(KeyDownEvent, Editor_KeyDown);
+        Editor.PointerPressed += (_, args) =>
+        {
+            if (args.GetCurrentPoint(Editor).Properties.IsRightButtonPressed && args.Source is Visual visual &&
+                visual.GetSelfAndVisualAncestors().All(item => item is not Node and not KnotNode and not Connection))
+            {
+                _lastMousePosition = args.GetPosition(Editor);
+                ShowNodeSearch(null);
+                args.Handled = true;
+            }
+        };
 
         // Track pointer position more reliably using Tunneling and handledEventsToo: true
         this.AddHandler(PointerMovedEvent, (sender, args) =>
@@ -43,12 +55,17 @@ public partial class TaskEditor : UrsaWindow
 
     private void OnNodeSearchRequested(object recipient, RequestNodeSearchMessage message)
     {
+        if (IsActive) ShowNodeSearch(message.Source);
+    }
+
+    private void ShowNodeSearch(ConnectorItem? source)
+    {
         var point = _lastMousePosition;
         // Calculate canvas location: (LocalPoint - Offset)
         var canvasLocation = point - new Point(Editor.OffsetX, Editor.OffsetY);
 
         var searchWin = new TaskNodeSearchWindow();
-        var vm = new TaskNodeSearchViewModel(message.Source, (TaskEditorViewModel)DataContext, canvasLocation);
+        var vm = new TaskNodeSearchViewModel(source, (TaskEditorViewModel)DataContext, canvasLocation);
         searchWin.DataContext = vm;
 
         var visualEditor = (Visual)Editor;
@@ -61,6 +78,7 @@ public partial class TaskEditor : UrsaWindow
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        TriggerList.ItemsSource = null;
         Editor.RemoveHandler(DragDrop.DropEvent, NodifyEditor_Drop);
         Editor.RemoveHandler(KeyDownEvent, Editor_KeyDown);
         WeakReferenceMessenger.Default.UnregisterAll(this);
@@ -73,6 +91,13 @@ public partial class TaskEditor : UrsaWindow
 
     private void Editor_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Source is Visual visual && visual.GetSelfAndVisualAncestors().Any(item => item is TextBox or ComboBox)) return;
+        if (e.Key == Key.Space)
+        {
+            e.Handled = true;
+            ShowNodeSearch(null);
+            return;
+        }
         if (e.Key != Key.Delete) return;
 
         var vm = (TaskEditorViewModel)DataContext!;

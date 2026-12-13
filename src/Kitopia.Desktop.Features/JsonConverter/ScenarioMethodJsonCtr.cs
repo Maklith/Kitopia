@@ -33,6 +33,13 @@ public class ScenarioMethodJsonCtr : JsonConverter<ScenarioMethod>
                 pluginIntegration.GetMethodInfo(pluginSign, scenario._methodAbsolutelyName, scenario.MethodId);
         }
 
+        else if (scenario.Type == ScenarioMethodType.PluginMethod)
+        {
+            return DeviceScenarioNodes.CreateMethods(ServiceManager.Services)
+                .SingleOrDefault(method => method.MethodId == scenario.MethodId)
+                ?? throw new JsonException($"Unknown host scenario method: {scenario.MethodId}");
+        }
+
         return scenario;
     }
 
