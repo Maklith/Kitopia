@@ -432,6 +432,14 @@
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="ArrangeNodesButton" Theme="{DynamicResource KitopiaStandardButton}" Height="34"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.editor.arrange}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.editor.arrange}" Click="ArrangeNodes_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Width="16" Height="16" Data="M0,6 H6 V12 H0 Z M12,0 H18 V6 H12 Z M12,12 H18 V18 H12 Z M6,8 H8 V2 H12 V4 H10 V14 H12 V16 H8 V10 H6 Z" />
+                                <TextBlock Classes="toolbar-detail" Text="{DynamicResource lang.kitopia.editor.arrange}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Width="34" Height="34" Padding="0"
                                 ToolTip.Tip="{DynamicResource lang.kitopia.remove_disconnected_nodes}"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.remove_disconnected_nodes}"

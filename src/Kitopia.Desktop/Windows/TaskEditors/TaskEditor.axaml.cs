@@ -99,6 +99,24 @@ public partial class TaskEditor : UrsaWindow
         ((TaskEditorViewModel)DataContext).Load(name);
     }
 
+    private void ArrangeNodes_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not TaskEditorViewModel vm || vm.Graph.Nodes.Count == 0) return;
+        Editor.UpdateLayout();
+        var sizes = new Dictionary<ScenarioNodeBase, Size>();
+        foreach (var view in Editor.GetVisualDescendants().OfType<BaseNode>())
+            if (view.DataContext is ScenarioNodeBase node) sizes[node] = view.Bounds.Size;
+        if (vm.Graph.Nodes.Any(node => !sizes.ContainsKey(node))) return;
+
+        var extent = vm.ArrangeNodes(sizes);
+        // Programmatic Location bindings do not raise Nodify's drag event.
+        foreach (var connector in Editor.GetVisualDescendants().OfType<Connector>()) connector.UpdateAnchor();
+        if (Editor.Parent is Control viewport)
+            Editor.Zoom = Math.Clamp(Math.Min(viewport.Bounds.Width / extent.Width, viewport.Bounds.Height / extent.Height), 0.1, 1);
+        Editor.ViewTranslateTransform.X = Editor.OffsetX = 0;
+        Editor.ViewTranslateTransform.Y = Editor.OffsetY = 0;
+    }
+
     private void Editor_KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Source is Visual visual && visual.GetSelfAndVisualAncestors().Any(item => item is TextBox or ComboBox)) return;

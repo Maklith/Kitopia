@@ -398,6 +398,7 @@
   "lang.kitopia.reset_and_rebuild": "清空并重建",
   "lang.kitopia.reset_the_file_index": "清空全部文件索引？",
   "lang.kitopia.reset_and_rebuild_file_index": "清空文件索引并重建",
+  "lang.kitopia.editor.arrange": "自动整理",
   "lang.kitopia.remove_disconnected_nodes": "清理未连接节点",
   "lang.kitopia.scenarios": "情景",
   "lang.kitopia.scenario_version_uploaded": "情景版本已上传",

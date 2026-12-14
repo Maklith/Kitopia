@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -9,6 +10,7 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Windows.TaskEditors;
 using Kitopia.Feature.Localization;
@@ -19,6 +21,7 @@ using NodifyM.Avalonia.Controls;
 using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
+using Rect = Avalonia.Rect;
 
 namespace KitopiaTest.CustomScenario;
 
@@ -27,6 +30,125 @@ namespace KitopiaTest.CustomScenario;
 public sealed class TaskEditorLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public void AutoArrange_MergedInputsAndCyclicComponent_SeparatesFlowsWithoutChangingEdges()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        var start = graph.Nodes[0];
+        var repeat = graph.Nodes[1];
+        var middle = new ScenarioMethodNode();
+        var merge = new ScenarioMethodNode();
+        var other = new ScenarioMethodNode();
+        var tail = new ScenarioMethodNode();
+        graph.Nodes.Insert(1, tail);
+        graph.Nodes.Add(merge);
+        graph.Nodes.Add(other);
+        graph.Nodes.Add(middle);
+        void Link(ScenarioNodeBase from, ScenarioNodeBase to)
+        {
+            graph.Connections.Add(new ConnectionItem
+            {
+                Source = new ConnectorItem { Source = from, ConnectorType = ConnectorType.Output, InputObject = new CustomScenarioValue(typeof(int), 1) },
+                Target = new ConnectorItem { Source = to, InputObject = new CustomScenarioValue(typeof(int), 0) }
+            });
+        }
+        Link(start, merge);
+        Link(start, middle);
+        Link(middle, merge);
+        Link(repeat, other);
+        Link(other, repeat);
+        Link(repeat, tail);
+        var sizes = graph.Nodes.ToDictionary(n => n, n => new Size(n == middle ? 520 : 180, 100));
+        var edges = graph.Connections.ToArray();
+        editor.ArrangeNodes(sizes);
+        Assert.IsTrue(middle.Location.X > start.Location.X + sizes[start].Width);
+        Assert.IsTrue(merge.Location.X > middle.Location.X + sizes[middle].Width);
+        Assert.IsTrue(repeat.Location.Y > merge.Location.Y + sizes[merge].Height);
+        Assert.IsTrue(other.Location.X > repeat.Location.X + sizes[repeat].Width);
+        Assert.IsTrue(tail.Location.X > repeat.Location.X + sizes[repeat].Width);
+        CollectionAssert.AreEqual(edges, graph.Connections.ToArray());
+        WeakReferenceMessenger.Default.UnregisterAll(editor);
+    }
+
+    [TestMethod]
+    public async Task AutoArrange_Click_PreservesGraphAndRoutesBranchesInPortOrder()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var previous = ServiceManager.Services;
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var editor = new TaskEditorViewModel();
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1080, Height = 720, DataContext = editor };
+            try
+            {
+                var graph = editor.Graph;
+                var start = (ScenarioMethodNode)graph.Nodes[0];
+                var split = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                var upper = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+                var lower = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                graph.Nodes.Add(lower);
+                graph.Nodes.Add(split);
+                graph.Nodes.Add(upper);
+                editor.Connect(start.Output[0], split.Input[0], false);
+                editor.Connect(split.Output[1], lower.Input[0], false);
+                editor.Connect(split.Output[0], upper.Input[0], false);
+                editor.SplitConnection(graph.Connections.First(), default);
+                var knot = (KnotNodeViewModel)graph.Nodes.Last();
+                var edges = graph.Connections.ToArray();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var button = window.FindControl<Button>("ArrangeNodesButton")!;
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                void Arrange()
+                {
+                    editor.IsModified = false;
+                    window.MouseMove(point);
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Arrange();
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsTrue(start.Location.X < knot.Location.X && knot.Location.X < split.Location.X);
+                Assert.IsTrue(split.Location.X < upper.Location.X && upper.Location.X == lower.Location.X);
+                Assert.IsTrue(upper.Location.Y < lower.Location.Y);
+                Assert.IsTrue(graph.Nodes[1].Location.Y > lower.Location.Y);
+                CollectionAssert.AreEqual(edges, graph.Connections.ToArray());
+                var views = canvas.GetVisualDescendants().OfType<BaseNode>().ToArray();
+                Assert.AreEqual(graph.Nodes.Count, views.Length);
+                foreach (var view in views)
+                {
+                    var node = (ScenarioNodeBase)view.DataContext!;
+                    Assert.AreEqual(node.Location, view.Location);
+                    var bounds = new Rect(view.Location, view.Bounds.Size);
+                    Assert.IsFalse(views.Any(other => other != view && bounds.Intersects(new Rect(other.Location, other.Bounds.Size))));
+                }
+                Assert.IsTrue(split.Output[0].Anchor.X > split.Location.X);
+                Assert.IsTrue(upper.Input[0].Anchor.X > split.Output[0].Anchor.X);
+                var positions = graph.Nodes.Select(n => n.Location).ToArray();
+                Arrange();
+                Assert.IsFalse(editor.IsModified);
+                CollectionAssert.AreEqual(positions, graph.Nodes.Select(n => n.Location).ToArray());
+                ServiceManager.Services = services;
+                var json = JsonSerializer.Serialize(graph, ConfigManger.DefaultOptions);
+                using var restored = JsonSerializer.Deserialize<Kitopia.Desktop.Features.CustomScenario.CustomScenario>(json, ConfigManger.DefaultOptions)!;
+                CollectionAssert.AreEqual(positions, restored.Nodes.Select(n => n.Location).ToArray());
+            }
+            finally
+            {
+                ServiceManager.Services = previous;
+                editor.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
 
     [TestMethod]
     public async Task NodePicker_RightArrowThenEnter_ConnectsDisplayedParameter()

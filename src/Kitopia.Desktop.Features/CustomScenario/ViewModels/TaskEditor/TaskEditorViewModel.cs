@@ -298,6 +298,114 @@ public partial class TaskEditorViewModel : ObservableRecipient
         Graph.Nodes.Add(methodNode);
     }
 
+    public Size ArrangeNodes(IReadOnlyDictionary<ScenarioNodeBase, Size> sizes)
+    {
+        const double margin = 32, columnGap = 96, rowGap = 40;
+        var graph = Graph;
+        var remaining = graph.Nodes.ToHashSet();
+        var edges = graph.Connections.Where(c => remaining.Contains(c.Source.Source) && remaining.Contains(c.Target.Source));
+        var outgoing = edges.ToLookup(c => c.Source.Source);
+        var incoming = edges.ToLookup(c => c.Target.Source);
+        var loose = new List<ScenarioNodeBase>();
+        var top = margin;
+        var right = margin;
+        var bottom = margin;
+        var changed = false;
+
+        void Place(ScenarioNodeBase node, double x, double y)
+        {
+            var point = new Point(x, y);
+            if (node.Location != point)
+            {
+                node.Location = point;
+                changed = true;
+            }
+            right = Math.Max(right, x + sizes[node].Width);
+            bottom = Math.Max(bottom, y + sizes[node].Height);
+        }
+
+        foreach (var start in graph.Nodes)
+        {
+            if (!remaining.Remove(start)) continue;
+            if (!incoming.Contains(start) && !outgoing.Contains(start))
+            {
+                loose.Add(start);
+                continue;
+            }
+
+            // Keep independent flows in separate bands, including their data dependencies.
+            var component = new List<ScenarioNodeBase> { start };
+            for (var i = 0; i < component.Count; i++)
+            {
+                var node = component[i];
+                foreach (var edge in outgoing[node])
+                    if (remaining.Remove(edge.Target.Source)) component.Add(edge.Target.Source);
+                foreach (var edge in incoming[node])
+                    if (remaining.Remove(edge.Source.Source)) component.Add(edge.Source.Source);
+            }
+
+            var pending = component.ToDictionary(n => n, n => incoming[n].Count());
+            var ready = new Queue<ScenarioNodeBase>(component.Where(n => pending[n] == 0));
+            var columns = new List<(List<ScenarioNodeBase> Nodes, double Height)>();
+            while (pending.Count > 0)
+            {
+                // Follow unresolved predecessors into a cycle so downstream nodes stay on the right.
+                if (ready.Count == 0)
+                {
+                    var current = pending.Keys.First();
+                    var visited = new HashSet<ScenarioNodeBase>();
+                    while (visited.Add(current))
+                        current = incoming[current].First(edge => pending.ContainsKey(edge.Source.Source)).Source.Source;
+                    ready.Enqueue(current);
+                }
+                var column = new List<ScenarioNodeBase>(ready.Count);
+                for (var count = ready.Count; count > 0; count--)
+                {
+                    var node = ready.Dequeue();
+                    pending.Remove(node);
+                    column.Add(node);
+                    foreach (var edge in outgoing[node].OrderBy(c => node is ScenarioMethodNode method ? method.Output.IndexOf(c.Source) : 0))
+                    {
+                        var next = edge.Target.Source;
+                        if (pending.ContainsKey(next) && --pending[next] == 0) ready.Enqueue(next);
+                    }
+                }
+                columns.Add((column, column.Sum(n => sizes[n].Height) + rowGap * (column.Count - 1)));
+            }
+
+            var height = columns.Max(c => c.Height);
+            var x = margin;
+            foreach (var column in columns)
+            {
+                var y = top + (height - column.Height) / 2;
+                foreach (var node in column.Nodes)
+                {
+                    Place(node, x, y);
+                    y += sizes[node].Height + rowGap;
+                }
+                x += column.Nodes.Max(n => sizes[n].Width) + columnGap;
+            }
+            top += height + 2 * rowGap;
+        }
+
+        if (loose.Count > 0)
+        {
+            var perRow = (int)Math.Ceiling(Math.Sqrt(loose.Count));
+            for (var i = 0; i < loose.Count; i += perRow)
+            {
+                var x = margin;
+                for (var j = i; j < Math.Min(i + perRow, loose.Count); j++)
+                {
+                    Place(loose[j], x, top);
+                    x += sizes[loose[j]].Width + rowGap;
+                }
+                top = bottom + rowGap;
+            }
+        }
+        if (changed) IsModified = true;
+        return new Size(right + margin, bottom + margin);
+    }
+
     [RelayCommand]
     private void CopyNode(ScenarioNodeBase scenarioMethodNode)
     {
