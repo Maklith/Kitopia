@@ -29,6 +29,60 @@ public sealed class TaskEditorLayoutTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task NodeLibrary_LargeCategory_RealizesOnlyViewportWhenExpandedAndScrolled()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var root = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+            var group = new ScenarioMethodCategoryGroup { Name = "Large category" };
+            for (var i = 0; i < 200; i++)
+                group.Methods.Add(i.ToString(), new ScenarioMethodNode
+                {
+                    ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default), Title = $"Item {i}"
+                });
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 960, Height = 600 };
+            root.Childrens.Add(group.Name, group);
+            try
+            {
+                window.DataContext = model;
+                var sidebar = window.FindControl<Border>("Border")!;
+                ((TabControl)sidebar.Child!).SelectedIndex = 2;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var scroll = sidebar.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(s => s.Classes.Contains("kitopia-node-palette"));
+                var category = scroll.GetVisualDescendants().OfType<Expander>().Single(e => Equals(e.Header, group.Name));
+                Node[] Nodes() => category.GetVisualDescendants().OfType<Node>().Where(n => n.IsEffectivelyVisible).ToArray();
+                Assert.IsEmpty(Nodes());
+                category.BringIntoView();
+                Dispatcher.UIThread.RunJobs();
+                category.IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+                var first = Nodes();
+                Assert.IsTrue(first.Length is > 0 and < 40, $"Expanded {first.Length}");
+                Assert.IsTrue(first.Any(n => n.DataContext == group.Methods.Values.First()));
+                scroll.ScrollToEnd();
+                Dispatcher.UIThread.RunJobs();
+                var last = Nodes();
+                Assert.IsTrue(last.Length is > 0 and < 40, $"Scrolled {last.Length}");
+                Assert.IsTrue(last.Any(n => n.DataContext == group.Methods.Values.Last()));
+                Assert.IsFalse(last.Any(n => n.DataContext == group.Methods.Values.First()));
+            }
+            finally
+            {
+                root.Childrens.Remove(group.Name);
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task Canvas_FixedPaths_BrowseButtonsMatchPortsAndFileListCanBeCleared()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));

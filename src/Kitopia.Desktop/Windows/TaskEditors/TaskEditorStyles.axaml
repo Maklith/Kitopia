@@ -516,6 +516,10 @@
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
+    <Style Selector="ScrollViewer.kitopia-node-palette controls|Node.View">
+        <Setter Property="Margin" Value="0,3" />
+    </Style>
+
     <!-- Node Library Category Expanders -->
     <Style Selector="ScrollViewer.kitopia-node-palette Expander">
         <Setter Property="Background" Value="Transparent" />
