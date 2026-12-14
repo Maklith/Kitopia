@@ -308,9 +308,10 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 setupOutcome.TrySetResult(error);
                 error = setupOutcome.Task.Result ?? error;
                 DisconnectPeer(peer);
-                DeviceCommunicationDiagnostics.Debug("Bluetooth",
-                    $"GATT {stage} failed on {key} ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}" +
-                    (error is BleOperationException operation ? $" (GATT status 0x{operation.GattStatusCode:X2})" : string.Empty));
+                if (!(stage == "connect" && error is BleException { InnerException: OperationCanceledException }))
+                    DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                        $"GATT {stage} failed on {key} ({error.GetType().Name}, HRESULT 0x{error.HResult:X8}): {error.Message}" +
+                        (error is BleOperationException operation ? $" (GATT status 0x{operation.GattStatusCode:X2})" : string.Empty));
             }
             finally
             {
@@ -456,9 +457,15 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
                 }
             }
             else throw new IOException("Bluetooth connection is closed.");
-            if (message.Kind == HelloReply || (message.Kind == Hello && !peer.FirstHelloLogged))
+            if (message.Kind == Hello && !peer.FirstHelloLogged)
             {
-                if (message.Kind == Hello) peer.FirstHelloLogged = true;
+                peer.FirstHelloLogged = true;
+                DeviceCommunicationDiagnostics.Debug("Bluetooth",
+                    $"Sent GATT hello kind={message.Kind} on {peer.Key}, bytes={bytes.Length}, fragments={sentFragments}.");
+            }
+            else if (message.Kind == HelloReply && !peer.FirstHelloReplyLogged)
+            {
+                peer.FirstHelloReplyLogged = true;
                 DeviceCommunicationDiagnostics.Debug("Bluetooth",
                     $"Sent GATT hello kind={message.Kind} on {peer.Key}, bytes={bytes.Length}, fragments={sentFragments}.");
             }
@@ -507,6 +514,7 @@ public sealed class ShinyBluetoothNearbyTransport(IBleManager manager, IBleHosti
         public int? NegotiatedPayloadSize { get; set; }
         public volatile bool InitialHelloSent;
         public bool FirstHelloLogged { get; set; }
+        public bool FirstHelloReplyLogged { get; set; }
         public string? DeviceId { get; set; }
         public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
         public BleMessageReassembler Reassembler { get; } = new(MaximumWireBytes);
