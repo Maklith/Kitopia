@@ -23,16 +23,20 @@
             <ControlTemplate TargetType="{x:Type controls:SearchItemShow}">
                 <Button Padding="12,10" Margin="0" Command="{TemplateBinding Command}"
                         DataContext="{TemplateBinding SearchViewItem}"
-                        Background="{DynamicResource SemiColorFill0}"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
+                        Background="{DynamicResource KitopiaPopoverCardBrush}"
+                        BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="6"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch">
                     <Button.Styles>
                         <Style Selector="Button:pointerover /template/ ContentPresenter">
-                            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+                            <Setter Property="Background" Value="{DynamicResource KitopiaControlHoverBackgroundBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
+                        </Style>
+                        <Style Selector="Button:pressed /template/ ContentPresenter">
+                            <Setter Property="Background" Value="{DynamicResource KitopiaControlPressedBackgroundBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
                         </Style>
                     </Button.Styles>
                     <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
@@ -77,6 +81,68 @@
                 </Button>
 
 
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="controls|SearchItemShow.compact">
+        <Setter Property="Template">
+            <ControlTemplate TargetType="{x:Type controls:SearchItemShow}">
+                <Button Height="28" MinHeight="28" MinWidth="112" MaxWidth="220"
+                        Padding="8,0" Margin="0" Command="{TemplateBinding Command}"
+                        DataContext="{TemplateBinding SearchViewItem}"
+                        Background="{DynamicResource KitopiaPopoverCardBrush}"
+                        BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Center">
+                    <Button.Styles>
+                        <Style Selector="Button:pointerover /template/ ContentPresenter">
+                            <Setter Property="Background" Value="{DynamicResource KitopiaControlHoverBackgroundBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
+                        </Style>
+                        <Style Selector="Button:pressed /template/ ContentPresenter">
+                            <Setter Property="Background" Value="{DynamicResource KitopiaControlPressedBackgroundBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
+                        </Style>
+                    </Button.Styles>
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                        <Grid Grid.Column="0" Width="18" Height="18" VerticalAlignment="Center"
+                              IsVisible="{TemplateBinding IsSelected}">
+                            <Image HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"
+                                   Width="16" Height="16" ZIndex="1">
+                                <Image.Source>
+                                    <MultiBinding Converter="{StaticResource PathToImageConverter}">
+                                        <Binding Path="$parent[Button].((pluginCore:SearchViewItem)DataContext).Icon" />
+                                        <Binding Path="$parent[Button].((pluginCore:SearchViewItem)DataContext)" />
+                                    </MultiBinding>
+                                </Image.Source>
+                            </Image>
+                            <controls:FontIcon Height="16" Width="16" FontSize="14"
+                                               IsVisible="{Binding SearchViewItem.IconSymbol,RelativeSource={RelativeSource TemplatedParent},Converter={StaticResource SymbolToVisible}}"
+                                               FontFamily="{StaticResource FluentFont}"
+                                               Glyph="{Binding SearchViewItem.IconSymbol,RelativeSource={RelativeSource TemplatedParent},Converter={StaticResource IntToIconSymbol},Mode=OneWay}" />
+                        </Grid>
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock VerticalAlignment="Center" Margin="0" Focusable="False"
+                                       IsVisible="{TemplateBinding IsSelected}"
+                                       Text="{Binding Path=SearchViewItem.ItemDisplayName,RelativeSource={RelativeSource TemplatedParent}}"
+                                       Foreground="{DynamicResource SemiColorText0}"
+                                       FontSize="12.5"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock VerticalAlignment="Center" Margin="0"
+                                       IsVisible="{TemplateBinding IsSelected,Converter={StaticResource ReverseBool}}"
+                                       Foreground="{DynamicResource SemiColorText2}"
+                                       Text="{DynamicResource 'lang.kitopia.not_set'}"
+                                       FontSize="12.5" />
+                        </Grid>
+                        <controls:FontIcon Grid.Column="2" Glyph="&#xf2b2;" Name="ControlChevronIcon"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SemiColorText2}"
+                                           VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
             </ControlTemplate>
         </Setter>
     </Style>

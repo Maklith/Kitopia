@@ -592,6 +592,10 @@ public sealed class TaskEditorLayoutTests
                     column.Width = new GridLength(column.MaxWidth);
                     Dispatcher.UIThread.RunJobs();
                     Assert.IsFalse(details.IsEffectivelyVisible);
+                    var saveAndExitDetails = window.GetVisualDescendants().OfType<Button>()
+                        .Single(b => b.Command == model.SaveAndQuitCustomScenarioCommand)
+                        .GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("toolbar-detail"));
+                    Assert.IsFalse(saveAndExitDetails.IsEffectivelyVisible);
                     var bottomRight = run.TranslatePoint(new Point(run.Bounds.Width, run.Bounds.Height), canvas)!.Value;
                     Assert.IsTrue(bottomRight.Y <= 0 && bottomRight.X <= canvas.Bounds.Width);
                     column.Width = new GridLength(column.MinWidth);
@@ -605,6 +609,78 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
                 Lang.Current.UseLanguage(previous);
                 application.RequestedThemeVariant = previousTheme;
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task TaskEditor_NodeViewsAndCanvas_CollapseEmptyFooterUseShowTemplateInLibraryAndCompactSearchItem()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = model };
+            try
+            {
+                var catalog = new TaskNodeSearchViewModel(null, model, default);
+                var stringEntry = catalog.FilteredNodes.First(item =>
+                    item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                    item.Node.Input.Count == 1 &&
+                    item.Node.Input[0].InputObject.ShowType == typeof(string) &&
+                    !item.Node.Input[0].OnlySelfInput);
+                catalog.ConfirmSelect(stringEntry);
+                var plainNode = (ScenarioMethodNode)model.Graph.Nodes.Last();
+                plainNode.Location = new Point(320, 40);
+
+                var searchEntry = catalog.FilteredNodes.First(item =>
+                    item.Node.ScenarioMethod.Type == ScenarioMethodType.OpenRunLocalProject);
+                catalog.ConfirmSelect(searchEntry);
+                var searchNode = (ScenarioMethodNode)model.Graph.Nodes.Last();
+                searchNode.Location = new Point(320, 220);
+
+                var sidebar = window.FindControl<Border>("Border")!;
+                var tabs = (TabControl)sidebar.Child!;
+                tabs.SelectedIndex = 2;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var scroll = sidebar.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(s => s.Classes.Contains("kitopia-node-palette"));
+                var firstCategory = scroll.GetVisualDescendants().OfType<Expander>().First();
+                firstCategory.IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+
+                var libraryNodes = firstCategory.GetVisualDescendants().OfType<Node>()
+                    .Where(n => n.IsEffectivelyVisible).ToArray();
+                Assert.IsTrue(libraryNodes.Length > 0);
+                foreach (var viewNode in libraryNodes)
+                {
+                    Assert.IsTrue(viewNode.Classes.Contains("View"));
+                    Assert.IsEmpty(viewNode.GetVisualDescendants().OfType<TextBox>().ToArray());
+                    Assert.IsEmpty(viewNode.GetVisualDescendants().OfType<ComboBox>().ToArray());
+                    Assert.IsEmpty(viewNode.GetVisualDescendants().OfType<ToggleSwitch>().ToArray());
+                }
+
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var plainView = canvas.GetVisualDescendants().OfType<Node>().Single(n => n.DataContext == plainNode);
+                var footerBorder = plainView.GetVisualDescendants().OfType<Border>()
+                    .Single(b => b.Name == "NodeFooterBorder");
+                Assert.IsFalse(footerBorder.IsEffectivelyVisible);
+                Assert.AreEqual(0d, footerBorder.Bounds.Height);
+
+                var searchView = canvas.GetVisualDescendants().OfType<Node>().Single(n => n.DataContext == searchNode);
+                var searchPicker = searchView.GetVisualDescendants().OfType<Kitopia.Desktop.Controls.SearchItemShow>().Single();
+                Assert.IsTrue(searchPicker.Classes.Contains("compact"));
+                Assert.IsTrue(searchPicker.Bounds.Height <= 32d);
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
             }
             return Task.CompletedTask;
         }, CancellationToken.None);

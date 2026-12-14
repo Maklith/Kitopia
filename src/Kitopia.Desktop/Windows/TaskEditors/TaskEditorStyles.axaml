@@ -179,17 +179,11 @@
                         </Grid>
 
                         <!-- Footer -->
-                        <Border IsVisible="{TemplateBinding Footer, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                Background="{TemplateBinding FooterBrush}"
-                                BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                                BorderThickness="0,1,0,0"
-                                CornerRadius="0,0,11,11"
-                                Grid.Row="2"
-                                Padding="12,6">
-                            <ContentPresenter Name="FooterContentPresenter"
-                                              HorizontalAlignment="Center"
-                                              Content="{TemplateBinding Footer}" />
-                        </Border>
+                        <ContentPresenter Name="FooterContentPresenter"
+                                          Grid.Row="2"
+                                          IsVisible="{TemplateBinding Footer, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                          HorizontalAlignment="Stretch"
+                                          Content="{TemplateBinding Footer}" />
 
                         <!-- Resize Thumbs -->
                         <Thumb Name="PART_TopLeft" Cursor="TopLeftCorner" Grid.Row="0" Grid.RowSpan="3"
@@ -224,6 +218,10 @@
         <Setter Property="Padding" Value="10,6" />
     </Style>
 
+    <Style Selector="controls|Node.View /template/ ContentPresenter#FooterContentPresenter">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+
     <Style Selector="controls|Node.Status0">
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -240,7 +238,12 @@
     </Style>
 
     <Style Selector="controls|Node.Status3">
-        <Setter Property="BorderBrush" Value="#D97706" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeWarningForeground}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+
+    <Style Selector="controls|Node.Status4">
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="1.5" />
     </Style>
 
@@ -440,7 +443,7 @@
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
-    <Style Selector="TabControl.kitopia-segmented-tabs TextBox.field, TabControl.kitopia-segmented-tabs ComboBox.field">
+    <Style Selector="TabControl.kitopia-segmented-tabs TextBox.field, TabControl.kitopia-segmented-tabs ComboBox.field, controls|Node TextBox.field, controls|Node ComboBox.field">
         <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaControlBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />

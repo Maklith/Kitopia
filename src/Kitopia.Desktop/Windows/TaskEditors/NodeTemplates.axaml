@@ -14,6 +14,34 @@
     <converter:EnumEqualCtr x:Key="NodeStatusBorderCtr" />
     <taskEditor:NodeTypeNameConverter x:Key="NodeTypeNameConverter" />
     <converter:IfNullVisibilityHidden x:Key="IfNullVisibilityHidden" />
+    <DataTemplate x:Key="EditorInputConnectorTemplate" DataType="{x:Type customScenario1:ConnectorItem}">
+        <ContentPresenter Content="{Binding .}">
+            <ContentPresenter.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="!IsAdvanced" />
+                    <Binding Path="IsConnected" />
+                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
+                </MultiBinding>
+            </ContentPresenter.IsVisible>
+            <ContentPresenter.DataTemplates>
+                <taskEditors:NodeInputDataTemplateSelector TemplateType="nodify" />
+            </ContentPresenter.DataTemplates>
+        </ContentPresenter>
+    </DataTemplate>
+    <DataTemplate x:Key="ViewInputConnectorTemplate" DataType="{x:Type customScenario1:ConnectorItem}">
+        <ContentPresenter Content="{Binding .}">
+            <ContentPresenter.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="!IsAdvanced" />
+                    <Binding Path="IsConnected" />
+                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
+                </MultiBinding>
+            </ContentPresenter.IsVisible>
+            <ContentPresenter.DataTemplates>
+                <taskEditors:NodeInputDataTemplateSelector TemplateType="show" />
+            </ContentPresenter.DataTemplates>
+        </ContentPresenter>
+    </DataTemplate>
     <DataTemplates x:Key="NodifyEditorNodeTemplates">
         <DataTemplate DataType="customScenario1:KnotNodeViewModel">
             <controls2:KnotNode Location="{Binding Location,Mode=TwoWay}" Content="{Binding Connector}">
@@ -47,6 +75,7 @@
                 Classes.Status1="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=1}"
                 Classes.Status2="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=2}"
                 Classes.Status3="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=3}"
+                Classes.Status4="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=4}"
                 x:Name="Node"
                 Input="{Binding Input}"
                 Location="{Binding Location,Mode=TwoWay}"
@@ -67,7 +96,11 @@
                             </BehaviorCollectionTemplate>
                         </Setter>
                     </Style>
+                    <Style Selector="controls2|Node:not(.Editor)">
+                        <Setter Property="InputConnectorTemplate" Value="{StaticResource ViewInputConnectorTemplate}" />
+                    </Style>
                     <Style Selector="controls2|Node.Editor">
+                        <Setter Property="InputConnectorTemplate" Value="{StaticResource EditorInputConnectorTemplate}" />
                         <Setter Property="ContextFlyout">
                             <MenuFlyout>
                                 <MenuItem Header="{DynamicResource lang.kitopia.nodes.pin}" ToggleType="CheckBox"
@@ -87,16 +120,31 @@
                     </Style>
                 </controls2:Node.Styles>
                 <controls2:Node.Footer>
-                    <StackPanel Spacing="4" Margin="8,4">
-                        <ProgressBar IsIndeterminate="True" Height="3"
-                                     IsVisible="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=4}" />
-                        <TextBlock Text="{Binding RunError}" IsVisible="{Binding RunError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                   MaxWidth="280" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
-                                   ToolTip.Tip="{Binding RunError}" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
-                        <CheckBox Content="{DynamicResource lang.kitopia.nodes.advanced}" IsVisible="{Binding HasAdvanced}"
-                                  IsChecked="{Binding ShowAdvanced, Mode=TwoWay}" />
-                        <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" IsVisible="{Binding PinPreview}" />
-                    </StackPanel>
+                    <Border Name="NodeFooterBorder"
+                            Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                            BorderThickness="0,1,0,0"
+                            CornerRadius="0,0,11,11"
+                            Padding="12,6">
+                        <Border.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                <Binding Path="Status" Converter="{StaticResource NodeStatusBorderCtr}" ConverterParameter="4" />
+                                <Binding Path="RunError" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+                                <Binding Path="HasAdvanced" />
+                                <Binding Path="PinPreview" />
+                            </MultiBinding>
+                        </Border.IsVisible>
+                        <StackPanel Spacing="4" HorizontalAlignment="Center">
+                            <ProgressBar IsIndeterminate="True" Height="3"
+                                         IsVisible="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=4}" />
+                            <TextBlock Text="{Binding RunError}" IsVisible="{Binding RunError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                       MaxWidth="280" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding RunError}" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                            <CheckBox Content="{DynamicResource lang.kitopia.nodes.advanced}" IsVisible="{Binding HasAdvanced}"
+                                      IsChecked="{Binding ShowAdvanced, Mode=TwoWay}" />
+                            <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" IsVisible="{Binding PinPreview}" />
+                        </StackPanel>
+                    </Border>
                 </controls2:Node.Footer>
                 <controls2:Node.Header>
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
@@ -114,7 +162,8 @@
                                  Classes.Status0="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=0}"
                                  Classes.Status1="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=1}"
                                  Classes.Status2="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=2}"
-                                 Classes.Status3="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=3}">
+                                 Classes.Status3="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=3}"
+                                 Classes.Status4="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=4}">
                             <Ellipse.Styles>
                                 <Style Selector="Ellipse:not(.Editor)">
                                     <Setter Property="IsVisible" Value="False" />
@@ -129,7 +178,10 @@
                                     <Setter Property="Fill" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
                                 </Style>
                                 <Style Selector="Ellipse.Status3">
-                                    <Setter Property="Fill" Value="#D97706" />
+                                    <Setter Property="Fill" Value="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                </Style>
+                                <Style Selector="Ellipse.Status4">
+                                    <Setter Property="Fill" Value="{DynamicResource KitopiaPrimaryBrush}" />
                                 </Style>
                             </Ellipse.Styles>
                         </Ellipse>
@@ -145,7 +197,9 @@
                         <controls:FontIcon Grid.Column="2"
                                            FontFamily="{StaticResource FluentFont}"
                                            Classes.Editor="{Binding $parent[controls2:Node], Converter={StaticResource ClassesContainTheClass}, ConverterParameter='Editor'}"
-                                           Glyph=""
+                                           Classes.Status1="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=1}"
+                                           Classes.Status2="{Binding Status, Converter={StaticResource NodeStatusBorderCtr}, ConverterParameter=2}"
+                                           Glyph="&#xed88;"
                                            FontSize="12"
                                            Foreground="{DynamicResource KitopiaPrimaryBrush}"
                                            Opacity="0.85"
@@ -154,30 +208,16 @@
                                            ToolTip.Tip="{lang:Lang 'lang.kitopia.duration_value', Value={Binding InvokeTime}}"
                                            ToolTip.ShowDelay="0">
                             <controls:FontIcon.Styles>
-                                <Style Selector="controls|FontIcon:not(.Editor)">
+                                <Style Selector="controls|FontIcon">
                                     <Setter Property="IsVisible" Value="False" />
+                                </Style>
+                                <Style Selector="controls|FontIcon.Editor.Status1, controls|FontIcon.Editor.Status2">
+                                    <Setter Property="IsVisible" Value="True" />
                                 </Style>
                             </controls:FontIcon.Styles>
                         </controls:FontIcon>
                     </Grid>
                 </controls2:Node.Header>
-                <controls2:Node.InputConnectorTemplate>
-                    <DataTemplate DataType="{x:Type customScenario1:ConnectorItem}">
-                        <ContentPresenter Content="{Binding .}">
-                            <ContentPresenter.IsVisible>
-                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                                    <Binding Path="!IsAdvanced" />
-                                    <Binding Path="IsConnected" />
-                                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
-                                </MultiBinding>
-                            </ContentPresenter.IsVisible>
-                            <ContentPresenter.DataTemplates>
-                                <taskEditors:NodeInputDataTemplateSelector TemplateType="nodify" />
-                            </ContentPresenter.DataTemplates>
-                        </ContentPresenter>
-                    </DataTemplate>
-                </controls2:Node.InputConnectorTemplate>
-
                 <controls2:Node.OutputConnectorTemplate>
                     <DataTemplate DataType="{x:Type customScenario1:ConnectorItem}">
                         <ContentPresenter Content="{Binding .}">

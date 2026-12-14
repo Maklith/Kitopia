@@ -59,7 +59,13 @@
                     <DataTemplate.DataType>
                         <x:Type TypeName="generic:KeyValuePair" x:TypeArguments="x:String, customScenario:CustomScenarioValue" />
                     </DataTemplate.DataType>
-                    <Border Margin="0,0,0,12" ToolTip.ShowDelay="300">
+                    <Border Margin="0,0,0,8"
+                            Padding="10,8"
+                            CornerRadius="8"
+                            Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                            BorderThickness="1"
+                            ToolTip.ShowDelay="300">
                         <ToolTip.Tip>
                             <MultiBinding Converter="{StaticResource ToolTipConverter}">
                                 <Binding Path="Value" />

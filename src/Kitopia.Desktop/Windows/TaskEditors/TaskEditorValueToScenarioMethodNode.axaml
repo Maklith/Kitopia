@@ -26,6 +26,9 @@
                 </ControlTemplate>
             </Setter>
         </Style>
+        <Style Selector="nodify|Node.View:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        </Style>
         <Style Selector="taskEditors|TaskEditorValueToScenarioMethodNode[ValueForward=Get] nodify|Node.View /template/ TextBlock.value-action">
             <Setter Property="Text" Value="{DynamicResource lang.kitopia.get}" />
         </Style>

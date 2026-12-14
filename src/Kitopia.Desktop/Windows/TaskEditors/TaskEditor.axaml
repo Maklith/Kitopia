@@ -178,12 +178,12 @@
                                 <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                            Glyph=""
+                                                            Glyph="&#xf226;"
                                                             FontSize="14"
                                                             Foreground="{DynamicResource KitopiaPrimaryBrush}" />
                                         <TextBlock Text="{DynamicResource 'lang.kitopia.manual_trigger'}"
                                                    FontSize="14"
-                                                   FontWeight="Medium"
+                                                   FontWeight="SemiBold"
                                                    Foreground="{DynamicResource SemiColorText0}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding Scenario.ExecutionManual, Mode=TwoWay}" />
@@ -192,7 +192,7 @@
                                 <StackPanel Spacing="8">
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                            Glyph=""
+                                                            Glyph="&#xf4b6;"
                                                             FontSize="14"
                                                             Foreground="{DynamicResource SemiColorText2}" />
                                         <TextBlock Text="{DynamicResource 'lang.kitopia.keyword'}"
@@ -213,12 +213,12 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                        Glyph=""
+                                                        Glyph="&#xf217;"
                                                         FontSize="14"
                                                         Foreground="{DynamicResource KitopiaPrimaryBrush}" />
                                     <TextBlock Text="{DynamicResource 'lang.kitopia.automatic_trigger'}"
                                                FontSize="14"
-                                               FontWeight="Medium"
+                                               FontWeight="SemiBold"
                                                Foreground="{DynamicResource SemiColorText0}" />
                                 </StackPanel>
 
@@ -253,7 +253,7 @@
                                                            Text="{lang:Lang Value={Binding Value.Name}}" />
                                                 <controls1:FontIcon Grid.Column="2"
                                                                     FontFamily="{StaticResource FluentFont}"
-                                                                    Glyph=""
+                                                                    Glyph="&#xf4a3;"
                                                                     FontSize="14"
                                                                     Foreground="{DynamicResource SemiColorText2}"
                                                                     VerticalAlignment="Center"
@@ -272,20 +272,20 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                        Glyph=""
+                                                        Glyph="&#xf4b8;"
                                                         FontSize="14"
                                                         Foreground="{DynamicResource KitopiaPrimaryBrush}" />
                                     <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_trigger'}"
                                                FontSize="14"
-                                               FontWeight="Medium"
+                                               FontWeight="SemiBold"
                                                Foreground="{DynamicResource SemiColorText0}" />
                                 </StackPanel>
 
                                 <StackPanel Spacing="6">
                                     <TextBlock Text="{DynamicResource 'lang.kitopia.activation_hotkey'}"
                                                FontSize="12"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" />
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource SemiColorText1}" />
                                     <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}"
                                                         ToolTip.ShowDelay="100">
                                         <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand}"
@@ -297,8 +297,8 @@
                                 <StackPanel Spacing="6">
                                     <TextBlock Text="{DynamicResource 'lang.kitopia.stop_hotkey'}"
                                                FontSize="12"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" />
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource SemiColorText1}" />
                                     <u:DisableContainer DisabledTip="{DynamicResource 'lang.kitopia.save_the_scenario_before_configuring_this'}"
                                                         ToolTip.ShowDelay="100">
                                         <controls1:HotKeyShow InitHotKey="{Binding Scenario.InitHotKeyUiCommandCommand}"
@@ -313,7 +313,7 @@
                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <controls1:FontIcon FontFamily="{StaticResource FluentFont}"
-                                                            Glyph=""
+                                                            Glyph="&#xed88;"
                                                             FontSize="14"
                                                             Foreground="{DynamicResource KitopiaPrimaryBrush}" />
                                         <TextBlock Text="{DynamicResource 'lang.kitopia.tick_controls'}"
@@ -457,9 +457,16 @@
                             </StackPanel>
                         </Button>
                         <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34"
-                                Content="{DynamicResource lang.kitopia.exit_and_save}"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.exit_and_save}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.exit_and_save}"
                                 Command="{Binding SaveAndQuitCustomScenarioCommand}"
-                                CommandParameter="{Binding $parent[u:UrsaWindow]}" />
+                                CommandParameter="{Binding $parent[u:UrsaWindow]}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Width="15" Height="15"
+                                          Data="M10,3 H5 A2,2 0 0,0 3,5 V19 A2,2 0 0,0 5,21 H10 V19 H5 V5 H10 Z M15,7 L20,12 L15,17 V13.5 H9 V10.5 H15 Z" />
+                                <TextBlock Classes="toolbar-detail" Text="{DynamicResource lang.kitopia.exit_and_save}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <Button Classes="Primary" Height="34" CornerRadius="6" Padding="16,0"
                                 ToolTip.ShowOnDisabled="True" ToolTip.ShowDelay="100"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.run}"

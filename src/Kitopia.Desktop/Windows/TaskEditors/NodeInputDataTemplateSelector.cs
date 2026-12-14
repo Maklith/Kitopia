@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Avalonia.Controls.Templates;
@@ -10,6 +11,7 @@ using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -106,7 +108,7 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                     Converter = new FuncValueConverter<IReadOnlyList<string>, string?>(paths => paths is { Count: > 0 }
                         ? string.Join(Environment.NewLine, paths.Take(10)) + (paths.Count > 10 ? "\n…" : "") : null)
                 });
-                var clear = new Button { Content = Lang.Get("lang.kitopia.clear"), Height = 28 };
+                var clear = CreateCompactButton(Lang.Get("lang.kitopia.clear"), new Thickness(10, 0));
                 clear.Click += (_, _) => item.InputObject.Value = Array.Empty<string>();
                 return new StackPanel
                 {
@@ -150,9 +152,29 @@ public class NodeInputDataTemplateSelector : IDataTemplate
             }
     }
 
+    private static Button CreateCompactButton(object? content, Thickness padding)
+    {
+        var button = new Button
+        {
+            Content = content,
+            Height = 28,
+            MinHeight = 28,
+            Padding = padding,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(6)
+        };
+        if (Application.Current?.TryFindResource("KitopiaStandardButton", out var theme) == true &&
+            theme is ControlTheme standardTheme)
+        {
+            button.Theme = standardTheme;
+        }
+
+        return button;
+    }
+
     private static Button CreateBrowseButton(ConnectorItem item, bool folder = false, bool save = false)
     {
-        var button = new Button { Height = 28 };
+        var button = CreateCompactButton(null, new Thickness(10, 0));
         button.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(button)?.StorageProvider is not { } storage) return;

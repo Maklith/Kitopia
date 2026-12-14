@@ -53,7 +53,7 @@
                             <TextBlock Grid.Column="1" Text="{Binding Signature}" MaxWidth="168" TextTrimming="CharacterEllipsis"
                                        FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
                             <Button Grid.Column="2" IsVisible="{Binding CanSwitchPort}" Click="OnChoosePort"
-                                    Theme="{DynamicResource BorderlessButton}" Padding="6,0" MinHeight="20"
+                                    Theme="{DynamicResource BorderlessButton}" CornerRadius="4" Padding="6,0" MinHeight="20"
                                     ToolTip.Tip="{DynamicResource lang.kitopia.editor.choose_port}"
                                     AutomationProperties.Name="{DynamicResource lang.kitopia.editor.choose_port}" Content="…" />
                         </Grid>
@@ -73,7 +73,9 @@
                     <TextBlock Text="{Binding Detail}" ToolTip.Tip="{Binding Detail}" MaxLines="2" TextWrapping="Wrap"
                                TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
                     <Button Click="OnSwitchPort" IsVisible="{Binding Port, Converter={x:Static ObjectConverters.IsNotNull}}"
-                            IsEnabled="{Binding CanSwitchPort}" Padding="6,3" MaxWidth="380" HorizontalContentAlignment="Left">
+                            Theme="{DynamicResource KitopiaStandardButton}" CornerRadius="6"
+                            MinHeight="26" Height="26" Padding="8,0"
+                            IsEnabled="{Binding CanSwitchPort}" MaxWidth="380" HorizontalContentAlignment="Left">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBlock Text="{Binding PortLabel}" TextTrimming="CharacterEllipsis" FontSize="12" />
                             <TextBlock Grid.Column="1" IsVisible="{Binding CanSwitchPort}" FontSize="12"
