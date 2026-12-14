@@ -26,6 +26,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
 {
     private const string DragDataMarker = "KitopiaPointItem";
     private bool _isApplyingEntryInputs;
+    internal List<string> RecentNodeKeys { get; } = [];
+
     public static object? CurrentDragPayload { get; private set; }
 
     [ObservableProperty]

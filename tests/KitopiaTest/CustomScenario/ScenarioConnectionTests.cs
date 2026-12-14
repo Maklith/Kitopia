@@ -214,6 +214,112 @@ public sealed class ScenarioConnectionTests
         Assert.AreSame(knot.Connector, editor.Scenario.Connections.Single(edge => edge.Target == input).Source);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void NodeSearch_MultiplePorts_RanksAndConnectsTheChosenPort(bool reverse)
+    {
+        var previous = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+        var root = new ScenarioMethodCategoryGroup { Name = "Fixtures" };
+        var source = CreateConnector(typeof(int), reverse ? ConnectorType.Input : ConnectorType.Output);
+        var direction = reverse ? ConnectorType.Output : ConnectorType.Input;
+        ScenarioMethodNode Add(string title, Type type)
+        {
+            var node = (ScenarioMethodNode)CreateConnector(type, direction).Source;
+            node.Title = title;
+            root.Methods.Add(title, node);
+            return node;
+        }
+        Add("A generic", typeof(object));
+        if (!reverse) Add("B numeric", typeof(double));
+        var exact = Add("Z exact", typeof(object));
+        var ports = reverse ? exact.Output : exact.Input;
+        for (var i = 1; i <= 2; i++)
+            ports.Add(new ConnectorItem
+            {
+                Source = exact, ConnectorType = direction, Title = $"Port {i}", IsAdvanced = i == 2,
+                InputObject = new CustomScenarioValue(typeof(int), null!)
+            });
+        ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = root;
+        try
+        {
+            var editor = new TaskEditorViewModel();
+            var search = new TaskNodeSearchViewModel(source, editor, default);
+            Assert.AreSame(exact, search.FilteredNodes[0].Node);
+            Assert.AreEqual("A generic", search.FilteredNodes.Last().Title);
+            Assert.AreSame(ports[1], search.SelectedNode!.Port);
+            search.SearchText = "Fixtures";
+            Assert.AreSame(exact, search.SelectedNode!.Node);
+            search.SelectedNode.NextPort();
+            Assert.AreSame(ports[2], search.SelectedNode.Port);
+            search.ActivateSelection();
+            var added = (ScenarioMethodNode)editor.Graph.Nodes.Last();
+            Assert.IsTrue(added.ShowAdvanced);
+            var edge = editor.Graph.Connections.Single();
+            Assert.AreSame(reverse ? added.Output[2] : source, edge.Source);
+            Assert.AreSame(reverse ? source : added.Input[2], edge.Target);
+        }
+        finally
+        {
+            ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = previous;
+        }
+    }
+
+    [TestMethod]
+    public void NodeSearch_IdenticalFlowOutputs_ShowsAndConnectsSecondOutputInCanvasOrder()
+    {
+        var editor = new TaskEditorViewModel();
+        var input = CreateConnector(typeof(NodeConnectorClass), ConnectorType.Input);
+        var picker = new TaskNodeSearchViewModel(input, editor, default);
+        var split = picker.FilteredNodes.Single(n => n.Node.ScenarioMethod.Type == ScenarioMethodType.OneToTwo);
+        Assert.AreEqual(split.Ports[0].Title, split.Ports[1].Title);
+        StringAssert.StartsWith(split.PortLabel, "#1 ");
+        split.NextPort();
+        StringAssert.StartsWith(split.PortLabel, "#2 ");
+        picker.ConfirmSelect(split);
+        var added = (ScenarioMethodNode)editor.Graph.Nodes.Last();
+        var edge = editor.Graph.Connections.Single();
+        Assert.AreSame(added.Output[1], edge.Source);
+        Assert.AreSame(input, edge.Target);
+    }
+
+    [TestMethod]
+    public void NodeSearch_Flow_GroupsAreCollapsedAndRecentPickIsRecommendedOnce()
+    {
+        var previous = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+        var root = new ScenarioMethodCategoryGroup { Name = "Fixtures" };
+        foreach (var title in new[] { "Read file", "Read", "Read more", "Open" })
+        {
+            var node = (ScenarioMethodNode)CreateConnector(typeof(NodeConnectorClass), ConnectorType.Input).Source;
+            node.Title = title;
+            root.Methods.Add(title, node);
+        }
+        ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = root;
+        try
+        {
+            var editor = new TaskEditorViewModel();
+            var source = CreateConnector(typeof(NodeConnectorClass), ConnectorType.Output);
+            var picker = new TaskNodeSearchViewModel(source, editor, default);
+            var group = picker.Rows.OfType<NodeSearchGroup>().Single(g => g.Name == "Fixtures");
+            Assert.IsFalse(group.Expanded);
+            picker.SelectedRow = group;
+            picker.ActivateSelection();
+            Assert.IsTrue(group.Expanded);
+            picker.SearchText = "Read";
+            Assert.AreEqual("Read", picker.SelectedNode!.Title);
+            picker.ConfirmSelect(picker.FilteredNodes.Single(item => item.Title == "Read more"));
+            var next = new TaskNodeSearchViewModel(source, editor, default);
+            Assert.AreEqual("Read more", next.SelectedNode!.Title);
+            Assert.AreEqual(1, next.Rows.OfType<NodeSearchGroup>().SelectMany(g => g.Items).Count(i => i.Title == "Read more"));
+            next.SearchText = "Read";
+            Assert.AreEqual("Read", next.SelectedNode!.Title);
+        }
+        finally
+        {
+            ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = previous;
+        }
+    }
+
     private static ConnectorItem CreateConnector(Type type, ConnectorType direction, Type? showType = null)
     {
         var node = new ScenarioMethodNode

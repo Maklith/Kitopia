@@ -29,6 +29,118 @@ public sealed class TaskEditorLayoutTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task NodePicker_RightArrowThenEnter_ConnectsDisplayedParameter()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var previous = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+            var editor = new TaskEditorViewModel();
+            var source = new ConnectorItem
+            {
+                Source = (ScenarioMethodNode)editor.Graph.Nodes[0], ConnectorType = ConnectorType.Output,
+                Title = "Text", InputObject = new CustomScenarioValue(typeof(string), "")
+            };
+            var node = new ScenarioMethodNode { Title = "Replace", ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default) };
+            foreach (var name in new[] { "Original", "Replacement" })
+                node.Input.Add(new ConnectorItem { Source = node, Title = name, InputObject = new CustomScenarioValue(typeof(string), "") });
+            var window = new TaskNodeSearchWindow();
+            try
+            {
+                var first = (ScenarioMethodNode)node.Copy();
+                first.Title = "Append";
+                ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = new ScenarioMethodCategoryGroup
+                {
+                    Name = "Text", Methods = { ["replace"] = node, ["append"] = first }
+                };
+                var picker = new TaskNodeSearchViewModel(source, editor, default);
+                window.DataContext = picker;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(first, picker.SelectedNode!.Node);
+                var choose = window.GetVisualDescendants().OfType<Button>().Single(b =>
+                    b.DataContext is NodeSearchItemViewModel item && item.Node == node && Equals(b.Content, "…"));
+                var point = choose.TranslatePoint(new Point(choose.Bounds.Width / 2, choose.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(window.IsVisible);
+                Assert.IsEmpty(editor.Graph.Connections);
+                Assert.AreSame(node.Input[0], picker.SelectedNode!.Port);
+                window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(node.Input[1], picker.SelectedNode.Port);
+                Assert.IsTrue(window.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                    t.IsEffectivelyVisible && t.Text == picker.SelectedNode.PortLabel && t.Bounds.Height > 0));
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("Replacement", editor.Graph.Connections.Single().Target.Title);
+                Assert.IsFalse(window.IsVisible);
+            }
+            finally
+            {
+                ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup = previous;
+                if (window.IsVisible) window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task NodePicker_KeyboardAndPointer_ExpandFilterAndInsertAtDropPoint()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            var location = new Point(127, 261);
+            var picker = new TaskNodeSearchViewModel(null, editor, location);
+            var window = new TaskNodeSearchWindow { DataContext = picker };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var list = window.FindControl<ListBox>("Results")!;
+                var search = window.FindControl<TextBox>("SearchBox")!;
+                Assert.IsTrue(search.IsFocused);
+                var group = (NodeSearchGroup)list.SelectedItem!;
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(group.Expanded);
+                window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(group.Items[0], picker.SelectedNode);
+                search.Text = "no-such-node-7254";
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0, list.ItemCount);
+                search.Text = group.Items[0].DisplayName;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0, list.SelectedIndex);
+                var first = list.ContainerFromIndex(0)!;
+                var point = first.TranslatePoint(new Point(30, first.Bounds.Height / 2), window)!.Value;
+                var count = editor.Graph.Nodes.Count;
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(count + 1, editor.Graph.Nodes.Count);
+                Assert.AreEqual(location, editor.Graph.Nodes.Last().Location);
+                Assert.IsFalse(window.IsVisible);
+            }
+            finally
+            {
+                if (window.IsVisible) window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task NodeLibrary_LargeCategory_RealizesOnlyViewportWhenExpandedAndScrolled()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));

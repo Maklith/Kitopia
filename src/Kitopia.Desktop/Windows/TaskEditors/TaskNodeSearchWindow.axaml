@@ -1,85 +1,89 @@
 <Window xmlns="https://github.com/avaloniaui"
-        xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
-        xmlns:cv="clr-namespace:Avalonia.Data.Converters;assembly=Avalonia.Base"
         xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
-        mc:Ignorable="d" d:DesignWidth="300" d:DesignHeight="400"
         x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskNodeSearchWindow"
         x:DataType="vm:TaskNodeSearchViewModel"
-        Title="Search Node"
-        Width="380"
-        Height="440"
-        SystemDecorations="None"
-        ShowInTaskbar="False"
-        Topmost="True"
-        WindowStartupLocation="Manual"
-        Classes="acrylic"
-        Background="Transparent">
-    <Border CornerRadius="12"
-            Background="{DynamicResource KitopiaPopoverCardBrush}"
-            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-            BorderThickness="1"
-            BoxShadow="{DynamicResource KitopiaModalBoxShadow}"
-            Padding="12">
-        <Grid RowDefinitions="Auto, *" RowSpacing="10">
-            <TextBox Name="SearchBox"
-                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                     PlaceholderText="{DynamicResource 'lang.kitopia.search_nodes'}"
-                     Height="34"
-                     CornerRadius="6"
-                     VerticalContentAlignment="Center"
-                     Classes="ClearButton">
+        Title="{DynamicResource lang.kitopia.editor.library}"
+        Width="440" Height="520" SystemDecorations="None" ShowInTaskbar="False"
+        Topmost="True" WindowStartupLocation="Manual" Classes="acrylic" Background="Transparent">
+    <Window.Styles>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="ListBoxItem:selected">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        </Style>
+    </Window.Styles>
+    <Border CornerRadius="12" Background="{DynamicResource KitopiaPopoverCardBrush}"
+            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
+            BoxShadow="{DynamicResource KitopiaModalBoxShadow}" Padding="12">
+        <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
+            <TextBlock Text="{Binding Context}" TextTrimming="CharacterEllipsis" Margin="4,0"
+                       FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" />
+            <TextBox Grid.Row="1" Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                     PlaceholderText="{DynamicResource lang.kitopia.search_nodes}" Height="34" CornerRadius="6"
+                     VerticalContentAlignment="Center" Classes="ClearButton">
                 <TextBox.InnerLeftContent>
-                    <controls:FontIcon Glyph="&#xe721;"
-                                       FontSize="13"
-                                       Margin="10,0,4,0"
-                                       Foreground="{DynamicResource SemiColorText2}"
-                                       VerticalAlignment="Center" />
+                    <controls:FontIcon Glyph="&#xe721;" FontSize="13" Margin="10,0,4,0"
+                                       Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Center" />
                 </TextBox.InnerLeftContent>
-                <TextBox.KeyBindings>
-                    <KeyBinding Gesture="Enter" Command="{Binding ConfirmSelectCommand}" />
-                    <KeyBinding Gesture="Escape" Command="{Binding $parent[Window].Close}" />
-                </TextBox.KeyBindings>
             </TextBox>
-            <ScrollViewer Grid.Row="1">
-                <ItemsControl ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              ItemsSource="{Binding FilteredNodes}"
-                              Background="Transparent">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button Command="{Binding $parent[Window].((vm:TaskNodeSearchViewModel)DataContext).ConfirmSelectCommand}"
-                                    CommandParameter="{Binding}"
-                                    Theme="{DynamicResource BorderlessButton}"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    CornerRadius="6"
-                                    Padding="10,8"
-                                    Margin="0,1">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="{lang:Lang Value={Binding Title}}"
-                                               FontSize="13"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" />
-                                    <TextBlock Text="{Binding Detail}"
-                                               MaxWidth="315" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding Detail}"
-                                               FontSize="11.5"
-                                               Foreground="{DynamicResource SemiColorText2}"
-                                               IsVisible="{Binding Detail, Converter={x:Static cv:StringConverters.IsNotNullOrEmpty}}" />
-                                </StackPanel>
-                            </Button>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                </ItemsControl>
-            </ScrollViewer>
+            <ListBox Grid.Row="2" Name="Results" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                     Background="Transparent" BorderThickness="0" Padding="0" Tapped="OnResultTapped"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.DataTemplates>
+                    <DataTemplate DataType="vm:NodeSearchGroup">
+                        <Grid ColumnDefinitions="18,*,Auto" Background="Transparent">
+                            <TextBlock Text="▸" IsVisible="{Binding !Expanded}" />
+                            <TextBlock Text="▾" IsVisible="{Binding Expanded}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="2" Text="{Binding Items.Length}" Foreground="{DynamicResource SemiColorText2}" />
+                        </Grid>
+                    </DataTemplate>
+                    <DataTemplate DataType="vm:NodeSearchItemViewModel">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="18,0,0,0" Background="Transparent">
+                            <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="13" />
+                            <TextBlock Grid.Column="1" Text="{Binding Signature}" MaxWidth="168" TextTrimming="CharacterEllipsis"
+                                       FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
+                            <Button Grid.Column="2" IsVisible="{Binding CanSwitchPort}" Click="OnChoosePort"
+                                    Theme="{DynamicResource BorderlessButton}" Padding="6,0" MinHeight="20"
+                                    ToolTip.Tip="{DynamicResource lang.kitopia.editor.choose_port}"
+                                    AutomationProperties.Name="{DynamicResource lang.kitopia.editor.choose_port}" Content="…" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.DataTemplates>
+            </ListBox>
+            <TextBlock Grid.Row="2" IsVisible="{Binding !Rows.Count}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Text="{DynamicResource lang.kitopia.editor.no_nodes}" Foreground="{DynamicResource SemiColorText2}" />
+            <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
+                    Padding="4,8,4,0" Height="105" IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <StackPanel Spacing="4" DataContext="{Binding SelectedNode}" x:DataType="vm:NodeSearchItemViewModel">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="{Binding Category}" MaxWidth="155" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource SemiColorText2}" FontSize="12" />
+                    </Grid>
+                    <TextBlock Text="{Binding Detail}" ToolTip.Tip="{Binding Detail}" MaxLines="2" TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                    <Button Click="OnSwitchPort" IsVisible="{Binding Port, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            IsEnabled="{Binding CanSwitchPort}" Padding="6,3" MaxWidth="380" HorizontalContentAlignment="Left">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock Text="{Binding PortLabel}" TextTrimming="CharacterEllipsis" FontSize="12" />
+                            <TextBlock Grid.Column="1" IsVisible="{Binding CanSwitchPort}" FontSize="12"
+                                       Text="{DynamicResource lang.kitopia.editor.next_port}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <TextBlock Grid.Row="4" Text="{DynamicResource lang.kitopia.editor.picker_keys}" Margin="4,0"
+                       FontSize="11" Foreground="{DynamicResource SemiColorText2}" TextTrimming="CharacterEllipsis" />
         </Grid>
     </Border>
 </Window>

@@ -70,6 +70,16 @@ public partial class TaskEditor : UrsaWindow
 
         var visualEditor = (Visual)Editor;
         var screenPos = visualEditor.PointToScreen(point);
+        if (Screens.ScreenFromPoint(screenPos) is { } screen)
+        {
+            var area = screen.WorkingArea;
+            searchWin.Width = Math.Min(searchWin.Width, area.Width / screen.Scaling);
+            searchWin.Height = Math.Min(searchWin.Height, area.Height / screen.Scaling);
+            var size = PixelSize.FromSize(new Size(searchWin.Width, searchWin.Height), screen.Scaling);
+            screenPos = new PixelPoint(
+                Math.Clamp(screenPos.X, area.X, Math.Max(area.X, area.Right - size.Width)),
+                Math.Clamp(screenPos.Y, area.Y, Math.Max(area.Y, area.Bottom - size.Height)));
+        }
         searchWin.Position = screenPos;
 
         searchWin.Show(this);
