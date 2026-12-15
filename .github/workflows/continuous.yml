@@ -21,7 +21,14 @@ on: [push]
 jobs:
   windows-latest:
     name: windows-latest
-    runs-on: windows-latest
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: release
+    concurrency:
+      group: kitopia-github-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    runs-on: ${{ vars.KITOPIA_WINDOWS_RUNNER || 'windows-latest' }}
     env:
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true'
     steps:
@@ -69,8 +76,29 @@ jobs:
             ~/.nuget/packages
           key: ${{ runner.os }}-${{ hashFiles('**/global.json', '**/*.csproj', '**/Directory.Packages.props') }}
       - name: 'Run: Clean'
-        run: ./build/build.cmd Clean
+        run: |
+          $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
+          try {
+            foreach ($name in 'KITOPIA_RELEASE_ROOT','KITOPIA_RELEASE_POLICY','KITOPIA_CLIENT_CERT','KITOPIA_CLIENT_KEY') {
+              $encoded = [Environment]::GetEnvironmentVariable("${name}_BASE64")
+              if (!$encoded) { throw "Missing ${name}_BASE64 in release environment" }
+              $path = Join-Path $dir.FullName $name
+              [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($encoded))
+              [Environment]::SetEnvironmentVariable($name, $path)
+              [Environment]::SetEnvironmentVariable("${name}_BASE64", $null)
+            }
+            ./build/build.cmd Clean
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+          }
         env:
+          KITOPIA_RELEASE_ROOT_BASE64: ${{ secrets.KITOPIA_RELEASE_ROOT_BASE64 }}
+          KITOPIA_RELEASE_POLICY_BASE64: ${{ secrets.KITOPIA_RELEASE_POLICY_BASE64 }}
+          KITOPIA_CLIENT_CERT_BASE64: ${{ secrets.KITOPIA_CLIENT_CERT_BASE64 }}
+          KITOPIA_CLIENT_KEY_BASE64: ${{ secrets.KITOPIA_CLIENT_KEY_BASE64 }}
+          KITOPIA_SIGNER_PASSWORD: ${{ secrets.KITOPIA_SIGNER_PASSWORD }}
+          KITOPIA_RELEASE_SEQUENCE: ${{ github.run_number }}
           GitHubToken: ${{ secrets.GITHUB_TOKEN }}
           PluginApiUrl: ${{ vars.PLUGIN_API_URL || 'https://api.kitopia.top:5111' }}
           PluginApiKeyCpu: ${{ secrets.PLUGINAPIKEYCPU }}

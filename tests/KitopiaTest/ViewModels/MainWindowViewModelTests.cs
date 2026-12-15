@@ -46,6 +46,19 @@ public sealed class MainWindowViewModelTests
     }
 
     [TestMethod]
+    public void ActivateDownloads_NavigatesToRegisteredDownloadCenterRoute()
+    {
+        var navigation = new Kitopia.Desktop.Services.NavigationService();
+        var viewModel = new MainWindowViewModel(navigation);
+        var downloads = viewModel.MenuItems.Single(item => item.Key == "downloads");
+
+        downloads.ActivateCommand.Execute(null);
+
+        Assert.AreEqual("downloads", navigation.CurrentPageRoute);
+        Assert.IsTrue(downloads.IsSelected);
+    }
+
+    [TestMethod]
     public void NavigateToPlugin_SelectsPluginAndUnselectsHome()
     {
         var nav = new FakeNavigationService();

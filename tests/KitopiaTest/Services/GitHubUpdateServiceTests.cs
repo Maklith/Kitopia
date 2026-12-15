@@ -1,15 +1,16 @@
 using System.Net;
-using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Microsoft.Extensions.DependencyInjection;
-using Newtonsoft.Json.Linq;
+using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Platform.Windows;
+using Kitopia.Feature.Downloads;
 using PluginCore;
 using PluginCore.Config;
 
@@ -20,29 +21,215 @@ namespace KitopiaTest.Services;
 public sealed class GitHubUpdateServiceTests
 {
     [TestMethod]
+    [DataRow("0.3.8.0", "v1.0.0-beta.1", true)]
+    [DataRow("0.3.8.0", "0.3.8.1", true)]
+    [DataRow("1.0.0-beta.1", "V1.0.0-rc.1", true)]
+    [DataRow("1.0.0-beta.1", "v1.0.0-beta.1", false)]
+    [DataRow("1.1.0-rc.1", "v1.1.0", true)]
+    [DataRow("1.2.0-beta.1", "v1.1.0", false)]
+    [DataRow("1.0.0-beta.1", "1.0.0-beta.2", true)]
+    [DataRow("1.0.0-beta.2", "1.0.0-beta.10", true)]
+    [DataRow("1.0.0-beta.10", "1.0.0-beta.2", false)]
+    [DataRow("1.0.0-rc.1", "1.0.0", true)]
+    [DataRow("1.0.0", "1.0.0-beta.2", false)]
+    [DataRow("1.0.0-beta.1+build.1", "1.0.0-beta.1+build.2", false)]
+    [DataRow("1.0.0-beta.1+build.1", "1.0.0-beta.2+build.2", true)]
+    [DataRow("1.0.0.0", "1.0.0", false)]
+    public async Task CheckForUpdatesAsync_SignedManifest_UsesSemanticPrecedence(
+        string currentVersion, string latestVersion, bool expectedUpdate)
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 1, 2, 3, 4 };
+        var manifest = CreateClientManifest(latestVersion, content);
+        var handler = new ArtifactResponseHandler(fixture, manifest, content);
+        using var client = new HttpClient(handler);
+        using var services = new ServiceCollection().AddSingleton<IToastService, RecordingToast>().BuildServiceProvider();
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>
+        {
+            ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = true }
+        };
+        ServiceManager.Version = currentVersion;
+        ServiceManager.Services = services;
+        try
+        {
+            var (succeeded, update) = await new GitHubUpdateService(client, fixture.Manager).CheckForUpdatesAsync();
+
+            Assert.IsTrue(succeeded);
+            Assert.AreEqual(expectedUpdate, update is not null);
+            Assert.AreEqual($"/api/v1/download/client/latest?rid={manifest.RuntimeIdentifier}&allowPrerelease=true",
+                handler.LatestRequestUri);
+            if (expectedUpdate)
+            {
+                Assert.AreEqual(manifest, update);
+                Assert.AreEqual("Signed release notes", update!.ReleaseNotes);
+                Assert.AreEqual($"Kitopia{latestVersion.TrimStart('v', 'V')}_{manifest.RuntimeIdentifier}_Installer.exe", update.FileName);
+            }
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+        }
+    }
+
+    [TestMethod]
+    public async Task CheckForUpdatesAsync_204_ReturnsNoUpdateAndUsesStableChannelByDefault()
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        var handler = new ArtifactResponseHandler(fixture, null, []);
+        using var client = new HttpClient(handler);
+        using var services = new ServiceCollection().AddSingleton<IToastService, RecordingToast>().BuildServiceProvider();
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>();
+        ServiceManager.Version = "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var (succeeded, update) = await new GitHubUpdateService(client, fixture.Manager).CheckForUpdatesAsync();
+
+            Assert.IsTrue(succeeded);
+            Assert.IsNull(update);
+            Assert.AreEqual($"/api/v1/download/client/latest?rid={GitHubUpdateService.GetRuntimeIdentifier(RuntimeInformation.ProcessArchitecture)}&allowPrerelease=false",
+                handler.LatestRequestUri);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+        }
+    }
+
+    [TestMethod]
+    [DataRow("rid")]
+    [DataRow("legacy")]
+    [DataRow("zip")]
+    [DataRow("case")]
+    [DataRow("invalid-current")]
+    [DataRow("invalid-latest")]
+    [DataRow("channel")]
+    [DataRow("stable-prerelease")]
+    [DataRow("opt-out")]
+    [DataRow("private")]
+    [DataRow("tampered")]
+    public async Task CheckForUpdatesAsync_InvalidRelease_ReportsErrorWithoutOfferingDownload(string error)
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 1, 2, 3, 4 };
+        var manifest = CreateClientManifest("1.1.0", content);
+        manifest = error switch
+        {
+            "rid" => manifest with { RuntimeIdentifier = manifest.RuntimeIdentifier == "win-x64" ? "win-arm64" : "win-x64" },
+            "legacy" => manifest with { FileName = "Kitopia1.1.0_Installer.exe" },
+            "zip" => manifest with { FileName = $"Kitopia1.1.0_{manifest.RuntimeIdentifier}.zip" },
+            "case" => manifest with { FileName = manifest.FileName.ToLowerInvariant() },
+            "invalid-latest" => manifest with { Version = "invalid", FileName = $"Kitopiainvalid_{manifest.RuntimeIdentifier}_Installer.exe" },
+            "channel" => manifest with { Channel = "prerelease" },
+            "stable-prerelease" => CreateClientManifest("2.0.0-rc.1", content) with { Channel = "stable" },
+            "opt-out" => CreateClientManifest("2.0.0-beta.1", content),
+            "private" => manifest with { Publication = "private" },
+            _ => manifest
+        };
+        var handler = new ArtifactResponseHandler(fixture, manifest, content) { TamperSignature = error == "tampered" };
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast();
+        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = error != "opt-out" } };
+        ServiceManager.Version = error == "invalid-current" ? "invalid" : "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var (succeeded, update) = await new GitHubUpdateService(client, fixture.Manager).CheckForUpdatesAsync();
+            Assert.IsFalse(succeeded);
+            Assert.IsNull(handler.ContentRequestUri);
+            Assert.AreEqual(1, handler.LatestRequests);
+            Assert.IsNull(update);
+            Assert.AreEqual(1, toast.Notifications.Count);
+            Assert.AreEqual(NotificationType.Error, toast.Notifications[0]);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(System.Runtime.InteropServices.Architecture.X64, "win-x64")]
+    [DataRow(System.Runtime.InteropServices.Architecture.Arm64, "win-arm64")]
+    [DataRow(System.Runtime.InteropServices.Architecture.X86, "win-x86")]
+    public void GetRuntimeIdentifier_UsesExactArchitecture(System.Runtime.InteropServices.Architecture architecture,
+        string expected) => Assert.AreEqual(expected, GitHubUpdateService.GetRuntimeIdentifier(architecture));
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task CheckUpdate_IndexTranslate_TranslatesFullReleaseBodyAndFallsBackOnFailure(bool translationFails)
+    public async Task DownloadAndLaunchAsync_UsesCheckedIdentityAndHoldsVerifiedFileDuringLaunch(bool tamper)
+    {
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 5, 4, 3, 2, 1 };
+        var manifest = CreateClientManifest("1.1.0", content);
+        var handler = new ArtifactResponseHandler(fixture, manifest, content);
+        using var client = new HttpClient(handler);
+        var service = new GitHubUpdateService(client, fixture.Manager);
+        var shell = new RecordingShell();
+        var previousVersion = ServiceManager.Version;
+        try
+        {
+            ServiceManager.Version = "1.0.0";
+            var (succeeded, update) = await service.CheckForUpdatesAsync();
+            Assert.IsTrue(succeeded);
+            Assert.IsNotNull(update);
+            if (tamper)
+            {
+                content[0] ^= 1;
+                await Assert.ThrowsAsync<CryptographicException>(() =>
+                    service.DownloadAndLaunchAsync(update, shell, "--silent", null));
+                Assert.IsNull(shell.OpenedPath);
+            }
+            else
+            {
+                await service.DownloadAndLaunchAsync(update, shell, "--silent", null);
+                Assert.AreEqual(manifest.FileName, Path.GetFileName(shell.OpenedPath));
+                Assert.AreEqual("--silent", shell.Arguments);
+                Assert.IsTrue(shell.WasLockedDuringOpen);
+                CollectionAssert.AreEqual(content, File.ReadAllBytes(shell.OpenedPath!));
+            }
+            Assert.AreEqual(1, handler.LatestRequests);
+            Assert.AreEqual($"/api/v1/download/content/{manifest.ArtifactId}", handler.ContentRequestUri);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            if (shell.OpenedPath is not null) Directory.Delete(Path.GetDirectoryName(shell.OpenedPath)!, true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CheckUpdate_IndexTranslate_TranslatesSignedNotesAndFallsBackOnFailure(bool translationFails)
     {
         const string notes = "## What's Changed\n* Fix file preview selection.\n* Preserve translucent card backgrounds.\n\nFull Changelog: https://github.com/Maklith/kitopia/compare/1.0.0...1.1.0";
         const string translated = "## 更新内容\n* 修复文件预览选择。\n* 保留卡片半透明背景。\n\n完整变更：https://github.com/Maklith/kitopia/compare/1.0.0...1.1.0";
         var previousVersion = ServiceManager.Version;
         var previousServices = ServiceManager.Services;
         var previousConfigs = ConfigManger.Configs;
-        var toast = new RecordingToast();
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 1 };
+        var manifest = CreateClientManifest("1.1.0", content) with { ReleaseNotes = notes };
         var requests = 0;
-        using var client = new HttpClient(new ReleaseResponseHandler(JsonSerializer.Serialize(new[]
-        {
-            new
-            {
-                tag_name = "1.1.0", body = notes,
-                assets = new[]
-                {
-                    new { name = "Kitopia1.1.0_win-x64_Installer.exe", browser_download_url = "https://example.com/installer.exe" },
-                    new { name = "Kitopia1.1.0_win-arm64_Installer.exe", browser_download_url = "https://example.com/installer.exe" }
-                }
-            }
-        }))
+        var handler = new ArtifactResponseHandler(fixture, manifest, content)
         {
             TranslationResponse = async (request, cancellationToken) =>
             {
@@ -58,10 +245,12 @@ public sealed class GitHubUpdateServiceTests
                     }))
                 };
             }
-        });
+        };
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast();
         using var services = new ServiceCollection()
             .AddSingleton<IToastService>(toast)
-            .AddSingleton(new GitHubUpdateService(client))
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
             .AddSingleton<IConfigService, ConfigManger>()
             .AddSingleton(new IndexTranslationService(client))
             .AddSingleton<BingTranslationService>()
@@ -89,258 +278,91 @@ public sealed class GitHubUpdateServiceTests
         }
     }
 
-    [TestMethod]
-    [DataRow("0.3.8.0", "v1.0.0-beta.1", true, false)]
-    [DataRow("1.0.0-beta.1", "1.0.0-beta.2", true, false)]
-    [DataRow("1.0.0-beta.2", "1.0.0-beta.10", true, false)]
-    [DataRow("1.0.0-beta.10", "1.0.0-beta.2", false, false)]
-    [DataRow("1.0.0-beta.1", "V1.0.0-rc.1", true, false)]
-    [DataRow("1.0.0-rc.1", "1.0.0", true, false)]
-    [DataRow("1.0.0", "1.0.0-beta.2", false, false)]
-    [DataRow("1.0.0-beta.1", "v1.0.0-beta.1", false, false)]
-    [DataRow("1.0.0-beta.1+build.1", "1.0.0-beta.1+build.2", false, false)]
-    [DataRow("1.0.0-beta.1+build.1", "1.0.0-beta.2+build.2", true, false)]
-    [DataRow("1.0.0.0", "1.0.0", false, false)]
-    [DataRow("0.3.8.0", "0.3.8.1", true, false)]
-    [DataRow("invalid", "1.0.0-beta.1", false, true)]
-    [DataRow("1.0.0-beta.1", "invalid", false, true)]
-    public async Task CheckForUpdatesAsync_ReleaseVersion_UsesSemanticPrecedenceAndPreservesInstallerName(
-        string currentVersion, string tagName, bool expectedUpdate, bool expectedError)
+    private static ArtifactManifest CreateClientManifest(string version, byte[] bytes)
     {
-        var previousVersion = ServiceManager.Version;
-        var previousServices = ServiceManager.Services;
-        var previousConfigs = ConfigManger.Configs;
-        var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
-        var cleanTagName = tagName.TrimStart('v', 'V');
-        var runtime = RuntimeInformation.ProcessArchitecture switch
+        var cleanVersion = version.StartsWith('v') || version.StartsWith('V') ? version[1..] : version;
+        var rid = GitHubUpdateService.GetRuntimeIdentifier(RuntimeInformation.ProcessArchitecture);
+        return new ArtifactManifest(Guid.NewGuid(), "client", version, 1, rid,
+            $"Kitopia{cleanVersion}_{rid}_Installer.exe",
+            bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)), DateTimeOffset.UtcNow)
         {
-            System.Runtime.InteropServices.Architecture.X86 => "win-x86",
-            System.Runtime.InteropServices.Architecture.X64 => "win-x64",
-            System.Runtime.InteropServices.Architecture.Arm64 => "win-arm64",
-            _ => throw new PlatformNotSupportedException()
+            Product = "kitopia",
+            Channel = NuGet.Versioning.NuGetVersion.Parse(cleanVersion).IsPrerelease ? "prerelease" : "stable",
+            PackageType = "installer",
+            Sequence = 1,
+            ReleaseNotes = "Signed release notes"
         };
-        var installerName = $"Kitopia{cleanTagName}_{runtime}_Installer.exe";
-        var downloadUrl = $"https://github.com/Maklith/kitopia/releases/download/{tagName}/{installerName}";
-        var json = JsonSerializer.Serialize(new[]
-        {
-            new
-            {
-                tag_name = tagName,
-                body = "Release notes",
-                assets = new[]
-                {
-                    new
-                    {
-                        name = $"Kitopia{cleanTagName}_Installer.exe",
-                        browser_download_url = $"https://github.com/Maklith/kitopia/releases/download/{tagName}/Kitopia{cleanTagName}_Installer.exe"
-                    },
-                    new { name = installerName, browser_download_url = downloadUrl }
-                }
-            }
-        });
-        using var client = new HttpClient(new ReleaseResponseHandler(json));
-        ConfigManger.Configs = new Dictionary<string, ConfigBase>
-        {
-            ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = true }
-        };
-        ServiceManager.Version = currentVersion;
-        ServiceManager.Services = services;
-
-        try
-        {
-            var result = await new GitHubUpdateService(client).CheckForUpdatesAsync();
-
-            Assert.AreEqual(expectedUpdate, result.hasUpdate);
-            Assert.AreEqual(expectedError ? 1 : 0, toast.Notifications.Count);
-            if (expectedError)
-                Assert.AreEqual(NotificationType.Error, toast.Notifications[0]);
-
-            if (expectedUpdate)
-            {
-                Assert.AreEqual(tagName, result.latestVersion);
-                Assert.AreEqual(
-                    $"https://update.kitopia.top/Maklith/kitopia/releases/download/{tagName}/{installerName}",
-                    result.downloadUrl);
-                Assert.AreEqual("Release notes", result.releaseNotes);
-            }
-            else
-            {
-                Assert.IsNull(result.latestVersion);
-                Assert.IsNull(result.downloadUrl);
-                Assert.IsNull(result.releaseNotes);
-            }
-        }
-        finally
-        {
-            ServiceManager.Version = previousVersion;
-            ServiceManager.Services = previousServices;
-            ConfigManger.Configs = previousConfigs;
-        }
     }
 
-    [TestMethod]
-    [DataRow(false, true, "2.0.0-beta.1", "1.0.0", true, "v1.1.0")]
-    [DataRow(true, true, "2.0.0-beta.1", "1.0.0", true, "2.0.0-beta.1")]
-    [DataRow(false, false, "2.0.0-rc.1", "1.0.0", true, "v1.1.0")]
-    [DataRow(true, false, "2.0.0-rc.1", "1.0.0", true, "2.0.0-rc.1")]
-    [DataRow(false, true, "2.0.0", "1.0.0", true, "v1.1.0")]
-    [DataRow(true, true, "2.0.0", "1.0.0", true, "2.0.0")]
-    [DataRow(false, true, "2.0.0-beta.1", "1.0.0", false, null)]
-    [DataRow(false, false, "2.0.0-beta.1", "1.0.0", false, null)]
-    [DataRow(true, true, "2.0.0-beta.1", "1.0.0", false, "2.0.0-beta.1")]
-    [DataRow(false, true, "2.0.0-beta.1", "1.1.0", true, null)]
-    [DataRow(false, true, "2.0.0-beta.1", "1.1.0-rc.1", true, "v1.1.0")]
-    [DataRow(false, true, "2.0.0-beta.1", "1.2.0-beta.1", true, null)]
-    [DataRow(null, false, "2.0.0-beta.1", "1.0.0", true, "v1.1.0")]
-    public async Task CheckForUpdatesAsync_PrereleasePreference_SelectsFirstEligiblePublishedRelease(
-        bool? allowPrereleaseUpdates, bool githubPrerelease, string prereleaseTag, string currentVersion,
-        bool includeStableRelease, string? expectedVersion)
-    {
-        var previousVersion = ServiceManager.Version;
-        var previousServices = ServiceManager.Services;
-        var previousConfigs = ConfigManger.Configs;
-        var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
-        var runtime = $"win-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
-        var releases = new List<object>
-        {
-            new { tag_name = "3.0.0", draft = true, prerelease = false },
-            new
-            {
-                tag_name = prereleaseTag,
-                prerelease = githubPrerelease,
-                assets = new[]
-                {
-                    new
-                    {
-                        name = $"Kitopia{prereleaseTag}_{runtime}_Installer.exe",
-                        browser_download_url = $"https://github.com/Maklith/kitopia/releases/download/{prereleaseTag}/Kitopia{prereleaseTag}_{runtime}_Installer.exe"
-                    }
-                }
-            }
-        };
-        if (includeStableRelease)
-        {
-            releases.Add(new
-            {
-                tag_name = "v1.1.0",
-                prerelease = false,
-                assets = new[]
-                {
-                    new
-                    {
-                        name = $"Kitopia1.1.0_{runtime}_Installer.exe",
-                        browser_download_url = $"https://github.com/Maklith/kitopia/releases/download/v1.1.0/Kitopia1.1.0_{runtime}_Installer.exe"
-                    }
-                }
-            });
-        }
-        using var client = new HttpClient(new ReleaseResponseHandler(JsonSerializer.Serialize(releases)));
-        ConfigManger.Configs = allowPrereleaseUpdates.HasValue
-            ? new Dictionary<string, ConfigBase>
-            {
-                ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = allowPrereleaseUpdates.Value }
-            }
-            : new Dictionary<string, ConfigBase>();
-        ServiceManager.Version = currentVersion;
-        ServiceManager.Services = services;
-        try
-        {
-            var result = await new GitHubUpdateService(client).CheckForUpdatesAsync();
-
-            Assert.AreEqual(expectedVersion is not null, result.hasUpdate);
-            Assert.AreEqual(expectedVersion, result.latestVersion);
-            Assert.IsEmpty(toast.Notifications);
-            if (expectedVersion is not null)
-                Assert.AreEqual(
-                    $"https://update.kitopia.top/Maklith/kitopia/releases/download/{expectedVersion}/Kitopia{expectedVersion.TrimStart('v', 'V')}_{runtime}_Installer.exe",
-                    result.downloadUrl);
-            else
-                Assert.IsNull(result.downloadUrl);
-        }
-        finally
-        {
-            ServiceManager.Version = previousVersion;
-            ServiceManager.Services = previousServices;
-            ConfigManger.Configs = previousConfigs;
-        }
-    }
-
-    [TestMethod]
-    [DataRow(System.Runtime.InteropServices.Architecture.X64, "win-x64", false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X64, "win-x64", true)]
-    [DataRow(System.Runtime.InteropServices.Architecture.Arm64, "win-arm64", false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.Arm64, "win-arm64", true)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X86, "win-x86", false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X86, "win-x86", true)]
-    public void GetInstallerDownloadUrl_MixedAssets_PrefersMatchingArchitectureRegardlessOfOrder(
-        System.Runtime.InteropServices.Architecture architecture, string runtime, bool reverseAssets)
-    {
-        const string version = "1.1.0-beta.1";
-        string[] names =
-        [
-            $"Kitopia{version}_Installer.exe",
-            $"Kitopia{version}_win-x64.zip",
-            $"Kitopia{version}_win-arm64_Installer.exe",
-            $"Kitopia{version}_win-x86_Installer.exe",
-            $"Kitopia{version}_win-x64_Installer.exe"
-        ];
-        if (reverseAssets)
-            Array.Reverse(names);
-        var assets = JArray.FromObject(names.Select(name => new
-        {
-            name,
-            browser_download_url = $"https://github.com/Maklith/kitopia/releases/download/{version}/{name}"
-        }));
-
-        var result = GitHubUpdateService.GetInstallerDownloadUrl(assets, version, architecture);
-
-        Assert.AreEqual(
-            $"https://github.com/Maklith/kitopia/releases/download/{version}/Kitopia{version}_{runtime}_Installer.exe",
-            result);
-    }
-
-    [TestMethod]
-    [DataRow(System.Runtime.InteropServices.Architecture.X64, true, true)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X64, false, false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.Arm64, true, false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.Arm64, false, false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X86, true, false)]
-    [DataRow(System.Runtime.InteropServices.Architecture.X86, false, false)]
-    public void GetInstallerDownloadUrl_MatchingInstallerMissing_UsesLegacyOnlyForX64(
-        System.Runtime.InteropServices.Architecture architecture, bool includeLegacy, bool expectedDownload)
-    {
-        const string version = "1.1.0";
-        var otherRuntime = architecture == System.Runtime.InteropServices.Architecture.X64 ? "win-arm64" : "win-x64";
-        var assets = JArray.FromObject(new[]
-        {
-            new
-            {
-                name = $"Kitopia{version}_{otherRuntime}_Installer.exe",
-                browser_download_url = $"https://github.com/Maklith/kitopia/releases/download/{version}/Kitopia{version}_{otherRuntime}_Installer.exe"
-            }
-        });
-        const string legacyUrl = "https://github.com/Maklith/kitopia/releases/download/1.1.0/Kitopia1.1.0_Installer.exe";
-        if (includeLegacy)
-            assets.Add(JObject.FromObject(new { name = $"Kitopia{version}_Installer.exe", browser_download_url = legacyUrl }));
-
-        var result = GitHubUpdateService.GetInstallerDownloadUrl(assets, version, architecture);
-
-        Assert.AreEqual(expectedDownload ? legacyUrl : null, result);
-    }
-
-    private sealed class ReleaseResponseHandler(string json) : HttpMessageHandler
+    private sealed class ArtifactResponseHandler(
+        DownloadFixture fixture, ArtifactManifest? manifest, byte[] content) : HttpMessageHandler
     {
         public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? TranslationResponse { get; init; }
+        public int LatestRequests { get; private set; }
+        public bool TamperSignature { get; init; }
+        public string? LatestRequestUri { get; private set; }
+        public string? ContentRequestUri { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
         {
-            if (request.RequestUri?.Host == "index-translate.bilibili.com" && TranslationResponse is not null)
-                return TranslationResponse(request, cancellationToken);
-            Assert.AreEqual("https://update.kitopia.top/repos/Maklith/kitopia/releases", request.RequestUri?.AbsoluteUri);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+            var uri = request.RequestUri!;
+            if (uri.Host == "index-translate.bilibili.com" && TranslationResponse is not null)
+                return await TranslationResponse(request, cancellationToken);
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            HttpResponseMessage response;
+            if (uri.AbsolutePath == "/api/v1/download/trust") response = fixture.TrustResponse();
+            else if (uri.AbsolutePath.StartsWith("/api/v1/download/content/", StringComparison.Ordinal))
+            {
+                ContentRequestUri = uri.PathAndQuery;
+                response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+                response.Headers.ETag = new($"\"sha256-{manifest!.Sha256}\"");
+            }
+            else
+            {
+                Assert.AreEqual("/api/v1/download/client/latest", uri.AbsolutePath);
+                LatestRequests++;
+                LatestRequestUri = uri.PathAndQuery;
+                if (manifest is null) response = new HttpResponseMessage(HttpStatusCode.NoContent);
+                else if (!TamperSignature) response = fixture.ManifestResponse(manifest);
+                else
+                {
+                    var signed = fixture.Sign(manifest);
+                    signed.Signature[0] ^= 1;
+                    response = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(
+                            new { flag = true, data = signed }, ArtifactProtocol.Json))
+                    };
+                }
+            }
+            response.RequestMessage = request;
+            return response;
         }
+    }
+
+    private sealed class RecordingShell : IDesktopShell
+    {
+        public string? OpenedPath { get; private set; }
+        public string? Arguments { get; private set; }
+        public bool WasLockedDuringOpen { get; private set; }
+
+        public void Open(string path, string? arguments = "", string? workingDirectory = "")
+        {
+            OpenedPath = path;
+            Arguments = arguments;
+            try
+            {
+                using var write = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+            }
+            catch (IOException)
+            {
+                WasLockedDuringOpen = true;
+            }
+        }
+
+        public void RunAsAdmin(string path, string arguments = "") => throw new NotSupportedException();
+        public void OpenFolderAndSelect(string path) => throw new NotSupportedException();
     }
 
     private sealed class RecordingToast : IToastService

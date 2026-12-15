@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+        <DefineConstants>$(DefineConstants);KITOPIA_MANAGED_VERIFY</DefineConstants>
         <AssemblyName>Kitopia.Desktop.Features</AssemblyName>
         <RootNamespace>Kitopia.Desktop.Features</RootNamespace>
     </PropertyGroup>
@@ -35,6 +36,9 @@
     </ItemGroup>-->
 
     <ItemGroup>
+        <EmbeddedResource Include="$(KITOPIA_RELEASE_ROOT)" LogicalName="Kitopia.Feature.Downloads.Root.der"
+                          Condition="'$(KITOPIA_RELEASE_ROOT)' != ''" />
+        <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
         <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
 
         <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />

@@ -86,6 +86,13 @@ public partial class MainWindowViewModel : ObservableRecipient
             },
             new MenuItemViewModel(navigationService)
             {
+                MenuHeader = "lang.kitopia.download_center",
+                Key = "downloads",
+                MenuIconGlyph = "\ue57b",
+                MenuIconFilledGlyph = "\ue587"
+            },
+            new MenuItemViewModel(navigationService)
+            {
                 MenuHeader = "lang.kitopia.models",
                 Key = "onnx/model-manager",
                 MenuIconGlyph = "\uf83b",

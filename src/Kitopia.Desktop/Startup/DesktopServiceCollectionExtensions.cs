@@ -212,6 +212,9 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IndexStatusPageViewModel>();
         services.AddKeyedTransient<UserControl, IndexStatusPage>("IndexStatusPage",
             (provider, _) => new IndexStatusPage { DataContext = provider.GetRequiredService<IndexStatusPageViewModel>() });
+        services.AddTransient<DownloadCenterPageViewModel>();
+        services.AddKeyedTransient<UserControl, DownloadCenterPage>("DownloadCenterPage",
+            (provider, _) => new DownloadCenterPage { DataContext = provider.GetRequiredService<DownloadCenterPageViewModel>() });
         services.AddSingleton<SettingPage>(_ => new SettingPage());
 
         return services;

@@ -11,6 +11,8 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Kitopia.Build.ReleaseTests" />
+        <Compile Include="..\src\Kitopia.Desktop.Features\Services\Downloads\ArtifactProtocol.cs" Link="ArtifactProtocol.cs" />
         <PackageReference Include="Fallout.Common" Version="10.4.0" />
         <PackageReference Include="NuGet.Configuration" Version="7.9.0" />
         <PackageReference Include="NuGet.Frameworks" Version="7.9.0" />

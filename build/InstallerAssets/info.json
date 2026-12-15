@@ -4,11 +4,15 @@
   "Publisher": "Maklith",
   "CanExecutePath": "Kitopia.Desktop.exe",
   "Is64": true,
+  "WindowsDesktopRuntime": {
+    "Version": "10.0.16",
+    "Sha512": {
+      "win-x64": "1e4789b5cae57483bf4f2f1e8fe7580e0fec466fb440eefd39230765b2eed77f32bcbe661ca3bc68450446ffb082798c3e628a0388f53096a738a464bf13d58d",
+      "win-arm64": "03590cf4da67af3534a9a9efe9f6461f9609574e3bcce7c1ffa889287f7e46d2609f79209750c5df1754292a82086576905fea2f7926c48ab6b8b258af2fa093"
+    }
+  },
   "InstallDependencies": [
     {
-      "Name": ".NET 10 Windows Desktop Runtime (x64)",
-      "Url": "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe",
-      "FileName": "windowsdesktop-runtime-win-x64.exe",
       "RuntimeName": "Microsoft.WindowsDesktop.App",
       "RuntimeVersionPrefix": "10.",
       "InstallArgs": [

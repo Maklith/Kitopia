@@ -17,7 +17,6 @@ namespace Kitopia.Desktop.Platform.Windows;
 
 public partial class ApplicationService : IApplicationService {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ApplicationService>();
-    private static readonly HttpClient HttpClient = new();
 
     public void Init() {
         InitUrlProtocol();
@@ -82,11 +81,12 @@ public partial class ApplicationService : IApplicationService {
 
     public async Task<bool> CheckUpdate(bool toastIfNoUpdate) {
         bool continueUpdate = true;
-        var gitHubUpdateService = ServiceManager.Services.GetService<GitHubUpdateService>();
-        var (hasUpdate, latestVersion, downloadUrl, releaseNotes) = await gitHubUpdateService!.CheckForUpdatesAsync();
-        if (hasUpdate && !string.IsNullOrEmpty(downloadUrl)) {
-            Logger.Information($"发现新版本:{latestVersion}");
-            releaseNotes = await TranslateReleaseNotesAsync(releaseNotes);
+        var updates = ServiceManager.Services.GetRequiredService<GitHubUpdateService>();
+        var (succeeded, update) = await updates.CheckForUpdatesAsync();
+        if (update is not null) {
+            var latestVersion = update.Version;
+            Logger.Information("发现新版本:{Version}", latestVersion);
+            var releaseNotes = await TranslateReleaseNotesAsync(update.ReleaseNotes);
             var dialog = new DialogContent {
                 Title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", latestVersion),
                 Content = Lang.Format("lang.kitopia.messages.new_version_value_is_available_download_now_release_notes_value", latestVersion, releaseNotes ?? Lang.Get("lang.kitopia.no_release_notes")),
@@ -96,47 +96,19 @@ public partial class ApplicationService : IApplicationService {
                     IToastProgressHandle? progressToast = null;
                     try {
                         var toastService = ServiceManager.Services.GetService<IToastService>()!;
-                        var tempPath = Path.Combine(Path.GetTempPath(), $"Kitopia_{latestVersion}_Installer.exe");
-                        
-                        using var response =
-                            await HttpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                        response.EnsureSuccessStatusCode();
-
-                        var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-                        var canReportProgress = totalBytes != -1;
-                        progressToast = toastService.ShowProgress("更新", "开始下载更新...", NotificationType.Information,
-                            initialProgress: 0, isIndeterminate: !canReportProgress);
-
-                        await using var contentStream = await response.Content.ReadAsStreamAsync();
-                        var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None,
-                            8192, true);
-
-                        var buffer = new byte[8192];
-                        long totalRead = 0;
-                        int bytesRead;
+                        progressToast = toastService.ShowProgress("更新", "开始下载更新...", NotificationType.Information);
                         var lastProgress = -1;
-
-                        while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0) {
-                            await fileStream.WriteAsync(buffer, 0, bytesRead);
-                            totalRead += bytesRead;
-
-                            if (canReportProgress) {
-                                var progress = (int)((double)totalRead / totalBytes * 100);
-                                if (progress > lastProgress) {
-                                    lastProgress = progress;
-                                    progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
-                                }
-                            }
-                        }
-
-                        await fileStream.DisposeAsync();
-                        progressToast.Complete("下载完成，正在启动安装程序...");
-                        await Task.Delay(1000);
-                        // Close application and start installer
                         var installerArguments = ConfigManger.Config.createShortcutsOnUpdate
                             ? "--silent"
                             : "--silent --no-shortcuts";
-                        ServiceManager.Services.GetService<IDesktopShell>()!.Open(tempPath, installerArguments);
+                        await updates.DownloadAndLaunchAsync(update, ServiceManager.Services.GetRequiredService<IDesktopShell>(),
+                            installerArguments, (downloaded, _) => {
+                                var progress = (int)((double)downloaded / update.FileSize * 100);
+                                if (progress <= lastProgress) return;
+                                lastProgress = progress;
+                                progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
+                            });
+                        progressToast.Complete("下载完成，正在启动安装程序...");
                         await Task.Delay(2000);
                         await ExitAsync().ConfigureAwait(false);
                     }
@@ -157,7 +129,7 @@ public partial class ApplicationService : IApplicationService {
             await ServiceManager.Services.GetService<IToastService>()!.Show(dialog.ToToastRequest());
         }
         else {
-            if (toastIfNoUpdate) {
+            if (succeeded && toastIfNoUpdate) {
                 var toastService = ServiceManager.Services.GetService<IToastService>()!;
                 await toastService.Show(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
             }

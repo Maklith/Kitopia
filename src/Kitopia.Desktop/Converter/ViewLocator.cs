@@ -58,6 +58,8 @@ public class ViewLocator : IValueConverter
                 return ServiceManager.Services.GetKeyedService<UserControl>("HotKeyManagerPage");
             case "onnx/model-manager":
                 return ServiceManager.Services.GetKeyedService<UserControl>("OnnxModelManagerPage");
+            case "downloads":
+                return ServiceManager.Services.GetKeyedService<UserControl>("DownloadCenterPage");
             case "index/status":
                 return ServiceManager.Services.GetKeyedService<UserControl>("IndexStatusPage");
             case "device/chat":

@@ -1,19 +1,21 @@
-using Kitopia.Feature.Localization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Downloads;
+using Kitopia.Feature.Localization;
 
 namespace Kitopia.Desktop.Features.CustomScenario.Services;
 
 public static class ScenarioMarketService
 {
+    private const int MaximumScenarioBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions ApiOptions = new(JsonSerializerDefaults.Web);
 
     public static async Task<ScenarioMarketPage> GetScenariosAsync(int page, int pageSize, string keyword,
@@ -41,7 +43,7 @@ public static class ScenarioMarketService
         IEnumerable<string>? tags = null, long? scenarioId = null)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(scenario, ConfigManger.DefaultOptions);
-        if (json.Length > 2 * 1024 * 1024) throw new InvalidOperationException("情景 JSON 不能超过 2 MiB。");
+        if (json.Length > MaximumScenarioBytes) throw new InvalidOperationException("情景 JSON 不能超过 2 MiB。");
         using var request = CreateRequest(HttpMethod.Post, "upload");
         using var body = new MultipartFormDataContent();
         using var file = new ByteArrayContent(json);
@@ -157,17 +159,50 @@ public static class ScenarioMarketService
         return uuid;
     }
 
-    public static async Task<CustomScenario> ImportAsync(long id, CancellationToken cancellationToken = default, string? version = null)
+    internal static async Task<JsonObject> DownloadScenarioAsync(long id, string? version, HttpClient client,
+        DownloadManager manager, CancellationToken cancellationToken)
     {
-        using var request = CreateRequest(HttpMethod.Get, $"{id}/download{(version is null ? "" : $"?version={Uri.EscapeDataString(version)}")}");
-        using var response = await PluginNetworkService.HttpClient.SendAsync(request, cancellationToken);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
-            throw new InvalidOperationException("情景不存在或无权访问，请检查公开状态和登录授权。");
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (Encoding.UTF8.GetByteCount(json) > 2 * 1024 * 1024)
-            throw new InvalidOperationException("情景 JSON 超过 2 MiB。");
-        var root = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("情景 JSON 无效。");
+        using var request = CreateRequest(HttpMethod.Get,
+            $"{id}/manifest{(version is null ? "" : $"?version={Uri.EscapeDataString(version)}")}");
+        var download = KitopiaPaths.GetTempFilePath($"scenario-{Guid.NewGuid():N}");
+        var path = Path.Combine(download, "scenario.json");
+        try
+        {
+            var manifest = await manager.GetManifestAsync(client, request, "scenario", cancellationToken)
+                ?? throw new InvalidDataException("情景清单请求没有返回签名清单。");
+            if (manifest.ScenarioId != id || version is not null && manifest.Version != version)
+                throw new InvalidDataException("情景签名清单与下载请求不一致。");
+            if (manifest.FileSize > MaximumScenarioBytes) throw new InvalidDataException("情景 JSON 超过 2 MiB。");
+
+            await manager.DownloadAsync(client, manifest, path, null, cancellationToken);
+            await using var verifiedFile = await manager.OpenVerifiedAsync(path, manifest, cancellationToken);
+            if (verifiedFile.Length > MaximumScenarioBytes)
+                throw new InvalidDataException("情景 JSON 超过 2 MiB。");
+            var root = await JsonNode.ParseAsync(verifiedFile,
+                documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false },
+                cancellationToken: cancellationToken) as JsonObject ?? throw new JsonException("情景 JSON 无效。");
+            if (root["Uuid"] is not JsonValue value || !value.TryGetValue<string>(out var sourceUuid) ||
+                !Guid.TryParse(manifest.SourceUuid, out var expectedUuid) ||
+                !Guid.TryParse(sourceUuid, out var actualUuid) || actualUuid != expectedUuid)
+                throw new InvalidDataException("情景内容标识与签名清单不一致。");
+            return root;
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.Unauthorized or
+                                                       HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+        {
+            throw new InvalidOperationException("情景不存在或无权访问，请检查公开状态和登录授权。", exception);
+        }
+        finally
+        {
+            if (Directory.Exists(download)) Directory.Delete(download, true);
+        }
+    }
+
+    public static async Task<CustomScenario> ImportAsync(long id, CancellationToken cancellationToken = default,
+        string? version = null, DownloadManager? manager = null, HttpClient? httpClient = null)
+    {
+        var root = await DownloadScenarioAsync(id, version, httpClient ?? PluginNetworkService.HttpClient,
+            manager ?? DesktopDownloads.Manager, cancellationToken);
         var uuid = PrepareImport(root);
         Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
         var path = KitopiaPaths.GetCustomScenarioFilePath(uuid);

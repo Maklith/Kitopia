@@ -14,7 +14,6 @@ using Fallout.Common.CI.GitHubActions;
 using Fallout.Common.IO;
 using Fallout.Solutions;
 using NuGet.Versioning;
-using Octokit;
 using Serilog;
 using Project = Fallout.Solutions.Project;
 
@@ -70,8 +69,7 @@ partial class Build : FalloutBuild
     [Solution]
     internal readonly Solution Solution;
 
-    internal GitHubClient GitHubClient;
-    internal Release Release;
+    internal GitHubDraftRelease Release;
 
     internal Project AvaloniaProject => Solution.GetProject("Kitopia.Desktop");
     internal AbsolutePath AndroidProjectFile => RootDirectory / "src" / "Mobile" / "Kitopia.Mobile.Android" /
@@ -90,7 +88,7 @@ partial class Build : FalloutBuild
 
     Target Clean => _ => _
         .DependsOn(PackWindows, PackOnnxPlugins, PackAssetPlugins, PackAndroid, PackInstaller)
-        .Executes(() => { });
+        .Executes(PublishReleaseAsync);
 
     Target LocalTest => _ => _
         .DependsOn(RestoreWindows)
@@ -124,13 +122,7 @@ partial class Build : FalloutBuild
         if (!IsRelease || Release is null)
             return;
 
-        using var artifactStream = File.OpenRead(archiveFile);
-        GitHubClient.Repository.Release.UploadAsset(Release, new ReleaseAssetUpload
-        {
-            FileName = archiveFile.Name,
-            ContentType = "application/octet-stream",
-            RawData = artifactStream
-        }).Wait();
+        Release.UploadAsync(archiveFile).GetAwaiter().GetResult();
     }
 
     internal string GetPluginApiKey(string nameSign) => nameSign switch

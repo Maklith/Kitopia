@@ -134,7 +134,7 @@ public sealed class PluginOverallFeatureTests
             "kitopia/search", "kitopia/index", "kitopia/window-switcher", "kitopia/window-topmost",
             "kitopia/mouse-quick", "kitopia/screenshot", "kitopia/ocr", "kitopia/file-locksmith",
             "kitopia/lan-file-share", "kitopia/index-add", "kitopia/device-chat", "kitopia/scenario",
-            "kitopia/hotkey", "kitopia/market", "kitopia/plugin", "kitopia/onnx", "kitopia/index-status",
+            "kitopia/hotkey", "kitopia/market", "kitopia/downloads", "kitopia/plugin", "kitopia/onnx", "kitopia/index-status",
             "kitopia/settings"
         ];
         var screenCaptureActionIds = registry.GetActions(ActionSurface.ScreenCapture)

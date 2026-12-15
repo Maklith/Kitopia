@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Downloads;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 using PluginCore;
@@ -127,19 +128,28 @@ public class PluginNetworkService
 
     internal static async Task<PluginPackage> DownloadPackageAsync(
         string pluginSignName, string version, CancellationToken cancellationToken = default,
-        Action<long, long?>? reportProgress = null)
+        Action<long, long?>? reportProgress = null, DownloadManager? manager = null, HttpClient? client = null)
     {
-        PluginDiscoveryService.ValidatePluginSign(pluginSignName);
+        manager ??= DesktopDownloads.Manager;
+        var download = KitopiaPaths.GetTempFilePath($"plugin-{Guid.NewGuid():N}");
+        var archive = Path.Combine(download, "package.zip");
         var staging = Path.Combine(KitopiaPaths.PluginsDirectory, $".staging-{Guid.NewGuid():N}");
-        var archive = Path.Combine(KitopiaPaths.TempDirectory, $"{Guid.NewGuid():N}.zip");
         try
         {
-            await DownloadArchiveAsync(pluginSignName, version, archive, HttpClient, reportProgress, cancellationToken);
-            await Task.Run(() => ZipFile.ExtractToDirectory(archive, staging), cancellationToken);
+            var manifest = await DownloadArchiveAsync(pluginSignName, version, archive, client ?? HttpClient,
+                reportProgress, cancellationToken, manager);
+            await using (var verifiedArchive = await manager.OpenVerifiedAsync(archive, manifest, cancellationToken))
+                await Task.Run(() => ExtractPackageSafely(verifiedArchive, staging, cancellationToken), cancellationToken);
+
             var package = new PluginPackage(staging, pluginSignName, version);
-            var avatar = await GetAvatarBytesAsync(pluginSignName, cancellationToken);
+            var avatarPath = Path.Combine(staging, "avatar.png");
+            if (!File.Exists(avatarPath))
+            {
+                var avatar = client is null ? await GetAvatarBytesAsync(pluginSignName, cancellationToken)
+                    : await FetchPluginAvatarAsync(pluginSignName, client).WaitAsync(cancellationToken);
+                if (avatar is not null) await File.WriteAllBytesAsync(avatarPath, avatar, cancellationToken);
+            }
             cancellationToken.ThrowIfCancellationRequested();
-            if (avatar is not null) await File.WriteAllBytesAsync(Path.Combine(staging, "avatar.png"), avatar, cancellationToken);
             return package;
         }
         catch
@@ -149,36 +159,84 @@ public class PluginNetworkService
         }
         finally
         {
-            if (File.Exists(archive)) File.Delete(archive);
+            if (Directory.Exists(download)) Directory.Delete(download, true);
         }
     }
 
-    internal static async Task DownloadArchiveAsync(string pluginSignName, string version, string archive,
-        HttpClient client, Action<long, long?>? reportProgress, CancellationToken cancellationToken)
+    internal static async Task<ArtifactManifest> DownloadArchiveAsync(string pluginSignName, string version, string archive,
+        HttpClient client, Action<long, long?>? reportProgress, CancellationToken cancellationToken,
+        DownloadManager? manager = null)
     {
+        PluginDiscoveryService.ValidatePluginSign(pluginSignName);
+        var rid = GetCurrentRuntimeIdentifier();
         using var request = CreateAuthorizedGetRequest(
-            $"download/{Uri.EscapeDataString(GetCurrentRuntimeIdentifier())}/{Uri.EscapeDataString(pluginSignName)}/{Uri.EscapeDataString(version)}");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        HandlePossibleUnauthorized(response.StatusCode);
-        response.EnsureSuccessStatusCode();
-        var totalBytes = response.Content.Headers.ContentLength;
-        reportProgress?.Invoke(0, totalBytes);
-        await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            bufferSize: 81920, useAsync: true);
-        var buffer = new byte[81920];
-        long downloadedBytes = 0;
-        var lastReport = Stopwatch.GetTimestamp();
-        int read;
-        while ((read = await input.ReadAsync(buffer, cancellationToken)) != 0)
+            $"manifest/{rid}/{Uri.EscapeDataString(pluginSignName)}/{Uri.EscapeDataString(version)}");
+        manager ??= DesktopDownloads.Manager;
+        try
         {
-            await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            downloadedBytes += read;
-            if (Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds < 100) continue;
-            reportProgress?.Invoke(downloadedBytes, totalBytes);
-            lastReport = Stopwatch.GetTimestamp();
+            var manifest = await manager.GetManifestAsync(client, request, "plugin", cancellationToken)
+                ?? throw new InvalidDataException("插件清单请求没有返回签名清单。");
+            if (manifest.NameSign != pluginSignName || manifest.Version != version || manifest.RuntimeIdentifier != rid)
+                throw new InvalidDataException("插件签名清单与下载请求不一致。");
+            reportProgress?.Invoke(0, manifest.FileSize);
+            await manager.DownloadAsync(client, manifest, archive, reportProgress, cancellationToken);
+            return manifest;
         }
-        reportProgress?.Invoke(downloadedBytes, totalBytes ?? downloadedBytes);
+        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            HandlePossibleUnauthorized(HttpStatusCode.Unauthorized);
+            throw;
+        }
+    }
+
+    private static void ExtractPackageSafely(Stream archiveStream, string destination, CancellationToken cancellationToken)
+    {
+        // Allow bundled native runtimes and model shards while bounding actual output, including ZIP64 entries.
+        const long maximumExpandedBytes = 4L * 1024 * 1024 * 1024;
+        const int maximumEntries = 10_000;
+        var root = Directory.CreateDirectory(destination).FullName + Path.DirectorySeparatorChar;
+        using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Read, leaveOpen: true);
+        if (archive.Entries.Count > maximumEntries) throw new InvalidDataException("插件压缩包包含过多文件。");
+        long expandedBytes = 0;
+        var buffer = new byte[81920];
+        foreach (var entry in archive.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = entry.FullName.Replace('\\', '/');
+            var isDirectory = name.EndsWith('/');
+            var relativePath = isDirectory ? name[..^1] : name;
+            if (relativePath.Length > 1024 || relativePath.Contains(':') ||
+                relativePath.Split('/').Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ')) ||
+                (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0 ||
+                (entry.ExternalAttributes >> 16 & 0xF000) is not (0 or 0x4000 or 0x8000))
+                throw new InvalidDataException("插件压缩包包含不安全路径。");
+            var path = Path.GetFullPath(relativePath, root);
+            if (!path.StartsWith(root, StringComparison.Ordinal))
+                throw new InvalidDataException("插件压缩包路径越界。");
+            if (entry.Length < 0 || entry.Length > maximumExpandedBytes - expandedBytes)
+                throw new InvalidDataException("插件解压内容超过大小限制。");
+            expandedBytes += entry.Length;
+            if (isDirectory)
+            {
+                if (entry.Length != 0) throw new InvalidDataException("插件压缩包目录条目长度无效。");
+                Directory.CreateDirectory(path);
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var input = entry.Open();
+            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            long copied = 0;
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                copied += read;
+                if (copied > entry.Length)
+                    throw new InvalidDataException("插件压缩包条目超出声明大小。");
+                output.Write(buffer, 0, read);
+            }
+            if (copied != entry.Length) throw new InvalidDataException("插件压缩包条目长度无效。");
+        }
     }
 
     public static async Task<byte[]?> GetAvatarBytesAsync(

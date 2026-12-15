@@ -142,7 +142,7 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
 
         return route switch
         {
-            "home" or "market" or "plugin" or "scenario" or "hotkey" or "onnx/model-manager" or "index/status" or "device/chat" or "settings" => route,
+            "home" or "market" or "plugin" or "scenario" or "hotkey" or "onnx/model-manager" or "downloads" or "index/status" or "device/chat" or "settings" => route,
             _ => null
         };
     }

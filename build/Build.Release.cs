@@ -1,81 +1,102 @@
+#pragma warning disable SYSLIB5006
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
 using Fallout.Common;
-using Fallout.Common.Git;
-using Fallout.Solutions;
 using Fallout.Common.Tools.Git;
-using Fallout.Common.Tools.GitHub;
+using Fallout.Solutions;
+using Kitopia.Feature.Downloads;
 using NuGet.Versioning;
 using Octokit;
-using Serilog;
 
 partial class Build
 {
     Target CreateRelease => _ => _
-        .OnlyWhenDynamic(ShouldCreateRelease)
-        .Executes(() =>
+        .Executes(async () =>
         {
-            var repository = GitRepository.FromUrl("https://github.com/Maklith/Kitopia");
+            if (!IsRelease)
+                throw new InvalidOperationException("GitHubToken is required to prepare a GitHub draft release.");
+            var client = new GitHubClient(new ProductHeaderValue("Kitopia"))
+            {
+                Credentials = new Credentials(GitHubToken)
+            };
             var version = AvaloniaProject.GetProperty("Version");
-            var currentVersion = NuGetVersion.Parse(version);
-            var body = BuildReleaseNotes(repository, currentVersion);
-
-            GitHubClient.Git.Reference.Create(
-                repository.GetGitHubOwner(),
-                repository.GetGitHubName(),
-                new NewReference($"refs/tags/{version}", GitTasks.GitCurrentCommit())).Wait();
-
-            Release = GitHubClient.Repository.Release.Create(
-                repository.GetGitHubOwner(),
-                repository.GetGitHubName(),
-                new NewRelease(version)
-                {
-                    Name = version,
-                    Prerelease = currentVersion.IsPrerelease,
-                    Draft = false,
-                    Body = body
-                }).Result;
+            var commit = GitTasks.GitCurrentCommit();
+            Release = await GitHubDraftRelease.CreateAsync(client, version, commit, async tags =>
+            {
+                var currentVersion = NuGetVersion.Parse(version);
+                var body = await BuildReleaseNotesAsync(client, tags, currentVersion, commit);
+                // Fail early on invalid signing material. Publication re-verifies both actual uploaded manifests.
+                SignInstaller(version, currentVersion.IsPrerelease, body, "win-x64", 1, new string('0', 64));
+                return body;
+            });
         });
 
-    bool ShouldCreateRelease()
+    async Task PublishReleaseAsync()
     {
-        if (!IsRelease)
-            throw new InvalidOperationException(
-                "GitHubToken is required because every package build must create a new GitHub release.");
-
-        GitHubClient = new GitHubClient(new ProductHeaderValue("Kitopia"))
-        {
-            Credentials = new Credentials(GitHubToken)
-        };
-        var repository = GitRepository.FromUrl("https://github.com/Maklith/Kitopia");
-        var version = AvaloniaProject.GetProperty("Version");
-        var tags = GitHubClient.Repository.GetAllTags(repository.GetGitHubOwner(), repository.GetGitHubName()).Result;
-        if (tags.All(tag => tag.Name != version))
-            return true;
-
-        Log.Information("Skipping package build because GitHub tag {Version} already exists", version);
-        return false;
+        if (Release is null)
+            return;
+        using var protocol = OpenReleaseProtocol();
+        await Release.PublishAsync(GitTasks.GitCurrentCommit(), protocol, ReadPolicy(protocol), ReleaseSequence);
     }
 
-    string BuildReleaseNotes(GitRepository repository, NuGetVersion currentVersion)
+    static string Required(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+        ? value : throw new InvalidOperationException($"Missing release setting {name}.");
+
+    static long ReleaseSequence => long.Parse(Required("KITOPIA_RELEASE_SEQUENCE"), CultureInfo.InvariantCulture);
+
+    static ArtifactProtocol OpenReleaseProtocol()
     {
-        var owner = repository.GetGitHubOwner();
-        var name = repository.GetGitHubName();
-        var tags = GitHubClient.Repository.GetAllTags(owner, name).Result;
+        if (!MLDsa.IsSupported) throw new PlatformNotSupportedException("The release runner needs native ML-DSA support.");
+        var rootPath = Required("KITOPIA_RELEASE_ROOT");
+        if (!Path.IsPathFullyQualified(rootPath)) throw new InvalidOperationException("Use an absolute KITOPIA_RELEASE_ROOT path.");
+        return new ArtifactProtocol(File.ReadAllBytes(rootPath));
+    }
+
+    static TrustPolicy ReadPolicy(ArtifactProtocol protocol) => protocol.VerifyPolicy(JsonSerializer.Deserialize<SignedEnvelope>(
+        File.ReadAllBytes(Required("KITOPIA_RELEASE_POLICY")), ArtifactProtocol.Json) ?? throw new JsonException());
+
+    internal static SignedEnvelope SignInstaller(string version, bool prerelease, string notes, string rid,
+        long length, string sha256)
+    {
+        using var protocol = OpenReleaseProtocol();
+        var policy = ReadPolicy(protocol);
+        using var key = MLDsa.ImportEncryptedPkcs8PrivateKey(Required("KITOPIA_SIGNER_PASSWORD"),
+            File.ReadAllBytes(Required("KITOPIA_CLIENT_KEY")));
+        var manifest = new ArtifactManifest(Guid.NewGuid(), "client", version, 1, rid,
+            $"Kitopia{version}_{rid}_Installer.exe", length, sha256, DateTimeOffset.UtcNow)
+        {
+            Product = "kitopia", PackageType = "installer", Channel = prerelease ? "prerelease" : "stable",
+            Sequence = ReleaseSequence,
+            ReleaseNotes = notes
+        };
+        var signed = ArtifactProtocol.SignArtifact(manifest, File.ReadAllBytes(Required("KITOPIA_CLIENT_CERT")), key);
+        protocol.Verify(signed, "client", policy);
+        return signed;
+    }
+
+    static async Task<string> BuildReleaseNotesAsync(GitHubClient client, IReadOnlyList<RepositoryTag> tags,
+        NuGetVersion currentVersion, string currentCommit)
+    {
+        const string owner = GitHubDraftRelease.Owner;
+        const string name = GitHubDraftRelease.Repository;
         if (tags.Count == 0)
             return "无明确更新说明";
 
-        var currentCommit = GitTasks.GitCurrentCommit();
         var previousTag = SelectPreviousReleaseTag(tags, currentVersion);
         var commits = previousTag?.Commit?.Sha is { Length: > 0 } previousCommit
-            ? GitHubClient.Repository.Commit.Compare(owner, name, previousCommit, currentCommit).Result.Commits.Reverse()
-            : GitHubClient.Repository.Commit.GetAll(
+            ? (await client.Repository.Commit.Compare(owner, name, previousCommit, currentCommit)).Commits.Reverse()
+            : await client.Repository.Commit.GetAll(
                 owner,
                 name,
                 new CommitRequest { Sha = currentCommit },
-                new ApiOptions { PageSize = 100, PageCount = 1 }).Result;
+                new ApiOptions { PageSize = 100, PageCount = 1 });
 
         return FormatReleaseNotes(commits);
     }
