@@ -1,6 +1,7 @@
 #pragma warning disable SYSLIB5006
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Feature.Downloads;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -9,6 +10,12 @@ namespace KitopiaTest.Services;
 [TestClass]
 public sealed class ArtifactProtocolTests
 {
+    [TestMethod]
+    public void DesktopDownloads_BuiltAssembly_InitializesManagerWithPinnedRoot()
+    {
+        Assert.IsNotNull(DesktopDownloads.Manager);
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
