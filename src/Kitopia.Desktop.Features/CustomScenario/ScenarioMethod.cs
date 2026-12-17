@@ -339,6 +339,50 @@ public class ScenarioMethod
         {
             switch (Type)
             {
+                case ScenarioMethodType.ForEach:
+                case ScenarioMethodType.Collect:
+                {
+                    pointItem.Input.Add(new ConnectorItem
+                    {
+                        Source = pointItem, Title = "lang.kitopia.stream_input",
+                        InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!)
+                    });
+                    if (Type == ScenarioMethodType.ForEach)
+                    {
+                        pointItem.Title = "lang.kitopia.nodes.for_each";
+                        pointItem.Input.Add(new ConnectorItem
+                        {
+                            Source = pointItem, Title = "lang.kitopia.nodes.for_each.items", BindingName = "items",
+                            InputObject = new CustomScenarioValue(typeof(IReadOnlyList<string>), null!)
+                        });
+                        AddOutput("each", typeof(NodeConnectorClass), "lang.kitopia.nodes.for_each.each");
+                        AddOutput("item", typeof(string), "lang.kitopia.nodes.for_each.item");
+                        AddOutput("index", typeof(int), "lang.kitopia.nodes.for_each.index");
+                        AddOutput("done", typeof(NodeConnectorClass), "lang.kitopia.nodes.for_each.done");
+                        AddOutput("results", typeof(IReadOnlyList<string>), "lang.kitopia.nodes.for_each.results");
+
+                        void AddOutput(string name, Type type, string title) => pointItem.Output.Add(new ConnectorItem
+                        {
+                            Source = pointItem, ConnectorType = ConnectorType.Output, BindingName = name,
+                            Title = title, InputObject = new CustomScenarioValue(type, null!)
+                        });
+                    }
+                    else
+                    {
+                        pointItem.Title = "lang.kitopia.nodes.collect";
+                        pointItem.Input.Add(new ConnectorItem
+                        {
+                            Source = pointItem, Title = "lang.kitopia.nodes.collect.value", BindingName = "value",
+                            InputObject = new CustomScenarioValue(typeof(string), null!)
+                        });
+                        pointItem.Input.Add(new ConnectorItem
+                        {
+                            Source = pointItem, Title = "lang.kitopia.nodes.collect.keep", BindingName = "keep",
+                            InputObject = new CustomScenarioValue(typeof(bool), true) { IsSelf = true }
+                        });
+                    }
+                    break;
+                }
                 case ScenarioMethodType.Action:
                 {
                     pointItem.Title = "执行统一动作";

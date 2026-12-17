@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Windows.TaskEditors;
@@ -70,6 +71,245 @@ public sealed class TaskEditorLayoutTests
         Assert.IsTrue(tail.Location.X > repeat.Location.X + sizes[repeat].Width);
         CollectionAssert.AreEqual(edges, graph.Connections.ToArray());
         WeakReferenceMessenger.Default.UnregisterAll(editor);
+    }
+
+    [TestMethod]
+    public void AutoArrange_ForkAtRowBoundary_KeepsBothBranchesWithFork()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        var chain = new List<ScenarioMethodNode> { (ScenarioMethodNode)graph.Nodes[0] };
+        for (var i = 1; i < 12; i++)
+        {
+            var next = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+            graph.Nodes.Add(next);
+            editor.Connect(chain[^1].Output[0], next.Input[0], false);
+            chain.Add(next);
+        }
+        var fork = chain[5];
+        var branch = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        graph.Nodes.Add(branch);
+        editor.Connect(fork.Output[1], branch.Input[0], false);
+        editor.ArrangeNodes(graph.Nodes.ToDictionary(node => node, _ => new Size(180, 100)), new Size(1500, 500));
+        Assert.IsTrue(chain[^1].Location.Y > chain[0].Location.Y);
+        Assert.IsTrue(chain[6].Location.X > fork.Location.X);
+        Assert.AreEqual(chain[6].Location.X, branch.Location.X);
+        Assert.IsTrue(chain[6].Location.Y < fork.Location.Y && fork.Location.Y < branch.Location.Y);
+        WeakReferenceMessenger.Default.UnregisterAll(editor);
+    }
+
+    [TestMethod]
+    public async Task AutoArrange_LongChain_WrapsInReadingOrderAndRoutesBetweenRows()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = editor };
+            try
+            {
+                var graph = editor.Graph;
+                var previous = (ScenarioMethodNode)graph.Nodes[0];
+                for (var i = 0; i < 23; i++)
+                {
+                    var next = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                    graph.Nodes.Add(next);
+                    editor.Connect(previous.Output[0], next.Input[0], false);
+                    previous = next;
+                }
+                var edges = graph.Connections.ToArray();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var button = window.FindControl<Button>("ArrangeNodesButton")!;
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                void Arrange()
+                {
+                    window.MouseMove(point);
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Arrange();
+                var boxes = canvas.GetVisualDescendants().OfType<BaseNode>().ToDictionary(v =>
+                    (ScenarioNodeBase)v.DataContext!, v => new Rect(v.Location, v.Bounds.Size));
+                Assert.AreEqual(25, boxes.Count);
+                Assert.AreEqual(23, edges.Length);
+                var singleWidth = boxes.Values.Sum(box => box.Width) + (edges.Length - 1) * 96;
+                Assert.IsTrue(boxes.Values.Max(b => b.Right) < singleWidth / 2);
+                Assert.IsTrue(canvas.Zoom > 2 * ((Control)canvas.Parent!).Bounds.Width / singleWidth);
+                foreach (var (node, box) in boxes)
+                    Assert.IsFalse(boxes.Any(p => p.Key != node && p.Value.Intersects(box)));
+                var wraps = 0;
+                var lines = canvas.GetVisualDescendants().OfType<ScenarioConnection>().ToDictionary(c => (ConnectionItem)c.DataContext!);
+                foreach (var edge in edges)
+                {
+                    var from = boxes[edge.Source.Source];
+                    var to = boxes[edge.Target.Source];
+                    if (to.Left > from.Right) continue;
+                    Assert.IsTrue(to.Top > from.Bottom);
+                    var geometry = lines[edge].DefiningGeometry!;
+                    var lane = (from.Bottom + to.Top) / 2;
+                    var pen = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Black, 4);
+                    Assert.IsTrue(Enumerable.Range(8, 35).Any(d => geometry.StrokeContains(pen, new Point(from.Center.X, lane - d))));
+                    Assert.IsTrue(Enumerable.Range(8, 35).Any(d => geometry.StrokeContains(pen, new Point(to.Center.X, lane + d))));
+                    Assert.IsFalse(geometry.StrokeContains(pen, new Point(from.Center.X, lane)));
+                    Assert.IsFalse(geometry.StrokeContains(pen, new Point(to.Center.X, lane)));
+                    wraps++;
+                }
+                Assert.IsTrue(wraps >= 2);
+                var aligned = lines.Values.First(line => line.Target.X > line.Source.X && line.Target.Y == line.Source.Y);
+                var midpoint = new Point((aligned.Source.X + aligned.Target.X) / 2, aligned.Source.Y);
+                var thin = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Black, 2);
+                Assert.IsFalse(aligned.DefiningGeometry!.StrokeContains(thin, midpoint));
+                Assert.IsTrue(Enumerable.Range(4, 10).Any(d => aligned.DefiningGeometry.StrokeContains(thin,
+                    midpoint.WithY(midpoint.Y - d))));
+                editor.IsModified = false;
+                Arrange();
+                Assert.IsFalse(editor.IsModified);
+                foreach (var (node, box) in boxes) Assert.AreEqual(box.Position, node.Location);
+                CollectionAssert.AreEqual(edges, graph.Connections.ToArray());
+
+                // Drag away from the canvas edges, where Nodify intentionally auto-pans.
+                var wrap = edges.Where(e => boxes[e.Target.Source].Left < boxes[e.Source.Source].Left).ElementAt(1);
+                var moved = wrap.Source.Source;
+                var view = canvas.GetVisualDescendants().OfType<BaseNode>().Single(v => v.DataContext == moved);
+                var origin = view.TranslatePoint(new Point(50, 15), window)!.Value;
+                var destination = origin.WithX(origin.X - 18);
+                var camera = (canvas.Zoom, canvas.OffsetX, canvas.OffsetY);
+                window.MouseMove(origin);
+                window.MouseDown(origin, MouseButton.Left);
+                window.MouseMove(destination, RawInputModifiers.LeftMouseButton);
+                window.MouseUp(destination, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreNotEqual(boxes[moved].Position, moved.Location);
+                Assert.AreEqual(camera, (canvas.Zoom, canvas.OffsetX, canvas.OffsetY));
+                var between = (boxes[moved].Bottom + boxes[wrap.Target.Source].Top) / 2;
+                var stroke = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Black, 4);
+                Assert.IsTrue(Enumerable.Range(8, 35).Any(d => lines[wrap].DefiningGeometry!.StrokeContains(stroke,
+                    new Point(boxes[wrap.Target.Source].Center.X, between + d))));
+            }
+            finally
+            {
+                editor.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Connect_AfterArrange_RoutesNewDataWireWithoutMovingView()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 720, DataContext = editor };
+            try
+            {
+                var graph = editor.Graph;
+                var start = (ScenarioMethodNode)graph.Nodes[0];
+                var middle = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                var end = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+                graph.Nodes.Add(middle);
+                graph.Nodes.Add(end);
+                var flag = new ConnectorItem
+                {
+                    Source = start, ConnectorType = ConnectorType.Output, Title = "Flag",
+                    InputObject = new CustomScenarioValue(typeof(bool), false)
+                };
+                start.Output.Add(flag);
+                editor.Connect(start.Output[0], middle.Input[0], false);
+                editor.Connect(middle.Output[0], end.Input[0], false);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                var button = window.FindControl<Button>("ArrangeNodesButton")!;
+                button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                var positions = graph.Nodes.Select(n => n.Location).ToArray();
+                var camera = (canvas.Zoom, canvas.OffsetX, canvas.OffsetY);
+
+                editor.Connect(flag, end.Input[1], false);
+                Dispatcher.UIThread.RunJobs();
+                var line = canvas.GetVisualDescendants().OfType<ScenarioConnection>().Single(c =>
+                    c.DataContext is ConnectionItem edge && edge.Source == flag);
+                Assert.IsTrue(line.Opacity < 1);
+                Assert.IsTrue(line.DefiningGeometry!.Bounds.Top < positions.Min(p => p.Y));
+                Assert.AreEqual(camera, (canvas.Zoom, canvas.OffsetX, canvas.OffsetY));
+                CollectionAssert.AreEqual(positions, graph.Nodes.Select(n => n.Location).ToArray());
+            }
+            finally
+            {
+                editor.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Preview_ExistingRows_FitsAndRoutesWithoutRearranging()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel { IsPreview = true };
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = editor };
+            using var graph = editor.Graph;
+            var start = (ScenarioMethodNode)graph.Nodes[0];
+            var next = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+            graph.Nodes.Add(next);
+            editor.Connect(start.Output[0], next.Input[0], false);
+            start.Location = new Point(2100, 100);
+            graph.Nodes[1].Location = new Point(100, 100);
+            next.Location = new Point(100, 900);
+            Dispatcher.UIThread.RunJobs(); // Drain changes made while constructing the source graph.
+            var positions = graph.Nodes.Select(n => n.Location).ToArray();
+            var canvas = window.FindControl<NodifyEditor>("Editor")!;
+            try
+            {
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    using var snapshot = ScenarioDraft.Copy(graph);
+                    window.LoadPreview(snapshot, arrange: false);
+                    if (pass == 0) window.Show();
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    CollectionAssert.AreEqual(positions, snapshot.Nodes.Select(n => n.Location).ToArray());
+                    Assert.IsFalse(editor.IsModified);
+                    var views = canvas.GetVisualDescendants().OfType<BaseNode>().ToArray();
+                    Assert.HasCount(3, views);
+                    var bottom = views.Where(v => v.Location.Y == 100).Max(v => v.Location.Y + v.Bounds.Height);
+                    var line = canvas.GetVisualDescendants().OfType<ScenarioConnection>().Single();
+                    var pen = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Black, 4);
+                    Assert.IsTrue(Enumerable.Range(8, 35).Any(d => line.DefiningGeometry!.StrokeContains(pen,
+                        new Point(500, (bottom + 900) / 2 + d))));
+                    if (pass == 0)
+                    {
+                        var viewport = (Control)canvas.Parent!;
+                        foreach (var view in views)
+                        {
+                            var origin = view.TranslatePoint(default, viewport)!.Value;
+                            Assert.IsTrue(new Rect(viewport.Bounds.Size).Contains(new Rect(origin, view.Bounds.Size * canvas.Zoom)));
+                        }
+                        canvas.Zoom = 0.75;
+                    }
+                    else Assert.AreEqual(0.75, canvas.Zoom);
+                }
+            }
+            finally
+            {
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
     }
 
     [TestMethod]

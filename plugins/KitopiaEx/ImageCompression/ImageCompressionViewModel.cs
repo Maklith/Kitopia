@@ -43,7 +43,7 @@ public sealed partial class ImageCompressionViewModel : ObservableObject, IDispo
         [ImageCompressionFormat.Original, ImageCompressionFormat.WebP, ImageCompressionFormat.JPEG, ImageCompressionFormat.PNG];
     public bool IsEmpty => Items.Count == 0;
     public bool HasOutputDirectory => !IsEmpty || !string.IsNullOrWhiteSpace(OutputDirectory);
-    public bool CanStart => !_disposed && !IsBusy && !IsAdding && !IsEmpty && FfmpegAvailable;
+    public bool CanStart => !_disposed && !IsBusy && !IsAdding && !IsEmpty && FfmpegAvailable && NameError == null;
     public bool CanEdit => !_disposed && !IsBusy && !IsAdding;
     public bool IsQualityMode { get => Mode == ImageCompressionMode.Quality; set { if (value) Mode = ImageCompressionMode.Quality; } }
     public bool IsTargetMode { get => Mode == ImageCompressionMode.TargetSize; set { if (value) Mode = ImageCompressionMode.TargetSize; } }
@@ -99,7 +99,21 @@ public sealed partial class ImageCompressionViewModel : ObservableObject, IDispo
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasOutputDirectory))]
     private string _outputDirectory = "";
+    [ObservableProperty] private string _outputNameFormat = ImageCompressionOptions.DefaultNameFormat;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    private string? _nameError;
     [ObservableProperty] private bool _skipLarger = true;
+
+    partial void OnOutputNameFormatChanged(string value)
+    {
+        try
+        {
+            OutputFileName.ValidateImageTemplate(value);
+            NameError = null;
+        }
+        catch (ArgumentException error) { NameError = error.Message; }
+    }
 
     partial void OnFormatChanged(ImageCompressionFormat value)
     {
@@ -214,7 +228,7 @@ public sealed partial class ImageCompressionViewModel : ObservableObject, IDispo
         {
             Mode = Mode, Format = Format, Lossless = Lossless, Quality = Quality, TargetPercent = TargetPercent,
             ResizePercent = ResizePercent, MaxDimension = MaxDimension, OutputDirectory = OutputDirectory,
-            SkipLarger = SkipLarger
+            OutputNameFormat = OutputNameFormat, SkipLarger = SkipLarger
         };
         IsBusy = true;
         Message = "";
@@ -236,9 +250,13 @@ public sealed partial class ImageCompressionViewModel : ObservableObject, IDispo
                 ProgressText = Lang.Format("lang.kitopiaex.compression.progress", ProcessedCount + 1, Items.Count, item.FileName);
                 try
                 {
-                    var itemOptions = item.IsTemporary && string.IsNullOrWhiteSpace(options.OutputDirectory)
-                        ? options with { OutputDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") }
-                        : options;
+                    var itemOptions = options with
+                    {
+                        Index = ProcessedCount + 1,
+                        OutputDirectory = item.IsTemporary && string.IsNullOrWhiteSpace(options.OutputDirectory)
+                            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
+                            : options.OutputDirectory
+                    };
                     var result = await _compressor.CompressAsync(item.SourcePath, itemOptions, cancellationToken);
                     item.OriginalBytes = result.OriginalBytes;
                     item.OutputBytes = result.OutputBytes;

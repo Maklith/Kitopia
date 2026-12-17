@@ -5,6 +5,10 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 
 internal static class ScenarioGraph
 {
+    internal static bool CanAssign(Type source, Type target) => source == typeof(NodeConnectorClass) || target == typeof(NodeConnectorClass)
+        ? source == target
+        : source == typeof(object) || target.IsAssignableFrom(source) || source == typeof(int) && target == typeof(double);
+
     public static bool CanConnect(ConnectorItem source, ConnectorItem target)
     {
         if (source.Source == target.Source ||
@@ -15,13 +19,7 @@ internal static class ScenarioGraph
         if (source.ConnectorType == ConnectorType.Input || target.ConnectorType == ConnectorType.Output)
             (source, target) = (target, source);
 
-        var sourceType = source.InputObject.SerializeType;
-        var targetType = target.InputObject.SerializeType;
-        if (sourceType == typeof(NodeConnectorClass) || targetType == typeof(NodeConnectorClass))
-            return sourceType == targetType;
-
-        return !target.OnlySelfInput && (sourceType == typeof(object) || targetType.IsAssignableFrom(sourceType) ||
-            sourceType == typeof(int) && targetType == typeof(double));
+        return !target.OnlySelfInput && CanAssign(source.InputObject.SerializeType, target.InputObject.SerializeType);
     }
 
     public static bool HasCycle(IEnumerable<ConnectionItem> connections)

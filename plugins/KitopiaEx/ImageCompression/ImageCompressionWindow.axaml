@@ -252,6 +252,26 @@
                                 <TextBlock Classes="icon" Text="&#xf418;" />
                             </Button>
                         </Grid>
+                        <TextBlock Text="{DynamicResource lang.kitopiaex.compression.output_name_format}" />
+                        <Grid ColumnDefinitions="*,32" ColumnSpacing="6">
+                            <TextBox Name="OutputNameBox" Text="{Binding OutputNameFormat}" MaxLength="512"
+                                     ToolTip.Tip="{DynamicResource lang.kitopiaex.compression.name_hint}" />
+                            <Button Name="NamePresets" Grid.Column="1" Classes="tool standard"
+                                    ToolTip.Tip="{DynamicResource lang.kitopiaex.compression.name_presets}">
+                                <TextBlock Classes="icon" Text="&#xf2a4;" />
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuItem Header="{}{name}" Click="NamePreset_Click" />
+                                        <MenuItem Header="{x:Static vm:ImageCompressionOptions.DefaultNameFormat}" Click="NamePreset_Click" />
+                                        <MenuItem Header="{}{index:000}_{name}" Click="NamePreset_Click" />
+                                        <MenuItem Header="{}{name}_{width}x{height}" Click="NamePreset_Click" />
+                                        <MenuItem Header="{}{date:yyyyMMdd}_{name}" Click="NamePreset_Click" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
+                        <TextBlock Text="{Binding NameError}" IsVisible="{Binding NameError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SemiColorDanger}" />
                         <CheckBox IsChecked="{Binding SkipLarger}" Content="{DynamicResource lang.kitopiaex.compression.skip_larger}" />
                     </StackPanel>
                 </StackPanel>

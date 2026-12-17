@@ -2,6 +2,7 @@
 
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -18,6 +19,43 @@ namespace Kitopia.Desktop.Services;
 
 public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenService
 {
+    private readonly Dictionary<string, TaskEditor> _previews = new();
+
+    public bool IsEditing(CustomScenarioModel scenario) =>
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+        desktop.Windows.OfType<TaskEditor>().Any(window => window.DataContext is TaskEditorViewModel editor &&
+            !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid);
+
+    public void Preview(string draftId, Func<CustomScenarioModel> snapshot, bool open) =>
+        Preview(draftId, snapshot, open, arrange: false);
+
+    public void Preview(string draftId, Func<CustomScenarioModel> snapshot, bool open, bool arrange)
+    {
+        if (!_previews.TryGetValue(draftId, out var window))
+        {
+            if (!open) return;
+            window = services.GetRequiredService<TaskEditor>();
+            var model = (TaskEditorViewModel)window.DataContext!;
+            model.IsPreview = true;
+            window.Closed += (_, _) =>
+            {
+                _previews.Remove(draftId);
+                model.Scenario.Dispose();
+            };
+            _previews.Add(draftId, window);
+        }
+        var previous = ((TaskEditorViewModel)window.DataContext!).Scenario;
+        window.LoadPreview(snapshot(), arrange);
+        previous.Dispose();
+        if (!window.IsVisible) window.Show();
+        if (open) window.Activate();
+    }
+
+    public void ClosePreview(string draftId)
+    {
+        if (_previews.TryGetValue(draftId, out var window)) window.Close();
+    }
+
     public void Open()
     {
         Dispatcher.UIThread.Post(() =>
@@ -32,7 +70,7 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
         {
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
                 desktop.Windows.OfType<TaskEditor>().FirstOrDefault(window =>
-                    window.DataContext is TaskEditorViewModel editor && editor.Scenario.Uuid == scenario.Uuid) is { } existing)
+                    window.DataContext is TaskEditorViewModel editor && !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid) is { } existing)
             {
                 if (existing.WindowState == WindowState.Minimized)
                     existing.WindowState = WindowState.Normal;

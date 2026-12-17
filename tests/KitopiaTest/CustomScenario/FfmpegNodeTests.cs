@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.Services.Plugin;
 using KitopiaEx.CustomScenarioMethods;
 using KitopiaEx.ImageCompression;
 using KitopiaEx.VideoCompression;
@@ -8,6 +11,7 @@ using KitopiaTest.Services;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
+using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
 using PluginCore.Media;
 using ExtensionPlugin = KitopiaEx.KitopiaEx;
@@ -86,6 +90,28 @@ public sealed class FfmpegNodeTests
     }
 
     [TestMethod]
+    [DataRow(nameof(FfmpegNodes.CompressImage))]
+    [DataRow(nameof(FfmpegNodes.CompressImages))]
+    [DataRow(nameof(FfmpegNodes.CompressPicture))]
+    public void ImageNode_LegacyInputs_AppendNamingWithoutMovingExistingPorts(string methodName)
+    {
+        var method = typeof(FfmpegNodes).GetMethod(methodName)!;
+        using var services = new ServiceCollection().AddSingleton<FfmpegNodes>().BuildServiceProvider();
+        var node = new ScenarioMethod(method, new PluginLocalInfo(), method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+            ScenarioMethodType.PluginMethod, services).GenerateNode();
+        node.Input.RemoveAt(9);
+        var directory = node.Input[8];
+        directory.InputObject.Value = _directory;
+        ((IJsonOnDeserialized)node).OnDeserialized();
+        ((IJsonOnDeserialized)node).OnDeserialized();
+        Assert.HasCount(10, node.Input);
+        Assert.AreSame(directory, node.Input[8]);
+        Assert.AreEqual(_directory, directory.InputObject.Value);
+        Assert.AreEqual("outputNameFormat", node.Input[9].BindingName);
+        Assert.AreEqual("{name}_compressed", node.Input[9].InputObject.Value);
+    }
+
+    [TestMethod]
     public async Task Export_InvalidPathsAndParameters_FailBeforeStartingTools()
     {
         var input = Path.Combine(_directory, "source.mp4");
@@ -123,8 +149,11 @@ public sealed class FfmpegNodeTests
         Assert.AreEqual(128, pixels.Width);
         var original = Path.GetFileNameWithoutExtension(first).Replace("_compressed", "") + ".png";
         Assert.IsFalse(File.Exists(Path.Combine(Path.GetTempPath(), original)));
-        var second = await _nodes.CompressPicture(image, ImageCompressionFormat.PNG, lossless: true, outputDirectory: output);
-        var files = await _nodes.CompressImages([first, second], ImageCompressionFormat.JPEG);
+        var second = await _nodes.CompressPicture(image, ImageCompressionFormat.PNG, lossless: true, outputDirectory: output,
+            outputNameFormat: "截图_{width}x{height}");
+        Assert.AreEqual("截图_128x64.png", Path.GetFileName(second));
+        var files = await _nodes.CompressImages([first, second], ImageCompressionFormat.JPEG, outputNameFormat: "{index:000}_{name}");
+        Assert.AreEqual("002_截图_128x64.jpg", Path.GetFileName(files[1]));
         Assert.AreEqual(2, files.Count);
         using var small = Cv2.ImRead(files[0]);
         using var large = Cv2.ImRead(files[1]);

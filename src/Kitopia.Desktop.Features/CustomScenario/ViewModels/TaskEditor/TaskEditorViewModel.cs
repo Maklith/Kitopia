@@ -36,7 +36,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private bool _isModified;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Graph))]
-    private ScenarioModel _scenario = new() { IsActive = true };
+    private ScenarioModel _scenario = ScenarioGraphEditing.Create();
+    [ObservableProperty] private bool _isPreview;
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
 
@@ -84,46 +85,14 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     public TaskEditorViewModel()
     {
+        Scenario.IsActive = true;
         InputValues.PropertyChanged += OnScenarioInputsChanged;
         foreach (var option in ActionSurfaceOptions)
             option.PropertyChanged += OnActionSurfaceOptionChanged;
         RefreshActionSurfaceOptions();
 
         PendingConnection = new PendingConnectionViewModel(this);
-        var nodify2 = new ScenarioMethodNode
-        {
-            Title = "lang.kitopia.nodes.start",
-            ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default)
-        };
-        nodify2.Output = [
-            new ConnectorItem {
-                ConnectorType = ConnectorType.Output,
-                Source = nodify2,
-                InputObject = new CustomScenarioValue {
-                    SerializeType = typeof(NodeConnectorClass)
-                },
-                Title = "lang.kitopia.start"
-            }
-        ];
-        Graph.Nodes.Add(nodify2);
-        var nodify3 = new ScenarioMethodNode
-        {
-            Title = "lang.kitopia.nodes.repeat",
-            ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Default),
-            Location = new Point(0, 230)
-        };
-        nodify3.Output = [
-            new() {
-                ConnectorType = ConnectorType.Output,
-                Source = nodify3,
-                InputObject = new CustomScenarioValue {
-                    SerializeType = typeof(NodeConnectorClass)
-                },
-                Title = "lang.kitopia.start"
-            }
-        ];
-        Graph.Nodes.Add(nodify3);
-        
+
         WeakReferenceMessenger.Default.Register<CustomScenarioChangeMsg>(this,
             (a, e) =>
             {
@@ -168,44 +137,36 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
                     }
 
-                    if (e.ScenarioMethodNode.Output.Count == value) return;
-
-                    while (e.ScenarioMethodNode.Output.Count != value)
-                        if (e.ScenarioMethodNode.Output.Count > value)
-                        {
-                            var connectorItem = e.ScenarioMethodNode.Output[^1];
-                            var connectionItems = Graph.Connections
-                                .Where(connectionItem =>
-                                    connectionItem.Source == connectorItem)
-                                .ToList();
-                            foreach (var connectionItem in connectionItems)
-                                RemoveConnection(connectionItem);
-
-                            e.ScenarioMethodNode.Output.Remove(connectorItem);
-                        }
-                        else
-                        {
-                            e.ScenarioMethodNode.Output.Add(new ConnectorItem
-                            {
-                                Source = e.ScenarioMethodNode,
-                                InputObject = new CustomScenarioValue
-                                {
-                                    SerializeType = typeof(NodeConnectorClass)
-                                },
-                                Title = "lang.kitopia.stream_output",
-                                ConnectorType = ConnectorType.Output
-                            });
-                        }
+                    ResizeOutputs(Graph, e.ScenarioMethodNode, value.Value);
                 }
 
                 if (e.ScenarioMethodNode is { ScenarioMethod.HasLocalItemInputs: true } node &&
                     e.ConnectorItem == node.Input[1] && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected)
-                    SynchronizeLocalItemInputs(node);
+                    SynchronizeLocalItemInputs(Graph, node);
             });
         
     }
 
-    private void SynchronizeLocalItemInputs(ScenarioMethodNode node)
+    internal static void ResizeOutputs(ScenarioModel graph, ScenarioMethodNode node, int count)
+    {
+        while (node.Output.Count > count)
+        {
+            var port = node.Output[^1];
+            foreach (var edge in graph.Connections.Where(edge => edge.Source == port).ToArray())
+                RemoveConnection(graph, edge);
+            node.Output.RemoveAt(node.Output.Count - 1);
+        }
+        while (node.Output.Count < count)
+            node.Output.Add(new ConnectorItem
+            {
+                Source = node,
+                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!),
+                Title = "lang.kitopia.stream_output",
+                ConnectorType = ConnectorType.Output
+            });
+    }
+
+    internal static void SynchronizeLocalItemInputs(ScenarioModel graph, ScenarioMethodNode node)
     {
         var onlyKey = node.Input[1].InputObject.Value as string;
         var child = onlyKey?.StartsWith("CustomScenario:", StringComparison.Ordinal) == true
@@ -235,18 +196,18 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 !value.SerializeType.IsInstanceOfType(parameter.InputObject.Value))
                 parameter.InputObject.Value = null;
 
-            foreach (var connection in Graph.Connections.Where(connection =>
+            foreach (var connection in graph.Connections.Where(connection =>
                          connection.Target == parameter &&
                          !ScenarioGraph.CanConnect(connection.Source, parameter)).ToArray())
-                RemoveConnection(connection);
+                RemoveConnection(graph, connection);
         }
 
         while (node.Input.Count > parameterCount + 2)
         {
             var parameter = node.Input[^1];
-            foreach (var connection in Graph.Connections.Where(connection =>
+            foreach (var connection in graph.Connections.Where(connection =>
                          connection.Source == parameter || connection.Target == parameter).ToArray())
-                RemoveConnection(connection);
+                RemoveConnection(graph, connection);
             node.Input.RemoveAt(node.Input.Count - 1);
         }
     }
@@ -298,10 +259,18 @@ public partial class TaskEditorViewModel : ObservableRecipient
         Graph.Nodes.Add(methodNode);
     }
 
-    public Size ArrangeNodes(IReadOnlyDictionary<ScenarioNodeBase, Size> sizes)
+    public Size ArrangeNodes(IReadOnlyDictionary<ScenarioNodeBase, Size> sizes, Size viewport = default)
     {
-        const double margin = 32, columnGap = 96, rowGap = 40;
-        var graph = Graph;
+        var (size, changed) = ArrangeNodes(Graph, sizes, viewport);
+        if (changed && !IsPreview) IsModified = true;
+        return size;
+    }
+
+    internal static (Size Size, bool Changed) ArrangeNodes(ScenarioModel graph,
+        IReadOnlyDictionary<ScenarioNodeBase, Size> sizes, Size viewport = default)
+    {
+        const double margin = 32, columnGap = 96, rowGap = 40, bandGap = 120;
+        var aspect = viewport.Height > 0 ? viewport.Width / viewport.Height : 1.6;
         var remaining = graph.Nodes.ToHashSet();
         var edges = graph.Connections.Where(c => remaining.Contains(c.Source.Source) && remaining.Contains(c.Target.Source));
         var outgoing = edges.ToLookup(c => c.Source.Source);
@@ -346,7 +315,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
             var pending = component.ToDictionary(n => n, n => incoming[n].Count());
             var ready = new Queue<ScenarioNodeBase>(component.Where(n => pending[n] == 0));
-            var columns = new List<(List<ScenarioNodeBase> Nodes, double Height)>();
+            var columns = new List<(List<ScenarioNodeBase> Nodes, double Width, double Height)>();
             while (pending.Count > 0)
             {
                 // Follow unresolved predecessors into a cycle so downstream nodes stay on the right.
@@ -370,22 +339,85 @@ public partial class TaskEditorViewModel : ObservableRecipient
                         if (pending.ContainsKey(next) && --pending[next] == 0) ready.Enqueue(next);
                     }
                 }
-                columns.Add((column, column.Sum(n => sizes[n].Height) + rowGap * (column.Count - 1)));
+                columns.Add((column, column.Max(n => sizes[n].Width),
+                    column.Sum(n => sizes[n].Height) + rowGap * (column.Count - 1)));
             }
 
-            var height = columns.Max(c => c.Height);
-            var x = margin;
-            foreach (var column in columns)
+            // Prefer a break before a fork or after a join over wrapping several flow wires.
+            var breaks = new double[columns.Count + 1];
+            for (var i = 0; i < columns.Count; i++)
             {
-                var y = top + (height - column.Height) / 2;
-                foreach (var node in column.Nodes)
+                foreach (var node in columns[i].Nodes)
                 {
-                    Place(node, x, y);
-                    y += sizes[node].Height + rowGap;
+                    foreach (var edge in outgoing[node])
+                        breaks[i + 1] += edge.Source.InputObject.SerializeType == typeof(NodeConnectorClass) ? 360 : 70;
+                    foreach (var edge in incoming[node])
+                        breaks[i + 1] -= edge.Source.InputObject.SerializeType == typeof(NodeConnectorClass) ? 360 : 70;
                 }
-                x += column.Nodes.Max(n => sizes[n].Width) + columnGap;
+                breaks[i + 1] += breaks[i];
             }
-            top += height + 2 * rowGap;
+
+            // Try balanced rows of whole columns. Score actual extents, not node counts:
+            // tall branches and wide plugin controls otherwise dominate the fitted zoom.
+            var width = columns.Sum(c => c.Width + columnGap);
+            var tallest = columns.Max(c => c.Height);
+            var best = Math.Max(width - columnGap, tallest * aspect);
+            List<(int End, double Height)> bands = [(columns.Count, tallest)];
+            for (var count = 2; columns.Count > 6 && count <= columns.Count / 3 &&
+                 (tallest + (count - 1) * bandGap) * aspect < best; count++)
+            {
+                var candidate = new List<(int End, double Height)>(count);
+                double widest = 0, totalHeight = -bandGap, left = width;
+                var end = 0;
+                for (var rows = count; rows > 0; rows--)
+                {
+                    var goal = left / rows;
+                    double used = 0, height = 0;
+                    var penalty = double.PositiveInfinity;
+                    double span = 0, peak = 0;
+                    for (var i = end; i <= columns.Count - rows; i++)
+                    {
+                        var column = columns[i];
+                        span += column.Width + columnGap;
+                        peak = Math.Max(peak, column.Height);
+                        if (rows == 1 && i + 1 < columns.Count) continue;
+                        var deviation = Math.Abs(span - goal);
+                        if (span > goal && deviation > penalty) break;
+                        var cost = deviation + Math.Max(0, breaks[i + 1]);
+                        if (cost >= penalty) continue;
+                        penalty = cost;
+                        end = i + 1;
+                        used = span;
+                        height = peak;
+                    }
+                    left -= used;
+                    widest = Math.Max(widest, used - columnGap);
+                    totalHeight += height + bandGap;
+                    candidate.Add((end, height));
+                }
+                var score = Math.Max(widest, totalHeight * aspect);
+                if (score >= best) continue;
+                best = score;
+                bands = candidate;
+            }
+
+            var index = 0;
+            foreach (var band in bands)
+            {
+                var x = margin;
+                for (; index < band.End; index++)
+                {
+                    var column = columns[index];
+                    var y = top + (band.Height - column.Height) / 2;
+                    foreach (var node in column.Nodes)
+                    {
+                        Place(node, x, y);
+                        y += sizes[node].Height + rowGap;
+                    }
+                    x += column.Width + columnGap;
+                }
+                top += band.Height + bandGap;
+            }
         }
 
         if (loose.Count > 0)
@@ -402,8 +434,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 top = bottom + rowGap;
             }
         }
-        if (changed) IsModified = true;
-        return new Size(right + margin, bottom + margin);
+        return (new Size(right + margin, bottom + margin), changed);
     }
 
     [RelayCommand]
@@ -420,33 +451,31 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelNode(ScenarioNodeBase scenarioMethodNode)
     {
-        IsModified = true;
-        var indexOf = Graph.Nodes.IndexOf(scenarioMethodNode);
-        if (indexOf is 0 or 1) return;
+        if (RemoveNode(Graph, scenarioMethodNode)) IsModified = true;
+    }
 
-        var connectionItems = Graph.Connections
-            .Where(e => e.Source.Source == scenarioMethodNode || e.Target.Source == scenarioMethodNode)
-            .ToList();
-        foreach (var connectionItem in connectionItems)
-            RemoveConnection(connectionItem);
-
-        Graph.Nodes.Remove(scenarioMethodNode);
+    internal static bool RemoveNode(ScenarioModel graph, ScenarioNodeBase node)
+    {
+        if (graph.Nodes.IndexOf(node) < 2) return false;
+        foreach (var edge in graph.Connections.Where(e => e.Source.Source == node || e.Target.Source == node).ToArray())
+            RemoveConnection(graph, edge);
+        return graph.Nodes.Remove(node);
     }
 
     [RelayCommand]
     private void DelConnection(ConnectionItem connection)
     {
-        RemoveConnection(connection);
+        RemoveConnection(Graph, connection);
         IsModified = true;
         ToFirstVerify();
     }
 
-    private void RemoveConnection(ConnectionItem connection)
+    internal static void RemoveConnection(ScenarioModel graph, ConnectionItem connection)
     {
-        Graph.Connections.Remove(connection);
-        connection.Source.IsConnected = Graph.Connections.Any(edge =>
+        graph.Connections.Remove(connection);
+        connection.Source.IsConnected = graph.Connections.Any(edge =>
             edge.Source == connection.Source || edge.Target == connection.Source);
-        connection.Target.IsConnected = Graph.Connections.Any(edge =>
+        connection.Target.IsConnected = graph.Connections.Any(edge =>
             edge.Source == connection.Target || edge.Target == connection.Target);
     }
 
@@ -465,8 +494,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private bool SaveScenario()
     {
-        var selected = ActionSurfaceOptions.Where(option => option.IsSelected)
-            .Aggregate(ActionSurface.None, (surfaces, option) => surfaces | option.Surface);
+        if (IsPreview) return false;
+        var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
         if (!Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
                 new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), _graphDraft)) return false;
         if (_graphDraft != null)
@@ -532,7 +561,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         for (var i = connections.Count - 1; i >= 0; i--)
         {
             var connection = connections[i];
-            RemoveConnection(connection);
+            RemoveConnection(Graph, connection);
             IsModified = true;
         }
 
@@ -565,7 +594,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         foreach (var scenarioConnection in Graph.Connections) scenarioConnection.Init(SplitConnection);
         foreach (var node in Graph.Nodes.OfType<ScenarioMethodNode>().Where(node =>
                      node.ScenarioMethod.HasLocalItemInputs && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
-            SynchronizeLocalItemInputs(node);
+            SynchronizeLocalItemInputs(Graph, node);
     }
 
     [RelayCommand]
@@ -600,21 +629,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
             IsModified = true;
             if (option.IsSelected)
-            {
-                var inputTypes = InputValues.Values.Select(input => input.SerializeType).ToArray();
-                foreach (var (name, type) in GetMissingEntryInputs(option.Surface, inputTypes))
-                {
-                    var inputName = name;
-                    var suffix = 2;
-                    while (InputValues.ContainsKey(inputName)) inputName = name + suffix++;
-                    _autoCreatedInputNames.Add(inputName);
-                    InputValues.Add(inputName, new CustomScenarioValue(type, null!));
-                }
-            }
+                AddEntryInputs(option.Surface, InputValues, _autoCreatedInputNames);
             else
-            {
-                RemoveUnusedAutoCreatedInputs();
-            }
+                RemoveUnusedAutoCreatedInputs(SelectedEntries, InputValues, _autoCreatedInputNames);
         }
         finally
         {
@@ -640,19 +657,34 @@ public partial class TaskEditorViewModel : ObservableRecipient
         IReadOnlyList<Type> inputTypes) => GetEntryInputs(surface)
         .Where(input => !inputTypes.Any(type => CanReuseInput(type, input.Type)));
 
-    private void RemoveUnusedAutoCreatedInputs()
-    {
-        var requiredTypes = ActionSurfaceOptions.Where(option => option.IsSelected)
-            .SelectMany(option => GetEntryInputs(option.Surface))
-            .Select(input => input.Type)
-            .ToArray();
+    private IEnumerable<ActionSurface> SelectedEntries =>
+        ActionSurfaceOptions.Where(option => option.IsSelected).Select(option => option.Surface);
 
-        foreach (var name in _autoCreatedInputNames.ToArray())
+    internal static void AddEntryInputs(ActionSurface surface, ObservableDictionary<string, CustomScenarioValue> inputs,
+        HashSet<string> autoCreated)
+    {
+        var inputTypes = inputs.Values.Select(input => input.SerializeType).ToArray();
+        foreach (var (name, type) in GetMissingEntryInputs(surface, inputTypes))
         {
-            if (InputValues.TryGetValue(name, out var input) &&
+            var inputName = name;
+            var suffix = 2;
+            while (inputs.ContainsKey(inputName)) inputName = name + suffix++;
+            autoCreated.Add(inputName);
+            inputs.Add(inputName, new CustomScenarioValue(type, null!));
+        }
+    }
+
+    internal static void RemoveUnusedAutoCreatedInputs(IEnumerable<ActionSurface> selected,
+        ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreated)
+    {
+        var requiredTypes = selected.SelectMany(GetEntryInputs).Select(input => input.Type).ToArray();
+
+        foreach (var name in autoCreated.ToArray())
+        {
+            if (inputs.TryGetValue(name, out var input) &&
                 requiredTypes.Any(type => CanReuseInput(input.SerializeType, type))) continue;
-            _autoCreatedInputNames.Remove(name);
-            InputValues.Remove(name);
+            autoCreated.Remove(name);
+            inputs.Remove(name);
         }
     }
 
@@ -676,7 +708,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             {
                 foreach (var option in ActionSurfaceOptions)
                     if ((compatible & option.Surface) == 0) option.IsSelected = false;
-                RemoveUnusedAutoCreatedInputs();
+                RemoveUnusedAutoCreatedInputs(SelectedEntries, InputValues, _autoCreatedInputNames);
             }
             finally
             {
@@ -688,8 +720,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
         SynchronizeEntryPorts();
         CanRunManually = (compatible & ActionSurface.Home) != 0;
-        var selected = ActionSurfaceOptions.Where(option => option.IsSelected)
-            .Aggregate(ActionSurface.None, (surfaces, option) => surfaces | option.Surface);
+        var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
         foreach (var option in ActionSurfaceOptions)
         {
             option.IsCompatible = (compatible & option.Surface) != 0;
@@ -712,45 +743,57 @@ public partial class TaskEditorViewModel : ObservableRecipient
              start.Output.Any(port => port.BindingName is { } name &&
                  (!InputValues.TryGetValue(name, out var input) || input.SerializeType != port.InputObject.SerializeType))))
         {
-            var ports = new Dictionary<ConnectorItem, ConnectorItem>();
             var draft = new ScenarioModel();
-            foreach (var node in Scenario.Nodes)
-            {
-                var copy = node.Copy();
-                draft.Nodes.Add(copy);
-                if (node is ScenarioMethodNode method && copy is ScenarioMethodNode edited)
-                {
-                    foreach (var pair in method.Input.Zip(edited.Input)) ports.Add(pair.First, pair.Second);
-                    foreach (var pair in method.Output.Zip(edited.Output)) ports.Add(pair.First, pair.Second);
-                }
-                else if (node is KnotNodeViewModel knot && copy is KnotNodeViewModel editedKnot)
-                    ports.Add(knot.Connector, editedKnot.Connector);
-            }
-            foreach (var edge in Scenario.Connections)
-            {
-                var copy = new ConnectionItem { Source = ports[edge.Source], Target = ports[edge.Target] };
-                copy.Init(SplitConnection);
-                draft.Connections.Add(copy);
-            }
+            CopyGraph(Scenario, draft, SplitConnection);
             _graphDraft = draft;
-            start = (ScenarioMethodNode)draft.Nodes[0];
             OnPropertyChanged(nameof(Graph));
         }
+        ManualInputs.Clear();
+        foreach (var (name, value) in InputValues)
+            if (!_autoCreatedInputNames.Contains(name)) ManualInputs.Add(name, value);
+        SynchronizeEntryPorts(Graph, InputValues, _autoCreatedInputNames);
+    }
+
+    internal static void CopyGraph(ScenarioModel source, ScenarioModel draft, Action<ConnectionItem, Point>? split)
+    {
+        var ports = new Dictionary<ConnectorItem, ConnectorItem>();
+        foreach (var node in source.Nodes)
+        {
+            var copy = node.Copy();
+            draft.Nodes.Add(copy);
+            if (node is ScenarioMethodNode method && copy is ScenarioMethodNode edited)
+            {
+                foreach (var pair in method.Input.Zip(edited.Input)) ports.Add(pair.First, pair.Second);
+                foreach (var pair in method.Output.Zip(edited.Output)) ports.Add(pair.First, pair.Second);
+            }
+            else if (node is KnotNodeViewModel knot && copy is KnotNodeViewModel editedKnot)
+                ports.Add(knot.Connector, editedKnot.Connector);
+        }
+        foreach (var edge in source.Connections)
+        {
+            var copy = new ConnectionItem { Source = ports[edge.Source], Target = ports[edge.Target] };
+            if (split != null) copy.Init(split);
+            draft.Connections.Add(copy);
+        }
+    }
+
+    internal static void SynchronizeEntryPorts(ScenarioModel graph,
+        ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreated)
+    {
+        var start = (ScenarioMethodNode)graph.Nodes[0];
         foreach (var port in start.Output.Where(port => port.BindingName != null || port.EntrySource != null).ToArray())
         {
-            if (port.EntrySource is { } source && _autoCreatedInputNames.Contains(source)) continue;
-            if (port.BindingName != null && InputValues.TryGetValue(port.BindingName, out var value) &&
+            if (port.EntrySource is { } source && autoCreated.Contains(source)) continue;
+            if (port.BindingName != null && inputs.TryGetValue(port.BindingName, out var value) &&
                 value.SerializeType == port.InputObject.SerializeType) continue;
-            foreach (var connection in Graph.Connections.Where(edge => edge.Source == port).ToArray())
-                RemoveConnection(connection);
+            foreach (var connection in graph.Connections.Where(edge => edge.Source == port).ToArray())
+                RemoveConnection(graph, connection);
             start.Output.Remove(port);
         }
 
-        ManualInputs.Clear();
-        foreach (var (name, value) in InputValues)
+        foreach (var (name, value) in inputs)
         {
-            var automatic = _autoCreatedInputNames.Contains(name);
-            if (!automatic) ManualInputs.Add(name, value);
+            var automatic = autoCreated.Contains(name);
             if (start.Output.Any(port => port.BindingName == name)) continue;
             start.Output.Add(new ConnectorItem
             {
@@ -796,6 +839,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     public void ReloadScenario(CancelEventArgs e)
     {
+        if (IsPreview) return;
         if (IsModified)
         {
             e.Cancel = true;
@@ -838,31 +882,29 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     public void Connect(ConnectorItem source, ConnectorItem target, bool toFirstVerify = true)
     {
-        if (!ScenarioGraph.CanConnect(source, target)) return;
+        if (!TryConnect(Graph, source, target, SplitConnection)) return;
+        IsModified = true;
+        if (toFirstVerify) ToFirstVerify();
+    }
+
+    internal static bool TryConnect(ScenarioModel graph, ConnectorItem source, ConnectorItem target,
+        Action<ConnectionItem, Point>? split)
+    {
+        if (!ScenarioGraph.CanConnect(source, target)) return false;
         if (source.ConnectorType == ConnectorType.Input || target.ConnectorType == ConnectorType.Output)
             (source, target) = (target, source);
-        if (ScenarioGraph.WouldCreateCycle(Graph.Connections, source, target)) return;
-        if (source.IsConnected)
-            if (Graph.Connections
-                .Any(e => e.Source == source && e.Target == target))
-                return;
+        if (ScenarioGraph.WouldCreateCycle(graph.Connections, source, target) ||
+            graph.Connections.Any(e => e.Source == source && e.Target == target)) return false;
 
         var isFlow = source.InputObject.SerializeType == typeof(NodeConnectorClass);
-        foreach (var connection in Graph.Connections.Where(connection =>
+        foreach (var connection in graph.Connections.Where(connection =>
                      isFlow ? connection.Source == source : connection.Target == target).ToArray())
-            RemoveConnection(connection);
+            RemoveConnection(graph, connection);
 
-        IsModified = true;
-        var connectionItem = new ConnectionItem()
-        {
-            Source = source,
-            Target = target
-        };
-        connectionItem.Init(SplitConnection);
-        Graph.Connections.Add(connectionItem);
-        if (toFirstVerify) ToFirstVerify();
-
-        //OnPropertyChanged(nameof(Connections));
+        var connectionItem = new ConnectionItem { Source = source, Target = target };
+        if (split != null) connectionItem.Init(split);
+        graph.Connections.Add(connectionItem);
+        return true;
     }
 
     [RelayCommand]

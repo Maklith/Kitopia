@@ -9,6 +9,8 @@ using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Mcp;
+using Kitopia.Desktop.Mcp;
 using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.PluginHost;
@@ -174,6 +176,7 @@ internal static class DesktopServiceCollectionExtensions
     public static IServiceCollection AddDesktopUiAndScenarios(this IServiceCollection services)
     {
         services.AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>();
+        services.AddSingleton<IMcpServer, McpServerHost>();
         services.AddTransient<IScenarioUploadService, ScenarioUploadService>();
 
         services.AddTransient<IFileLocksmithWindow, FileLocksmithWindow>(_ =>

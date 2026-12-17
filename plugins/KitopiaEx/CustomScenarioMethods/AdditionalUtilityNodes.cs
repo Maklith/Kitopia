@@ -15,6 +15,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using KitopiaEx.BatchRename;
+using KitopiaEx.ImageCompression;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario.Attribute.Scenario;
@@ -173,6 +174,103 @@ public sealed class FileManagementNodes
             if (FileSystemName.MatchesSimpleExpression(pattern, name, ignoreCase)) result.Add(path);
         }
         return result;
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.filter_images", "paths=lang.kitopiaex.utility.paths",
+        "return=lang.kitopiaex.utility.paths", Id = "path.filter-images")]
+    public IReadOnlyList<string> FilterImages(IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(paths);
+        var result = new List<string>();
+        foreach (var path in paths)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (File.Exists(path) && ImageCompressor.IsSupported(path)) result.Add(path);
+        }
+        return result;
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.move_many", "paths=lang.kitopiaex.utility.paths",
+        "directory=lang.kitopiaex.utility.directory", "return=lang.kitopiaex.utility.moved_paths", Id = "path.move-many")]
+    public IReadOnlyList<string> MoveMany(IReadOnlyList<string> paths, [SelfInput] string directory = "",
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        if (paths.Count == 0) throw new ArgumentException(Lang.Get("lang.kitopiaex.utility.files_required"), nameof(paths));
+
+        var folder = Path.GetFullPath(directory);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var seenSources = new HashSet<string>(comparer);
+        var seenTargets = new HashSet<string>(comparer);
+        var sources = new FileInfo[paths.Count];
+        var targets = new string[sources.Length];
+        for (var i = 0; i < sources.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var source = sources[i] = new FileInfo(paths[i]);
+            if (!source.Exists)
+                throw new FileNotFoundException(Lang.Format("lang.kitopiaex.batch_rename.missing", source.FullName), source.FullName);
+            if (!seenSources.Add(source.FullName))
+                throw new IOException($"{Lang.Get("lang.kitopiaex.utility.duplicate_source")} {source.FullName}");
+            var target = targets[i] = Path.Combine(folder, source.Name);
+            if (!seenTargets.Add(target) || Path.Exists(target))
+                throw new IOException($"{Lang.Get("lang.kitopiaex.batch_rename.conflict")} {target}");
+        }
+
+        // FileInfo caches the metadata read during preflight. Avoid moving an obviously replaced file in either direction.
+        static void MoveUnchanged(FileInfo original, string from, string to)
+        {
+            var current = new FileInfo(from);
+            if (!current.Exists || current.Length != original.Length || current.LastWriteTimeUtc != original.LastWriteTimeUtc)
+                throw new IOException(Lang.Get("lang.kitopiaex.utility.move_file_changed"));
+            File.Move(from, to, overwrite: false);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(folder);
+        var moved = 0;
+        try
+        {
+            while (moved < sources.Length)
+            {
+                ct.ThrowIfCancellationRequested();
+                MoveUnchanged(sources[moved], sources[moved].FullName, targets[moved]);
+                moved++;
+            }
+            ct.ThrowIfCancellationRequested();
+            return targets;
+        }
+        catch (Exception failure)
+        {
+            var message = failure.Message;
+            if (failure is not OperationCanceledException)
+                message = $"{sources[moved].FullName} → {targets[moved]}: {message}";
+            var unrestored = new List<string>();
+            for (var i = moved - 1; i >= 0; i--)
+            {
+                var source = sources[i];
+                var target = targets[i];
+                try
+                {
+                    MoveUnchanged(source, target, source.FullName);
+                }
+                catch (Exception rollback)
+                {
+                    unrestored.Add(target);
+                    message += $"{Environment.NewLine}{Lang.Get("lang.kitopiaex.utility.rollback_failed")} " +
+                               $"{target} → {source.FullName}: {rollback.Message}";
+                }
+            }
+            if (failure is OperationCanceledException && unrestored.Count == 0) throw;
+            Exception error = failure is OperationCanceledException
+                ? new OperationCanceledException(message, failure, ct)
+                : new IOException(message, failure);
+            error.Data["UnrestoredPaths"] = unrestored.ToArray();
+            throw error;
+        }
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.move", "source=lang.kitopiaex.utility.source_path",

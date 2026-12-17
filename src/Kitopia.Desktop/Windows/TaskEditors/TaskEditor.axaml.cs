@@ -27,11 +27,27 @@ namespace Kitopia.Desktop.Windows.TaskEditors;
 public partial class TaskEditor : UrsaWindow
 {
     private Point _lastMousePosition;
+    private Rect[]? _previewLayout;
+    private bool _arrangePreview;
+    private bool _nodesMoved;
 
     public TaskEditor()
     {
         InitializeComponent();
+        Editor.Loaded += (_, _) =>
+        {
+            // Nodify resets offsets in OnLoaded. Fit the measured graph on the next pass.
+            if (DataContext is not TaskEditorViewModel { IsPreview: true }) Editor.LayoutUpdated += FitLoadedGraph;
+            Editor.InvalidateMeasure();
+        };
         Editor.AddHandler(DragDrop.DropEvent, NodifyEditor_Drop);
+        Editor.AddHandler(BaseNode.LocationChangedEvent, (object? _, NodeLocationEventArgs _) => _nodesMoved = true);
+        Editor.AddHandler(PointerReleasedEvent, (_, _) =>
+        {
+            if (!_nodesMoved) return;
+            _nodesMoved = false;
+            TryLayoutGraph(arrange: false, fit: false);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         Editor.AddHandler(KeyDownEvent, Editor_KeyDown);
         Editor.PointerPressed += (_, args) =>
         {
@@ -60,6 +76,7 @@ public partial class TaskEditor : UrsaWindow
 
     private void ShowNodeSearch(ConnectorItem? source)
     {
+        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
         var point = _lastMousePosition;
         // Calculate canvas location: (LocalPoint - Offset)
         var canvasLocation = point - new Point(Editor.OffsetX, Editor.OffsetY);
@@ -87,6 +104,8 @@ public partial class TaskEditor : UrsaWindow
 
     protected override void OnClosed(EventArgs e)
     {
+        Editor.LayoutUpdated -= FitLoadedGraph;
+        Editor.LayoutUpdated -= RefreshRoutes;
         base.OnClosed(e);
         TriggerList.ItemsSource = null;
         Editor.RemoveHandler(DragDrop.DropEvent, NodifyEditor_Drop);
@@ -99,26 +118,83 @@ public partial class TaskEditor : UrsaWindow
         ((TaskEditorViewModel)DataContext).Load(name);
     }
 
+    internal void LoadPreview(CustomScenarioModel snapshot, bool arrange)
+    {
+        Editor.LayoutUpdated -= FitLoadedGraph;
+        LoadTask(snapshot);
+        _arrangePreview = arrange;
+        // Wait for the new snapshot's node templates, including on the first Show().
+        Editor.LayoutUpdated += FitLoadedGraph;
+        Editor.InvalidateMeasure();
+    }
+
+    private void FitLoadedGraph(object? sender, EventArgs e)
+    {
+        if (Editor.IsLoaded && TryLayoutGraph(_arrangePreview)) Editor.LayoutUpdated -= FitLoadedGraph;
+    }
+
+    private void Connection_Loaded(object? sender, RoutedEventArgs e)
+    {
+        // A split or paste can create several wires in one layout pass.
+        Editor.LayoutUpdated -= RefreshRoutes;
+        Editor.LayoutUpdated += RefreshRoutes;
+        Editor.InvalidateArrange();
+    }
+
+    private void RefreshRoutes(object? sender, EventArgs e)
+    {
+        Editor.LayoutUpdated -= RefreshRoutes;
+        TryLayoutGraph(arrange: false, fit: false);
+    }
+
     private void ArrangeNodes_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not TaskEditorViewModel vm || vm.Graph.Nodes.Count == 0) return;
         Editor.UpdateLayout();
+        TryLayoutGraph(arrange: true);
+    }
+
+    private bool TryLayoutGraph(bool arrange, bool fit = true)
+    {
+        if (DataContext is not TaskEditorViewModel vm || vm.Graph.Nodes.Count == 0) return true;
+        if (Editor.Parent is not Control viewport || viewport.Bounds.Width <= 0 || viewport.Bounds.Height <= 0)
+            return false;
+
         var sizes = new Dictionary<ScenarioNodeBase, Size>();
         foreach (var view in Editor.GetVisualDescendants().OfType<BaseNode>())
-            if (view.DataContext is ScenarioNodeBase node) sizes[node] = view.Bounds.Size;
-        if (vm.Graph.Nodes.Any(node => !sizes.ContainsKey(node))) return;
+            if (view.DataContext is ScenarioNodeBase node && view.Bounds.Width > 0 && view.Bounds.Height > 0)
+                sizes[node] = view.Bounds.Size;
+        if (vm.Graph.Nodes.Any(node => !sizes.ContainsKey(node))) return false;
 
-        var extent = vm.ArrangeNodes(sizes);
-        // Programmatic Location bindings do not raise Nodify's drag event.
-        foreach (var connector in Editor.GetVisualDescendants().OfType<Connector>()) connector.UpdateAnchor();
-        if (Editor.Parent is Control viewport)
-            Editor.Zoom = Math.Clamp(Math.Min(viewport.Bounds.Width / extent.Width, viewport.Bounds.Height / extent.Height), 0.1, 1);
-        Editor.ViewTranslateTransform.X = Editor.OffsetX = 0;
-        Editor.ViewTranslateTransform.Y = Editor.OffsetY = 0;
+        if (arrange)
+        {
+            vm.ArrangeNodes(sizes, viewport.Bounds.Size);
+            foreach (var connector in Editor.GetVisualDescendants().OfType<Connector>()) connector.UpdateAnchor();
+        }
+        var bounds = ScenarioConnection.RouteRows(Editor, sizes);
+        if (!fit) return true;
+        if (vm.IsPreview)
+        {
+            // Every refresh replaces the node instances, even for metadata-only edits.
+            var layout = vm.Graph.Nodes.Select(node => new Rect(node.Location, sizes[node])).ToArray();
+            if (_previewLayout != null && _previewLayout.SequenceEqual(layout)) return true;
+            _previewLayout = layout;
+        }
+
+        if (arrange || vm.IsPreview || bounds.Width > viewport.Bounds.Width || bounds.Height > viewport.Bounds.Height)
+            FitGraph(bounds.Inflate(32), viewport.Bounds.Size);
+        return true;
+    }
+
+    private void FitGraph(Rect extent, Size viewport)
+    {
+        Editor.Zoom = Math.Clamp(Math.Min(viewport.Width / extent.Width, viewport.Height / extent.Height), 0.1, 1);
+        Editor.ViewTranslateTransform.X = Editor.OffsetX = Math.Max(0, (viewport.Width / Editor.Zoom - extent.Width) / 2) - extent.X;
+        Editor.ViewTranslateTransform.Y = Editor.OffsetY = Math.Max(0, (viewport.Height / Editor.Zoom - extent.Height) / 2) - extent.Y;
     }
 
     private void Editor_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
         if (e.Source is Visual visual && visual.GetSelfAndVisualAncestors().Any(item => item is TextBox or ComboBox)) return;
         if (e.Key == Key.Space)
         {
@@ -138,6 +214,7 @@ public partial class TaskEditor : UrsaWindow
 
     private void NodifyEditor_Drop(object? sender, DragEventArgs e)
     {
+        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
         if (TaskEditorViewModel.CurrentDragPayload is ScenarioMethodNode fromListNode)
         {
             var command = Add.Command;

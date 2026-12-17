@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Account;
@@ -85,6 +86,7 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         logger.Information("插件管理器初始化完成");
         CustomScenarioManger.Init();
         await MqttManager.ProcessLocalArgs(args, services);
+        if (McpAccess.Enabled) await services.GetRequiredService<IMcpServer>().RestartAsync();
         logger.Information("场景管理器初始化完成");
     }
 

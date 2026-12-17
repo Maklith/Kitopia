@@ -41,5 +41,8 @@ public enum ScenarioMethodType
     Default,
 
     /// <summary>调用统一动作 / Invoke a registered action</summary>
-    Action
+    Action,
+
+    ForEach,
+    Collect
 }

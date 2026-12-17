@@ -1,0 +1,100 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mcp="clr-namespace:Kitopia.Desktop.Features.Mcp"
+             xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+             x:Class="Kitopia.Desktop.Features.Mcp.McpSettingsView"
+             x:DataType="mcp:McpSettingsViewModel">
+    <StackPanel Spacing="12" IsEnabled="{Binding !IsBusy}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{DynamicResource lang.kitopia.mcp.enable}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{DynamicResource lang.kitopia.mcp.port}" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Width="130" Text="{Binding Port, Mode=TwoWay}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{Binding Endpoint}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Click="CopyClicked" Content="{DynamicResource lang.kitopia.mcp.copy_endpoint}" />
+        </Grid>
+        <TextBlock Text="{DynamicResource lang.kitopia.mcp.token_hint}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
+        <WrapPanel>
+            <Button Name="CopyToken" Click="CopyClicked" Content="{DynamicResource lang.kitopia.mcp.copy_token}" Margin="0,0,8,4" />
+            <Button Command="{Binding RegenerateCommand}" Content="{DynamicResource lang.kitopia.mcp.regenerate}" Margin="0,0,0,4" />
+        </WrapPanel>
+        <TextBlock Text="{DynamicResource lang.kitopia.mcp.agent_title}" FontWeight="SemiBold" />
+        <TextBlock Text="{DynamicResource lang.kitopia.mcp.agent_hint}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
+        <ItemsControl ItemsSource="{Binding Agents}" IsEnabled="{Binding !RefreshCommand.IsRunning}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.Styles>
+                <Style Selector="Button.agent PathIcon.logo">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+                    <Setter Property="Opacity" Value="0.55" />
+                </Style>
+                <Style Selector="Button.agent.configured PathIcon.logo">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+                    <Setter Property="Opacity" Value="1" />
+                </Style>
+                <Style Selector="Button.agent TextBlock.caption">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+                </Style>
+                <Style Selector="Button.agent.configured TextBlock.caption">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+                </Style>
+                <Style Selector="Button.agent.configured">
+                    <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
+                </Style>
+            </ItemsControl.Styles>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="mcp:McpAgent">
+                    <Button Classes="agent" Classes.configured="{Binding IsConfigured}" Width="96" Height="76" Padding="0"
+                            Margin="0,0,8,8" CornerRadius="10" HorizontalContentAlignment="Stretch" Cursor="Hand"
+                            ToolTip.Tip="{Binding ConfigPath}" AutomationProperties.Name="{Binding Name}"
+                            Command="{Binding $parent[ItemsControl].((mcp:McpSettingsViewModel)DataContext).ToggleAgentCommand}"
+                            CommandParameter="{Binding}">
+                        <Grid RowDefinitions="38,Auto" RowSpacing="4">
+                            <PathIcon Classes="logo" Width="28" Height="28" Data="{Binding Name, Converter={x:Static mcp:McpSettingsView.AgentIcon}}" />
+                            <PathIcon Width="12" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,7,0"
+                                      Foreground="{DynamicResource SemiColorSuccess}" IsVisible="{Binding IsConfigured}"
+                                      Data="M0 5 L2 3 L5 6 L10 0 L12 2 L5 10 Z" />
+                            <TextBlock Text="!" FontWeight="Bold" Foreground="{DynamicResource SemiColorWarning}" HorizontalAlignment="Right"
+                                       Margin="0,0,8,0" IsVisible="{Binding IssueKey, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <TextBlock Classes="caption" Grid.Row="1" Text="{Binding Name}" FontSize="12" HorizontalAlignment="Center" />
+                        </Grid>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{lang:Lang Value={Binding AgentFeedbackKey}}" TextWrapping="Wrap"
+                   IsVisible="{Binding AgentFeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <Expander Header="{DynamicResource lang.kitopia.mcp.permissions}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <ItemsControl ItemsSource="{Binding Operations}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="mcp:McpOperationSetting">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                            <TextBlock Text="{lang:Lang Value={Binding LabelKey}}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" Width="150" ItemsSource="{x:Static mcp:McpSettingsViewModel.Permissions}"
+                                      SelectedItem="{Binding Permission, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="mcp:McpPermission">
+                                        <TextBlock Text="{lang:Lang Value={Binding}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Expander>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Text="{lang:Lang Value={Binding StatusKey}}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="{DynamicResource lang.kitopia.refresh}" Command="{Binding RefreshCommand}" />
+            <Button Grid.Column="2" Content="{DynamicResource lang.kitopia.mcp.apply}" Command="{Binding ApplyCommand}" />
+        </Grid>
+        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
+        <TextBlock Text="{lang:Lang Value={Binding FeedbackKey}}" TextWrapping="Wrap"
+                   IsVisible="{Binding FeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+</UserControl>

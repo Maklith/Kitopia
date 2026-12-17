@@ -1,0 +1,503 @@
+using System.Net;
+using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.PluginHost.Services;
+using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Utils;
+using PluginCore;
+using PluginCore.CustomScenario;
+using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
+using System.Reflection;
+using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Services;
+using System.Net.Http.Headers;
+using System.Net.ServerSentEvents;
+using System.Text;
+using System.Text.Json;
+using Avalonia.Headless;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
+using Kitopia.Desktop.Features.Mcp;
+using Kitopia.Desktop.Mcp;
+
+namespace KitopiaTest.Services;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class McpTransportTests
+{
+    private const string Token = "test-only-loopback-token";
+    private const string ListTools = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+
+    [TestMethod]
+    public Task ListTools_Authorized_ListsSevenToolsWithoutSession() => WithTransportAsync(async (client, _) =>
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        client.DefaultRequestHeaders.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        using var response = await client.PostAsync("/mcp", new StringContent(ListTools, Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        Assert.IsFalse(response.Headers.Contains("Mcp-Session-Id"));
+
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var json = JsonDocument.Parse(SseParser.Create(stream).Enumerate().Single().Data);
+        Assert.AreEqual(1, json.RootElement.GetProperty("id").GetInt32());
+        var tools = json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!);
+        var nodes = tools["scenario_nodes"].GetProperty("description").GetString();
+        StringAssert.Contains(nodes, "structuredContent ?? res.content");
+        StringAssert.Contains(nodes, "skip trigger lookup");
+        var manage = tools["scenario_manage"];
+        StringAssert.Contains(manage.GetProperty("description").GetString(), "omit waitSeconds");
+        Assert.AreEqual(40, manage.GetProperty("inputSchema").GetProperty("properties")
+            .GetProperty("waitSeconds").GetProperty("default").GetInt32());
+        var edit = tools["scenario_edit"].GetProperty("inputSchema");
+        StringAssert.Contains(edit.ToString(), "\"op\"");
+        StringAssert.Contains(edit.ToString(), "\"steps\"");
+        StringAssert.Contains(edit.ToString(), "\"args\"");
+        CollectionAssert.AreEquivalent(new[]
+        {
+            "scenario_list", "scenario_get", "scenario_nodes", "scenario_edit", "scenario_validate",
+            "scenario_manage", "scenario_run"
+        }, tools.Keys.ToArray());
+    });
+
+    [TestMethod]
+    public Task Request_MissingOrWrongBearer_RejectsBeforeRouting() => WithTransportAsync(async (client, _) =>
+    {
+        foreach (var method in new[] { HttpMethod.Post, HttpMethod.Get, HttpMethod.Delete })
+        {
+            using var request = new HttpRequestMessage(method, "/mcp");
+            using var response = await client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode, method.Method);
+            Assert.AreEqual("Bearer", response.Headers.WwwAuthenticate.Single().Scheme);
+        }
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token.ToUpperInvariant());
+        using var wrong = await client.PostAsync("/mcp", new StringContent(ListTools, Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        using var unknown = await client.GetAsync("/mcp/sse");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unknown.StatusCode);
+    });
+
+    [TestMethod]
+    public Task Request_AuthenticatedWithForeignHostOrOrigin_IsForbidden() => WithTransportAsync(async (client, _) =>
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        client.DefaultRequestHeaders.Host = $"example.invalid:{client.BaseAddress!.Port}";
+        using var foreignHost = await client.PostAsync("/mcp", new StringContent(ListTools, Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreignHost.StatusCode);
+
+        client.DefaultRequestHeaders.Host = null;
+        foreach (var origin in new[] { "https://example.invalid", "http://127.0.0.1.example.invalid", "null" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new StringContent(ListTools, Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("Origin", origin);
+            using var response = await client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, origin);
+        }
+    });
+
+    private sealed class BrokenPreview : ITaskEditorOpenService
+    {
+        public void Open() => throw new NotSupportedException();
+        public void Open(Scenario scenario) => throw new NotSupportedException();
+        public bool IsEditing(Scenario scenario) => false;
+        public void Preview(string draftId, Func<Scenario> snapshot, bool open) => throw new InvalidOperationException();
+        public void ClosePreview(string draftId) { }
+    }
+
+    [TestMethod]
+    public async Task Overwrite_PreviewFailureReturnsCommittedRevision_PreservesLegacyEntries()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(async () =>
+        {
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            using var services = new ServiceCollection().AddSingleton<ITaskEditorOpenService, BrokenPreview>()
+                .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
+                .BuildServiceProvider();
+            using var tools = new ScenarioTools(services);
+            using var original = ScenarioGraphEditing.Create();
+            original.ActionSurfaces = null;
+            original.IsHaveInputValue = true;
+            original.InputValue.Add("query", new CustomScenarioValue(typeof(string), ""));
+            var path = KitopiaPaths.GetCustomScenarioFilePath(original.Uuid);
+            var config = TestConfig();
+            config.mcpPermissions["edit"] = config.mcpPermissions["overwrite"] = McpPermission.Allow;
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new() { [config.Name] = config };
+            CustomScenarioManger.CustomScenarios.Add(original);
+            try
+            {
+                var fork = (await tools.Edit(default, [], scenarioId: original.Uuid, dryRun: true)).StructuredContent!.Value;
+                var forkId = fork.GetProperty("planId").GetString();
+                config.mcpPermissions["edit"] = McpPermission.Deny;
+                var denied = await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Edit(default, planId: forkId));
+                StringAssert.Contains(denied.Message, "ACCESS_DENIED");
+                config.mcpPermissions["edit"] = McpPermission.Allow;
+                original.Name = "changed after preflight";
+                var stale = await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Edit(default, planId: forkId));
+                StringAssert.Contains(stale.Message, "PLAN_STALE");
+                var first = (await tools.Edit(default, [], scenarioId: original.Uuid)).StructuredContent!.Value;
+                var id = first.GetProperty("draftId").GetString()!;
+                StringAssert.Contains(first.GetProperty("warning").GetString()!, "PREVIEW_REFRESH_FAILED");
+                var second = (await tools.Edit(default,
+                    [new ScenarioOperation("set_metadata", Name: "updated")], id, 1, includeGraph: true)).StructuredContent!.Value;
+                Assert.AreEqual(2, second.GetProperty("revision").GetInt32());
+                StringAssert.Contains(second.GetProperty("warning").GetString()!, "PREVIEW_REFRESH_FAILED");
+                Assert.AreEqual("updated", second.GetProperty("graph").GetProperty("name").GetString());
+                var saved = (await tools.Manage("save", id, default, 2)).StructuredContent!.Value;
+                Assert.IsTrue(saved.GetProperty("saved").GetBoolean(), saved.ToString());
+                using var loaded = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
+                Assert.AreEqual("updated", loaded.Name);
+                Assert.IsNull(loaded.ActionSurfaces);
+                Assert.AreEqual(ActionSurface.Search | ActionSurface.Scenario, loaded.Definition.Surfaces);
+                using var copy = ScenarioDraft.Copy(loaded);
+                Assert.IsEmpty(ScenarioGraphEditing.Validate(copy));
+            }
+            finally
+            {
+                CustomScenarioManger.CustomScenarios.Remove(original);
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
+                File.Delete(path);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    public sealed class ApprovalApp : Kitopia.Desktop.App
+    {
+        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<ApprovalApp>()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
+
+        public override void RegisterServices()
+        {
+            ApplicationLifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            base.RegisterServices();
+        }
+
+        public override void OnFrameworkInitializationCompleted() { }
+    }
+
+    [TestMethod]
+    public async Task Save_ResumesOnlyMatchingApprovalAndNeverWritesInBackground()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(ApprovalApp));
+        await session.Dispatch(async () =>
+        {
+            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            var owner = lifetime.MainWindow = new Window();
+            owner.Show();
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            using var services = new ServiceCollection().AddSingleton<ITaskEditorOpenService, BrokenPreview>()
+                .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
+                .BuildServiceProvider();
+            using var tools = new ScenarioTools(services);
+            using var original = ScenarioGraphEditing.Create();
+            var path = KitopiaPaths.GetCustomScenarioFilePath(original.Uuid);
+            var config = TestConfig();
+            config.mcpPermissions["edit"] = McpPermission.Allow;
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new() { [config.Name] = config };
+            CustomScenarioManger.CustomScenarios.Add(original);
+            try
+            {
+                var draft = (await tools.Edit(default, [], scenarioId: original.Uuid)).StructuredContent!.Value;
+                var id = draft.GetProperty("draftId").GetString()!;
+                async Task<string> Pending(int revision, string? resume = null)
+                {
+                    var result = (await tools.Manage("save", id, default, revision, approvalId: resume, waitSeconds: 0)).StructuredContent!.Value;
+                    Assert.IsFalse(result.GetProperty("saved").GetBoolean());
+                    Assert.IsTrue(result.GetProperty("pending").GetBoolean());
+                    return result.GetProperty("approvalId").GetString()!;
+                }
+                async Task Respond(bool allow)
+                {
+                    var dialog = owner.OwnedWindows.Single();
+                    dialog.UpdateLayout();
+                    var button = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel != allow);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    Assert.IsFalse(File.Exists(path));
+                }
+                var key = await Pending(1);
+                Assert.AreEqual(key, await Pending(1, key));
+                await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 1, approvalId: "wrong"));
+                await Respond(false);
+                await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 1, approvalId: key));
+                key = await Pending(1);
+                await Respond(true);
+                config.mcpPermissions["overwrite"] = McpPermission.Deny;
+                await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 1, approvalId: key));
+                config.mcpPermissions.Remove("overwrite");
+                key = await Pending(1);
+                await tools.Edit(default, [new ScenarioOperation("set_metadata", Name: "approved")], id, 1);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Assert.IsFalse(owner.OwnedWindows.Any(w => w.IsVisible));
+                await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 2, approvalId: key));
+                key = await Pending(2);
+                await Respond(true);
+                var saved = (await tools.Manage("save", id, default, 2, approvalId: key)).StructuredContent!.Value;
+                Assert.IsTrue(saved.GetProperty("saved").GetBoolean());
+                Assert.IsTrue(File.Exists(path));
+                await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 2, approvalId: key));
+            }
+            finally
+            {
+                owner.Close();
+                CustomScenarioManger.CustomScenarios.Remove(original);
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
+                File.Delete(path);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    private static KitopiaConfig TestConfig()
+    {
+        var config = new KitopiaConfig { mcpEnabled = true };
+        // Never create, read or rotate an actual user's token in the transport fixture.
+        typeof(KitopiaConfig).GetField("_mcpToken", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(config, new Lazy<string>(Token));
+        return config;
+    }
+
+    private sealed class PlanClock : TimeProvider
+    {
+        public int Minute { get; set; }
+        public override long GetTimestamp() => Minute * 60L * TimestampFrequency;
+    }
+
+    [TestMethod]
+    public Task ToolCalls_StatelessRequestsShareDraft_StaleEditAndUnapprovedSaveFail() => WithTransportAsync(async (client, clock) =>
+    {
+        var configs = ConfigManger.Configs;
+        var config = TestConfig();
+        ConfigManger.Configs = new() { [config.Name] = config };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        try
+        {
+            async Task<JsonElement> Call(string name, object arguments, bool denied = false)
+            {
+                var body = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments } });
+                using var response = await client.PostAsync("/mcp", new StringContent(body, Encoding.UTF8, "application/json"));
+                response.EnsureSuccessStatusCode();
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var payload = JsonDocument.Parse(SseParser.Create(stream).Enumerate().Single().Data);
+                var result = payload.RootElement.GetProperty("result");
+                Assert.AreEqual(denied, result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.ToString());
+                var text = result.GetProperty("content")[0].GetProperty("text");
+                if (denied) return text.Clone();
+                var structured = result.GetProperty("structuredContent");
+                var raw = JsonSerializer.Deserialize<JsonElement>(text.GetString()!);
+                Assert.IsTrue(JsonElement.DeepEquals(raw.ValueKind == JsonValueKind.Array ? structured.GetProperty("items") : structured, raw));
+                return structured.Clone();
+            }
+            var capabilities = await Call("scenario_nodes", new { mode = "capabilities" });
+            Assert.AreEqual(8, capabilities.GetProperty("graph").GetProperty("maxConditionDepth").GetInt32());
+            Assert.AreEqual(10, capabilities.GetProperty("graph").GetProperty("fixedBranchMax").GetInt32());
+            var plan = await Call("scenario_nodes", new { mode = "plan", queries = new[] { "Condition", "builtin:Condition", "missing" } });
+            Assert.AreEqual(1, plan.GetProperty("nodes").EnumerateObject().Count());
+            Assert.AreEqual("builtin:Condition", plan.GetProperty("byTerm").GetProperty("Condition")[0].GetString());
+            Assert.AreEqual(0, plan.GetProperty("byTerm").GetProperty("missing").GetArrayLength());
+            StringAssert.Contains(plan.GetProperty("steps").GetString()!, "thenResult");
+            Assert.IsTrue(JsonElement.DeepEquals(capabilities.GetProperty("entries"), plan.GetProperty("entries")));
+            var version = plan.GetProperty("catalogVersion").GetString();
+            var rules = await Call("scenario_nodes", new { mode = "capabilities", catalogVersion = version });
+            Assert.IsFalse(rules.TryGetProperty("entries", out _));
+            Assert.IsFalse(rules.TryGetProperty("steps", out _));
+            Assert.IsTrue(JsonElement.DeepEquals(capabilities.GetProperty("graph"), rules.GetProperty("graph")));
+            var brief = await Call("scenario_nodes", new { mode = "plan", queries = new[] { "当前目录", "Condition" }, compact = true });
+            Assert.IsFalse(brief.TryGetProperty("steps", out _));
+            Assert.IsFalse(brief.TryGetProperty("entries", out _));
+            Assert.AreEqual("$entry.directory", brief.GetProperty("refByTerm").GetProperty("当前目录").GetString());
+            Assert.IsTrue(brief.GetProperty("nodes").TryGetProperty("builtin:Condition", out _));
+            var changed = await Call("scenario_nodes", new { mode = "capabilities", compact = true, catalogVersion = "old" });
+            Assert.IsTrue(changed.TryGetProperty("steps", out _));
+            var delta = await Call("scenario_nodes", new { mode = "plan", catalogVersion = version, knownIds = new[] { "builtin:Condition" },
+                queries = new[] { "右键", "资源管理器", "循环", "判断" } });
+            Assert.AreEqual("Explorer", delta.GetProperty("entryByTerm").GetProperty("右键").GetString());
+            Assert.AreEqual("Explorer", delta.GetProperty("entryByTerm").GetProperty("资源管理器").GetString());
+            Assert.AreEqual("builtin:ForEach", delta.GetProperty("nodes").EnumerateObject().Single().Name);
+            Assert.AreEqual("builtin:Condition", delta.GetProperty("byTerm").GetProperty("判断")[0].GetString());
+            Assert.IsFalse(delta.TryGetProperty("entries", out _));
+            Assert.IsFalse(delta.TryGetProperty("steps", out _));
+            var refresh = await Call("scenario_nodes", new { mode = "plan", query = "Condition", catalogVersion = "old", knownIds = new[] { "builtin:Condition" } });
+            Assert.IsTrue(refresh.TryGetProperty("steps", out _));
+            Assert.IsTrue(refresh.GetProperty("nodes").TryGetProperty("builtin:Condition", out _));
+            var invalid = await Call("scenario_edit", new { steps = new[] { new { id = "test", use = "if", args = new { value = "$unknown" } } } }, true);
+            StringAssert.Contains(invalid.GetString()!, "INVALID_REFERENCE");
+            StringAssert.Contains(capabilities.GetProperty("entries").GetProperty("Explorer").GetString()!, "files:files");
+            StringAssert.Contains(capabilities.GetProperty("declarations").GetString()!, "VariableGet:name");
+            var unknown = await Call("scenario_nodes", new { ids = new[] { "VariableGet:backupDir" } }, true);
+            StringAssert.Contains(unknown.GetString()!, "draftId");
+            Assert.IsFalse((await Call("scenario_nodes", new { mode = "check", fromType = "double", toType = "int32" }))
+                .GetProperty("compatible").GetBoolean());
+            var preflight = new { dryRun = true, entry = "Explorer", name = "流程",
+                steps = new[] { new { id = "split", use = "builtin:OneToMany", args = new { value = 3 } } } };
+            var trial = await Call("scenario_edit", preflight);
+            Assert.IsFalse(trial.TryGetProperty("draftId", out _));
+            Assert.AreEqual(0, trial.GetProperty("revision").GetInt32());
+            Assert.IsTrue(trial.GetProperty("layoutValid").GetBoolean());
+            var planId = trial.GetProperty("planId").GetString();
+            var idle = (await Call("scenario_edit", preflight)).GetProperty("planId").GetString();
+            var capped = (await Call("scenario_edit", preflight)).GetProperty("planId").GetString();
+            for (var minute = 4; minute < 60; minute += 4)
+            {
+                clock.Minute = minute;
+                await Call("scenario_nodes", new { planId, query = "Condition" });
+                await Call("scenario_nodes", new { planId = capped, mode = "capabilities" });
+                if (minute != 4) continue;
+                await Call("scenario_nodes", new { query = "Condition" });
+                await Call("scenario_nodes", new { planId = idle, mode = "invalid" }, true);
+                clock.Minute = 5;
+                StringAssert.Contains((await Call("scenario_nodes", new { planId = idle }, true)).GetString(), "PLAN_NOT_FOUND");
+                StringAssert.Contains((await Call("scenario_edit", new { planId = idle }, true)).GetString(), "PLAN_NOT_FOUND");
+            }
+            clock.Minute = 59;
+            StringAssert.Contains((await Call("scenario_edit", new { planId, name = "override" }, true)).GetString(), "INVALID_PLAN");
+            config.mcpPermissions["draft"] = McpPermission.Deny;
+            StringAssert.Contains((await Call("scenario_edit", new { planId }, true)).GetString(), "ACCESS_DENIED");
+            config.mcpPermissions.Remove("draft");
+            var committed = await Call("scenario_edit", new { planId, includeGraph = true });
+            var plannedId = committed.GetProperty("draftId").GetString();
+            var validation = await Call("scenario_validate", new { draftId = plannedId });
+            foreach (var field in validation.EnumerateObject())
+                Assert.IsTrue(JsonElement.DeepEquals(field.Value, committed.GetProperty(field.Name)), field.Name);
+            var read = await Call("scenario_get", new { id = plannedId, compact = true });
+            Assert.IsTrue(JsonElement.DeepEquals(read.GetProperty("graph"), committed.GetProperty("graph")));
+            Assert.IsFalse(committed.TryGetProperty("start", out _));
+            Assert.AreEqual(1, committed.GetProperty("revision").GetInt32());
+            Assert.AreEqual(trial.GetProperty("nodes").GetInt32(), committed.GetProperty("nodes").GetInt32());
+            StringAssert.Contains((await Call("scenario_edit", new { planId }, true)).GetString(), "PLAN_NOT_FOUND");
+            clock.Minute = 60;
+            StringAssert.Contains((await Call("scenario_nodes", new { planId = capped }, true)).GetString(), "PLAN_NOT_FOUND");
+            StringAssert.Contains((await Call("scenario_edit", new { planId = capped }, true)).GetString(), "PLAN_NOT_FOUND");
+            var patch = new { draftId = plannedId, expectedRevision = 1, dryRun = true,
+                operations = new[] { new { op = "set_metadata", name = "patched" } } };
+            var patchPlan = await Call("scenario_edit", patch);
+            var stalePlan = await Call("scenario_edit", patch);
+            var updated = await Call("scenario_edit", new { planId = patchPlan.GetProperty("planId") });
+            Assert.IsFalse(updated.TryGetProperty("graph", out _));
+            Assert.IsTrue(updated.TryGetProperty("start", out _));
+            Assert.AreEqual(2, updated.GetProperty("revision").GetInt32());
+            Assert.AreEqual(plannedId, updated.GetProperty("draftId").GetString());
+            StringAssert.Contains((await Call("scenario_edit", new { planId = stalePlan.GetProperty("planId"), includeGraph = true }, true)).GetString(), "REVISION_CONFLICT");
+            var patched = await Call("scenario_get", new { id = plannedId });
+            Assert.AreEqual("patched", patched.GetProperty("graph").GetProperty("name").GetString());
+            var checkCatalog = await Call("scenario_edit", new { draftId = plannedId, expectedRevision = 2, dryRun = true,
+                operations = Array.Empty<object>() });
+            var palette = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+            var extra = new ScenarioMethodCategoryGroup { Name = "plan-change" };
+            extra.Methods.Add("added", new ScenarioMethod(ScenarioMethodType.VariableGet)
+                { ValueName = "newItem", ValueDataType = typeof(string) }.GenerateNode());
+            palette.Childrens.Add(extra.Name, extra);
+            try
+            {
+                var rejected = await Call("scenario_edit", new { planId = checkCatalog.GetProperty("planId") }, true);
+                StringAssert.Contains(rejected.GetString(), "PLAN_STALE");
+            }
+            finally { palette.Childrens.Remove(extra.Name); }
+            await Call("scenario_manage", new { action = "discard", id = plannedId, expectedRevision = 2 });
+            var first = await Call("scenario_edit", new { operations = new object[] {
+                new { op = "add_variable", name = "backupDir", type = "string" },
+                new { op = "add_node", id = "flag", type = "constant:Boolean" },
+                new { op = "set_value", port = "flag.i0", value = true },
+                new { op = "add_node", id = "branch", type = "builtin:Condition" },
+                new { op = "connect", from = "start.o0", to = "branch.i0" },
+                new { op = "connect", from = "flag.o0", to = "branch.i1" },
+                new { op = "arrange" } } });
+            var id = first.GetProperty("draftId").GetString();
+            var variables = await Call("scenario_nodes", new { draftId = id, ids = new[] { "VariableGet:backupDir", "VariableSet:backupDir" } });
+            Assert.AreEqual("result", variables.GetProperty("items")[0].GetProperty("ports")[2].GetProperty("binding").GetString());
+            Assert.AreEqual("value", variables.GetProperty("items")[1].GetProperty("ports")[1].GetProperty("binding").GetString());
+            Assert.AreEqual(1, first.GetProperty("revision").GetInt32());
+            var trialPatch = await Call("scenario_edit", new { draftId = id, expectedRevision = 1, dryRun = true, includeGraph = true,
+                operations = new[] { new { op = "remove_node", id = "flag" } } });
+            Assert.AreEqual(3, trialPatch.GetProperty("graph").GetProperty("total").GetInt32());
+            Assert.IsFalse(trialPatch.TryGetProperty("draftId", out _));
+            Assert.IsFalse(trialPatch.GetProperty("graphValid").GetBoolean());
+            Assert.IsFalse(trialPatch.TryGetProperty("planId", out _));
+            Assert.AreEqual("not_tested", trialPatch.GetProperty("execution").GetString());
+            foreach (var (from, to, code) in new[] { ("start.flow", "branch.value", "TYPE_MISMATCH"),
+                         ("flag.result", "branch.value", "DUPLICATE_CONNECTION"), ("branch.o0", "branch.flow", "CYCLE") })
+            {
+                var failure = await Call("scenario_edit", new { draftId = id, expectedRevision = 1,
+                    operations = new[] { new { op = "connect", from, to } } }, true);
+                var detail = JsonSerializer.Deserialize<JsonElement>(failure.GetString()!);
+                Assert.AreEqual(code, detail.GetProperty("code").GetString());
+                Assert.AreEqual(0, detail.GetProperty("operationIndex").GetInt32());
+            }
+            var compact = await Call("scenario_get", new { id, compact = true, layout = true });
+            Assert.AreEqual(1, compact.GetProperty("revision").GetInt32());
+            var root = compact.GetProperty("graph").GetProperty("nodes")[0];
+            Assert.IsTrue(root.TryGetProperty("position", out _));
+            Assert.IsFalse(root.TryGetProperty("ports", out _));
+            var fail = await Call("scenario_edit", new { draftId = id, expectedRevision = 0, operations = Array.Empty<object>() }, true);
+            StringAssert.Contains(fail.ToString(), "REVISION_CONFLICT");
+            Assert.IsTrue((await Call("scenario_validate", new { draftId = id })).GetProperty("valid").GetBoolean());
+            var denied = await Call("scenario_manage", new { action = "save", id, expectedRevision = 1 }, true);
+            StringAssert.Contains(denied.ToString(), "ACCESS_DENIED");
+            Assert.AreEqual(4, (await Call("scenario_get", new { id })).GetProperty("graph").GetProperty("total").GetInt32());
+            var large = await Call("scenario_edit", new { draftId = id, expectedRevision = 1, includeGraph = true,
+                operations = Enumerable.Range(0, 28).Select(i => new { op = "add_node", id = "v" + i, type = "constant:Boolean" }) });
+            var page = large.GetProperty("graph");
+            Assert.AreEqual(30, page.GetProperty("nodes").GetArrayLength());
+            Assert.AreEqual(30, page.GetProperty("nextOffset").GetInt32());
+            var tail = (await Call("scenario_get", new { id, compact = true, offset = 30 })).GetProperty("graph");
+            Assert.AreEqual(2, tail.GetProperty("nodes").GetArrayLength());
+            Assert.IsFalse(tail.TryGetProperty("nextOffset", out _));
+            await Call("scenario_manage", new { action = "discard", id, expectedRevision = 2 });
+        }
+        finally { ConfigManger.Configs = configs; }
+    }, useDispatcher: true);
+
+    private static async Task WithTransportAsync(Func<HttpClient, PlanClock, Task> test, bool useDispatcher = false)
+    {
+        if (useDispatcher)
+        {
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+            await session.Dispatch(Serve, CancellationToken.None);
+        }
+        else await Serve();
+
+        async Task<bool> Serve()
+        {
+            var clock = new PlanClock();
+            using var services = new ServiceCollection().AddSingleton<TimeProvider>(clock)
+                .AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>()
+                .BuildServiceProvider();
+            using var tools = new ScenarioTools(services);
+            await using var server = await McpServerHost.StartTransportAsync(tools, 0, Token);
+            try
+            {
+                using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+                {
+                    BaseAddress = new Uri(server.Urls.Single()),
+                    Timeout = TimeSpan.FromSeconds(10)
+                };
+                Assert.AreEqual("127.0.0.1", client.BaseAddress.Host);
+                client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+                await test(client, clock);
+            }
+            finally
+            {
+                await server.StopAsync();
+            }
+            return true;
+        }
+    }
+}

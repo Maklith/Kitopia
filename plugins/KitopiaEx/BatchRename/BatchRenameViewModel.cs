@@ -206,13 +206,7 @@ public sealed partial class BatchRenameViewModel : ObservableObject, IDisposable
                 } : Path.GetExtension(item.SourcePath);
                 var newName = Prefix + name + number + Suffix;
                 item.NewName = newName + extension;
-                var stem = item.NewName.Split('.')[0].ToUpperInvariant();
-                if (string.IsNullOrWhiteSpace(newName) || item.NewName.Length > 255 ||
-                    item.NewName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || item.NewName is "." or ".." ||
-                    item.NewName.EndsWith(' ') || item.NewName.EndsWith('.') ||
-                    OperatingSystem.IsWindows() && (stem is "CON" or "PRN" or "AUX" or "NUL" ||
-                        stem.Length == 4 && stem[3] is >= '1' and <= '9' && (stem.StartsWith("COM") || stem.StartsWith("LPT"))))
-                    throw new ArgumentException(Lang.Get("lang.kitopiaex.batch_rename.invalid_name"));
+                OutputFileName.Validate(newName, extension);
                 var directory = string.IsNullOrWhiteSpace(OutputDirectory)
                     ? Path.GetDirectoryName(item.SourcePath)! : Path.GetFullPath(OutputDirectory);
                 item.TargetPath = Path.Combine(directory, item.NewName);

@@ -34,6 +34,63 @@ public sealed class ImageCompressionTests
     }
 
     [TestMethod]
+    public async Task CompressAsync_Template_UsesActualSizeAndNeverReplacesOriginal()
+    {
+        var path = CreateImage("原图{index}.png", width: 64, height: 48);
+        var original = File.ReadAllBytes(path);
+        var options = new ImageCompressionOptions { SkipLarger = false, ResizePercent = 50, OutputNameFormat = "{name}" };
+        var same = await _compressor.CompressAsync(path, options);
+        Assert.AreEqual("原图{index}_2.png", Path.GetFileName(same.OutputPath));
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+        var resized = await _compressor.CompressAsync(path, options with
+        {
+            Format = ImageCompressionFormat.WebP, OutputNameFormat = "{date:yyyyMMdd}_{index:000}_{name}_{width}x{height}"
+        });
+        StringAssert.Matches(Path.GetFileName(resized.OutputPath)!, new System.Text.RegularExpressions.Regex(@"^\d{8}_001_原图\{index\}_32x24\.webp$"));
+        var fallback = await _compressor.CompressAsync(path, new ImageCompressionOptions { SkipLarger = false });
+        Assert.AreEqual("原图{index}_compressed.png", Path.GetFileName(fallback.OutputPath));
+    }
+
+    [TestMethod]
+    [DataRow("a.png", 247)]
+    [DataRow(".png", 251)]
+    public async Task Window_LongTemplate_UsesActualSourceNameForLengthCheck(string fileName, int prefixLength)
+    {
+        var input = CreateImage(fileName, width: 64, height: 48);
+        using var model = new ImageCompressionViewModel(_ffmpeg);
+        await model.AddPathsAsync([input]);
+        var prefix = new string('a', prefixLength);
+        if (OperatingSystem.IsWindows())
+        {
+            model.OutputNameFormat = "COM¹";
+            Assert.IsNotNull(model.NameError);
+            Assert.IsFalse(model.StartCommand.CanExecute(null));
+        }
+        model.OutputNameFormat = prefix + "{name}";
+        model.SkipLarger = false;
+        Assert.IsNull(model.NameError);
+        Assert.IsTrue(model.StartCommand.CanExecute(null));
+        await model.StartCommand.ExecuteAsync(null);
+        Assert.AreEqual(prefix + fileName, Path.GetFileName(model.Items[0].OutputPath));
+    }
+
+    [TestMethod]
+    public async Task CompressAsync_InvalidTemplates_DoNotPublishFiles()
+    {
+        var input = CreateImage("original.png", width: 64, height: 48);
+        var directory = Path.Combine(_directory, "out");
+        foreach (var format in new[] { "", " ", "../{name}", "{missing}", "{name", "{index:99}", "{date:yyyy/MM/dd}", new string('a', 256) })
+            await Assert.ThrowsAsync<ArgumentException>(() => _compressor.CompressAsync(input,
+                new ImageCompressionOptions { OutputDirectory = directory, OutputNameFormat = format }));
+        if (OperatingSystem.IsWindows())
+            foreach (var device in new[] { "COM¹", "lpt²", "COM³.backup" })
+                await Assert.ThrowsAsync<ArgumentException>(() => _compressor.CompressAsync(input,
+                    new ImageCompressionOptions { OutputDirectory = directory, OutputNameFormat = device }));
+        Assert.IsFalse(Directory.Exists(directory));
+        Assert.HasCount(1, Directory.GetFiles(_directory));
+    }
+
+    [TestMethod]
     public async Task CompressAsync_QualityAndResize_PreservesOriginalAndProducesReadableImage()
     {
         var path = CreateImage("source image.png");
@@ -130,11 +187,14 @@ public sealed class ImageCompressionTests
         using (var image = _ffmpeg.OpenImage(png, FfmpegImageFormat.WebP)) image.Encode(webp, 90);
         using var viewModel = new ImageCompressionViewModel(_ffmpeg) { SkipLarger = false };
         await viewModel.AddPathsAsync([png, jpeg, webp]);
+        viewModel.OutputNameFormat = "{index:000}_{name}";
         Assert.AreEqual(ImageCompressionFormat.Original, viewModel.Format);
         Assert.IsTrue(viewModel.IsLossy);
         await viewModel.StartCommand.ExecuteAsync(null);
         CollectionAssert.AreEqual(new[] { ".png", ".jpeg", ".webp" },
             viewModel.Items.Select(item => Path.GetExtension(item.OutputPath)).ToArray());
+        CollectionAssert.AreEqual(new[] { "001_source.png", "002_photo.jpeg", "003_image.webp" },
+            viewModel.Items.Select(item => Path.GetFileName(item.OutputPath)).ToArray());
         Assert.IsTrue(viewModel.Items.All(item => item.Status == ImageCompressionStatus.Completed));
     }
 

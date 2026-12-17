@@ -80,6 +80,9 @@ public partial class ConnectorItem : ObservableRecipient
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EntrySource { get; init; }
 
+    internal bool RequiresConnection =>
+        !InputObject.IsSelf && !IsOptional && InputObject.SerializeType != typeof(NodeConnectorClass);
+
     [JsonIgnore]
     public object? RuntimeValue => IsConnected && ConnectorType == ConnectorType.Input && InputObject.IsSelf
         ? _connectedValue : InputObject.Value;

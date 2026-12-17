@@ -186,7 +186,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     internal void RefreshEntryOptions() => OnPropertyChanged(nameof(HasAdvanced));
 
     [JsonIgnore]
-    public ScenarioPreview? Preview => Output.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
+    public ScenarioPreview? Preview => ScenarioMethod?.Type == ScenarioMethodType.ForEach ? Output.LastOrDefault()?.Preview :
+        Output.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
         Input.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
         Output.FirstOrDefault(port => port.Preview != null)?.Preview;
 
@@ -467,6 +468,13 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
                 break;
             }
+            case ScenarioMethodType.ForEach:
+                // Only the graph executor can enter an iteration scope.
+                throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.scope"));
+            case ScenarioMethodType.Collect:
+                if (Input[2].RuntimeValue is not bool keep || keep && Input[1].RuntimeValue is not string)
+                    return false;
+                break;
             case ScenarioMethodType.OneToTwo:
             {
                 Output[0].InputObject.Value = "流1";
@@ -587,19 +595,24 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         foreach (var port in Input)
             if (!port.IsConnected && port.InputObject.IsSelf) port.Preview = ScenarioPreview.Create(port.RuntimeValue);
 
-        // Capture a bounded snapshot while the source is alive; downstream previews share it.
-        foreach (var connectorItem in Output)
-        {
-            if (connectorItem.InputObject.ShowType == typeof(NodeConnectorClass)) continue;
-
-            connectorItem.Preview = ScenarioPreview.Create(connectorItem.InputObject.Value);
-            foreach (var sourceOrNextConnectorItem in connectorItem.GetSourceOrNextConnectorItems(connections, false))
-                sourceOrNextConnectorItem.Receive(connectorItem.InputObject.Value, connectorItem.Preview);
-        }
-
-        OnPropertyChanged(nameof(Preview));
-        InvokeTime = DateTime.Now - start;
+        PublishOutputs(Output, connections, start);
         return true;
+    }
+
+    internal void PublishOutputs(IEnumerable<ConnectorItem> outputs, ObservableCollection<ConnectionItem> connections,
+        DateTime? started = null)
+    {
+        // Capture a bounded snapshot while the source is alive; downstream previews share it.
+        foreach (var output in outputs)
+        {
+            if (output.InputObject.ShowType == typeof(NodeConnectorClass)) continue;
+            output.Preview = ScenarioPreview.Create(output.InputObject.Value);
+            foreach (var target in output.GetSourceOrNextConnectorItems(connections, false))
+                target.Receive(output.InputObject.Value, output.Preview);
+        }
+        if (started is null) return;
+        OnPropertyChanged(nameof(Preview));
+        InvokeTime = DateTime.Now - started.Value;
     }
 
     private static IReadOnlyDictionary<string, object?> ParseActionInputs(string json)
@@ -787,26 +800,15 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     {
         RunError = null;
         foreach (var connectorItem in Input)
-            if (!connectorItem.IsConnected)
+        {
+            if (!connectorItem.IsConnected && connectorItem.RequiresConnection)
             {
-                if (connectorItem.InputObject.SerializeType.FullName != typeof(NodeConnectorClass).FullName!)
-                {
-                    //当前节点有一个输入参数不存在,验证失败
-                    if (!connectorItem.InputObject.IsSelf && !connectorItem.IsOptional)
-                    {
-                        RunError = Lang.Format("lang.kitopia.nodes.missing", Lang.Get(connectorItem.Title ?? ""));
-                        return false;
-                    }
-                }
-                else
-                {
-                    connectorItem.IsNotUsed = true;
-                }
+                RunError = Lang.Format("lang.kitopia.nodes.missing", Lang.Get(connectorItem.Title ?? ""));
+                return false;
             }
-            else if (connectorItem.InputObject.SerializeType.FullName == typeof(NodeConnectorClass).FullName!)
-            {
-                connectorItem.IsNotUsed = false;
-            }
+            if (connectorItem.InputObject.SerializeType == typeof(NodeConnectorClass))
+                connectorItem.IsNotUsed = !connectorItem.IsConnected;
+        }
 
         return true;
     }

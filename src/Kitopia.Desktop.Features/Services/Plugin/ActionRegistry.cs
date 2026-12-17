@@ -48,14 +48,16 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
     public ValueTask ExecuteAsync(string actionId, ActionContext context, CancellationToken cancellationToken = default) =>
         ExecuteAsync(actionId, context, cancellationToken, manualScenario: null);
 
-    internal ValueTask RunScenarioManuallyAsync(Scenario scenario, CancellationToken cancellationToken) =>
-        ExecuteAsync(scenario.Definition.Id, new ActionContext(ActionOrigin.Home), cancellationToken, scenario);
+    internal ValueTask RunScenarioManuallyAsync(Scenario scenario, CancellationToken cancellationToken,
+        Func<IReadOnlyDictionary<string, object?>, Task>? run = null) =>
+        ExecuteAsync(scenario.Definition.Id, new ActionContext(ActionOrigin.Home), cancellationToken, scenario, run);
 
     private async ValueTask ExecuteAsync(
         string actionId,
         ActionContext context,
         CancellationToken cancellationToken,
-        Scenario? manualScenario)
+        Scenario? manualScenario,
+        Func<IReadOnlyDictionary<string, object?>, Task>? run = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
@@ -132,7 +134,8 @@ public sealed class ActionRegistry(IServiceProvider services) : IActionRegistry
             cancellationToken.ThrowIfCancellationRequested();
             if (!_actions.TryGetValue(actionId, out var current) || !ReferenceEquals(current, action))
                 throw new InvalidOperationException($"Action '{actionId}' was unregistered while collecting input.");
-            await action.ExecuteAsync(new ActionContext(context.Origin, values, context.Query), cancellationToken);
+            if (run != null) await run(values);
+            else await action.ExecuteAsync(new ActionContext(context.Origin, values, context.Query), cancellationToken);
         }
         finally
         {

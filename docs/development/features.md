@@ -22,9 +22,131 @@ For ordinary screenshots, the desktop screenshot service releases the captured s
 
 Scrolling screenshots reuse a single Windows Graphics Capture session for the selected region. After confirming the region, keep the pointer where you clicked and the source window in focus to scroll automatically. Scroll yourself to take over for the rest of the session, leaving some content visible from the previous view. The preview grows when `ImageStitcher` finds an overlap and manual mode stays open across pauses. When Windows can exclude the preview from capture, drag it by its header to keep the source controls accessible. Automatic scrolling pauses when the preview stops growing or the automatic step limit is reached. The capture remains open, and new stitched content can resume automatic scrolling before the step limit if the user has not taken over. Finish processes a final sample when available and copies the stitched image to the clipboard. Esc or Cancel stops capture and returns to the selection. If the global input hook is unavailable, use the preview's Cancel button.
 
+### Local MCP server
+
+Desktop Settings → Scenario MCP server is opt-in. Apply the settings, then copy the URL (default `http://127.0.0.1:30513/mcp`) and configure the client's Streamable HTTP transport with `Authorization: Bearer <token>`. Keep the token out of prompts and version control. Regenerating it, applying settings or closing Kitopia stops the previous server, discards its in-memory drafts and cancels runs it started. All clients with the same token share a trust boundary and permission settings. The token is stored separately from configuration in the local Kitopia data directory (`.mcp-token`), not in the OS credential vault.
+
+**Configure an existing agent** shows an icon for each detected user configuration directory. Refresh after starting an agent for the first time or changing its file externally. Hover over an icon to see its path. With the server running, click a gray icon to save the URL and **plaintext Bearer token** in that agent's user configuration for all projects. Only enable trusted agents. A lit icon with a check indicates a recognized Kitopia entry on disk. Click it to delete just that entry even if the server has stopped. A warning indicates a conflict or unreadable configuration. Toggle off and on after changing the port or token. Reload the agent (`/reload` in Pi) or restart it after edits. Project overrides can take precedence. Rotate the token to revoke existing copies.
+
+`McpAgent` updates the user-level `mcpServers.kitopia` entry in Pi and Cursor `mcp.json`, Claude Code `.claude.json`, and Gemini CLI `settings.json` (`httpUrl`). OpenCode uses `mcp.kitopia` in `opencode.jsonc` or `opencode.json`. Codex uses `[mcp_servers.kitopia]` in `config.toml`. Only the generated entry is replaced. Invalid files and conflicting entries require manual review.
+
+Only seven tools are advertised. There are no direct search, OCR, clipboard, device or generic action tools and no large prompt/resource catalog. `scenario_nodes` searches the editor palette on demand; pass `ids` for details or `draftId` and `port` for compatible suggestions. `scenario_list` and `scenario_get` expose paginated scenarios and graphs (not previous runtime data). `scenario_edit` creates a draft, forks a saved `scenarioId`, or patches a `draftId` with `expectedRevision`. Use `scenario_validate` for static diagnostics and `scenario_manage` for preview, save, discard, triggers or delete. `scenario_run` starts a saved scenario and returns a run ID for status, stop and result. By default drafting is allowed; listing, reading, editing saved scenarios, saving, overwriting, running, changing triggers, deleting and reading results have separate approval gates. An unavailable confirmation UI denies the operation.
+
+Start with `scenario_nodes` using `{"mode":"plan","queries":["右键","选中文件","当前目录","筛选图片","压缩图片","拼接路径","归档原图","通知"]}`. Supply 1–20 phrases, one per task. `byTerm` gives up to two candidates per term; exact IDs take priority. `entryByTerm` identifies entries such as `右键` → `Explorer` with an empty node list. `refByTerm` gives ready-to-use inputs: `选中文件` → `$entry.files`, `当前目录` → `$entry.directory` (the first selection’s directory). `鼠标右键` searches for mouse input instead. Both search and plan reuse the editor’s `IndexService.CreatePinyinSearchItems` / `SearchPinyinItems` for name fallback, including initials and full pinyin, only on exposed palette labels.
+
+For Explorer context menus set `entry:"Explorer"` only. Skip trigger lookup and configuration. Bare `path` / `路径` and `folder` / `文件夹` queries prioritize path composition and directory extraction; use action phrases for creating directories or moving files.
+
+`nodes` includes signatures, brief behavior, enum choices, short scalar defaults (including empty strings) and `literalOnly` / `referenceOnly` restrictions where applicable. Keys are node IDs, shortened for KitopiaEx. The plan includes definitions for its example dependencies too. Use `ids` for full port details or `mode:"capabilities"` for conversions and collection support.
+
+For subsequent plan queries pass the returned `catalogVersion` and up to 256 `knownIds` (short or full). With a matching version, reuse cached `entries` and `steps`; `byTerm` still ranks all candidates, but `nodes` and associated hints omit known definitions. In plan and capabilities mode, `compact:true` without a version also omits `entries` and `steps`, but does not suppress node definitions. A changed version restores the guide even with `compact:true`; discard stale definitions. Use the same `draftId` when querying draft variables.
+
+Use short action + object phrases in English or Chinese (up to 256 characters each), e.g. `{"mode":"plan","queries":["explorer context menu selected files","filter image files","image compress lossless","move original files to folder"]}`. Ranking matches whole English words and overlapping Chinese pairs against identifiers, labels, aliases, port names and types. Plans omit weak alternatives and favor nodes accepting file lists for a selected-files entry. Request an exact ID for a specific variant. Retry missing terms with shorter phrases. Search combines `queries` (OR), `inputType`, `outputType`, `batch` and `category`. `batch` indicates a collection input, not guaranteed batch semantics.
+
+Unfiltered search pages default to compact ID/name pairs. Set `compact:false` for signatures (`?` for optional or editable inputs). Read the actual `offset`, `limit` (1–30), `total` and `nextOffset`; never advance by the requested limit. Stop when `nextOffset` is absent. `{"mode":"check","fromType":"double","toType":"int32"}` checks type compatibility without editing. It cannot check a particular port’s literal-only rule or detect graph cycles.
+
+For `scenario_manage` with `action:"save"`, omit `waitSeconds` to wait up to 40 seconds for local approval. Use an explicit 0–40 only for a shorter client deadline or deliberate polling. Only on `saved:false,pending:true`, repeat `save` with the same `id`, `expectedRevision` and returned `approvalId`. Only `saved:true` confirms persistence. Local approval alone never writes in the background. Each dialog still times out after two minutes; the entire approval expires after five minutes and cannot be renewed. Overwrites and trigger changes retain separate permission checks. Editing or discarding the draft, cancellation of a waiting request and service shutdown invalidate pending approval. After denial or expiry ask the user before starting a new save. Other tools still use their existing synchronous authorization.
+
+Check `res.isError` before using a result. In agent scripts return only `res.structuredContent ?? res.content` per call: the text fallback duplicates the structured payload (arrays are wrapped in `items` in structured results).
+
+A keyword search or plan containing `plugin:kitopiaex:ffmpeg.compress_images` includes `example.edit` when the other three processing nodes are available. Pass this object to `scenario_edit` with a name and optionally `dryRun:true`. With condition, count and comparison nodes the example guards compression and archiving with `notEmpty`, notifying on an empty selection when `interaction.notify` is available. Without the guard dependencies it returns the linear example below, which fails on an empty batch. Examples are omitted from tool discovery and unfiltered catalog pages.
+
+Use `scenario_edit` with `steps` and optional `name`, `description` and `entry` to generate native nodes and wire their flow in order. For linear flow nodes, `use` takes the full palette ID or a KitopiaEx method ID. Use `use:"if"` for conditions. Use `operations` for constant nodes (no flow input), loops such as `builtin:ForEach` (separate `each` and `done` outputs) and custom wiring. `args` accepts only data inputs. The recipe owns the flow connections and rejects `flow` and `i0`. In `args`, `$entry` refers to start outputs, `$id` is short for `$id.result` (a single data output of a previous step), and `$$` escapes a literal dollar. Use `path.combine` for a subdirectory. This example requires KitopiaEx and FFmpeg.
+
+```json
+{
+  "name": "无损压缩并归档原图",
+  "entry": "Explorer",
+  "steps": [
+    {"id":"images","use":"path.filter-images","args":{"paths":"$entry.files"}},
+    {"id":"compress","use":"ffmpeg.compress_images","args":{"paths":"$images.result","format":"WebP","lossless":true,"outputDirectory":"$entry.directory"}},
+    {"id":"folder","use":"path.combine","args":{"directory":"$entry.directory","name":"原图"}},
+    {"id":"archive","use":"path.move-many","args":{"paths":"$images.result","directory":"$folder.result"}}
+  ]
+}
+```
+
+The directory comes from the first Explorer selection. Filtering checks existence and supported extensions. Lossless WebP encodes the converted pixels; it does not guarantee source bit depth, metadata preservation or smaller files. Animated inputs are unsupported. A decoding or compression failure stops the flow before archiving and can leave completed WebP files. Moving creates the directory, checks all targets, refuses overwrites and attempts reverse-order rollback on failure or cancellation. A rollback failure reports remaining paths. Use a separate test directory when running a new workflow.
+
+`dryRun:true` performs static checks on a copy without changing revision or preview. `scenario_validate` separates `graphValid` (`valid` for compatibility) from estimated `layoutValid` and reports `execution:"not_tested"`. `scenario_get` accepts `compact:true` to omit ports and `layout:true` for draft coordinates. New graphs arrange automatically. Preview uses measured controls and fits the viewport. Forks keep hand-edited coordinates unless `arrange` is requested. Structured responses also include JSON text for older clients.
+
+A graph-valid preflight returns a single-use `planId`. Submit `scenario_edit` with just `{"planId":"<returned id>"}` to apply the checked operations to the original target. The service retains at most 16 plans in memory. Each expires after **5 minutes of inactivity** or **1 hour from creation**, whichever comes first. A successful `scenario_nodes` query with that `planId` resets only its idle timer. If supplied, `draftId` must match the plan. Unrelated calls and failed queries do not extend the lifetime. Submission rechecks permissions, draft revision, source version for a fork and the node catalog. Repeat preflight after expiry, eviction, restart or a conflict. Preview and save remain separate; a plan never grants permission.
+
+Use `scenario_edit` with `{"planId":"<returned id>","includeGraph":true}` to receive the committed revision, static diagnostics and the compact `graph` in one response instead of separate validation and read calls. This replaces the default `start` port details. The graph contains up to 30 nodes with outgoing edges; continue via `scenario_get` with the draft id and `offset` from `graph.nextOffset`. For a saved scenario, `scenario_get` returns the graph directly, so use the top-level `nextOffset`. Direct edits also accept `includeGraph`. With `dryRun:true` the graph is hypothetical, with no new draft or revision. A compact graph is not a preview: request `scenario_manage` with `action:"preview"` and then `action:"save"` separately.
+
+For conditions, `ScenarioStep.Expand` lowers `use:"if"` to a native Condition. `value` references a boolean. Only the selected `then` or `else` array runs; an omitted arm goes directly to the next step. Both arms rejoin automatically. References stay local to their arm. To use a result after the join, specify `type`, `thenResult` and `elseResult` together. The editor creates a stored variable named after the step, two setters and a getter. Step IDs must be unique throughout the recipe; exported conditions also reserve the suffixes `_if`, `_then` and `_else`. Limit: eight nested conditions (`graph.maxConditionDepth`) and 128 expanded operations per batch. `graph.fixedBranchMax` is the separate 10-output limit for `builtin:OneToMany`.
+
+For a file or string list, replace `value` with `condition:{notEmpty:"$images"}`. This requires KitopiaEx `list.count` and `math.compare` and reserves `_count` and `_compare` on the branch ID. Inside either arm, `$branch_count` reuses the computed integer for `id:"branch"`. Integer inputs widen to double automatically. This full preflight example handles empty selections after filtering:
+
+```json
+{
+  "name":"无损压缩图片并归档原图", "entry":"Explorer", "dryRun":true,
+  "description":"从资源管理器右键菜单读取当前选中的全部图片，使用 WebP 无损压缩到当前目录，并将原始图片移动到当前目录下的“原始图片”子文件夹。",
+  "steps":[
+    {"id":"images","use":"path.filter-images","args":{"paths":"$entry.files"}},
+    {"id":"branch","use":"if","args":{"condition":{"notEmpty":"$images"},
+      "then":[
+        {"id":"compress","use":"ffmpeg.compress_images","args":{"paths":"$images","quality":100,"lossless":true,"outputDirectory":"$entry.directory"}},
+        {"id":"folder","use":"path.combine","args":{"directory":"$entry.directory","name":"原始图片"}},
+        {"id":"archive","use":"path.move-many","args":{"paths":"$images","directory":"$folder"}},
+        {"id":"count_str","use":"math.format","args":{"value":"$branch_count","format":"0"}},
+        {"id":"msg","use":"text.format","args":{"format":"已无损压缩 {0} 张图片到当前目录，原图已移至“原始图片”文件夹。","first":"$count_str"}},
+        {"id":"done_notify","use":"interaction.notify","args":{"title":"图片无损压缩完成","text":"$msg"}}
+      ],
+      "else":[{"id":"empty_notify","use":"interaction.notify","args":{"title":"图片无损压缩","text":"当前选中的文件中没有可支持压缩的图片。"}}]}}
+  ]
+}
+```
+
+Example with a result exported across both arms:
+
+```json
+{
+  "entry":"Explorer",
+  "steps":[
+    {"id":"base","use":"path.combine","args":{"directory":"$entry.directory","name":"原图"}},
+    {"id":"exists","use":"path.exists","args":{"path":"$base"}},
+    {"id":"dir","use":"if","args":{"value":"$exists","type":"string",
+      "then":[{"id":"stamp","use":"time.now","args":{"format":"yyyyMMdd_HHmmss"}},
+              {"id":"alternative","use":"path.combine","args":{"directory":"$base","name":"$stamp"}}],
+      "thenResult":"$alternative","elseResult":"$base"}},
+    {"id":"show","use":"interaction.notify","args":{"text":"$dir"}}
+  ]
+}
+```
+
+Use `operations` for existing drafts, loops and precise edits. `start.o0` and `tick.o0` are flow outputs. Use semantic names such as `start.files`, `compress.lossless`, `images.result` and `archive.flow`, or zero-based `iN` and `oN` ports. `builtin:ForEach` iterates a string list through `each`, `item` and zero-based `index`. Use one `builtin:Collect` in its body to accumulate string values conditionally, then consume `results` after `done`. Keep iteration and continuation branches separate. For a nonempty list, the loop waits for external flow branches that can still supply data to its body. A skipped producer causes an input error only if the loop actually requests its output. Nested loops and back edges are rejected. List declarations support `files` and `string[]`.
+
+`scenario_edit` and `scenario_validate` report `MOVE_BEFORE_COMPRESSION` when a batch move directly supplies paths to batch image compression. `LOSSLESS_NOT_GUARANTEED` flags literal `lossless:true` with `JPEG` or `Original`. These warnings are advisory, independent of graph and layout validity. They do not trace through variables or infer runtime values.
+
+The image compression window and `ffmpeg.compress_image`, `ffmpeg.compress_images` and `ffmpeg.compress_picture` share `outputNameFormat`. Old scenarios and new jobs default to `{name}_compressed`. Use `"outputNameFormat":"{name}"` in the compression step above to keep the source stem, or `{index:000}_{name}_{width}x{height}` for a one-based input number and actual output dimensions. `{index}` is unpadded; use 1–10 zeros for padding. `{date}` uses local `yyyyMMdd`; `{date:yyyyMMdd_HHmmss}` includes time. Screenshots and clipboard images have temporary source names, so a literal prefix plus date is often more useful. A targeted `scenario_nodes` search, plan or ID lookup includes a `naming` hint when a matching node supports templates.
+
+Templates specify only a filename stem. The encoder adds the actual extension. If a file already exists (including the original), the new copy gets `_2`, `_3`, etc.; moving the original later does not remove that suffix. Unknown placeholders and invalid filenames fail before encoding. `plugins/KitopiaEx/OutputFileName.cs` expands templates once and shares filename checks with batch renaming; the latter keeps its separate conflict policy. Static graph validation cannot predict actual filenames or filesystem conflicts.
+
+Declare variables by `name` and `type` with `add_variable`. Use `VariableSet:name` and `VariableGet:name` as node types in the same batch; their data ports are `value` and `result`. To query these nodes later, include `draftId` in `scenario_nodes`.
+
+The following batch prepares a branch. Complete its outputs before saving.
+
+```json
+{
+  "operations": [
+    {"op":"set_metadata","name":"Branch example"},
+    {"op":"add_node","id":"flag","type":"constant:Boolean"},
+    {"op":"set_value","port":"flag.i0","value":true},
+    {"op":"add_node","id":"branch","type":"builtin:Condition"},
+    {"op":"connect","from":"start.o0","to":"branch.i0"},
+    {"op":"connect","from":"flag.o0","to":"branch.i1"},
+    {"op":"arrange"}
+  ]
+}
+```
+
+Use `scenario_manage` with `{"action":"preview","id":"<draftId>","expectedRevision":1}` to watch a read-only editor preview. Subsequent batches refresh the preview. Open the saved scenario in the normal editor for manual changes. Close an existing editor before forking or replacing that scenario. Batches are atomic; stale revisions and modified originals require a refresh. A preview never calls the editor's save-and-run command. Static validation is not a guarantee that external services or plugin operations will succeed.
+
 ### Scenario editor
 
-Choose **Auto arrange** on the toolbar to lay out the current graph from left to right using the measured node sizes. Independent flows occupy separate rows. Disconnected nodes remain in a grid below the flows. The editor adjusts the view and keeps all parameters and connections. Save the scenario to persist the new positions.
+Choose **Auto arrange** on the toolbar to lay out the current graph using measured node sizes. `TaskEditorViewModel.ArrangeNodes` keeps short flows on one row and wraps long flows to fit the canvas, reading left to right within each row and top to bottom between rows. Parallel nodes in a column stay together. Independent flows occupy separate rows. Disconnected nodes remain in a grid below the flows. The editor centers the result and keeps all parameters and connections. Save the scenario to persist the new positions.
+
+Auto arrange prefers row breaks that keep branches together. Long connections curve through the gaps between rows; data wires are lighter than execution wires and highlight on hover. Adding a connection or dropping a moved node refreshes routes without resetting the view. Opening a saved graph or previewing it without rearranging restores the routes without changing node coordinates. MCP auto-arranges drafts using estimated sizes. The preview measures actual controls on a separate snapshot, so its line breaks can differ from the saved draft. Use **Auto arrange** in the editor to apply the measured layout.
 
 Release a connector over empty canvas to choose a compatible node. Data connections prefer exact types, assignable types and numeric widening before generic or dynamic matches. Flow connections prioritize recent picks in this editor and nodes already in the graph. Expand a category or search by title, pinyin, category, description or method name. Use Up and Down to navigate, Enter to expand a category or insert a node, and Escape to cancel. When several ports match, click **…** on a row to inspect it without inserting the node. Click the port in the details area or press Right at the end of the search text to cycle through matches. The displayed port is the one connected on insertion. Opening the picker without a connector lists all categories.
 

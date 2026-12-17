@@ -64,6 +64,11 @@ public partial class ImageCompressionWindow : UrsaWindow
         base.OnClosed(e);
     }
 
+    private void NamePreset_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Avalonia.Controls.MenuItem { Header: string format }) ViewModel.OutputNameFormat = format;
+    }
+
     private async void AddFiles_Click(object? sender, RoutedEventArgs e)
     {
         try

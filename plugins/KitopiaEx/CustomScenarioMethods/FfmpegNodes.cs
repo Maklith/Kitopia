@@ -32,6 +32,7 @@ public sealed class FfmpegNodes
     private const string MaxDimension = "maxDimension=lang.kitopiaex.compression.max_dimension";
     private const string Scale = "resizePercent=lang.kitopiaex.ffmpeg.scale";
     private const string Lossless = "lossless=lang.kitopiaex.compression.lossless";
+    private const string OutputName = "outputNameFormat=lang.kitopiaex.compression.output_name_format";
     private const string Target = "targetPercent=lang.kitopiaex.ffmpeg.target";
     private const string Paths = "paths=lang.kitopiaex.utility.paths";
     private const string Outputs = "return=lang.kitopiaex.ffmpeg.outputs";
@@ -80,12 +81,13 @@ public sealed class FfmpegNodes
 
     [Category("lang.kitopiaex.image")]
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_picture", "image=lang.kitopiaex.image_data", Format, Quality,
-        Scale, MaxDimension, Lossless, Target, "outputDirectory=lang.kitopiaex.ffmpeg.picture_directory", Output,
+        Scale, MaxDimension, Lossless, Target, "outputDirectory=lang.kitopiaex.ffmpeg.picture_directory", OutputName, Output,
         Id = "ffmpeg.compress_picture")]
     public async Task<string> CompressPicture(ScreenCaptureResult image,
         [SelfInput] ImageCompressionFormat format = ImageCompressionFormat.WebP, [SelfInput] int quality = 80,
         [SelfInput] int resizePercent = 100, [SelfInput] int maxDimension = 0, [SelfInput] bool lossless = false,
-        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
+        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "",
+        [SelfInput] string outputNameFormat = ImageCompressionOptions.DefaultNameFormat, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (image.Source is null || image.Source.IsDisposed || image.Source.Empty())
@@ -106,17 +108,24 @@ public sealed class FfmpegNodes
                 await file.WriteAsync(bytes, ct).ConfigureAwait(false);
             }
             return await CompressImage(source, format, quality, resizePercent, maxDimension, lossless,
-                targetPercent, directory, ct).ConfigureAwait(false);
+                targetPercent, directory, outputNameFormat, ct).ConfigureAwait(false);
         }
         finally { File.Delete(source); }
     }
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_image", Input, Format, Quality, Scale, MaxDimension, Lossless,
-        Target, DirectoryLabel, Output, Id = "ffmpeg.compress_image")]
-    public async Task<string> CompressImage([SelfInput] string inputPath = "",
+        Target, DirectoryLabel, OutputName, Output, Id = "ffmpeg.compress_image")]
+    public Task<string> CompressImage([SelfInput] string inputPath = "",
         [SelfInput] ImageCompressionFormat format = ImageCompressionFormat.WebP, [SelfInput] int quality = 80,
         [SelfInput] int resizePercent = 100, [SelfInput] int maxDimension = 0, [SelfInput] bool lossless = false,
-        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
+        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "",
+        [SelfInput] string outputNameFormat = ImageCompressionOptions.DefaultNameFormat, CancellationToken ct = default) =>
+        ProcessImage(inputPath, format, quality, resizePercent, maxDimension, lossless, targetPercent,
+            outputDirectory, outputNameFormat, 1, ct);
+
+    private static async Task<string> ProcessImage(string inputPath, ImageCompressionFormat format, int quality,
+        int resizePercent, int maxDimension, bool lossless, int targetPercent, string outputDirectory,
+        string outputNameFormat, int index, CancellationToken ct)
     {
         var (source, directory, ffmpeg) = Prepare(inputPath, outputDirectory, ct);
         using var file = File.OpenRead(source);
@@ -126,19 +135,20 @@ public sealed class FfmpegNodes
             Mode = targetPercent == 0 ? ImageCompressionMode.Quality : ImageCompressionMode.TargetSize,
             TargetPercent = targetPercent == 0 ? 100 : targetPercent, Quality = quality, Format = format,
             ResizePercent = resizePercent, MaxDimension = maxDimension, Lossless = lossless,
-            OutputDirectory = directory, SkipLarger = false
+            OutputDirectory = directory, OutputNameFormat = outputNameFormat, Index = index, SkipLarger = false
         }, ct).ConfigureAwait(false);
         return result.OutputPath!;
     }
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_images", Paths, Format, Quality, Scale, MaxDimension, Lossless,
-        Target, DirectoryLabel, Outputs, Id = "ffmpeg.compress_images")]
+        Target, DirectoryLabel, OutputName, Outputs, Id = "ffmpeg.compress_images")]
     public Task<IReadOnlyList<string>> CompressImages(IReadOnlyList<string> paths,
         [SelfInput] ImageCompressionFormat format = ImageCompressionFormat.WebP, [SelfInput] int quality = 80,
         [SelfInput] int resizePercent = 100, [SelfInput] int maxDimension = 0, [SelfInput] bool lossless = false,
-        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
-        CompressFiles(paths, path => CompressImage(path, format, quality, resizePercent, maxDimension, lossless,
-            targetPercent, outputDirectory, ct), ct);
+        [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "",
+        [SelfInput] string outputNameFormat = ImageCompressionOptions.DefaultNameFormat, CancellationToken ct = default) =>
+        CompressFiles(paths, (path, index) => ProcessImage(path, format, quality, resizePercent, maxDimension, lossless,
+            targetPercent, outputDirectory, outputNameFormat, index, ct), ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_videos", Paths, Quality, Format, Codec, Target, MaxDimension,
         "keepAudio=lang.kitopiaex.video_compression.keep_audio", DirectoryLabel, Outputs, Id = "ffmpeg.compress_videos")]
@@ -147,17 +157,17 @@ public sealed class FfmpegNodes
         [SelfInput] VideoCompressionCodec codec = VideoCompressionCodec.H264, [SelfInput] int targetPercent = 0,
         [SelfInput] int maxDimension = 0, [SelfInput] bool keepAudio = true,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
-        CompressFiles(paths, path => CompressVideo(path, quality, format, codec, targetPercent, maxDimension,
+        CompressFiles(paths, (path, _) => CompressVideo(path, quality, format, codec, targetPercent, maxDimension,
             keepAudio, outputDirectory, ct), ct);
 
     private static async Task<IReadOnlyList<string>> CompressFiles(IReadOnlyList<string> paths,
-        Func<string, Task<string>> compress, CancellationToken ct)
+        Func<string, int, Task<string>> compress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (paths.Count == 0) throw new ArgumentException(Lang.Get("lang.kitopiaex.utility.files_required"), nameof(paths));
         var results = new string[paths.Count];
         for (var i = 0; i < results.Length; i++)
-            results[i] = await compress(paths[i]).ConfigureAwait(false);
+            results[i] = await compress(paths[i], i + 1).ConfigureAwait(false);
         return results;
     }
 

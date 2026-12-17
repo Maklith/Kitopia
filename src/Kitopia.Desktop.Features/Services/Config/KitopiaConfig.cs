@@ -1,11 +1,14 @@
 using Kitopia.Feature.Localization;
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Avalonia.Controls.Notifications;
 using Avalonia.Threading;
 using DeviceDiscoverySignature = Kitopia.Feature.DeviceCommunication.Discovery.DeviceDiscoverySignature;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.QuickMenu;
+using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Ocr;
@@ -146,6 +149,41 @@ public class KitopiaConfig : ConfigBase
 
     public List<string> alwayShows = new();
     public string userToken = string.Empty;
+
+    public bool mcpEnabled;
+    public int mcpPort = 30513;
+    public Dictionary<string, McpPermission> mcpPermissions = new(StringComparer.Ordinal);
+
+    // Keep the local bearer secret out of serialized settings, backups and exports.
+    private Lazy<string> _mcpToken = new(() => LoadMcpToken(false));
+    [JsonIgnore] internal string McpToken => _mcpToken.Value;
+
+    internal void RegenerateMcpToken() => _mcpToken = new Lazy<string>(LoadMcpToken(true));
+
+    private static string LoadMcpToken(bool regenerate)
+    {
+        var path = Path.Combine(KitopiaPaths.AppRoot, ".mcp-token");
+        if (!regenerate && File.Exists(path))
+        {
+            var saved = File.ReadAllText(path);
+            if (saved.Length == 64 && saved.All(char.IsAsciiHexDigit)) return saved;
+        }
+
+        var token = RandomNumberGenerator.GetHexString(64);
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        try
+        {
+            using (var writer = new StreamWriter(temporary, options)) writer.Write(token);
+            File.Move(temporary, path, overwrite: true);
+            return token;
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
 
     public Dictionary<string, string> OnnxTargetDevices = new();
     public Dictionary<string, string> deviceCustomNames = new();

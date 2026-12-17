@@ -32,7 +32,8 @@ public class CustomScenarioInputValueJsonConverter : JsonConverter<CustomScenari
         {
             if (serializeType == typeof(string))
                 value = storedValue.GetString();
-            else if (isSelf && serializeType == typeof(IReadOnlyList<string>))
+            else if ((isSelf || IncludeVariableValues) &&
+                     (serializeType == typeof(IReadOnlyList<string>) || serializeType == typeof(string[])))
                 value = storedValue.Deserialize<string[]>();
             else if (serializeType == typeof(object))
                 value = null;
@@ -79,7 +80,7 @@ public class CustomScenarioInputValueJsonConverter : JsonConverter<CustomScenari
         {
             writer.WriteStringValue(value.Value?.ToString());
         }
-        else if (value.IsSelf && value.SerializeType == typeof(IReadOnlyList<string>))
+        else if (value.SerializeType == typeof(IReadOnlyList<string>) || value.SerializeType == typeof(string[]))
         {
             JsonSerializer.Serialize(writer, (IReadOnlyList<string>?)value.Value);
         }

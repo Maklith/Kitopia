@@ -74,6 +74,9 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         var scenarioMethodNode4 = new ScenarioMethod(ScenarioMethodType.Equal).GenerateNode();
         controlScenarioMethodCategoryGroup.Methods.Add("Equal", scenarioMethodNode4);
 
+        foreach (var type in new[] { ScenarioMethodType.ForEach, ScenarioMethodType.Collect })
+            controlScenarioMethodCategoryGroup.Methods.Add(type.ToString(), new ScenarioMethod(type).GenerateNode());
+
         var scenarioMethodNode5 = new ScenarioMethod(ScenarioMethodType.OpenRunLocalProject).GenerateNode();
         controlScenarioMethodCategoryGroup.Methods.Add("OpenRunLocalProject", scenarioMethodNode5);
 

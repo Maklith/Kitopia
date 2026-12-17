@@ -3,6 +3,7 @@ using Kitopia.Feature.Localization;
 using Avalonia.Controls.Notifications;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Features.Utils;
@@ -36,6 +37,8 @@ public partial class ApplicationService : IApplicationService {
     public async Task ExitAsync(int exitCode = 0) {
         ConfigManger.Save();
         ServiceManager.Services.GetService<ISelectionTranslationService>()?.Stop();
+        if (ServiceManager.Services.GetService<IMcpServer>() is IAsyncDisposable mcp)
+            await mcp.DisposeAsync().ConfigureAwait(false);
         var startupMessageBroker = ServiceManager.Services.GetService<IStartupMessageBroker>();
         if (startupMessageBroker is not null) {
             await startupMessageBroker.StopAsync().ConfigureAwait(false);

@@ -39,7 +39,6 @@ public sealed class ImageCompressor(Ffmpeg ffmpeg)
         using var image = ffmpeg.OpenImage(sourcePath, format, options.ResizePercent, options.MaxDimension, cancellationToken);
         var directory = string.IsNullOrWhiteSpace(options.OutputDirectory)
             ? Path.GetDirectoryName(sourcePath)! : Path.GetFullPath(options.OutputDirectory);
-        Directory.CreateDirectory(directory);
         var extension = image.Format switch
         {
             FfmpegImageFormat.WebP => ".webp",
@@ -50,6 +49,8 @@ public sealed class ImageCompressor(Ffmpeg ffmpeg)
             FfmpegImageFormat.AVIF => ".avif",
             _ => throw new NotSupportedException(Lang.Get("lang.kitopiaex.compression.unsupported"))
         };
+        var name = OutputFileName.FormatImage(options.OutputNameFormat, sourcePath, options.Index, image.Width, image.Height, extension);
+        Directory.CreateDirectory(directory);
         var temporary = Path.Combine(directory, $".kitopia-{Guid.NewGuid():N}{extension}");
         var candidate = Path.Combine(directory, $".kitopia-{Guid.NewGuid():N}{extension}");
         var targetBytes = Math.Max(1, (long)(originalBytes * (options.TargetPercent / 100.0)));
@@ -87,7 +88,6 @@ public sealed class ImageCompressor(Ffmpeg ffmpeg)
             if (options.SkipLarger && outputBytes >= originalBytes)
                 return new ImageCompressionResult(null, originalBytes, outputBytes, image.OriginalWidth, image.OriginalHeight, targetMet);
 
-            var name = Path.GetFileNameWithoutExtension(sourcePath) + "_compressed";
             var outputPath = Path.Combine(directory, name + extension);
             for (var suffix = 2; ; suffix++)
             {

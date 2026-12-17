@@ -375,7 +375,13 @@
         <Setter Property="Fill" Value="{DynamicResource KitopiaPrimaryBrush}" />
     </Style>
 
+    <Style Selector="controls|Connection.data">
+        <Setter Property="StrokeThickness" Value="1.8" />
+        <Setter Property="Opacity" Value="0.58" />
+    </Style>
+
     <Style Selector="controls|Connection:pointerover">
+        <Setter Property="Opacity" Value="1" />
         <Setter Property="StrokeThickness" Value="3" />
         <Setter Property="Stroke" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
         <Setter Property="Fill" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />

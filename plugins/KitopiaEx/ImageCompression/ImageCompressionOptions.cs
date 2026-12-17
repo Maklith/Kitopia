@@ -18,6 +18,8 @@ public enum ImageCompressionFormat
 
 public sealed record ImageCompressionOptions
 {
+    public const string DefaultNameFormat = "{name}_compressed";
+
     public ImageCompressionMode Mode { get; init; }
     public ImageCompressionFormat Format { get; init; } = ImageCompressionFormat.Original;
     public bool Lossless { get; init; } = true;
@@ -26,6 +28,8 @@ public sealed record ImageCompressionOptions
     public int ResizePercent { get; init; } = 100;
     public int MaxDimension { get; init; }
     public string OutputDirectory { get; init; } = "";
+    public string OutputNameFormat { get; init; } = DefaultNameFormat;
+    internal int Index { get; init; } = 1;
     public bool SkipLarger { get; init; } = true;
 }
 

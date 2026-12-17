@@ -22,6 +22,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Localization;
@@ -474,6 +475,15 @@ public partial class SettingPage : UserControl
 
     private static bool MatchesSearch(Control control, string query)
     {
+        if (control is McpSettingsView { DataContext: McpSettingsViewModel mcp })
+            return Lang.Get("lang.kitopia.mcp.title").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.description").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.token_hint").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.copy_endpoint").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.agent_title").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   mcp.Agents.Any(agent => agent.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+                   mcp.Operations.Any(row => Lang.Get(row.LabelKey).Contains(query, StringComparison.OrdinalIgnoreCase));
+
         if (control is SettingsExpander expander)
         {
             var header = expander.Header?.ToString();
@@ -491,6 +501,7 @@ public partial class SettingPage : UserControl
     {
         return categoryKey switch
         {
+            "lang.kitopia.mcp.title" => "lang.kitopia.mcp.description",
             "lang.kitopia.general" => "lang.kitopia.category.general.desc",
             "lang.kitopia.search_window" => "lang.kitopia.category.search.desc",
             "lang.kitopia.semantic_search" => "lang.kitopia.category.semantic.desc",
@@ -1218,6 +1229,19 @@ public partial class SettingPage : UserControl
                 }
                 BindConfigVisibility(SettingsExpander, configBase, configField, categoryHeader, currentCard);
             }
+        }
+
+        if (!isPlugin && configBase is KitopiaConfig mainConfig)
+        {
+            const string category = "lang.kitopia.mcp.title";
+            EnsureCategory(category, 0xE207);
+            var settings = new McpSettingsView
+            {
+                DataContext = new McpSettingsViewModel(mainConfig, ServiceManager.Services?.GetService<IMcpServer>())
+            };
+            nowControl.Children.Add(settings);
+            _categoryItems[category].Add(settings);
+            _fieldControls[nameof(KitopiaConfig.mcpEnabled)] = settings;
         }
     }
 
