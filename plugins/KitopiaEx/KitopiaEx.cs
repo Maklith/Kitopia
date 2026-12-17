@@ -115,6 +115,10 @@ public class KitopiaEx : IPlugin
         services.AddSingleton<AdvancedMediaNodes>();
         services.AddSingleton<DesktopInteractionNodes>();
         services.AddSingleton<FileManagementNodes>();
+        services.AddSingleton<FileLifecycleNodes>();
+        services.AddSingleton<DesktopControlNodes>();
+        services.AddSingleton<DialogNodes>();
+        services.AddSingleton<SystemNodes>();
         services.AddSingleton<MouseNodes>();
         services.AddSingleton<TextEncodingNodes>();
         services.AddSingleton<MathNodes>();

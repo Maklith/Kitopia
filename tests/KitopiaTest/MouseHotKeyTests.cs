@@ -853,6 +853,32 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
+    public Task Editor_RecordOnly_ReturnsGestureWithoutGlobalRegistration() => RunAsync(async _ =>
+    {
+        var recorder = new RecordingHotkeys();
+        var original = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder).BuildServiceProvider();
+        var owner = new Window();
+        try
+        {
+            ServiceManager.Services = services;
+            owner.Show();
+            var window = new HotKeyEditorWindow();
+            var result = window.ShowDialog<string?>(owner);
+            Assert.IsFalse(window.FindControl<Border>("ScopeSettings")!.IsVisible);
+            Assert.IsFalse(window.FindControl<Grid>("AnyKeySettings")!.IsVisible);
+            window.FindControl<Border>("MouseCaptureArea")!.Focus();
+            window.KeyPress(Key.S, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.S, "s");
+            window.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var gesture = KeyGesture.Parse((await result.WaitAsync(TimeSpan.FromSeconds(2)))!);
+            Assert.AreEqual(Key.S, gesture.Key);
+            Assert.AreEqual(KeyModifiers.Control | KeyModifiers.Shift, gesture.KeyModifiers);
+            Assert.IsNull(recorder.Modified);
+        }
+        finally { owner.Close(); ServiceManager.Services = original; }
+    });
+
+    [TestMethod]
     public Task Editor_AnyCharacter_CanSelectSaveAndReplaceWithFixedKey() => RunAsync(_ =>
     {
         var recorder = new RecordingHotkeys();

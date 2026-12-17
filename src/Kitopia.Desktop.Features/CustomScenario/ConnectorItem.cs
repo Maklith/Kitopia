@@ -88,6 +88,8 @@ public partial class ConnectorItem : ObservableRecipient
         ? _connectedValue : InputObject.Value;
     private object? _connectedValue;
 
+    internal bool HidePreview { get; set; }
+
     [JsonIgnore]
     public ScenarioPreview? Preview
     {

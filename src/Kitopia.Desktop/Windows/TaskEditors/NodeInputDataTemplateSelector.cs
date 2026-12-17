@@ -125,6 +125,21 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                     var method = node.ScenarioMethod.Method;
                     if (method is null && node.ScenarioMethod.Type != ScenarioMethodType.Default) return text;
                     var name = pointItem.BindingName;
+                    if (name == "gesture" && node.ScenarioMethod.Attribute?.Id == "keyboard.chord")
+                    {
+                        var record = CreateCompactButton("…", new Thickness(8, 0));
+                        ToolTip.SetTip(record, Lang.Get("lang.kitopia.hotkeys.capture_keyboard_hint"));
+                        record.Click += async (_, _) =>
+                        {
+                            if (TopLevel.GetTopLevel(record) is Window owner &&
+                                await new HotKeyEditorWindow().ShowDialog<string?>(owner) is { } gesture)
+                                item.InputObject.Value = gesture;
+                        };
+                        text.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+                        Grid.SetColumn(record, 2);
+                        text.Children.Add(record);
+                        return text;
+                    }
                     var folder = name is "directory" or "outputDirectory";
                     var save = name is "destination" or "outputPath" || name == "path" && method is not null &&
                         (method.Name.StartsWith("Save", StringComparison.Ordinal) || method.Name.StartsWith("Create", StringComparison.Ordinal));

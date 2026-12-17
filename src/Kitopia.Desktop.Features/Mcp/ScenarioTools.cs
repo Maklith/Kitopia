@@ -177,8 +177,21 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
             return Task.FromResult<object>(result);
         }
 
-        if (triggers) return Complete(CustomScenarioGlobe.Triggers.Skip(Math.Max(0, offset))
-            .Take(Math.Clamp(limit, 1, 30)).Select(p => new { id = p.Key, name = Lang.Get(p.Value.Name ?? p.Key) }));
+        if (triggers)
+        {
+            var now = _clock.GetLocalNow();
+            var examples = new[]
+            {
+                new { id = "cron:0 9 * * 1-5", name = "Local Cronos schedule (minute hour day month weekday)" },
+                new { id = FormattableString.Invariant($"once:{now.AddDays(1):yyyy-MM-ddTHH:mm}"),
+                    name = "Run once at local yyyy-MM-ddTHH:mm" },
+                new { id = FormattableString.Invariant($"interval:15:{now.ToUnixTimeSeconds() / 60 + 15}"),
+                    name = "Repeat every positive integer minutes from a Unix start minute" }
+            };
+            return Complete(examples.Concat(CustomScenarioGlobe.Triggers.Select(p =>
+                    new { id = p.Key, name = Lang.Get(p.Value.Name ?? p.Key) }))
+                .Skip(Math.Max(0, offset)).Take(Math.Clamp(limit, 1, 30)));
+        }
         var draft = draftId == null ? null : Draft(draftId);
         using var empty = draft == null ? new Scenario() : null;
         var catalog = new ScenarioCatalog(Registry, draft?.Graph ?? empty!);
@@ -302,7 +315,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         return Task.FromResult(draft.Diagnostics(draft.Graph, draft.Nodes));
     });
 
-    [McpServerTool(Name = "scenario_manage"), Description("Draft id + expectedRevision: preview then save separately, discard or replace triggers. First save: omit waitSeconds (default 40s). Only if pending, repeat save with same id, expectedRevision and returned approvalId. delete: saved id. Separate approvals.")]
+    [McpServerTool(Name = "scenario_manage"), Description("Draft id + expectedRevision: preview then save separately, discard or action=triggers to replace triggers. See scenario_nodes triggers=true for examples. Use cron:<five fields>, once:<local yyyy-MM-ddTHH:mm> or interval:<positive minutes>:<Unix start minute>. Schedules require no inputs and run after save only. Missed minutes are skipped. First save: omit waitSeconds (default 40s). Only if pending, repeat save with same id, expectedRevision and returned approvalId. delete: saved id. Separate approvals.")]
     public Task<CallToolResult> Manage(string action, string id, CancellationToken ct, int? expectedRevision = null,
         string[]? triggers = null, string? approvalId = null, int waitSeconds = 40) => OnUi(ct, async () =>
     {
@@ -313,7 +326,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
             var version = ScenarioDraft.Version(target);
             await Authorize("delete", Summary(target), ct);
             EnsureCurrent(target, version);
-            CustomScenarioManger.Remove(target);
+            await CustomScenarioManger.RemoveAsync(target);
             return new { deleted = id };
         }
         if (expectedRevision == null) throw new McpException("expectedRevision required");

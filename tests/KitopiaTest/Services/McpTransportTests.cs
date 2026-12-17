@@ -110,7 +110,7 @@ public sealed class McpTransportTests
     {
         public void Open() => throw new NotSupportedException();
         public void Open(Scenario scenario) => throw new NotSupportedException();
-        public bool IsEditing(Scenario scenario) => false;
+        public bool IsEditing(Scenario scenario, bool modifiedOnly = false) => false;
         public void Preview(string draftId, Func<Scenario> snapshot, bool open) => throw new InvalidOperationException();
         public void ClosePreview(string draftId) { }
     }

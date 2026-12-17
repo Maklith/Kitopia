@@ -265,6 +265,98 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.schedule.title}" VerticalAlignment="Center"
+                                               FontWeight="Medium" Foreground="{DynamicResource SemiColorText1}" />
+                                    <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsVisible="{Binding !!Schedules.Count}"
+                                                  AutomationProperties.Name="{DynamicResource lang.kitopia.schedule.title}"
+                                                  IsChecked="{Binding SchedulesEnabled, Mode=TwoWay}" />
+                                    <Button Grid.Column="2" Theme="{DynamicResource KitopiaStandardButton}"
+                                            Width="34" Height="34" Padding="0" Command="{Binding AddScheduleCommand}"
+                                            AutomationProperties.Name="{DynamicResource lang.kitopia.schedule.add}"
+                                            ToolTip.Tip="{DynamicResource lang.kitopia.schedule.add}">
+                                        <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="&#xf107;" FontSize="16" />
+                                    </Button>
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding Schedules}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="taskEditor1:ScheduleRuleViewModel">
+                                            <Border Theme="{DynamicResource KitopiaCard}" Padding="10" CornerRadius="8">
+                                                <StackPanel Spacing="8">
+                                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                        <ComboBox HorizontalAlignment="Stretch" MinWidth="0"
+                                                                  ItemsSource="{x:Static taskEditor1:ScheduleRuleViewModel.Frequencies}"
+                                                                  SelectedItem="{Binding Mode, Mode=TwoWay}">
+                                                            <ComboBox.ItemTemplate>
+                                                                <DataTemplate x:DataType="taskEditor1:ScheduleRuleViewModel+Frequency">
+                                                                    <TextBlock Text="{lang:Lang Value={Binding}}" />
+                                                                </DataTemplate>
+                                                            </ComboBox.ItemTemplate>
+                                                        </ComboBox>
+                                                        <Button Grid.Column="1" Theme="{DynamicResource KitopiaStandardButton}"
+                                                                Width="34" Height="34" Padding="0" Command="{Binding RefreshCommand}"
+                                                                AutomationProperties.Name="{DynamicResource lang.kitopia.refresh}"
+                                                                ToolTip.Tip="{DynamicResource lang.kitopia.refresh}">
+                                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="&#xf13e;" FontSize="16" />
+                                                        </Button>
+                                                        <Button Grid.Column="2" Theme="{DynamicResource KitopiaDangerOutlineButton}"
+                                                                Width="34" Height="34" Padding="0" CommandParameter="{Binding}"
+                                                                Command="{Binding $parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).RemoveScheduleCommand}"
+                                                                AutomationProperties.Name="{DynamicResource lang.kitopia.delete}"
+                                                                ToolTip.Tip="{DynamicResource lang.kitopia.delete}">
+                                                            <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="&#xf34c;" FontSize="16" />
+                                                        </Button>
+                                                    </Grid>
+                                                    <Grid IsVisible="{Binding IsInterval}" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <TextBlock Text="{DynamicResource lang.kitopia.schedule.minutes}" VerticalAlignment="Center" />
+                                                        <TextBox Grid.Column="1" Classes="field" MinWidth="0" MaxLength="10"
+                                                                 Text="{Binding Minutes, Mode=TwoWay}" />
+                                                    </Grid>
+                                                    <DatePicker IsVisible="{Binding UsesDate}" HorizontalAlignment="Stretch" MinWidth="0"
+                                                                AutomationProperties.Name="{DynamicResource lang.kitopia.schedule.date}"
+                                                                SelectedDate="{Binding Date, Mode=TwoWay}" />
+                                                    <ComboBox IsVisible="{Binding IsWeekly}" HorizontalAlignment="Stretch"
+                                                              SelectedIndex="{Binding WeekDay, Mode=TwoWay}">
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.sunday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.monday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.tuesday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.wednesday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.thursday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.friday}" />
+                                                        <ComboBoxItem Content="{DynamicResource lang.kitopia.schedule.saturday}" />
+                                                    </ComboBox>
+                                                    <Grid IsVisible="{Binding IsMonthly}" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <TextBlock Text="{DynamicResource lang.kitopia.schedule.day}" VerticalAlignment="Center" />
+                                                        <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0"
+                                                                  ItemsSource="{x:Static taskEditor1:ScheduleRuleViewModel.MonthDays}"
+                                                                  SelectedItem="{Binding MonthDay, Mode=TwoWay}" />
+                                                    </Grid>
+                                                    <TimePicker IsVisible="{Binding !IsCron}" HorizontalAlignment="Stretch" MinWidth="0"
+                                                                ClockIdentifier="24HourClock" SelectedTime="{Binding Time, Mode=TwoWay}"
+                                                                AutomationProperties.Name="{DynamicResource lang.kitopia.schedule.time}" />
+                                                    <StackPanel IsVisible="{Binding IsCron}" Spacing="4">
+                                                        <TextBlock FontSize="12" Foreground="{DynamicResource SemiColorText1}"
+                                                                   Text="{DynamicResource lang.kitopia.schedule.fields}" />
+                                                        <TextBox Classes="field" Text="{Binding Cron, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <TextBlock IsVisible="{Binding HasError}" Foreground="{DynamicResource SemiColorDanger}"
+                                                               TextWrapping="Wrap" Text="{lang:Lang Value={Binding ErrorKey}}" />
+                                                    <TextBlock IsVisible="{Binding NoUpcoming}" Foreground="{DynamicResource SemiColorText2}"
+                                                               Text="{DynamicResource lang.kitopia.schedule.empty}" />
+                                                    <StackPanel IsVisible="{Binding HasPreview}" Spacing="4">
+                                                        <TextBlock Text="{DynamicResource lang.kitopia.schedule.next}" FontSize="12"
+                                                                   Foreground="{DynamicResource SemiColorText2}" />
+                                                        <TextBlock Text="{Binding Preview}" FontSize="13" LineHeight="19"
+                                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
 
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />

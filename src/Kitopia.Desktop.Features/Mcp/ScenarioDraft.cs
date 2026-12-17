@@ -44,7 +44,7 @@ internal sealed class ScenarioDraft
         // Do not copy hotkeys: even an unregistered CustomScenario listens for HotKeyChanged and can autosave.
         var graph = new Scenario
         {
-            Uuid = source.Uuid, Name = source.Name, Description = source.Description,
+            Uuid = source.Uuid, Name = source.Name, Description = source.Description, SchedulesEnabled = source.SchedulesEnabled,
             ActionSurfaces = source.ActionSurfaces, IsHaveInputValue = source.IsHaveInputValue,
             AutoTriggers = [.. source.AutoTriggers], TickIntervalSecond = source.TickIntervalSecond,
             InputValue = CopyValues(source.InputValue), Values = CopyValues(source.Values), TempValue = CopyValues(source.TempValue)
@@ -75,7 +75,7 @@ internal sealed class ScenarioDraft
     {
         if (operations.ValueKind != JsonValueKind.Array || operations.GetArrayLength() > 128)
             throw new McpException("Expected a batch of at most 128 operations");
-        if (triggers != null && (triggers.Length > 32 || triggers.Any(t => !CustomScenarioGlobe.Triggers.ContainsKey(t))))
+        if (triggers != null && (triggers.Length > 32 || triggers.Any(t => !CustomScenarioGlobe.IsValidTrigger(t))))
             throw new McpException("UNKNOWN_TRIGGER");
         var next = Copy(Graph);
         var committed = false;
@@ -85,7 +85,10 @@ internal sealed class ScenarioDraft
             var nodes = Graph.Nodes.Zip(next.Nodes).ToDictionary(pair => keys[pair.First], pair => pair.Second, StringComparer.Ordinal);
             var catalog = new ScenarioCatalog(registry, next);
             var arrange = ScenarioGraphEditing.Apply(next, nodes, operations, catalog.Create, Original != null);
-            if (triggers != null) next.AutoTriggers = [.. triggers.Distinct(StringComparer.Ordinal)];
+            if (triggers != null)
+            {
+                next.AutoTriggers = [.. triggers.Distinct(StringComparer.Ordinal)];
+            }
             if (nodes.Count > 512 || next.Connections.Count > 2048) throw new McpException("GRAPH_LIMIT");
             token.ThrowIfCancellationRequested();
             if (dryRun || includeGraph) catalog.CheckAvailability();
@@ -155,7 +158,8 @@ internal sealed class ScenarioDraft
         return new
         {
             graph.Name, graph.Description, entries = graph.Definition.Surfaces.ToString(),
-            triggers = graph.AutoTriggers, inputs = graph.InputValue.Keys, variables = graph.Values.Keys,
+            triggers = graph.AutoTriggers, schedulesEnabled = graph.SchedulesEnabled,
+            inputs = graph.InputValue.Keys, variables = graph.Values.Keys,
             temporary = graph.TempValue.Keys, total = nodes.Count,
             nextOffset = offset < nodes.Count - page.Count ? offset + page.Count : (int?)null,
             nodes = graph.Nodes.Where(page.Contains).Select(node => new

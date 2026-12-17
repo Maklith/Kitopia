@@ -79,6 +79,7 @@ public sealed class ScenarioMarketTests
                 Target = new ConnectorItem { Source = scenario.Nodes[1], InputObject = new CustomScenarioValue(typeof(int), 2) }
             });
             scenario.AutoTriggers.Add("Kitopia_SoftwareStarted");
+            scenario.AutoTriggers.Add("cron:* * * * *");
             var root = JsonNode.Parse(JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions))!.AsObject();
             var nodes = root["Nodes"]!.ToJsonString();
             var uuid = ScenarioMarketService.PrepareImport(root);

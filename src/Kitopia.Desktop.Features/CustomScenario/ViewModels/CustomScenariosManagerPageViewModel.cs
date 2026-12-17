@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Feature.Localization;
@@ -93,7 +92,15 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
             Content = Lang.Get("lang.kitopia.delete_this_scenario_this_cannot_be_undone"),
             PrimaryButtonText = Lang.Get("lang.kitopia.ok"),
             SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-            PrimaryAction = () => { Dispatcher.UIThread.InvokeAsync(() => { CustomScenarioManger.Remove(scenario); }); }
+            PrimaryAction = async () =>
+            {
+                try { await CustomScenarioManger.RemoveAsync(scenario); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    await ServiceManager.Services.GetRequiredService<IToastService>().Show(
+                        Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.delete_failed_value", error.Message));
+                }
+            }
         };
         ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
             dialog.ToToastRequest(), ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());

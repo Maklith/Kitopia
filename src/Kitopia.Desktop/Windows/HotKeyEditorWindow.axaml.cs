@@ -31,17 +31,30 @@ public partial class HotKeyEditorWindow : UrsaWindow
     private ushort? _selectedMouseButton;
     private volatile bool _isClosed;
 
-    public HotKeyEditorWindow(HotKeyModel hotKeyModel)
+    private readonly bool _recordOnly;
+    private KeyGesture? _gesture;
+
+    public HotKeyEditorWindow(HotKeyModel hotKeyModel) : this(hotKeyModel, false) { }
+
+    public HotKeyEditorWindow() : this(new HotKeyModel(), true) { }
+
+    private HotKeyEditorWindow(HotKeyModel hotKeyModel, bool recordOnly)
     {
         ArgumentNullException.ThrowIfNull(hotKeyModel);
         InitializeComponent();
         _hotKeyModel = hotKeyModel;
-        Name.Text = Converter.HotKeySignNameToStringCtr.FormatFriendlyName(hotKeyModel.SignName);
+        _recordOnly = recordOnly;
+        if (recordOnly)
+        {
+            InputTypes.IsVisible = ScopeSettings.IsVisible = false;
+            Height = MinHeight = 320;
+        }
+        Name.Text = recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(hotKeyModel.SignName);
         _type = hotKeyModel.Type;
         _selectedKey = hotKeyModel.SelectKey;
         AnyKey.IsChecked = _selectedKey == EKey.任意键;
         _selectedMouseButton = hotKeyModel.MouseButton;
-        KeyBoard.IsChecked = _type == HotKeyType.Keyboard;
+        KeyBoard.IsChecked = !recordOnly && _type == HotKeyType.Keyboard;
         Mouse.IsChecked = _type == HotKeyType.Mouse;
         Slider.Value = hotKeyModel.PressTimeMillis;
         DragDistance.Value = hotKeyModel.DragDistancePixels;
@@ -82,7 +95,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         };
         ProcessNames.GotFocus += (_, _) => UpdateSuggestions();
 
-        LoadRunningProcesses();
+        if (!recordOnly) LoadRunningProcesses();
         IgnoreTextInput.IsChecked = hotKeyModel.IgnoreTextInput;
         AllowInFullScreen.IsChecked = hotKeyModel.AllowInFullScreen;
         UpdateCaptureHint();
@@ -103,7 +116,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         if (e.PropertyName != nameof(Lang.Keys)) return;
         Dispatcher.UIThread.Post(() =>
         {
-            Name.Text = Converter.HotKeySignNameToStringCtr.FormatFriendlyName(_hotKeyModel.SignName);
+            Name.Text = _recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(_hotKeyModel.SignName);
             KeyName.Content = _type == HotKeyType.Keyboard ? Lang.Get(_selectedKey ?? EKey.未设置) : HotKeyDisplay.MouseButtonName(_selectedMouseButton);
             UpdateCaptureHint();
             ValidationMessage.Text = string.Empty;
@@ -121,6 +134,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         Shift.IsVisible = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         Win.IsVisible = e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         _selectedKey = (EKey)KeyInterop.VirtualKeyFromKey(key);
+        if (_recordOnly) _gesture = new KeyGesture(key, e.KeyModifiers);
         AnyKey.IsChecked = false;
         KeyName.Content = Lang.Get(_selectedKey.Value);
         KeyName.IsVisible = true;
@@ -133,6 +147,11 @@ public partial class HotKeyEditorWindow : UrsaWindow
             (_type == HotKeyType.Mouse && _selectedMouseButton is null or 0 or ushort.MaxValue))
         {
             ValidationMessage.Text = Lang.Get("lang.kitopia.enter_a_hotkey_first");
+            return;
+        }
+        if (_recordOnly)
+        {
+            Close(_gesture?.ToString("g", Avalonia.Input.Platform.KeyGestureFormatInfo.Invariant));
             return;
         }
         var scope = (HotKeyProcessScope)ProcessScope.SelectedIndex;

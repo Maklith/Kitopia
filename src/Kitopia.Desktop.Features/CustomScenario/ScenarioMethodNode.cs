@@ -458,6 +458,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                             BindingFlags.Instance | BindingFlags.IgnoreCase |
                             BindingFlags.Public | BindingFlags.NonPublic);
                         if (property is null) return false;
+                        connectorItem.HidePreview = property.GetCustomAttribute<System.ComponentModel.PasswordPropertyTextAttribute>()?.Password == true;
                         connectorItem.InputObject.Value = property.GetValue(result);
                     }
                 }
@@ -606,7 +607,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         foreach (var output in outputs)
         {
             if (output.InputObject.ShowType == typeof(NodeConnectorClass)) continue;
-            output.Preview = ScenarioPreview.Create(output.InputObject.Value);
+            output.Preview = output.HidePreview ? null : ScenarioPreview.Create(output.InputObject.Value);
             foreach (var target in output.GetSourceOrNextConnectorItems(connections, false))
                 target.Receive(output.InputObject.Value, output.Preview);
         }

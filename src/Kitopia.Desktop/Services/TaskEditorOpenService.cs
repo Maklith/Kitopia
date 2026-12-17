@@ -21,10 +21,10 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
 {
     private readonly Dictionary<string, TaskEditor> _previews = new();
 
-    public bool IsEditing(CustomScenarioModel scenario) =>
+    public bool IsEditing(CustomScenarioModel scenario, bool modifiedOnly = false) =>
         Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
         desktop.Windows.OfType<TaskEditor>().Any(window => window.DataContext is TaskEditorViewModel editor &&
-            !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid);
+            !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid && (!modifiedOnly || editor.IsModified));
 
     public void Preview(string draftId, Func<CustomScenarioModel> snapshot, bool open) =>
         Preview(draftId, snapshot, open, arrange: false);

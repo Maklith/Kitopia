@@ -32,7 +32,12 @@ public sealed class WebNodeTests
                 Assert.IsTrue(ids.Add(node.Id!));
                 Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.Name]));
                 Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.Name + ".description"]));
-                Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.GetParameterName("return")]));
+                if (node.Id == "web.request")
+                {
+                    foreach (var output in typeof(WebNodes.Response).GetProperties())
+                        Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.GetParameterName(output.Name)]));
+                }
+                else Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.GetParameterName("return")]));
                 foreach (var parameter in method.GetParameters())
                 {
                     Assert.IsFalse(string.IsNullOrWhiteSpace(labels[node.GetParameterName(parameter.Name)]));
@@ -40,7 +45,28 @@ public sealed class WebNodeTests
                 }
             }
         }
-        CollectionAssert.AreEquivalent(new[] { "web.read-text", "web.download-new", "text.substring", "time.difference" }, ids.ToArray());
+        CollectionAssert.AreEquivalent(new[] { "web.read-text", "web.download-new", "web.request", "text.substring", "time.difference" }, ids.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Request_JsonPost_SendsPerRequestHeadersAndReturnsHttpErrorBody()
+    {
+        using var client = new HttpClient(new Handler(request =>
+        {
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual("one", request.Headers.GetValues("X-Test").Single());
+            Assert.AreEqual("application/json", request.Content!.Headers.ContentType!.MediaType);
+            using var reader = new StreamReader(request.Content.ReadAsStream());
+            Assert.AreEqual("[42]", reader.ReadToEnd());
+            return new HttpResponseMessage(HttpStatusCode.Conflict) { Content = new StringContent("conflict") };
+        }));
+        var web = new WebNodes(client);
+        var response = await web.Request(Url, "post", """{"X-Test":"one"}""", "[42]");
+        Assert.AreEqual(new WebNodes.Response("conflict", 409), response);
+        Assert.IsFalse(client.DefaultRequestHeaders.Contains("X-Test"));
+        await Assert.ThrowsAsync<ArgumentException>(() => web.Request(Url, "CONNECT"));
+        await Assert.ThrowsAsync<ArgumentException>(() => web.Request(Url, headers: """{"Host":"other"}"""));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => web.Request(Url, ct: new CancellationToken(true)));
     }
 
     [TestMethod]

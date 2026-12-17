@@ -323,10 +323,52 @@ public sealed class MouseNodes(IEventSimulator? simulator = null)
         "ct=lang.kitopiaex.utility.cancellation", Id = "mouse.click")]
     public void Click([SelfInput] int button = 1, CancellationToken ct = default)
     {
+        Press(button, ct);
+        Release(button);
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.mouse_press", "button=lang.kitopiaex.utility.mouse_button",
+        "ct=lang.kitopiaex.utility.cancellation", Id = "mouse.press")]
+    public void Press([SelfInput] int button = 1, CancellationToken ct = default)
+    {
         ct.ThrowIfCancellationRequested();
         if (button is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         Check(_simulator.SimulateMousePress((MouseButton)button));
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.mouse_release", "button=lang.kitopiaex.utility.mouse_button",
+        "ct=lang.kitopiaex.utility.cancellation", Id = "mouse.release")]
+    public void Release([SelfInput] int button = 1, CancellationToken ct = default)
+    {
+        if (button is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
         Check(_simulator.SimulateMouseRelease((MouseButton)button));
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.mouse_drag", "x=lang.kitopiaex.opencv.x", "y=lang.kitopiaex.opencv.y",
+        "endX=lang.kitopiaex.utility.end_x", "endY=lang.kitopiaex.utility.end_y", "duration=lang.kitopiaex.utility.drag_duration",
+        "button=lang.kitopiaex.utility.mouse_button", "ct=lang.kitopiaex.utility.cancellation", Id = "mouse.drag")]
+    public async Task Drag([SelfInput] int x = 0, [SelfInput] int y = 0, [SelfInput] int endX = 0, [SelfInput] int endY = 0,
+        [SelfInput] int duration = 300, [SelfInput] int button = 1, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(duration);
+        if (button is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(button));
+        _ = checked((short)endX);
+        _ = checked((short)endY);
+        Move(x, y, ct: ct);
+        Press(button, ct);
+        try
+        {
+            var start = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(start).TotalMilliseconds < duration)
+            {
+                await Task.Delay(Math.Min(16, duration), ct).ConfigureAwait(false);
+                var fraction = Stopwatch.GetElapsedTime(start).TotalMilliseconds / duration;
+                if (fraction >= 1) break;
+                Move(x + (int)((endX - x) * fraction), y + (int)((endY - y) * fraction), ct: ct);
+            }
+            Move(endX, endY, ct: ct);
+        }
+        finally { Release(button); }
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.mouse_scroll", "rotation=lang.kitopiaex.utility.rotation",
@@ -390,6 +432,26 @@ public sealed class TextEncodingNodes
 [ScenarioMethodCategory("lang.kitopiaex.utility.logic")]
 public sealed class MathNodes
 {
+    [ScenarioMethod("lang.kitopiaex.utility.to_integer", "value=lang.kitopiaex.utility.value",
+        "return=lang.kitopiaex.utility.result", Id = "math.to-integer")]
+    public int ToInteger([SelfInput] double value = 0, CancellationToken ct = default) => checked((int)Round(value, 0, ct));
+
+    [ScenarioMethod("lang.kitopiaex.utility.parse_integer", "text=lang.kitopiaex.text",
+        "return=lang.kitopiaex.utility.result", Id = "math.parse-integer")]
+    public int ParseInteger([SelfInput] string text = "0", CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.format_integer", "value=lang.kitopiaex.utility.value",
+        "format=lang.kitopiaex.utility.format", "return=lang.kitopiaex.text", Id = "math.format-integer")]
+    public string FormatInteger([SelfInput] int value = 0, [SelfInput] string format = "D", CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return value.ToString(format, CultureInfo.InvariantCulture);
+    }
+
     [ScenarioMethod("lang.kitopiaex.utility.random", "minimum=lang.kitopiaex.utility.minimum",
         "maximum=lang.kitopiaex.utility.exclusive_maximum", "return=lang.kitopiaex.utility.result", Id = "math.random-int")]
     public int RandomInteger([SelfInput] int minimum = 0, [SelfInput] int maximum = 100, CancellationToken ct = default)

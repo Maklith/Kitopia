@@ -36,7 +36,7 @@
                         BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
                         BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
                     <StackPanel Spacing="12">
-                        <StackPanel Orientation="Horizontal" Spacing="24">
+                        <StackPanel Name="InputTypes" Orientation="Horizontal" Spacing="24">
                             <RadioButton Name="KeyBoard" GroupName="InputType" Content="{DynamicResource 'lang.kitopia.keyboard_hotkey'}" Click="KeyBoard_OnClick" />
                             <RadioButton Name="Mouse" GroupName="InputType" Content="{DynamicResource 'lang.kitopia.mouse_hotkey'}" Click="Mouse_OnClick" />
                         </StackPanel>
@@ -62,7 +62,7 @@
                                            Foreground="{DynamicResource SemiColorText2}" />
                             </StackPanel>
                         </Border>
-                        <Grid IsVisible="{Binding #KeyBoard.IsChecked}" ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <Grid Name="AnyKeySettings" IsVisible="{Binding #KeyBoard.IsChecked}" ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="{DynamicResource 'lang.kitopia.keys.any_character'}" FontSize="12.5" FontWeight="Medium" />
                                 <TextBlock Text="{DynamicResource 'lang.kitopia.hotkeys.any_character_description'}" FontSize="11"
@@ -94,7 +94,7 @@
                         </Grid>
                     </StackPanel>
                 </Border>
-                <Border Padding="16" CornerRadius="12" Background="{DynamicResource KitopiaCardBackgroundBrush}"
+                <Border Name="ScopeSettings" Padding="16" CornerRadius="12" Background="{DynamicResource KitopiaCardBackgroundBrush}"
                         BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
                         BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
                     <StackPanel Spacing="10">

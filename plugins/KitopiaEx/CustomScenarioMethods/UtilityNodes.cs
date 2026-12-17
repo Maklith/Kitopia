@@ -13,6 +13,7 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json.Linq;
 using PluginCore;
 using PluginCore.CustomScenario.Attribute.Scenario;
 using PluginCore.Localization;
@@ -70,6 +71,25 @@ public sealed class RegexNodes
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
+    [ScenarioMethod("lang.kitopiaex.utility.captures", "text=lang.kitopiaex.text", "pattern=lang.kitopiaex.utility.pattern",
+        "group=lang.kitopiaex.utility.group", "return=lang.kitopiaex.utility.items", Id = "regex.captures")]
+    public IReadOnlyList<string> Captures([SelfInput] string text = "", [SelfInput] string pattern = @"(\d+)",
+        [SelfInput] string group = "1", CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var regex = new Regex(pattern, RegexOptions.CultureInvariant, Timeout);
+        var number = int.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+            ? index : regex.GroupNumberFromName(group);
+        if (!regex.GetGroupNumbers().Contains(number)) throw new ArgumentException(nameof(group));
+        var result = new List<string>();
+        foreach (Match match in regex.Matches(text))
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (Capture capture in match.Groups[number].Captures) result.Add(capture.Value);
+        }
+        return result;
+    }
+
     [ScenarioMethod("lang.kitopiaex.utility.is_match", "text=lang.kitopiaex.text", "pattern=lang.kitopiaex.utility.pattern",
         "return=lang.kitopiaex.utility.result", Id = "regex.is-match")]
     public bool IsMatch([SelfInput] string text = "", [SelfInput] string pattern = @"\d+", CancellationToken ct = default) =>
@@ -110,6 +130,44 @@ public sealed class ListNodes
 [ScenarioMethodCategory("lang.kitopiaex.utility.json")]
 public sealed class JsonNodes
 {
+    [ScenarioMethod("lang.kitopiaex.utility.array", "json=lang.kitopiaex.utility.json_text",
+        "return=lang.kitopiaex.utility.items", Id = "json.parse-array")]
+    public IReadOnlyList<string> ParseArray([SelfInput] string json = "[]", CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Array) throw new JsonException(Lang.Get("lang.kitopiaex.utility.array_required"));
+        var items = new List<string>(root.GetArrayLength());
+        foreach (var item in root.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            items.Add(item.ValueKind == JsonValueKind.String ? item.GetString()! : item.GetRawText());
+        }
+        return items;
+    }
+
+    [ScenarioMethod("lang.kitopiaex.utility.json_path", "json=lang.kitopiaex.utility.json_text",
+        "pathExpression=lang.kitopiaex.utility.expression", "fallback=lang.kitopiaex.utility.fallback",
+        "return=lang.kitopiaex.text", Id = "json.path")]
+    public string PathValue([SelfInput] string json = "{}", [SelfInput] string pathExpression = "$.items[0]",
+        [SelfInput] string fallback = "", CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(pathExpression);
+        using var reader = new Newtonsoft.Json.JsonTextReader(new StringReader(json))
+            { DateParseHandling = Newtonsoft.Json.DateParseHandling.None };
+        var root = JToken.Load(reader);
+        if (reader.Read()) throw new JsonException();
+        var value = root.SelectToken(pathExpression, new JsonSelectSettings { RegexMatchTimeout = TimeSpan.FromSeconds(1) });
+        return value?.Type switch
+        {
+            null or JTokenType.Null => fallback,
+            JTokenType.String => (string)value!,
+            _ => value.ToString(Newtonsoft.Json.Formatting.None)
+        };
+    }
+
     [ScenarioMethod("lang.kitopiaex.utility.parse", "json=lang.kitopiaex.utility.json_text",
         "return=lang.kitopiaex.utility.dictionary", Id = "json.parse")]
     public Dictionary<string, object?> Parse([SelfInput] string json = "{}", CancellationToken ct = default) =>
@@ -338,50 +396,11 @@ public sealed class InteractionNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.prompt", "title=lang.kitopiaex.utility.title", "initial=lang.kitopiaex.utility.initial",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.text", Id = "interaction.prompt")]
-    public Task<string> Prompt([SelfInput] string title = "Kitopia", [SelfInput] string initial = "", CancellationToken ct = default) =>
-        Dispatcher.UIThread.InvokeAsync(async () =>
-        {
-            ct.ThrowIfCancellationRequested();
-            var input = new TextBox { Text = initial };
-            var confirm = new Button { Content = Lang.Get("lang.kitopiaex.utility.confirm"), IsDefault = true };
-            var cancel = new Button { Content = Lang.Get("lang.kitopiaex.utility.cancel"), IsCancel = true };
-            var window = new Window
-            {
-                Title = title, Width = 400, SizeToContent = SizeToContent.Height, CanResize = false,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                Content = new StackPanel
-                {
-                    Margin = new Thickness(16), Spacing = 12,
-                    Children =
-                    {
-                        input,
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                            Spacing = 8, Children = { cancel, confirm }
-                        }
-                    }
-                }
-            };
-            var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            confirm.Click += (_, _) =>
-            {
-                result.TrySetResult(input.Text ?? "");
-                window.Close();
-            };
-            cancel.Click += (_, _) => window.Close();
-            window.Closed += (_, _) => result.TrySetCanceled(ct);
-            using var registration = ct.Register(() => Dispatcher.UIThread.Post(() =>
-            {
-                if (window.IsVisible) window.Close();
-            }));
-            window.Show();
-            input.Focus();
-            input.SelectAll();
-            var text = await result.Task;
-            ct.ThrowIfCancellationRequested();
-            return text;
-        });
+    public async Task<string> Prompt([SelfInput] string title = "Kitopia", [SelfInput] string initial = "", CancellationToken ct = default)
+    {
+        var result = await DialogNodes.ShowTextAsync(title, "", initial, 0, ct).ConfigureAwait(false);
+        return result.Confirmed ? result.Text : throw new TaskCanceledException();
+    }
 
     [ScenarioMethod("lang.kitopiaex.utility.pick_file", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.path", Id = "interaction.pick-file")]

@@ -2,6 +2,7 @@ using Kitopia.Feature.Localization;
 using System.Collections.ObjectModel;
 using System.Text;
 using System.Text.Json;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
@@ -22,6 +23,7 @@ public class CustomScenarioManger
     public static ObservableCollection<CustomScenario> CustomScenarios = new();
     private static readonly Dictionary<string, ActionRegistration> ActionRegistrations = new(StringComparer.Ordinal);
     private static ILogger Logger = LogManager.Logger.ForContext<CustomScenarioManger>();
+    private static DispatcherTimer? _scheduleTimer;
 
 
     public static void Init()
@@ -39,7 +41,7 @@ public class CustomScenarioManger
 
     private static void RunTrigger(string? trigger)
     {
-        if (trigger is null) return;
+        if (trigger is null || ScenarioSchedule.IsReserved(trigger)) return;
         //设置当前线程最高优先级
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
         StringBuilder sb = new();
@@ -95,6 +97,7 @@ public class CustomScenarioManger
 
     private static void ReplaceScenarioInstance(CustomScenario scenario)
     {
+        scenario.CommitTriggers(DateTimeOffset.UtcNow);
         foreach (var previous in CustomScenarios.Where(existing => existing.Uuid == scenario.Uuid &&
                      !ReferenceEquals(existing, scenario)).ToArray())
         {
@@ -129,7 +132,29 @@ public class CustomScenarioManger
                 Load(fileInfo);
 
         Logger.Debug($"加载情景信息完成共{CustomScenarios.Count}情景被识别");
+        if (_scheduleTimer == null)
+        {
+            _scheduleTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.UIThread);
+            _scheduleTimer.Tick += ScheduleTick;
+        }
+        _scheduleTimer.Interval = UntilNextMinute();
+        _scheduleTimer.Start();
     }
+
+    private static void ScheduleTick(object? sender, EventArgs args)
+    {
+        if (sender is not DispatcherTimer { IsEnabled: true } timer) return;
+        foreach (var scenario in CustomScenarios.ToArray())
+        {
+            try { _ = scenario.RunScheduled(DateTimeOffset.UtcNow); }
+            catch (Exception error) { Logger.Error(error, "情景定时触发失败: {Scenario}", scenario.Name); }
+        }
+        timer.Interval = UntilNextMinute();
+    }
+
+    private static TimeSpan UntilNextMinute() =>
+        TimeSpan.FromTicks(TimeSpan.TicksPerMinute - DateTimeOffset.UtcNow.UtcTicks % TimeSpan.TicksPerMinute)
+        + TimeSpan.FromMilliseconds(100);
 
     public static void UnloadAll()
     {
@@ -138,6 +163,7 @@ public class CustomScenarioManger
 
     public static async Task UnloadAllAsync()
     {
+        _scheduleTimer?.Stop();
         foreach (var registration in ActionRegistrations.Values) registration.Token.Dispose();
         ActionRegistrations.Clear();
         foreach (var customScenario in CustomScenarios) {
@@ -330,6 +356,10 @@ public class CustomScenarioManger
 
     public static bool Save(CustomScenario scenario)
     {
+        if (scenario.AutoTriggers.Any(trigger => ScenarioSchedule.IsReserved(trigger) &&
+                !ScenarioSchedule.TryParse(trigger, out _))) return false;
+        if (!scenario.HasInit && scenario.AutoTriggers.Any(ScenarioSchedule.IsReserved)) scenario.VerifyGraph();
+
         var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
         var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
@@ -398,20 +428,21 @@ public class CustomScenarioManger
     }
 
 
-    public static void Remove(CustomScenario scenario, bool deleteFile = true)
+    public static async Task RemoveAsync(CustomScenario scenario)
     {
-        var isCurrentInstance = CustomScenarios.Any(current => ReferenceEquals(current, scenario));
-        if (isCurrentInstance) UnregisterAction(scenario.Uuid);
-        if (scenario.RunHotKey?.UUID != null)
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Remove(scenario.RunHotKey.UUID);
-        if (scenario.StopHotKey?.UUID != null)
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Remove(scenario.StopHotKey.UUID);
+        // A delayed confirmation must not delete a replacement with the same UUID.
+        if (!CustomScenarios.Contains(scenario)) return;
+        File.Delete(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
+        UnregisterScenario(scenario);
+        await scenario.DisposeAsync();
+    }
 
-        scenario.Dispose();
-        if (CustomScenarios.Contains(scenario)) CustomScenarios.Remove(scenario);
+    private static void UnregisterScenario(CustomScenario scenario)
+    {
+        UnregisterAction(scenario.Uuid);
+        scenario.UnRegisterHotKey();
+        CustomScenarios.Remove(scenario);
         ConfigManger.Save();
-        if (deleteFile)
-            File.Delete(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
     }
 
     public static void UnloadWhichUseThePlugin(string plugStr)
@@ -434,7 +465,9 @@ public class CustomScenarioManger
 
     public static void Reload(CustomScenario scenario)
     {
-        Remove(scenario, false);
+        if (!CustomScenarios.Contains(scenario)) return;
+        UnregisterScenario(scenario);
+        scenario.Dispose();
         var configF = new FileInfo(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
         if (configF.Exists) Load(configF);
     }
@@ -453,9 +486,7 @@ public class CustomScenarioManger
         {
             if (customScenario.IsRunning) customScenario.Stop();
 
-            Remove(customScenario, false);
-            var configF = new FileInfo(KitopiaPaths.GetCustomScenarioFilePath(customScenario.Uuid));
-            if (configF.Exists) Load(configF);
+            Reload(customScenario);
         }
 
         LoadAll();

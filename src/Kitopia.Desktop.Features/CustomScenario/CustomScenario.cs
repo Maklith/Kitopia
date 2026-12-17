@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -36,6 +37,11 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private Bitmap? _icon;
 
     private readonly object _runGate = new();
+    private string[]? _savedTriggers;
+    public bool SchedulesEnabled { get; set; } = true;
+    private bool _savedSchedulesEnabled;
+    private ScenarioSchedule[] _schedules = [];
+    private long _lastCheckedMinute;
     private Task? _runTask;
     private readonly HashSet<Mat> _runImages = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
@@ -91,7 +97,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             var model = ServiceManager.Services.GetRequiredService<IHotKetImpl>().GetByUuid(message.Uuid);
             if (matchesRun) scenario.RunHotKey = model;
             if (matchesStop) scenario.StopHotKey = model;
-            CustomScenarioManger.Save(scenario);
+            scenario.SaveRuntimeChanges();
         });
     }
 
@@ -255,6 +261,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     {
         lock (_runGate)
         {
+            if (_disposed) return false;
             var settings = (Name, Description, AutoTriggers, Values, TempValue);
             var previousNodes = Nodes;
             var previousConnections = Connections;
@@ -404,7 +411,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             connectorItem.PropertyChanged += CustomScenarioPropertyChangedEventHandler;
             if (connectorItem.InputObjectHandler is not null)
                 connectorItem.InputObject.PropertyChanged -= connectorItem.InputObjectHandler;
-            connectorItem.InputObjectHandler = (_, _) => {
+            connectorItem.InputObjectHandler = (_, change) => {
+                // Only self-input values are persisted; connected inputs receive transient results.
+                if (change.PropertyName == nameof(CustomScenarioValue.Value) && !connectorItem.InputObject.IsSelf) return;
                 WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg {
                     Type = 0, Name = nameof(ConnectorItem.InputObject), ConnectorItem = connectorItem,
                     ScenarioMethodNode = connectorItem.Source as ScenarioMethodNode,
@@ -484,6 +493,47 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
 
+    internal void CommitTriggers(DateTimeOffset now)
+    {
+        lock (_runGate)
+        {
+            _savedTriggers = [.. AutoTriggers];
+            _savedSchedulesEnabled = SchedulesEnabled;
+            _schedules = _savedTriggers.Select(trigger => ScenarioSchedule.TryParse(trigger, out var rule) ? rule : null)
+                .OfType<ScenarioSchedule>().ToArray();
+            _lastCheckedMinute = Math.Max(_lastCheckedMinute, now.UtcTicks / TimeSpan.TicksPerMinute);
+        }
+    }
+
+    internal Task? RunScheduled(DateTimeOffset now)
+    {
+        lock (_runGate)
+        {
+            var minute = now.UtcTicks / TimeSpan.TicksPerMinute;
+            if (_disposed || _schedules.Length == 0 || minute <= _lastCheckedMinute) return null;
+            // Consume even skipped minutes. A late timer never replays a backlog.
+            _lastCheckedMinute = minute;
+            if (!_savedSchedulesEnabled || !HasInit || IsRunning || _runTask is { IsCompleted: false } ||
+                IsHaveInputValue) return null;
+            var boundary = new DateTimeOffset(minute * TimeSpan.TicksPerMinute, TimeSpan.Zero);
+            if (!_schedules.Any(rule => rule.Next(boundary.AddMinutes(-1), 1).Contains(boundary)) ||
+                // The editor can mutate the live graph before committing it.
+                ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
+                ScenarioGraphEditing.Validate(this, _savedTriggers!).Count != 0) return null;
+            return StartRun(new(), false, CancellationToken.None, false);
+        }
+    }
+
+    private void SaveRuntimeChanges()
+    {
+        if (_disposed || _savedTriggers == null || _savedSchedulesEnabled != SchedulesEnabled ||
+            !_savedTriggers.SequenceEqual(AutoTriggers)) return;
+        // The live graph can contain unsaved edits. Never wait for the UI while holding _runGate.
+        if (_schedules.Length != 0 && ServiceManager.Services?.GetService<ITaskEditorOpenService>() is { } editor &&
+            (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess() || editor.IsEditing(this))) return;
+        CustomScenarioManger.Save(this);
+    }
+
     public void Run(bool realTime = false, bool onExit = false, params object[] inputValues) {
         lock (_runGate) {
             if (_disposed || _runTask is { IsCompleted: false } || IsRunning) return;
@@ -524,7 +574,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         CancellationToken cancellationToken, bool propagateErrors) {
         foreach (var node in Nodes) node.ResetData();
         LastRun = DateTime.Now;
-        CustomScenarioManger.Save(this);
+        SaveRuntimeChanges();
         _cancellationTokenSource.Dispose();
         _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var cancellation = _cancellationTokenSource;
@@ -538,10 +588,10 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     internal bool VerifyGraph() {
-        var missingTrigger = AutoTriggers.FirstOrDefault(trigger => !CustomScenarioGlobe.Triggers.ContainsKey(trigger));
-        if (missingTrigger is not null) {
+        foreach (var trigger in AutoTriggers) {
+            if (CustomScenarioGlobe.IsValidTrigger(trigger)) continue;
             HasInit = false;
-            InitError = $"触发器未找到：{missingTrigger}";
+            InitError = ScenarioSchedule.IsReserved(trigger) ? $"无效的定时规则：{trigger}" : $"触发器未找到：{trigger}";
             return false;
         }
 

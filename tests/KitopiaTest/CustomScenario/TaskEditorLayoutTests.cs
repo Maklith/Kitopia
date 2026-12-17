@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -13,6 +14,7 @@ using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Windows;
 using Kitopia.Desktop.Windows.TaskEditors;
 using Kitopia.Feature.Localization;
 using KitopiaEx.CustomScenarioMethods;
@@ -31,6 +33,56 @@ namespace KitopiaTest.CustomScenario;
 public sealed class TaskEditorLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public async Task Canvas_ChordRecorder_CancelKeepsValueAndSaveUpdatesGesture()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
+            try
+            {
+                var method = typeof(KeyboardSimulation).GetMethod(nameof(KeyboardSimulation.Chord))!;
+                var node = new ScenarioMethod(method, new PluginLocalInfo(), method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+                    ScenarioMethodType.PluginMethod, services).GenerateNode();
+                node.Location = new Point(320, 30);
+                model.Graph.Nodes.Add(node);
+                var port = node.Input.Single(input => input.BindingName == "gesture");
+                port.InputObject.Value = "Ctrl+K";
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var button = window.GetVisualDescendants().OfType<Button>()
+                    .Single(b => b.DataContext == port && Equals(b.Content, "…"));
+                Assert.IsTrue(button.IsEffectivelyVisible);
+                foreach (var save in new[] { false, true })
+                {
+                    var opened = new TaskCompletionSource<HotKeyEditorWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var handler = Window.WindowOpenedEvent.AddClassHandler<HotKeyEditorWindow>((w, _) => opened.TrySetResult(w));
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var recorder = await opened.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    recorder.FindControl<Border>("MouseCaptureArea")!.Focus();
+                    recorder.KeyPress(Key.S, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.S, "s");
+                    if (save) recorder.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    else recorder.Close();
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    if (!save) Assert.AreEqual("Ctrl+K", port.InputObject.Value);
+                }
+                Assert.AreEqual(new KeyGesture(Key.S, KeyModifiers.Control | KeyModifiers.Shift),
+                    KeyGesture.Parse((string)port.InputObject.Value!));
+                return true;
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+        }, CancellationToken.None);
+    }
 
     [TestMethod]
     public void AutoArrange_MergedInputsAndCyclicComponent_SeparatesFlowsWithoutChangingEdges()

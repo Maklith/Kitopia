@@ -243,6 +243,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IClipboardService, ClipboardWindow>();
         services.AddTransient<SharedApplication.IChatClipboardService, DesktopChatClipboardService>();
         services.AddSingleton<IWindowTool, WindowToolServiceWindow>();
+        services.AddTransient<IDesktopControl, WindowsDesktopControl>();
         services.AddSingleton<ITextSelectionService, WindowsTextSelectionService>();
         services.AddSingleton<SelectionTranslationWindowViewModel>();
         services.AddSingleton<SelectionTranslationWindow>();

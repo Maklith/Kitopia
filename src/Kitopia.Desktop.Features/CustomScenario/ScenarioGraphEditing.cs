@@ -291,18 +291,22 @@ public static class ScenarioGraphEditing
         throw new ArgumentException("Unsupported or mismatched input value.");
     }
 
-    public static IReadOnlyList<object> Validate(CustomScenario graph)
+    public static IReadOnlyList<object> Validate(CustomScenario graph) => Validate(graph, graph.AutoTriggers);
+
+    internal static IReadOnlyList<object> Validate(CustomScenario graph, IEnumerable<string> triggers)
     {
         var errors = new List<object>();
-        foreach (var trigger in graph.AutoTriggers)
-            if (string.IsNullOrWhiteSpace(trigger) || !CustomScenarioGlobe.Triggers.ContainsKey(trigger))
-                errors.Add(new { code = "missing_trigger", trigger });
+        foreach (var trigger in triggers)
+            if (!CustomScenarioGlobe.IsValidTrigger(trigger))
+                errors.Add(new { code = ScenarioSchedule.IsReserved(trigger) ? "invalid_schedule" : "missing_trigger", trigger });
 
         for (var i = 0; i < 2; i++)
             if (graph.Nodes.ElementAtOrDefault(i) is not ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Default,
                     Input.Count: 0, Output.Count: > 0 } root || root.Output[0].InputObject.SerializeType != typeof(NodeConnectorClass))
                 errors.Add(new { code = "invalid_root", nodeIndex = i, expected = i == 0 ? "start" : "tick" });
 
+        if (graph.SchedulesEnabled && graph.InputValue.Count > 0 && triggers.Any(ScenarioSchedule.IsReserved))
+            errors.Add(new { code = "schedule_requires_no_inputs" });
         if (graph.IsHaveInputValue != (graph.InputValue.Count > 0)) errors.Add(new { code = "input_flag_mismatch" });
         if (graph.ActionSurfaces is { } entries && (entries & ~graph.CompatibleActionSurfaces) != 0)
             errors.Add(new { code = "incompatible_entries", entries = (entries & ~graph.CompatibleActionSurfaces).ToString() });

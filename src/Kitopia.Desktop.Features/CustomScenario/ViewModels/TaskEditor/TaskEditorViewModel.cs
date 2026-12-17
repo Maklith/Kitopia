@@ -1,5 +1,6 @@
 #region
 
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
@@ -40,6 +41,11 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [ObservableProperty] private bool _isPreview;
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
+    public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
+    private bool _savingSchedules;
+    [ObservableProperty] private bool _schedulesEnabled = true;
+
+    partial void OnSchedulesEnabledChanged(bool value) => ScheduleEdited();
 
     [ObservableProperty] private ObservableDictionary<string, CustomScenarioValue> _inputValues = new();
     private readonly HashSet<string> _autoCreatedInputNames = new(StringComparer.Ordinal);
@@ -96,7 +102,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         WeakReferenceMessenger.Default.Register<CustomScenarioChangeMsg>(this,
             (a, e) =>
             {
-                if (e.CustomScenario != Graph && !(e.CustomScenario == Scenario && e.Type == 1))
+                if (IsPreview || _savingSchedules || e.CustomScenario != Graph && !(e.CustomScenario == Scenario && e.Type == 1))
                 {
                     return;
                 }
@@ -483,21 +489,79 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand(CanExecute = nameof(IsModified))]
     private void SaveCustomScenario()
     {
-        CleanUnusedNode();
-
-        if (SaveScenario())
+        if (SaveScenario(cleanUnused: true))
         {
             IsModified = false;
             OnPropertyChanged(nameof(IsSaveInLocal));
         }
     }
 
-    private bool SaveScenario()
+    [RelayCommand]
+    private void AddSchedule()
+    {
+        if (IsPreview) return;
+        if (Schedules.Count == 0) SchedulesEnabled = true;
+        var rule = new ScheduleRuleViewModel();
+        rule.Edited += ScheduleEdited;
+        Schedules.Add(rule);
+        IsModified = true;
+    }
+
+    [RelayCommand]
+    private void RemoveSchedule(ScheduleRuleViewModel rule)
+    {
+        if (IsPreview || !Schedules.Remove(rule)) return;
+        rule.Edited -= ScheduleEdited;
+        IsModified = true;
+    }
+
+    private void ScheduleEdited()
+    {
+        if (!IsPreview) IsModified = true;
+    }
+
+    private bool SaveScenario(bool cleanUnused = false)
     {
         if (IsPreview) return false;
+        foreach (var rule in Schedules) rule.Refresh();
+        var needsInputs = SchedulesEnabled && Schedules.Count > 0 && InputValues.Count > 0;
+        if (needsInputs || Schedules.Any(rule => rule.HasError))
+        {
+            ServiceManager.Services?.GetService<IToastService>()?.Show(
+                Lang.Get("lang.kitopia.scenario_save_failed"),
+                Lang.Get(needsInputs ? "lang.kitopia.schedule.inputs" : "lang.kitopia.schedule.fix"));
+            return false;
+        }
+        if (cleanUnused) CleanUnusedNode();
         var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
-        if (!Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
-                new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), _graphDraft)) return false;
+        var original = Scenario.AutoTriggers;
+        var wasEnabled = Scenario.SchedulesEnabled;
+        var changed = !original.Where(ScenarioSchedule.IsReserved).SequenceEqual(Schedules.Select(rule => rule.Trigger));
+        var saved = false;
+        try
+        {
+            _savingSchedules = true;
+            Scenario.SchedulesEnabled = Schedules.Count == 0 || SchedulesEnabled;
+            if (changed)
+            {
+                // Keep the live trigger list untouched while editing. Runtime autosaves use the committed snapshot.
+                Scenario.AutoTriggers = [.. original.Where(trigger => !ScenarioSchedule.IsReserved(trigger)),
+                    .. Schedules.Select(rule => rule.Trigger!)];
+            }
+            saved = Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
+                new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), _graphDraft);
+        }
+        finally
+        {
+            if (!saved)
+            {
+                if (changed) Scenario.AutoTriggers = original;
+                Scenario.SchedulesEnabled = wasEnabled;
+            }
+            _savingSchedules = false;
+        }
+        if (!saved) return false;
+        foreach (var rule in Schedules) rule.SavedTrigger = rule.Trigger;
         if (_graphDraft != null)
         {
             _graphDraft.Dispose();
@@ -518,7 +582,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand(CanExecute = nameof(IsModified))]
     private void SaveAndQuitCustomScenario(Window window)
     {
-        CleanUnusedNode();
+        if (IsPreview) return;
         var dialog = new DialogContent
         {
             Content = Lang.Get("lang.kitopia.save_changes_and_exit"),
@@ -529,7 +593,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             {
                 Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (SaveScenario())
+                    if (SaveScenario(cleanUnused: true))
                     {
                         OnPropertyChanged(nameof(IsSaveInLocal));
                         IsModified = false;
@@ -574,6 +638,15 @@ public partial class TaskEditorViewModel : ObservableRecipient
         _graphDraft?.Dispose();
         _graphDraft = null;
         Scenario = customScenario;
+        SchedulesEnabled = Scenario.SchedulesEnabled;
+        foreach (var rule in Schedules) rule.Edited -= ScheduleEdited;
+        Schedules.Clear();
+        foreach (var trigger in Scenario.AutoTriggers.Where(ScenarioSchedule.IsReserved))
+        {
+            var rule = new ScheduleRuleViewModel(trigger);
+            rule.Edited += ScheduleEdited;
+            Schedules.Add(rule);
+        }
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
         InputValues = CopyInputValues(Scenario.InputValue);
         InputValues.PropertyChanged += OnScenarioInputsChanged;

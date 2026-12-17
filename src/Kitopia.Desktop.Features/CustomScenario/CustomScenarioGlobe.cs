@@ -33,6 +33,10 @@ public static class CustomScenarioGlobe
         }
     };
 
+    internal static bool IsValidTrigger(string trigger) => ScenarioSchedule.IsReserved(trigger)
+        ? ScenarioSchedule.TryParse(trigger, out _)
+        : !string.IsNullOrWhiteSpace(trigger) && Triggers.ContainsKey(trigger);
+
     public static Dictionary<Type, Func<object, string>> ToolTipConverters = new();
 
     public static Dictionary<Type, ICustomScenarioValueSerializer> JsonConverters = new()

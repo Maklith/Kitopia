@@ -1,0 +1,397 @@
+using System.Reflection;
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Mcp;
+using Kitopia.Desktop.Features.PluginHost.Services;
+using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Utils;
+using KitopiaEx.CustomScenarioMethods;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
+using PluginCore;
+using PluginCore.CustomScenario.Attribute.Scenario;
+
+namespace KitopiaTest.CustomScenario;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class CronTriggerTests
+{
+    [TestMethod]
+    public void TryParse_StandardFiveFieldCron_ReturnsLocalFutureOccurrences()
+    {
+        Assert.IsTrue(ScenarioSchedule.TryParse("cron:*/15 * * * *", out var schedule));
+
+        var after = new DateTimeOffset(2025, 1, 1, 12, 1, 0, TimeSpan.Zero);
+        var occurrences = schedule!.Next(after, 3).ToArray();
+
+        Assert.HasCount(3, occurrences);
+        Assert.IsTrue(occurrences[0] > after);
+        Assert.IsTrue(occurrences.All(value => value.Minute % 15 == 0 &&
+            value.Offset == TimeZoneInfo.Local.GetUtcOffset(value)));
+        Assert.AreEqual(occurrences[1], schedule.Next(occurrences[0], 1).Single());
+        Assert.IsTrue(occurrences.Zip(occurrences.Skip(1)).All(pair => pair.Second > pair.First));
+    }
+
+    [TestMethod]
+    [DataRow("cron:*/15 * * *")]
+    [DataRow("cron:0 0 9 * * *")]
+    [DataRow("cron:60 0 * * *")]
+    [DataRow("cron:@daily")]
+    [DataRow("cron:0 0 * * *\n")]
+    [DataRow("once:2035-02-29T12:00")]
+    [DataRow("once:2035-02-28T12:00Z")]
+    [DataRow("interval:0:1")]
+    [DataRow("interval:1.5:1")]
+    [DataRow("interval:1:9223372036854775807")]
+    [DataRow("interval:5:")]
+    [DataRow("Kitopia_SoftwareStarted")]
+    public void TryParse_InvalidOrLegacyTrigger_ReturnsFalse(string trigger)
+    {
+        Assert.IsFalse(ScenarioSchedule.TryParse(trigger, out var schedule));
+        Assert.IsNull(schedule);
+    }
+
+    [TestMethod]
+    public void TryParse_Once_IsStrictlyAfterAndUsesLocalOffset()
+    {
+        Assert.IsTrue(ScenarioSchedule.TryParse("once:2035-06-07T08:09", out var schedule));
+        var first = schedule!.Next(DateTimeOffset.UnixEpoch, 5).Single();
+        Assert.AreEqual(new DateTime(2035, 6, 7, 8, 9, 0), first.DateTime);
+        Assert.AreEqual(TimeZoneInfo.Local.GetUtcOffset(first), first.Offset);
+        Assert.IsEmpty(schedule.Next(first, 1));
+    }
+
+    [TestMethod]
+    public void TryParse_Interval_UsesUnixMinuteStartAndSkipsMissedOccurrences()
+    {
+        Assert.IsTrue(ScenarioSchedule.TryParse("interval:5:100", out var schedule));
+        var after = DateTimeOffset.FromUnixTimeSeconds(100 * 60 + 1);
+        var occurrences = schedule!.Next(after, 3).ToArray();
+
+        Assert.AreEqual(6000L, schedule.Next(DateTimeOffset.UnixEpoch, 1).Single().ToUnixTimeSeconds());
+        Assert.IsEmpty(schedule.Next(after, 0));
+        CollectionAssert.AreEqual(new[] { 105L, 110L, 115L },
+            occurrences.Select(value => value.ToUnixTimeSeconds() / 60).ToArray());
+    }
+
+    [TestMethod]
+    public void Validate_ScheduleTrigger_UsesScheduleParserAndKeepsLegacyTriggers()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        graph.AutoTriggers.Add("cron:0 9 * * 1-5");
+        graph.AutoTriggers.Add("Kitopia_SoftwareStarted");
+
+        Assert.IsEmpty(ScenarioGraphEditing.Validate(graph));
+        Assert.IsTrue(graph.VerifyGraph());
+
+        graph.IsHaveInputValue = true;
+        graph.InputValue.Add("path", new PluginCore.CustomScenario.CustomScenarioValue(typeof(string), ""));
+        graph.ActionSurfaces &= graph.CompatibleActionSurfaces;
+        var conflict = JsonSerializer.SerializeToElement(ScenarioGraphEditing.Validate(graph).Single());
+        Assert.AreEqual("schedule_requires_no_inputs", conflict.GetProperty("code").GetString());
+        graph.SchedulesEnabled = false;
+        Assert.IsEmpty(ScenarioGraphEditing.Validate(graph));
+        graph.AutoTriggers.Add("interval:0:0");
+        Assert.IsFalse(graph.VerifyGraph());
+        var error = JsonSerializer.SerializeToElement(ScenarioGraphEditing.Validate(graph).Single());
+        Assert.AreEqual("invalid_schedule", error.GetProperty("code").GetString());
+        Assert.AreEqual("interval:0:0", error.GetProperty("trigger").GetString());
+    }
+
+    [TestMethod]
+    public void RunScheduled_DisabledOrInvalidGraphNeverStarts()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var now = DateTimeOffset.UnixEpoch;
+        graph.AutoTriggers.Add("interval:1:0");
+        graph.SchedulesEnabled = false;
+        graph.CommitTriggers(now.AddMinutes(-1));
+
+        Assert.IsNull(graph.RunScheduled(now));
+
+        graph.SchedulesEnabled = true;
+        graph.HasInit = false;
+        graph.CommitTriggers(now);
+        Assert.IsNull(graph.RunScheduled(now.AddMinutes(1)));
+        graph.HasInit = true;
+        graph.IsRunning = true;
+        Assert.IsNull(graph.RunScheduled(now.AddMinutes(2)));
+        graph.IsRunning = false;
+        Assert.IsNull(graph.RunScheduled(now.AddMinutes(2)));
+        graph.Nodes.RemoveAt(1);
+        Assert.IsNull(graph.RunScheduled(now.AddMinutes(3)));
+        Assert.AreEqual(default, graph.LastRun);
+    }
+
+    [TestMethod]
+    public async Task SaveAndReload_UsesCommittedSchedulesOnly_ConsumesEachMinuteOnce()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var path = KitopiaPaths.GetCustomScenarioFilePath(graph.Uuid);
+        var previous = ServiceManager.Services;
+        var configs = ConfigManger.Configs;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
+            .AddSingleton<IActionRegistry, ActionRegistry>()
+            .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+            .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+        ServiceManager.Services = services;
+        ConfigManger.Configs = new();
+        try
+        {
+            var due = DateTimeOffset.FromUnixTimeSeconds((DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60 + 10) * 60);
+            var rule = FormattableString.Invariant($"interval:5:{due.ToUnixTimeSeconds() / 60}");
+            graph.AutoTriggers.Add(rule);
+            graph.AutoTriggers.Add(FormattableString.Invariant($"interval:10:{due.ToUnixTimeSeconds() / 60}"));
+            Assert.IsNull(graph.RunScheduled(due));
+            Assert.IsTrue(CustomScenarioManger.Save(graph));
+            graph.AutoTriggers.Clear();
+            graph.AutoTriggers.Add("cron:* * * * *");
+            Assert.IsNull(graph.RunScheduled(due.AddMinutes(-1)));
+            graph.AutoTriggers.Add("interval:0:1");
+            Assert.IsFalse(CustomScenarioManger.Save(graph));
+            var run = graph.RunScheduled(due);
+            Assert.IsNotNull(run);
+            await run;
+            Assert.AreNotEqual(default, graph.LastRun);
+            Assert.IsNull(graph.RunScheduled(due.AddSeconds(59)));
+            Assert.IsNull(graph.RunScheduled(due.AddMinutes(6)));
+            Assert.IsNull(graph.RunScheduled(due.AddMinutes(5)));
+
+            CustomScenarioManger.Reload(graph);
+            var loaded = CustomScenarioManger.CustomScenarios.Single(item => item.Uuid == graph.Uuid);
+            Assert.IsTrue(loaded.SchedulesEnabled);
+            Assert.AreEqual(rule, loaded.AutoTriggers[0]);
+            Assert.IsNull(graph.RunScheduled(due.AddMinutes(10)));
+            var next = loaded.RunScheduled(due.AddMinutes(10));
+            Assert.IsNotNull(next);
+            await next;
+            Assert.IsNull(loaded.RunScheduled(due.AddMinutes(10)));
+            loaded.SchedulesEnabled = false;
+            Assert.IsTrue(CustomScenarioManger.Save(loaded));
+            CustomScenarioManger.Reload(loaded);
+            loaded = CustomScenarioManger.CustomScenarios.Single(item => item.Uuid == graph.Uuid);
+            Assert.IsFalse(loaded.SchedulesEnabled);
+            Assert.IsNull(loaded.RunScheduled(due.AddMinutes(15)));
+            loaded.SchedulesEnabled = true;
+            Assert.IsTrue(CustomScenarioManger.Save(loaded));
+            var resumed = loaded.RunScheduled(due.AddMinutes(20));
+            Assert.IsNotNull(resumed);
+            await resumed;
+            loaded.AutoTriggers.Clear();
+            Assert.IsTrue(CustomScenarioManger.Save(loaded));
+            Assert.IsNull(loaded.RunScheduled(due.AddMinutes(25)));
+        }
+        finally
+        {
+            try
+            {
+                var current = CustomScenarioManger.CustomScenarios.SingleOrDefault(item => item.Uuid == graph.Uuid);
+                if (current != null) await CustomScenarioManger.RemoveAsync(current);
+                File.Delete(path);
+            }
+            finally
+            {
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task OpenEditor_ConnectedValuesAllowTwoRuns_ButEditingSkipsAndNeverAutosavesFromWorker()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
+        await session.Dispatch(async () =>
+        {
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            var editorService = DispatchProxy.Create<ITaskEditorOpenService, ScenarioServices>();
+            using var services = new ServiceCollection().AddSingleton<TextNodes>().AddSingleton<ListNodes>()
+                .AddSingleton(editorService).AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new();
+            var editor = new TaskEditorViewModel();
+            ((ScenarioServices)editorService).Editor = editor;
+            using var graph = editor.Scenario;
+            var path = KitopiaPaths.GetCustomScenarioFilePath(graph.Uuid);
+            try
+            {
+                var split = PluginNode(typeof(TextNodes).GetMethod(nameof(TextNodes.Split))!, services);
+                var count = PluginNode(typeof(ListNodes).GetMethod(nameof(ListNodes.Count))!, services);
+                split.Input[1].InputObject.Value = "one\ntwo";
+                graph.Nodes.Add(split);
+                graph.Nodes.Add(count);
+                editor.Connect(((ScenarioMethodNode)graph.Nodes[0]).Output[0], split.Input[0], false);
+                editor.Connect(split.Output[0], count.Input[0], false);
+                editor.Connect(split.Output[1], count.Input[1], false);
+                graph.AutoTriggers.Add("cron:* * * * *");
+                Dispatcher.UIThread.RunJobs();
+                editor.Load(graph);
+                editor.IsModified = true;
+                editor.SaveCustomScenarioCommand.Execute(null);
+                var saved = File.ReadAllText(path);
+                var due = DateTimeOffset.UtcNow.AddMinutes(1);
+                for (var minute = 0; minute < 2; minute++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsFalse(editor.IsModified);
+                    var run = graph.RunScheduled(due.AddMinutes(minute));
+                    Assert.IsNotNull(run);
+                    await run;
+                    Assert.AreEqual(2, count.Output[1].RuntimeValue);
+                }
+                split.Input[1].InputObject.Value = "draft";
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsNull(graph.RunScheduled(due.AddMinutes(2)));
+                await Task.Run(async () => await graph.ExecuteAsync(new ActionContext(ActionOrigin.Scenario)));
+                Assert.AreEqual(1, count.Output[1].RuntimeValue);
+                Assert.AreEqual(saved, File.ReadAllText(path));
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                try { await CustomScenarioManger.RemoveAsync(graph); }
+                finally
+                {
+                    ConfigManger.Configs = configs;
+                    ServiceManager.Services = previous;
+                }
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task RemoveAsync_WaitingDialog_OnlyUnregistersAfterDeleteSucceedsAndClosesWindow()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
+        await session.Dispatch(async () =>
+        {
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            using var services = new ServiceCollection().AddSingleton<DialogNodes>()
+                .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+            var registry = services.GetRequiredService<IActionRegistry>();
+            var hotKeys = (ScenarioServices)services.GetRequiredService<IHotKetImpl>();
+            await using var graph = ScenarioGraphEditing.Create();
+            var path = KitopiaPaths.GetCustomScenarioFilePath(graph.Uuid);
+            var opened = new TaskCompletionSource<Window>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => opened.TrySetResult(window));
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new();
+            try
+            {
+                var message = PluginNode(typeof(DialogNodes).GetMethod(nameof(DialogNodes.Message))!, services);
+                graph.Nodes.Add(message);
+                graph.RunHotKey = new HotKeyModel { IsEnabled = true };
+                graph.StopHotKey = new HotKeyModel { IsEnabled = true };
+                Assert.IsTrue(TaskEditorViewModel.TryConnect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], message.Input[0], null));
+                graph.AutoTriggers.Add("cron:* * * * *");
+                Assert.IsTrue(CustomScenarioManger.Save(graph));
+                if (OperatingSystem.IsWindows())
+                {
+                    using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    await Assert.ThrowsAsync<IOException>(() => CustomScenarioManger.RemoveAsync(graph));
+                    Assert.IsEmpty(hotKeys.RemovedHotKeys);
+                    Assert.AreSame(graph, registry.Find(graph.Definition.Id));
+                    Assert.IsTrue(CustomScenarioManger.CustomScenarios.Contains(graph));
+                }
+                var run = graph.RunScheduled(DateTimeOffset.UtcNow.AddMinutes(1));
+                Assert.IsNotNull(run);
+                var window = await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsTrue(window.IsVisible);
+                var deletion = CustomScenarioManger.RemoveAsync(graph);
+                Assert.IsFalse(File.Exists(path));
+                CustomScenarioManger.Reload(graph);
+                CollectionAssert.AreEquivalent(new[] { graph.RunHotKey.UUID, graph.StopHotKey.UUID }, hotKeys.RemovedHotKeys);
+                Assert.IsNull(registry.Find(graph.Definition.Id));
+                Assert.IsFalse(CustomScenarioManger.CustomScenarios.Any(item => item.Uuid == graph.Uuid));
+                await deletion.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsTrue(run.IsCompletedSuccessfully);
+                Assert.IsFalse(window.IsVisible);
+                Assert.IsFalse(File.Exists(path));
+            }
+            finally
+            {
+                try { await CustomScenarioManger.RemoveAsync(graph); }
+                finally
+                {
+                    ConfigManger.Configs = configs;
+                    ServiceManager.Services = previous;
+                }
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    private static ScenarioMethodNode PluginNode(MethodInfo method, IServiceProvider services) =>
+        new ScenarioMethod(method, new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex" } },
+            method.GetCustomAttribute<ScenarioMethodAttribute>()!, ScenarioMethodType.PluginMethod, services).GenerateNode();
+
+    private class ScenarioServices : DispatchProxy
+    {
+        public TaskEditorViewModel? Editor { get; set; }
+        public List<string> RemovedHotKeys { get; } = [];
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IHotKetImpl.Remove)) RemovedHotKeys.Add((string)args![0]!);
+            return targetMethod?.Name switch
+            {
+                nameof(ITaskEditorOpenService.IsEditing) when Dispatcher.UIThread.CheckAccess() =>
+                    Editor?.Scenario == args![0] && (!(bool)args[1]! || Editor!.IsModified),
+                nameof(IToastService.Show) => Task.CompletedTask,
+                nameof(IHotKetImpl.Remove) or nameof(IHotKetImpl.Register) => true,
+                _ => throw new NotSupportedException(targetMethod?.Name)
+            };
+        }
+    }
+
+    [TestMethod]
+    public void McpDraft_AcceptsScheduleSyntaxAndRejectsInvalidRules()
+    {
+        var previous = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
+            .BuildServiceProvider();
+        ServiceManager.Services = services;
+        var draft = new ScenarioDraft(null);
+        try
+        {
+            using var operations = JsonDocument.Parse("[]");
+            draft.Apply(operations.RootElement, null, ["cron:0 9 * * 1-5", "once:2035-06-07T08:09",
+                "interval:15:100"], default);
+            Assert.AreEqual(1, draft.Revision);
+            Assert.HasCount(3, draft.Graph.AutoTriggers);
+            Assert.IsFalse(CustomScenarioManger.CustomScenarios.Contains(draft.Graph));
+            Assert.IsTrue(draft.Graph.SchedulesEnabled);
+            draft.Graph.SchedulesEnabled = false;
+            using var preview = ScenarioDraft.Copy(draft.Graph);
+            Assert.IsFalse(preview.SchedulesEnabled);
+            Assert.IsNull(preview.RunScheduled(DateTimeOffset.Now.AddMinutes(1)));
+            Assert.ThrowsExactly<McpException>(() => draft.Apply(operations.RootElement, null,
+                ["cron:* * * * *", "cron:invalid"], default));
+            Assert.AreEqual(1, draft.Revision);
+            Assert.HasCount(3, draft.Graph.AutoTriggers);
+        }
+        finally
+        {
+            draft.Graph.Dispose();
+            ServiceManager.Services = previous;
+        }
+    }
+}
