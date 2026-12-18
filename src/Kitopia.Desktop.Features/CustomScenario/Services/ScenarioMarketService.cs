@@ -44,7 +44,8 @@ public static class ScenarioMarketService
         CancellationToken cancellationToken = default, string? version = null, string? detail = null,
         IEnumerable<string>? tags = null, long? scenarioId = null)
     {
-        var json = JsonSerializer.SerializeToUtf8Bytes(scenario, ConfigManger.DefaultOptions);
+        if (!scenario.VerifyGraph()) throw new InvalidOperationException(scenario.InitError);
+        var json = ScenarioDependencies.Serialize(scenario);
         if (json.Length > MaximumScenarioBytes) throw new InvalidOperationException("情景 JSON 不能超过 2 MiB。");
         using var request = CreateRequest(HttpMethod.Post, "upload");
         using var body = new MultipartFormDataContent();
@@ -218,6 +219,31 @@ public static class ScenarioMarketService
         }
     }
 
+    public static async Task<ScenarioCompatibility> CheckCompatibilityAsync(long id, string version,
+        CancellationToken cancellationToken = default)
+    {
+        var root = await DownloadScenarioAsync(id, version, PluginNetworkService.HttpClient,
+            DesktopDownloads.Manager, cancellationToken);
+        PrepareImport(root);
+        return await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                using var graph = CustomScenarioManger.ReadGraph(root);
+                return CheckGraph(graph);
+            }
+            catch (ScenarioCompatibilityException error) { return error.Compatibility; }
+        });
+    }
+
+    private static ScenarioCompatibility CheckGraph(CustomScenario graph)
+    {
+        var compatibility = ScenarioDependencies.Check(graph);
+        if (!compatibility.IsCompatible || graph.VerifyGraph()) return compatibility;
+        return new(compatibility.Dependencies, [new("INVALID_GRAPH", graph.Name, graph.InitError!)]);
+    }
+
     public static async Task<CustomScenario> ImportAsync(long id, CancellationToken cancellationToken = default,
         string? version = null, DownloadManager? manager = null, HttpClient? httpClient = null)
     {
@@ -226,29 +252,37 @@ public static class ScenarioMarketService
         await ApplyMarketTagsAsync(root, id, httpClient, cancellationToken);
 
         var uuid = PrepareImport(root);
-        Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
+        return await Dispatcher.UIThread.InvokeAsync(() => ImportVerified(root, uuid, cancellationToken));
+    }
+
+    internal static CustomScenario ImportVerified(JsonObject root, string uuid, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var graph = CustomScenarioManger.ReadGraph(root);
         var path = KitopiaPaths.GetCustomScenarioFilePath(uuid);
         var created = false;
         try
         {
-            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            var compatibility = CheckGraph(graph);
+            if (!compatibility.IsCompatible) throw new ScenarioCompatibilityException(compatibility);
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
                 using var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true });
                 root.WriteTo(writer);
-                await writer.FlushAsync(cancellationToken);
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            CustomScenarioManger.RegisterImported(graph);
+            return graph;
         }
         catch
         {
+            graph.Dispose();
             if (created) File.Delete(path);
             throw;
         }
-        return await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            CustomScenarioManger.Load(new FileInfo(path));
-            return CustomScenarioManger.CustomScenarios.Single(scenario => scenario.Uuid == uuid);
-        });
     }
 }
 
@@ -259,8 +293,28 @@ public sealed class ScenarioMarketPage
     public int TotalPages { get; init; }
 }
 
+// Market metadata is advisory. Only a verified graph can produce an actionable repair.
+public sealed class ScenarioDependencySummary
+{
+    public string Source { get; init; } = "unknown";
+    public Dictionary<string, string> Dependencies { get; init; } = [];
+    public bool RequiresMedia { get; init; }
+
+    private bool Declared => Source == "declared" && Dependencies?.ContainsKey("Kitopia") == true &&
+        (!RequiresMedia || Dependencies.ContainsKey("kitopiaffmpeg") && Dependencies.ContainsKey("kitopiaex"));
+    internal bool Matches => Declared && ScenarioDependencies.CheckVersions(Dependencies, RequiresMedia).Count == 0;
+    public string StatusText => Lang.Get(Source == "inferred" ? "lang.kitopia.scenarios.inferred" :
+        !Declared ? "lang.kitopia.scenarios.unknown" : Matches ? "lang.kitopia.scenarios.satisfied" :
+        "lang.kitopia.scenarios.unsatisfied");
+    public string Details => Dependencies is not { Count: > 0 } ? "" : string.Join(Environment.NewLine,
+        Dependencies.Select(pair => $"{pair.Key}  {pair.Value}").Concat(
+            ScenarioDependencies.CheckVersions(Dependencies, RequiresMedia).Select(issue => issue.Message)));
+}
+
 public sealed class ScenarioMarketItem
 {
+    public ScenarioDependencySummary? DependencySummary { get; init; }
+    public string DependencyStatus => DependencySummary?.StatusText ?? Lang.Get("lang.kitopia.scenarios.unknown");
     public long Id { get; init; }
     public string SourceUuid { get; init; } = "";
     public string Name { get; init; } = "";
@@ -325,6 +379,11 @@ public sealed record ScenarioMarketReview(int Status, string? ReviewComment)
 
 public sealed class ScenarioRelease
 {
+    public ScenarioDependencySummary? DependencySummary { get; init; }
+    public string DependencyStatus => DependencySummary?.StatusText ?? Lang.Get("lang.kitopia.scenarios.unknown");
+    public bool HasRequirements => DependencySummary?.Dependencies is { Count: > 0 };
+    public bool IsRecommended { get; internal set; }
+    public bool IsArtifactPublished { get; init; }
     public long Id { get; init; }
     public string Version { get; init; } = "";
     public string Detail { get; init; } = "";

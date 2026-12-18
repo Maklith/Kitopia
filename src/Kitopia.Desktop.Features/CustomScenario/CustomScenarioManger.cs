@@ -2,6 +2,7 @@ using Kitopia.Feature.Localization;
 using System.Collections.ObjectModel;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario.Services;
@@ -280,6 +281,10 @@ public class CustomScenarioManger
             if (fileInfo.Extension == ".json")
                 Load(fileInfo);
 
+        // A scenario action can refer to another file enumerated later in the same directory.
+        foreach (var graph in CustomScenarios.Where(item => !item.HasInit && item.Nodes.Count >= 2))
+            if (graph.VerifyGraph()) graph.InitHotKey();
+
         Logger.Debug($"加载情景信息完成共{CustomScenarios.Count}情景被识别");
         if (_scheduleTimer == null)
         {
@@ -342,182 +347,116 @@ public class CustomScenarioManger
         LoadAll();
     }
 
-    public static void Load(FileInfo fileInfo)
+    internal static CustomScenario ReadGraph(JsonObject root)
     {
-        var fileInfoName = fileInfo.Name.Replace(".json", "");
-        if (CustomScenarios.Any(e => e.Uuid == fileInfoName)) return;
-
-        string? json = null;
+        var compatibility = ScenarioDependencies.Inspect(root);
+        if (!compatibility.IsCompatible) throw new ScenarioCompatibilityException(compatibility);
+        CustomScenario? graph = null;
         try
         {
-            json = File.ReadAllText(fileInfo.FullName);
-            var deserializeObject = JsonSerializer.Deserialize<CustomScenario>(json, ConfigManger.DefaultOptions);
-
-            deserializeObject.OnDeserialized();
-
-
-            deserializeObject.IsRunning = false;
-
-
-            foreach (var deserializeObjectNode in deserializeObject.Nodes) deserializeObjectNode.ConnectorInit();
-            if (deserializeObject.VerifyGraph()) deserializeObject.InitHotKey();
-            ReplaceScenarioInstance(deserializeObject);
+            graph = root.Deserialize<CustomScenario>(ConfigManger.DefaultOptions) ?? throw new JsonException();
+            if (graph.AutoDependencyNames is null) throw new JsonException(nameof(graph.AutoDependencyNames));
+            graph.OnDeserialized();
+            graph.IsRunning = false;
+            foreach (var node in graph.Nodes) node.ConnectorInit();
+            return graph;
         }
-        catch (CustomScenarioLoadFromJsonException e1)
+        catch (CustomScenarioLoadFromJsonException error)
         {
-            var name = fileInfoName;
-            Logger.Error(e1, "情景文件 {Path} 加载失败", fileInfo.FullName);
-            using (var document = JsonDocument.Parse(json!))
-                if (document.RootElement.TryGetProperty(nameof(CustomScenario.Name), out var property))
-                    name = property.GetString() ?? fileInfoName;
-
-            switch (e1.FailedType)
+            graph?.Dispose();
+            var name = error.PluginName;
+            var message = error.FailedType switch
             {
-                case CustomScenarioLoadFromJsonFailedType.插件未找到:
-                {
-                    var content = Lang.Format("lang.kitopia.messages.file_value_required_plugin_value_is_missing", fileInfo.FullName, e1.PluginName);
-                    var dialog = new DialogContent
-                    {
-                        Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
-                        Content = content,
-                        PrimaryButtonText = Lang.Get("lang.kitopia.install_automatically_from_the_market"),
-                        CloseButtonText = Lang.Get("lang.kitopia.got_it"),
-                        PrimaryAction = async () =>
-                        {
-                            var pluginIntegration = ServiceManager.Services
-                                .GetRequiredService<ICustomScenarioPluginIntegration>();
-                            var onlinePluginInfo = await pluginIntegration
-                                .GetOnlinePluginAsync(e1.PluginName);
-                            if (onlinePluginInfo is null)
-                            {
-                                ServiceManager.Services.GetService<IToastService>().Show(Lang.Get("lang.kitopia.automatic_plugin_download_failed"),
-                                    $"未找到插件:{e1.PluginName}");
-                                return;
-                            }
-
-                            var downloadPluginOnline = await pluginIntegration.DownloadAndEnableAsync(
-                                onlinePluginInfo.NameSign,
-                                onlinePluginInfo.Version);
-
-                            if (downloadPluginOnline)
-                                ServiceManager.Services.GetService<IToastService>()
-                                    .Show(Lang.Get("lang.kitopia.plugin_downloaded_automatically"), Lang.Format("lang.kitopia.messages.downloaded_and_enabled_value", onlinePluginInfo.Name));
-                            else
-                                ServiceManager.Services.GetService<IToastService>().Show(Lang.Get("lang.kitopia.automatic_plugin_download_failed"),
-                                    Lang.Format("lang.kitopia.messages.unable_to_download_plugin_value", e1.PluginName));
-                        }
-                    };
-                    ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                        dialog.ToToastRequest());
-                    break;
-                }
-                case CustomScenarioLoadFromJsonFailedType.插件未启用:
-                {
-                    var pluginIntegration = ServiceManager.Services
-                        .GetRequiredService<ICustomScenarioPluginIntegration>();
-                    var pluginByPlgStr = pluginIntegration.GetInstalledPlugin(e1.PluginName);
-
-                    if (pluginByPlgStr is null)
-                    {
-                        break;
-                    }
-
-                    var content =
-                        Lang.Format("lang.kitopia.messages.file_value_required_plugin_value_is_disabled", fileInfo.FullName, pluginByPlgStr.Name);
-
-                    var dialog = new DialogContent
-                    {
-                        Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
-                        Content = content,
-                        PrimaryButtonText = Lang.Get("lang.kitopia.enable_this_plugin"),
-                        CloseButtonText = Lang.Get("lang.kitopia.got_it"),
-                        PrimaryAction = async () => { await pluginIntegration.EnablePluginAsync(e1.PluginName); }
-                    };
-                    ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                        dialog.ToToastRequest());
-                    break;
-                }
-                case CustomScenarioLoadFromJsonFailedType.方法未找到:
-                {
-                    var content =
-                        Lang.Format("lang.kitopia.messages.file_value_required_plugin_method_is_missing_plugin_value_method_value_update_the_plugin_or_edit_this_node", fileInfo.FullName, e1.PluginName, e1.MethodName);
-                    var dialog = new DialogContent
-                    {
-                        Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
-                        Content = content,
-                        CloseButtonText = Lang.Get("lang.kitopia.got_it")
-                    };
-                    ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                        dialog.ToToastRequest());
-                    break;
-                }
-                case CustomScenarioLoadFromJsonFailedType.类未找到:
-                {
-                    break;
-                }
-                case CustomScenarioLoadFromJsonFailedType.类的序列化转换器未找到:
-                {
-                    var content = Lang.Format("lang.kitopia.messages.file_value_missing_serializer_for_value_it_may_belong_to_a_plugin", fileInfo.FullName, e1.PluginName);
-
-                    var dialog = new DialogContent
-                    {
-                        Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
-                        Content = content,
-                        CloseButtonText = Lang.Get("lang.kitopia.got_it")
-                    };
-                    ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                        dialog.ToToastRequest());
-                    break;
-                }
-                default:
-                    break;
-            }
-            CustomScenarios.Add(new CustomScenario
-            {
-                Name = name,
-                Uuid = fileInfoName,
-                HasInit = false,
-                InitError = e1.FailedType switch
-                {
-                    CustomScenarioLoadFromJsonFailedType.插件未找到 => $"缺少插件：{e1.PluginName}",
-                    CustomScenarioLoadFromJsonFailedType.插件未启用 => $"插件未启用：{e1.PluginName}",
-                    CustomScenarioLoadFromJsonFailedType.方法未找到 => $"方法未找到：{e1.MethodName}",
-                    CustomScenarioLoadFromJsonFailedType.类未找到 => $"类型未找到：{e1.MethodName}",
-                    CustomScenarioLoadFromJsonFailedType.类的序列化转换器未找到 =>
-                        $"缺少序列化转换器：{e1.PluginName}",
-                    _ => e1.FailedType.ToString()
-                },
-                IsActive = false
-            });
-        }
-        catch (Exception e)
-        {
-            Logger.Error(e,"错误");
-            var content = Lang.Format("lang.kitopia.messages.unable_to_load_scenario_file_value_the_file_may_be_corrupted", fileInfo.FullName);
-            var dialog = new DialogContent
-            {
-                Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", fileInfo.Name),
-                Content = content,
-                CloseButtonText = Lang.Get("lang.kitopia.got_it"),
-                PrimaryAction = () => { }
+                CustomScenarioLoadFromJsonFailedType.插件未找到 => $"{name}: {Lang.Get("lang.kitopia.plugins.dependency_missing")}",
+                CustomScenarioLoadFromJsonFailedType.插件未启用 => $"{name}: {Lang.Get("lang.kitopia.disabled")}",
+                CustomScenarioLoadFromJsonFailedType.类的序列化转换器未找到 =>
+                    Lang.Format("lang.kitopia.messages.file_value_missing_serializer_for_value_it_may_belong_to_a_plugin", root["Name"], name),
+                _ => Lang.Format(name is "kitopiaex" or "Kitopia" ? "lang.kitopia.scenarios.bundled_method" :
+                    "lang.kitopia.scenarios.stale_method", name, error.MethodName)
             };
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                dialog.ToToastRequest());
-            CustomScenarios.Add(new CustomScenario
-            {
-                Name = fileInfo.Name,
-                Uuid = fileInfoName,
-                IsRunning = false,
-                HasInit = false,
-                InitError = "加载失败疑似文件已损坏",
-                IsActive = false
-            });
+            throw new ScenarioCompatibilityException(new(compatibility.Dependencies, [new("BINDING_FAILED", name, message)]));
+        }
+        catch
+        {
+            graph?.Dispose();
+            throw;
         }
     }
 
+    internal static void RegisterImported(CustomScenario graph)
+    {
+        try
+        {
+            graph.InitHotKey();
+            ReplaceScenarioInstance(graph);
+        }
+        catch
+        {
+            if (CustomScenarios.Contains(graph)) UnregisterScenario(graph);
+            throw;
+        }
+    }
+
+    public static void Load(FileInfo fileInfo)
+    {
+        var uuid = Path.GetFileNameWithoutExtension(fileInfo.Name);
+        if (CustomScenarios.Any(e => e.Uuid == uuid)) return;
+        var name = uuid;
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(fileInfo.FullName),
+                documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
+                ?? throw new JsonException();
+            name = root["Name"]?.GetValue<string>() ?? uuid;
+            var graph = ReadGraph(root);
+            if (graph.VerifyGraph()) graph.InitHotKey();
+            ReplaceScenarioInstance(graph);
+        }
+        catch (Exception error)
+        {
+            Logger.Error(error, "情景文件 {Path} 加载失败", fileInfo.FullName);
+            var result = (error as ScenarioCompatibilityException)?.Compatibility;
+            var message = result?.Message ?? Lang.Format(
+                "lang.kitopia.messages.unable_to_load_scenario_file_value_the_file_may_be_corrupted", fileInfo.FullName) +
+                Environment.NewLine + error.Message;
+            var failed = new CustomScenario { Name = name, Uuid = uuid, HasInit = false, InitError = message, IsActive = false };
+            CustomScenarios.Add(failed);
+            var dialog = new DialogContent
+            {
+                Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
+                Content = message,
+                CloseButtonText = Lang.Get("lang.kitopia.got_it")
+            };
+            if (result?.CanRepair == true)
+            {
+                dialog.PrimaryButtonText = Lang.Get("lang.kitopia.scenarios.repair_dependencies");
+                dialog.PrimaryAction = async () =>
+                {
+                    if (!CustomScenarios.Contains(failed)) return;
+                    try
+                    {
+                        await result.RepairAsync();
+                        await Dispatcher.UIThread.InvokeAsync(() => Reload(failed));
+                    }
+                    catch (Exception exception)
+                    {
+                        ServiceManager.Services.GetService<IToastService>()?.Show(
+                            Lang.Get("lang.kitopia.plugin_installation_failed"), exception.Message);
+                    }
+                };
+            }
+            ServiceManager.Services.GetService<IToastService>()?.Show(dialog.ToToastRequest());
+        }
+    }
 
     public static bool Save(CustomScenario scenario)
     {
+        if (string.IsNullOrWhiteSpace(scenario.Name))
+        {
+            ServiceManager.Services?.GetService<IToastService>()?.Show(
+                Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Get("lang.kitopia.enter_a_scenario_name"));
+            return false;
+        }
         var normalizedTriggers = scenario.AutoTriggers.Select(ScenarioExternalTrigger.Canonicalize).ToArray();
         if (!scenario.AutoTriggers.SequenceEqual(normalizedTriggers)) scenario.AutoTriggers = [.. normalizedTriggers];
         if (scenario.AutoTriggers.Any(trigger =>
@@ -527,14 +466,16 @@ public class CustomScenarioManger
         if (!scenario.HasInit && scenario.AutoTriggers.Any(trigger =>
                 ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger))) scenario.VerifyGraph();
 
-        var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
-        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-
+        string? temporaryPath = null;
+        var persisted = false;
         try
         {
-            var j = JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions);
-            File.WriteAllText(temporaryPath, j);
+            var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
+            temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var json = ScenarioDependencies.Serialize(scenario);
+            File.WriteAllBytes(temporaryPath, json);
             File.Move(temporaryPath, path, true);
+            persisted = true;
             var wasRegistered = CustomScenarios.Contains(scenario);
             ReplaceScenarioInstance(scenario);
             if (!wasRegistered)
@@ -550,7 +491,20 @@ public class CustomScenarioManger
             scenario.NotifySaved();
             return true;
         }
-
+        catch (Exception e) when (persisted)
+        {
+            // Rolling back the editor now would leave its graph out of sync with the committed file.
+            Logger.Error(e, "情景已保存，但更新运行时注册或通知失败: {Scenario}", scenario.Name);
+            try
+            {
+                ServiceManager.Services?.GetService<IToastService>()?.Show(
+                    Lang.Get("lang.kitopia.scenario_information_saved"),
+                    Lang.Format("lang.kitopia.scenarios.runtime_update_failed", scenario.Name),
+                    Avalonia.Controls.Notifications.NotificationType.Warning);
+            }
+            catch (Exception error) { Logger.Warning(error, "无法显示情景保存提醒"); }
+            return true;
+        }
         catch (CustomScenarioLoadFromJsonException e)
         {
             Logger.Error(e, "情景保存失败: {Scenario}", scenario.Name);
@@ -576,7 +530,7 @@ public class CustomScenarioManger
             }
             return false;
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ScenarioCompatibilityException)
         {
             Logger.Error(e, "情景保存失败: {Scenario}", scenario.Name);
             ServiceManager.Services.GetService<IToastService>()?.Show(

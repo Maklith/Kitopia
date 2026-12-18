@@ -1,6 +1,7 @@
 #region
 
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
@@ -42,6 +43,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [ObservableProperty] private bool _isPreview;
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
+    public IReadOnlyDictionary<string, string> Dependencies => IsPreview
+        ? ScenarioDependencies.Resolve(Graph)
+        : ScenarioDependencies.Collect(Graph, InputValues.Values);
     public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
     public ObservableCollection<ExternalTriggerRuleViewModel> ExternalTriggers { get; } = [];
     private bool _savingSchedules;
@@ -98,6 +102,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
         foreach (var option in ActionSurfaceOptions)
             option.PropertyChanged += OnActionSurfaceOptionChanged;
         RefreshActionSurfaceOptions();
+        Scenario.Values.CollectionChanged += VariablesChanged;
+        Scenario.TempValue.CollectionChanged += VariablesChanged;
 
         PendingConnection = new PendingConnectionViewModel(this);
 
@@ -108,9 +114,20 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 {
                     return;
                 }
-                Dispatcher.UIThread.Post(() => { IsModified = true; });
-
-                //Console.WriteLine(1);
+                if (e.Name == nameof(ScenarioModel.Nodes) && Dispatcher.UIThread.CheckAccess())
+                {
+                    IsModified = true;
+                    OnPropertyChanged(nameof(Dependencies));
+                    return;
+                }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    IsModified = true;
+                    if (e.Type == 1 || e.Name == nameof(ScenarioModel.Nodes) ||
+                        e.ConnectorItem != null && e.ScenarioMethodNode?.ScenarioMethod is
+                            { Type: ScenarioMethodType.Action } or { HasLocalItemInputs: true })
+                        OnPropertyChanged(nameof(Dependencies));
+                });
                 if (e.Type == 1)
                 {
                     return;
@@ -225,7 +242,11 @@ public partial class TaskEditorViewModel : ObservableRecipient
         ScenarioMethodCategoryGroup.ForEditor(_registry ?? ServiceManager.Services?.GetService<IActionRegistry>(), Scenario);
 
     private void ActionsChanged(object? sender, EventArgs args) =>
-        Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ScenarioMethodCategoryGroup)));
+        Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(ScenarioMethodCategoryGroup));
+            OnPropertyChanged(nameof(Dependencies));
+        });
 
     public bool IsSaveInLocal => CustomScenarioManger.CustomScenarios.Contains(Scenario);
 
@@ -498,6 +519,21 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
     }
 
+    partial void OnScenarioChanged(ScenarioModel oldValue, ScenarioModel newValue)
+    {
+        oldValue.Values.CollectionChanged -= VariablesChanged;
+        oldValue.TempValue.CollectionChanged -= VariablesChanged;
+        newValue.Values.CollectionChanged += VariablesChanged;
+        newValue.TempValue.CollectionChanged += VariablesChanged;
+    }
+
+    private void VariablesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (IsPreview) return;
+        IsModified = true;
+        OnPropertyChanged(nameof(Dependencies));
+    }
+
     [RelayCommand]
     private void AddSchedule()
     {
@@ -616,6 +652,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             _graphDraft = null;
             OnPropertyChanged(nameof(Graph));
         }
+        OnPropertyChanged(nameof(Dependencies));
         return true;
     }
 
@@ -727,6 +764,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         foreach (var node in Graph.Nodes.OfType<ScenarioMethodNode>().Where(node =>
                      node.ScenarioMethod.HasLocalItemInputs && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
             SynchronizeLocalItemInputs(Graph, node);
+        OnPropertyChanged(nameof(Dependencies));
     }
 
     [RelayCommand]
@@ -851,6 +889,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
 
         SynchronizeEntryPorts();
+        OnPropertyChanged(nameof(Dependencies));
         CanRunManually = (compatible & ActionSurface.Home) != 0;
         var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
         foreach (var option in ActionSurfaceOptions)
@@ -875,7 +914,10 @@ public partial class TaskEditorViewModel : ObservableRecipient
              start.Output.Any(port => port.BindingName is { } name &&
                  (!InputValues.TryGetValue(name, out var input) || input.SerializeType != port.InputObject.SerializeType))))
         {
-            var draft = new ScenarioModel();
+            var draft = new ScenarioModel
+            {
+                AutoTriggers = Scenario.AutoTriggers, Values = Scenario.Values, TempValue = Scenario.TempValue
+            };
             CopyGraph(Scenario, draft, SplitConnection);
             _graphDraft = draft;
             OnPropertyChanged(nameof(Graph));
@@ -884,6 +926,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         foreach (var (name, value) in InputValues)
             if (!_autoCreatedInputNames.Contains(name)) ManualInputs.Add(name, value);
         SynchronizeEntryPorts(Graph, InputValues, _autoCreatedInputNames);
+        if (_graphDraft != null) _graphDraft.InputValue = InputValues;
     }
 
     internal static void CopyGraph(ScenarioModel source, ScenarioModel draft, Action<ConnectionItem, Point>? split)
@@ -959,6 +1002,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         _graphDraft?.Dispose();
         if (_registry is not null) _registry.ActionsChanged -= ActionsChanged;
+        Scenario.Values.CollectionChanged -= VariablesChanged;
+        Scenario.TempValue.CollectionChanged -= VariablesChanged;
         foreach (var option in ActionSurfaceOptions)
             option.PropertyChanged -= OnActionSurfaceOptionChanged;
         InputValues.PropertyChanged -= OnScenarioInputsChanged;

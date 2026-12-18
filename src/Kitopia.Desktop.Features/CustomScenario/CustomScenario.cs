@@ -102,6 +102,11 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         });
     }
 
+    public Dictionary<string, string> Dependencies { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonInclude]
+    internal HashSet<string> AutoDependencyNames { get; set; } = new(StringComparer.Ordinal);
+
     public string Uuid { get; init; } = Guid.NewGuid()
         .ToString();
 
@@ -264,43 +269,62 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         {
             if (_disposed) return false;
             var settings = (Name, Description, AutoTriggers, Values, TempValue);
+            var dependencies = (Dependencies, AutoDependencyNames);
             var previousNodes = Nodes;
             var previousConnections = Connections;
-            if (graphDraft != null)
-            {
-                if (IsRunning || _runTask is { IsCompleted: false }) return false;
-                // Transfer subscriptions together with the graph. Only one scenario owns each input handler.
-                var editedNodes = graphDraft.Nodes;
-                graphDraft.Nodes = [];
-                Nodes = editedNodes;
-                Connections = graphDraft.Connections;
-                if (includeSettings)
-                    (Name, Description, AutoTriggers, Values, TempValue) = (graphDraft.Name, graphDraft.Description,
-                        graphDraft.AutoTriggers, graphDraft.Values, graphDraft.TempValue);
-            }
+            if (graphDraft != null && (IsRunning || _runTask is { IsCompleted: false })) return false;
+            var editedNodes = graphDraft?.Nodes;
             var previousSurfaces = ActionSurfaces;
             var previousInputs = InputValue;
             var previousHasInputs = IsHaveInputValue;
             var previousAutoCreatedInputNames = AutoCreatedInputNames;
-            ActionSurfaces = surfaces;
-            InputValue = inputs;
-            IsHaveInputValue = inputs.Count != 0;
-            AutoCreatedInputNames = autoCreatedInputNames;
-            if (CustomScenarioManger.Save(this)) return true;
-
-            if (graphDraft != null)
+            var saved = false;
+            try
             {
-                var editedNodes = Nodes;
-                Nodes = previousNodes;
-                Connections = previousConnections;
-                graphDraft.Nodes = editedNodes;
-                if (includeSettings) (Name, Description, AutoTriggers, Values, TempValue) = settings;
+                if (graphDraft != null)
+                {
+                    // Only one scenario owns each input handler.
+                    graphDraft.Nodes = [];
+                    Nodes = editedNodes!;
+                    Connections = graphDraft.Connections;
+                    if (includeSettings)
+                    {
+                        (Dependencies, AutoDependencyNames) = (graphDraft.Dependencies, graphDraft.AutoDependencyNames);
+                        (Name, Description, AutoTriggers, Values, TempValue) = (graphDraft.Name, graphDraft.Description,
+                            graphDraft.AutoTriggers, graphDraft.Values, graphDraft.TempValue);
+                    }
+                }
+                ActionSurfaces = surfaces;
+                InputValue = inputs;
+                IsHaveInputValue = inputs.Count != 0;
+                AutoCreatedInputNames = autoCreatedInputNames;
+                // MCP submits its validated settings snapshot. The desktop editor uses the final graph.
+                if (!includeSettings)
+                {
+                    Dependencies = ScenarioDependencies.Collect(this);
+                    AutoDependencyNames = new(Dependencies.Keys, StringComparer.Ordinal);
+                }
+                saved = CustomScenarioManger.Save(this);
+                return saved;
             }
-            ActionSurfaces = previousSurfaces;
-            InputValue = previousInputs;
-            IsHaveInputValue = previousHasInputs;
-            AutoCreatedInputNames = previousAutoCreatedInputNames;
-            return false;
+            finally
+            {
+                if (!saved)
+                {
+                    (Dependencies, AutoDependencyNames) = dependencies;
+                    if (graphDraft != null)
+                    {
+                        Nodes = previousNodes;
+                        Connections = previousConnections;
+                        graphDraft.Nodes = editedNodes!;
+                        if (includeSettings) (Name, Description, AutoTriggers, Values, TempValue) = settings;
+                    }
+                    ActionSurfaces = previousSurfaces;
+                    InputValue = previousInputs;
+                    IsHaveInputValue = previousHasInputs;
+                    AutoCreatedInputNames = previousAutoCreatedInputNames;
+                }
+            }
         }
     }
 
@@ -520,7 +544,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (!_schedules.Any(rule => rule.Next(boundary.AddMinutes(-1), 1).Contains(boundary)) ||
                 // The editor can mutate the live graph before committing it.
                 ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
-                ScenarioGraphEditing.Validate(this, _savedTriggers!).Count != 0) return null;
+                ScenarioGraphEditing.Validate(this, _savedTriggers!).Count != 0 || !VerifyDependencies()) return null;
             return StartRun(new(), false, CancellationToken.None, false);
         }
     }
@@ -532,7 +556,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (_disposed || !HasInit || IsRunning || _runTask is { IsCompleted: false } || IsHaveInputValue ||
                 _savedTriggers?.Contains(trigger) != true || !ScenarioExternalTrigger.IsReserved(trigger) ||
                 ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
-                ScenarioGraphEditing.Validate(this, _savedTriggers).Count != 0) return null;
+                ScenarioGraphEditing.Validate(this, _savedTriggers).Count != 0 || !VerifyDependencies()) return null;
             return StartRun(new(), false, CancellationToken.None, false);
         }
     }
@@ -601,6 +625,15 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         lock (_runGate) return ReferenceEquals(_runTask, run);
     }
 
+    private bool VerifyDependencies()
+    {
+        var result = ScenarioDependencies.Check(this);
+        if (result.IsCompatible) return true;
+        HasInit = false;
+        InitError = result.Message;
+        return false;
+    }
+
     internal bool VerifyGraph() {
         foreach (var trigger in AutoTriggers) {
             if (CustomScenarioGlobe.IsValidTrigger(trigger)) continue;
@@ -624,6 +657,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             return false;
         }
 
+        if (!VerifyDependencies()) return false;
         HasInit = true;
         InitError = null;
         foreach (var node in Nodes)
@@ -899,7 +933,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     public bool IsUseThePlugin(string plugStr) {
         var pluginManger = ServiceManager.Services.GetService<IPluginManger>()!;
 
-        return AutoTriggers.Any(trigger => CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) &&
+        return Dependencies.ContainsKey(plugStr) ||
+               AutoTriggers.Any(trigger => CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) &&
                    info.PluginInfo == plugStr) ||
                Nodes.Any(e => e.IsUseThePlugin(plugStr)) ||
                InputValue.Any<KeyValuePair<string, CustomScenarioValue>>(e =>

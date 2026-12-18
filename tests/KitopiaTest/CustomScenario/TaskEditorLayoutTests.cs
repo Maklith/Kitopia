@@ -35,6 +35,29 @@ public sealed class TaskEditorLayoutTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task Canvas_AlignmentLines_AreLocalToEachWindow()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var first = new TaskEditor();
+            var second = new TaskEditor();
+            try
+            {
+                var firstCanvas = first.FindControl<NodifyEditor>("Editor")!;
+                var secondCanvas = second.FindControl<NodifyEditor>("Editor")!;
+                Assert.AreNotSame(firstCanvas.AlignmentLine, secondCanvas.AlignmentLine);
+            }
+            finally
+            {
+                second.Close();
+                first.Close();
+            }
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task Canvas_ChordRecorder_CancelKeepsValueAndSaveUpdatesGesture()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));

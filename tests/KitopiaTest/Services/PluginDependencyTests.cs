@@ -263,7 +263,8 @@ public sealed class PluginDependencyTests
         await session.Dispatch(async () =>
         {
             var previousServices = ServiceManager.Services;
-            using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl()).BuildServiceProvider();
+            using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl())
+                .AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
             ServiceManager.Services = services;
             var installed = new PluginLocalInfo
             {

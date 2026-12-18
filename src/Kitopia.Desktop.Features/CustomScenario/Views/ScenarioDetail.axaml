@@ -131,6 +131,51 @@
 
                     <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorDanger}"
                                IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <Border IsVisible="{Binding HasCompatibility}" CornerRadius="12"
+                            Background="{DynamicResource SemiColorBackground0}"
+                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
+                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="16">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_compatibility'}"
+                                               FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{Binding CompatibilityRelease.DisplayVersion}" FontSize="12"
+                                               Foreground="{DynamicResource SemiColorText2}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{DynamicResource 'lang.kitopia.scenario_compatibility_compatible'}"
+                                           Foreground="{DynamicResource SemiColorSuccess}" FontWeight="SemiBold"
+                                           IsVisible="{Binding Compatibility.IsCompatible}" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource 'lang.kitopia.scenario_compatibility_incompatible'}"
+                                           Foreground="{DynamicResource SemiColorDanger}" FontWeight="SemiBold"
+                                           IsVisible="{Binding Compatibility.IsCompatible, Converter={x:Static BoolConverters.Not}}" />
+                            </Grid>
+                            <TextBlock Text="{Binding Compatibility.Message}" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SemiColorText1}" />
+                            <StackPanel IsVisible="{Binding HasCompatibilityDependencies}" Spacing="4">
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_compatibility_requirements'}"
+                                           FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText2}" />
+                                <ItemsControl ItemsSource="{Binding Compatibility.Dependencies}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                <TextBlock Text="{Binding Key}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText1}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource SemiColorText0}" HorizontalAlignment="Right" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                <Button Content="{DynamicResource 'lang.kitopia.cancel'}" Command="{Binding ClearCompatibilityCommand}"
+                                        IsEnabled="{Binding !IsCompatibilityBusy}" />
+                                <Button Content="{DynamicResource 'lang.kitopia.scenario_compatibility_repair'}"
+                                        Classes="Primary" Command="{Binding RepairCompatibilityCommand}"
+                                        IsVisible="{Binding CanRepairCompatibility}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                     <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground0}"
                             BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
                             BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="24">
@@ -214,6 +259,14 @@
                                                 </Grid>
                                                 <TextBlock Text="{lang:Lang Value={Binding Detail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="13" LineHeight="20"
                                                            Foreground="{DynamicResource SemiColorText1}" Margin="0,4,0,6" IsVisible="{Binding !HasCandidateDetail}" />
+                                                <TextBlock IsVisible="{Binding IsRecommended}" FontWeight="SemiBold" FontSize="12"
+                                                           Foreground="{DynamicResource SemiColorSuccess}" Text="{DynamicResource 'lang.kitopia.scenarios.recommended'}" />
+                                                <TextBlock Text="{Binding DependencyStatus}" IsVisible="{Binding !HasRequirements}"
+                                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                                <Expander Header="{Binding DependencyStatus}" IsVisible="{Binding HasRequirements}" HorizontalAlignment="Stretch">
+                                                    <TextBlock Text="{Binding DependencySummary.Details}" TextWrapping="Wrap" FontSize="12"
+                                                               Foreground="{DynamicResource SemiColorText1}" />
+                                                </Expander>
                                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                                                     <Button Content="{DynamicResource 'lang.kitopia.import_into_kitopia'}" Classes="Primary" CornerRadius="6" IsVisible="{Binding CanDownload}"
                                                             Command="{Binding Path=$parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).ImportReleaseCommand}" CommandParameter="{Binding .}" />

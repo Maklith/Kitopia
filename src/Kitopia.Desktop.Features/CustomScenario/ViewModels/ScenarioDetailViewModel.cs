@@ -6,11 +6,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Irihi.Avalonia.Shared.Contracts;
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
+using NuGet.Versioning;
 using PluginCore;
 
 namespace Kitopia.Desktop.Features.CustomScenario.ViewModels;
@@ -32,10 +34,22 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
     [NotifyPropertyChangedFor(nameof(HasEditingRelease), nameof(EditingReleaseHeader))]
     private ScenarioRelease? _editingRelease;
     [ObservableProperty] private string _editingDetail = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCompatibility), nameof(CanRepairCompatibility), nameof(HasCompatibilityDependencies))]
+    private ScenarioCompatibility? _compatibility;
+    [ObservableProperty]
+    private ScenarioRelease? _compatibilityRelease;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRepairCompatibility))]
+    private bool _isCompatibilityBusy;
 
     public bool CanManage => Scenario.CanManage;
     public bool HasReleases => Releases.Count > 0;
     public bool HasEditingRelease => EditingRelease is not null;
+    public bool HasCompatibility => Compatibility is not null;
+    public bool CanRepairCompatibility => Compatibility?.CanRepair == true && !IsCompatibilityBusy;
+    public bool HasCompatibilityDependencies => Compatibility?.Dependencies.Count > 0;
+
     public string EditingReleaseHeader => EditingRelease is null ? "" : Lang.Format("lang.kitopia.edit_release_notes_value", EditingRelease.DisplayVersion);
     public bool HasPendingInformationReview => Scenario.Review is { Status: 0 } review && review.Kind != 2;
     public event EventHandler<object?>? RequestClose;
@@ -68,7 +82,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
             var scenario = await ScenarioMarketService.GetScenarioAsync(Scenario.Id);
             var releases = await ScenarioMarketService.GetReleasesAsync(Scenario.Id);
             Scenario = scenario;
-            Releases = new ObservableCollection<ScenarioRelease>(releases);
+            SetReleases(releases);
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
         {
@@ -80,10 +94,56 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         }
     }
 
+    internal void SetReleases(IReadOnlyList<ScenarioRelease> releases)
+    {
+        var recommended = releases.Where(release => release.CanDownload &&
+            (release.IsPublished || release.IsPendingReview && release.IsArtifactPublished) &&
+            release.DependencySummary?.Matches == true && NuGetVersion.TryParse(release.Version, out _))
+            .MaxBy(release => NuGetVersion.Parse(release.Version), VersionComparer.VersionRelease);
+        foreach (var release in releases) release.IsRecommended = release == recommended;
+        Releases = new ObservableCollection<ScenarioRelease>(releases);
+    }
+
+    [RelayCommand]
+    private async Task RepairCompatibility()
+    {
+        if (CompatibilityRelease is null || Compatibility is not { CanRepair: true } compatibility || IsCompatibilityBusy) return;
+
+        IsCompatibilityBusy = true;
+        Error = null;
+        try
+        {
+            await compatibility.RepairAsync();
+            SetReleases(Releases);
+            Compatibility = await ScenarioMarketService.CheckCompatibilityAsync(Scenario.Id, CompatibilityRelease.Version);
+        }
+        catch (Exception exception)
+        {
+            Error = exception.Message;
+        }
+        finally
+        {
+            IsCompatibilityBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ClearCompatibility()
+    {
+        if (IsCompatibilityBusy) return;
+        Compatibility = null;
+        CompatibilityRelease = null;
+        Error = null;
+    }
+
     [RelayCommand]
     private async Task ImportRelease(ScenarioRelease? release)
     {
-        if (release is null || !release.CanDownload) return;
+        if (release is null || !release.CanDownload || IsCompatibilityBusy) return;
+        IsCompatibilityBusy = true;
+        CompatibilityRelease = release;
+        Compatibility = null;
+        Error = null;
         try
         {
             var imported = await ScenarioMarketService.ImportAsync(Scenario.Id, version: release.Version);
@@ -91,10 +151,17 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
                 imported.HasInit ? imported.Name : $"{imported.Name}：{imported.InitError}",
                 imported.HasInit ? NotificationType.Success : NotificationType.Warning);
         }
+        catch (ScenarioCompatibilityException exception)
+        {
+            Compatibility = exception.Compatibility;
+            await ShowToastAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Compatibility.Message, NotificationType.Error);
+        }
         catch (Exception exception)
         {
+            Error = exception.Message;
             await ShowToastAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationType.Error);
         }
+        finally { IsCompatibilityBusy = false; }
     }
 
     [RelayCommand]

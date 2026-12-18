@@ -100,6 +100,98 @@ public sealed class ScenarioPersistenceTests
     }
 
     [TestMethod]
+    public void SaveEditedEntries_WriteThrows_RestoresSavedGraphAndRetryableDraft()
+    {
+        var previous = ServiceManager.Services;
+        using var provider = CreateServices();
+        ServiceManager.Services = provider;
+        using var original = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { Uuid = "invalid\0path" };
+        using var draft = ScenarioGraphEditing.Create();
+        var nodes = original.Nodes;
+        var connections = original.Connections;
+        var inputs = original.InputValue;
+        var editedNodes = draft.Nodes;
+        var dependencies = original.Dependencies;
+        var automatic = original.AutoDependencyNames;
+        dependencies["Kitopia"] = "[0.0.0-0,)";
+        try
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => original.SaveEditedEntries(ActionSurface.Home,
+                new(), new(), draft));
+            Assert.AreSame(dependencies, original.Dependencies);
+            Assert.AreSame(automatic, original.AutoDependencyNames);
+            Assert.AreSame(nodes, original.Nodes);
+            Assert.AreSame(connections, original.Connections);
+            Assert.AreSame(inputs, original.InputValue);
+            Assert.IsNull(original.ActionSurfaces);
+            Assert.AreSame(editedNodes, draft.Nodes);
+            Assert.HasCount(2, draft.Nodes);
+        }
+        finally
+        {
+            ServiceManager.Services = previous;
+        }
+    }
+
+    [TestMethod]
+    public void SaveEditedEntries_BlankName_PreservesFileAndRegisteredAction()
+    {
+        var previous = ServiceManager.Services;
+        using var provider = CreateServices();
+        ServiceManager.Services = provider;
+        using var original = NewScenario();
+        using var draft = ScenarioGraphEditing.Create();
+        var path = KitopiaPaths.GetCustomScenarioFilePath(original.Uuid);
+        try
+        {
+            Assert.IsTrue(CustomScenarioManger.Save(original));
+            var saved = File.ReadAllBytes(path);
+            original.Name = "  ";
+            Assert.IsFalse(original.SaveEditedEntries(ActionSurface.Home, new(), new(), draft));
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(path));
+            Assert.AreSame(original, provider.GetRequiredService<IActionRegistry>().Find(original.Definition.Id));
+            Assert.HasCount(2, draft.Nodes);
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(original);
+            File.Delete(path);
+            ServiceManager.Services = previous;
+        }
+    }
+
+    [TestMethod]
+    public void SaveEditedEntries_NotificationThrows_KeepsCommittedGraphAndDependencies()
+    {
+        var previous = ServiceManager.Services;
+        using var provider = CreateServices();
+        ServiceManager.Services = provider;
+        using var original = NewScenario();
+        using var draft = ScenarioGraphEditing.Create();
+        var editedNodes = draft.Nodes;
+        var path = KitopiaPaths.GetCustomScenarioFilePath(original.Uuid);
+        original.Dependencies["manual"] = "[2.0.0,)";
+        original.Saved += (_, _) => throw new IOException("Test notification failure");
+        try
+        {
+            Assert.IsTrue(original.SaveEditedEntries(ActionSurface.Home, new(), new(), draft));
+            Assert.AreSame(editedNodes, original.Nodes);
+            Assert.AreEqual(NotificationType.Warning, ((SilentToastService)provider.GetRequiredService<IToastService>()).LastType);
+            Assert.IsEmpty(draft.Nodes);
+            Assert.AreEqual("Kitopia", original.Dependencies.Single().Key);
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(path));
+            Assert.AreEqual(original.Dependencies["Kitopia"],
+                saved.RootElement.GetProperty("Dependencies").GetProperty("Kitopia").GetString());
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(original);
+            File.Delete(path);
+            ServiceManager.Services = previous;
+        }
+    }
+
+    [TestMethod]
     public void Save_TemporaryValue_PersistsDefinitionWithoutClearingRuntimeValue()
     {
         var scenario = NewScenario();
@@ -560,8 +652,13 @@ public sealed class ScenarioPersistenceTests
     private sealed class SilentToastService : IToastService
     {
         public void Init() { }
+        public NotificationType? LastType { get; private set; }
         public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null) => Task.CompletedTask;
+            Window? dialogWindow = null)
+        {
+            LastType = notificationType;
+            return Task.CompletedTask;
+        }
         public Task Show(ToastRequest request, Window? dialogWindow = null) => Task.CompletedTask;
         public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
             double initialProgress = 0, bool isIndeterminate = false) => null!;

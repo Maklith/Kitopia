@@ -211,18 +211,29 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     void IJsonOnDeserialized.OnDeserialized()
     {
         if (ScenarioMethod is not { Method: not null, Attribute: not null }) return;
+        var method = ScenarioMethod.Method;
         var previous = ScenarioMethod.Attribute;
-        var current = ScenarioMethod.Method.GetCustomAttributes<ScenarioMethodAttribute>()
+        var current = method.GetCustomAttributes<ScenarioMethodAttribute>()
             .FirstOrDefault(attribute => ScenarioMethod.GetMethodId(attribute) == ScenarioMethod.MethodId);
         if (current is null) return;
         ScenarioMethod.Attribute = current;
+
+        var methodInfo = $"{method.DeclaringType?.FullName}.{method.Name} (ID: {ScenarioMethod.MethodId ?? "<none>"})";
+        void Invalid(string detail) => throw new CustomScenarioLoadFromJsonException(
+            CustomScenarioLoadFromJsonFailedType.方法未找到, ScenarioMethod.PluginInfo?.ToPlgString() ?? "Kitopia",
+            $"{methodInfo}: {detail}");
 
         // Upgrade default display metadata without replacing connectors or user-defined labels.
         if (Title == previous.Name) Title = current.Name;
         if (Input.Count > 0 && Input[0].Title == "流输入") Input[0].Title = "lang.kitopia.stream_input";
         if (Output.Count > 0 && Output[0].Title == "流输出") Output[0].Title = "lang.kitopia.stream_output";
+        if (Input.Count == 0 || Input[0].InputObject.SerializeType != typeof(NodeConnectorClass))
+            Invalid("缺少或错误的流输入端口");
+        if (Output.Count == 0 || Output[0].InputObject.SerializeType != typeof(NodeConnectorClass))
+            Invalid("缺少或错误的流输出端口");
+
         var index = 1;
-        foreach (var parameter in ScenarioMethod.Method.GetParameters())
+        foreach (var parameter in method.GetParameters())
         {
             if (parameter.ParameterType == typeof(CancellationToken) ||
                 Nullable.GetUnderlyingType(parameter.ParameterType) == typeof(CancellationToken)) continue;
@@ -230,7 +241,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             if (index >= Input.Count)
             {
                 if (!parameter.HasDefaultValue || parameter.ParameterType.GetCustomAttribute<AutoUnbox>() is not null)
-                    break;
+                    Invalid($"输入参数 {parameter.Name} 缺失");
                 Input.Add(new ConnectorItem
                 {
                     Source = this,
@@ -246,16 +257,31 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             if (parameter.ParameterType.GetCustomAttribute<AutoUnbox>() is not null)
             {
                 var group = Input[index].AutoUnboxIndex;
-                if (group == 0) break;
-                while (index < Input.Count && Input[index].AutoUnboxIndex == group)
+                if (group == 0) Invalid($"输入参数 {parameter.Name} 的自动展开端口缺失");
+                var properties = parameter.ParameterType.GetProperties()
+                    .Where(property => property.GetCustomAttribute<AutoUnboxProperty>() is not null)
+                    .ToArray();
+                var connectors = Input.Skip(index).TakeWhile(connector => connector.AutoUnboxIndex == group).ToArray();
+                if (connectors.Length != properties.Length ||
+                    connectors.Any(connector => string.IsNullOrWhiteSpace(connector.AutoUnboxPropertyName)))
+                    Invalid($"输入参数 {parameter.Name} 的自动展开属性数量不匹配");
+                foreach (var connector in connectors)
                 {
-                    var connector = Input[index++];
+                    var property = properties.FirstOrDefault(item => item.Name == connector.AutoUnboxPropertyName);
+                    if (property is null || connector.InputObject.SerializeType != property.PropertyType)
+                        Invalid($"输入参数 {parameter.Name} 的自动展开属性 {connector.AutoUnboxPropertyName} 类型不匹配");
                     UpgradeParameter(connector, connector.AutoUnboxPropertyName);
                 }
+                if (properties.Any(property => connectors.All(connector => connector.AutoUnboxPropertyName != property.Name)))
+                    Invalid($"输入参数 {parameter.Name} 的自动展开属性不完整");
+                index += connectors.Length;
             }
             else
             {
                 var connector = Input[index++];
+                if (connector.AutoUnboxIndex != 0 ||
+                    !parameter.ParameterType.IsAssignableFrom(connector.InputObject.SerializeType))
+                    Invalid($"输入参数 {parameter.Name} 类型不兼容，已保存类型为 {connector.InputObject.SerializeType.FullName}");
                 connector.BindingName ??= parameter.Name;
                 UpgradeParameter(connector, parameter.Name);
                 if (ScenarioMethod.HasLocalItemInputs && index == 2)
@@ -266,7 +292,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 }
             }
         }
-        if (Output.Count == 1 && ScenarioMethod.TryGetReturnValueType(ScenarioMethod.Method.ReturnType, out var returnType) &&
+
+        if (Output.Count == 1 && ScenarioMethod.TryGetReturnValueType(method.ReturnType, out var returnType) &&
             returnType.GetCustomAttribute<AutoUnbox>() is null)
             Output.Add(new ConnectorItem
             {
@@ -275,6 +302,38 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 Title = current.GetParameterName("return"),
                 InputObject = new CustomScenarioValue { SerializeType = returnType }
             });
+
+        var hasReturn = ScenarioMethod.TryGetReturnValueType(method.ReturnType, out var savedReturnType);
+        var savedOutputs = Output.Skip(1).ToArray();
+        if (!hasReturn)
+        {
+            if (savedOutputs.Length != 0) Invalid("无返回值的方法保存了返回端口");
+        }
+        else if (savedReturnType.GetCustomAttribute<AutoUnbox>() is not null)
+        {
+            var properties = savedReturnType.GetProperties()
+                .Where(property => property.GetCustomAttribute<AutoUnboxProperty>() is not null)
+                .ToArray();
+            if (savedOutputs.Length != properties.Length ||
+                savedOutputs.Any(connector => string.IsNullOrWhiteSpace(connector.AutoUnboxPropertyName)))
+                Invalid("返回值的自动展开属性数量不匹配");
+            foreach (var connector in savedOutputs)
+            {
+                var property = properties.FirstOrDefault(item => item.Name == connector.AutoUnboxPropertyName);
+                if (property is null || connector.InputObject.SerializeType != property.PropertyType)
+                    Invalid($"返回值的自动展开属性 {connector.AutoUnboxPropertyName} 类型不匹配");
+            }
+            if (properties.Any(property => savedOutputs.All(connector => connector.AutoUnboxPropertyName != property.Name)))
+                Invalid("返回值的自动展开属性不完整");
+        }
+        else
+        {
+            if (savedOutputs.Length != 1)
+                Invalid("普通返回值端口数量不匹配");
+            if (savedOutputs[0].InputObject.SerializeType != savedReturnType)
+                Invalid($"返回类型不匹配，当前类型为 {savedReturnType.FullName}，已保存类型为 {savedOutputs[0].InputObject.SerializeType.FullName}");
+        }
+
         foreach (var connector in Output.Skip(1))
             UpgradeParameter(connector, string.IsNullOrEmpty(connector.AutoUnboxPropertyName)
                 ? "return" : connector.AutoUnboxPropertyName);

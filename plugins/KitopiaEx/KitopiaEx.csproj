@@ -6,6 +6,7 @@
         <EnableDynamicLoading>true</EnableDynamicLoading>
         <AssemblyName>KitopiaEx</AssemblyName>
         <RootNamespace>KitopiaEx</RootNamespace>
+        <Version>$(KitopiaVersion)</Version>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <PropertyGroup Condition=" '$(Configuration)' == 'Debug' and '$(KitopiaExTestBuild)' != 'true' ">
@@ -25,9 +26,27 @@
             <Private>false</Private>
             <ExcludeAssets>runtime;native</ExcludeAssets>
         </ProjectReference>
-        <None Update="manifest.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+        <None Update="manifest.json"><CopyToOutputDirectory>Never</CopyToOutputDirectory></None>
 
     </ItemGroup>
+
+    <Target Name="GenerateKitopiaExManifest" BeforeTargets="AssignTargetPaths">
+        <ReadLinesFromFile File="$(MSBuildProjectDirectory)\manifest.json">
+            <Output TaskParameter="Lines" ItemName="_KitopiaExManifestLines" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_KitopiaExVersionedManifestLines Include="@(_KitopiaExManifestLines-&gt;Replace('%24(KitopiaVersion)', '$(KitopiaVersion)'))" />
+            <None Remove="manifest.json" />
+            <None Include="$(IntermediateOutputPath)manifest.json">
+                <Link>manifest.json</Link>
+                <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+                <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+            </None>
+        </ItemGroup>
+        <WriteLinesToFile File="$(IntermediateOutputPath)manifest.json"
+                          Lines="@(_KitopiaExVersionedManifestLines)"
+                          Overwrite="true" />
+    </Target>
 
 
     <ItemGroup>

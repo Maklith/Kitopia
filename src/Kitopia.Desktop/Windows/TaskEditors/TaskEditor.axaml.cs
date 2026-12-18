@@ -34,6 +34,8 @@ public partial class TaskEditor : UrsaWindow
     public TaskEditor()
     {
         InitializeComponent();
+        // Nodify's default alignment list is shared across editor windows.
+        Editor.AlignmentLine = [];
         Editor.Loaded += (_, _) =>
         {
             // Nodify resets offsets in OnLoaded. Fit the measured graph on the next pass.

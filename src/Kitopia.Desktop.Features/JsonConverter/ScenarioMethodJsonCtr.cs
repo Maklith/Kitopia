@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -5,6 +6,7 @@ using Kitopia.Desktop.Features.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.CustomScenario.Attribute.Scenario;
 
 namespace Kitopia.Desktop.Features.JsonConverter;
 
@@ -28,9 +30,20 @@ public class ScenarioMethodJsonCtr : JsonConverter<ScenarioMethod>
             }
 
             scenario.ServiceProvider = pluginIntegration.GetServiceProvider(pluginSign);
-            scenario.MethodId ??= ScenarioMethod.GetMethodId(scenario.Attribute);
-            scenario.Method =
-                pluginIntegration.GetMethodInfo(pluginSign, scenario._methodAbsolutelyName, scenario.MethodId);
+            var stableId = scenario.MethodId ?? scenario.Attribute?.Id;
+            scenario.Method = pluginIntegration.GetMethodInfo(pluginSign, scenario._methodAbsolutelyName, stableId);
+            if (string.IsNullOrWhiteSpace(stableId))
+            {
+                var attributes = scenario.Method.GetCustomAttributes<ScenarioMethodAttribute>().ToArray();
+                var legacyId = ScenarioMethod.GetMethodId(scenario.Attribute);
+                var match = attributes.SingleOrDefault(item => ScenarioMethod.GetMethodId(item) == legacyId)
+                    ?? (attributes.Length == 1 ? attributes[0] : null);
+                if (match is null)
+                    throw new CustomScenarioLoadFromJsonException(CustomScenarioLoadFromJsonFailedType.方法未找到,
+                        pluginSign, scenario._methodAbsolutelyName);
+                stableId = ScenarioMethod.GetMethodId(match);
+            }
+            scenario.MethodId = stableId;
         }
 
         else if (scenario.Type == ScenarioMethodType.PluginMethod)

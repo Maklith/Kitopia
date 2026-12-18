@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -256,8 +257,11 @@ public sealed class PluginLifecycleTests
         };
         WeakReference? context = null;
         using var triggerScenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
+        var installedField = typeof(PluginManager).GetField("AllPluginInfos", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var previousInstalled = installedField.GetValue(null);
         try
         {
+            installedField.SetValue(null, new[] { info });
             if (failureStage is "config" or "factory" or "enable")
             {
                 await Assert.ThrowsAsync<Exception>(() => PluginManager.EnableOneAsync(info));
@@ -290,6 +294,18 @@ public sealed class PluginLifecycleTests
                         Assert.AreEqual("TopScenarioMethod", restored.ScenarioMethod.Method.Name);
                     }
                     var typed = top.Values.Single(node => node.Title == "lang.pluginlifecycle.typed_method");
+                    using (var graph = ScenarioGraphEditing.Create())
+                    {
+                        var changed = (ScenarioMethodNode)typed.Copy();
+                        changed.Output[1].InputObject.SerializeType = typeof(string);
+                        graph.Nodes.Add(changed);
+                        var saved = JsonSerializer.SerializeToNode(graph, ConfigManger.DefaultOptions)!.AsObject();
+                        var error = Assert.ThrowsExactly<ScenarioCompatibilityException>(() => CustomScenarioManger.ReadGraph(saved));
+                        var issue = error.Compatibility.Issues.Single();
+                        Assert.AreEqual("BINDING_FAILED", issue.Code);
+                        Assert.AreEqual(name, issue.Name);
+                        StringAssert.Contains(issue.Message, "Typed fixture method");
+                    }
                     Assert.IsTrue(top.ContainsKey(typed.ScenarioMethod.MethodAbsolutelyName));
                     Assert.IsNotNull(PluginManager.GetEnablePlugins()[name].GetMethod(
                         typed.ScenarioMethod.MethodAbsolutelyName));
@@ -394,6 +410,7 @@ public sealed class PluginLifecycleTests
         }
         finally
         {
+            installedField.SetValue(null, previousInstalled);
             CustomScenarioManger.CustomScenarios.Remove(triggerScenario);
             await PluginManager.UnloadCoreAsync(info);
             ServiceManager.Services = previousServices;

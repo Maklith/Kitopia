@@ -336,10 +336,10 @@ public class Plugin
                         StringComparison.Ordinal)))
                 .Take(2)
                 .ToArray();
-            if (compatibleMethods.Length == 1)
-                return compatibleMethods[0];
+            return compatibleMethods.Length == 1 ? compatibleMethods[0] : null;
         }
 
+        // MethodId was not persisted by older scenario files; only those files may fall back to the method name.
         return declaringType.GetMethods()
             .FirstOrDefault(x => x.Name == split[0] && MatchesParameters(x) &&
                                  x.IsDefined(typeof(ScenarioMethodAttribute), true));

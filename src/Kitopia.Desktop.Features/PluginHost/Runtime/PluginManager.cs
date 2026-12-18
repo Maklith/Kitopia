@@ -512,21 +512,22 @@ public static class PluginManager
         RunOperationAsync(() => DownloadAndApplyAsync(pluginSign, targetVersion, true, cancellationToken));
 
     public static Task<bool> InstallDependencyAsync(string pluginSign, string versionRange, bool reinstall = false,
-        CancellationToken cancellationToken = default) => RunOperationAsync(async () =>
+        CancellationToken cancellationToken = default, string? additionalRange = null) => RunOperationAsync(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         RefreshInstalled();
+        string[] ranges = additionalRange is null ? [versionRange] : [versionRange, additionalRange];
         if (!reinstall && GetPluginLocalInfoByPlgStr(pluginSign) is { IsPlatformCompatible: true } installed &&
-            PluginDependencyService.VersionInRange(installed.PluginBaseInfo.Version, versionRange))
+            ranges.All(range => PluginDependencyService.VersionInRange(installed.PluginBaseInfo.Version, range)))
             return await ApplyAsync(pluginSign, null, true, cancellationToken);
 
         var versions = await PluginNetworkService.GetVersionDetailsAsync(pluginSign, null, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var version = PluginDependencyService.SelectDependencyVersion(versions?
             .Where(item => item.CanDownloadOnCurrentPlatform)
-            .Select(item => item.Version) ?? [], versionRange);
+            .Select(item => item.Version) ?? [], ranges);
         if (version is null)
-            throw new InvalidOperationException(Lang.Format("lang.kitopia.plugins.no_compatible_dependency", pluginSign, versionRange));
+            throw new InvalidOperationException(Lang.Format("lang.kitopia.plugins.no_compatible_dependency", pluginSign, string.Join(" & ", ranges)));
         return await DownloadAndApplyAsync(pluginSign, version, true, cancellationToken);
     });
 

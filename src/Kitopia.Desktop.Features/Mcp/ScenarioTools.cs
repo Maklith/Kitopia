@@ -357,6 +357,8 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
                 var original = draft.Original;
                 var errors = ScenarioGraphEditing.Validate(graph);
                 if (errors.Count != 0) return new { saved = false, errors = errors.Take(30) };
+                var compatibility = ScenarioDependencies.Check(graph);
+                if (!compatibility.IsCompatible) return new { saved = false, dependencyIssues = compatibility.Issues };
                 if (!McpAccess.Enabled) throw new McpException("ACCESS_DENIED");
                 _approvals.TryGetValue(id, out var approval);
                 if (approvalId != null && approval?.Id != approvalId) throw new McpException("APPROVAL_NOT_FOUND");
@@ -403,6 +405,8 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
                 }
                 Draft(id, expectedRevision);
                 new ScenarioCatalog(Registry, graph).CheckAvailability();
+                compatibility = ScenarioDependencies.Check(graph);
+                if (!compatibility.IsCompatible) return new { saved = false, dependencyIssues = compatibility.Issues };
                 if (original != null) EnsureCurrent(original, draft.OriginalVersion!);
                 ct.ThrowIfCancellationRequested();
                 var saved = original == null ? CustomScenarioManger.Save(graph) :

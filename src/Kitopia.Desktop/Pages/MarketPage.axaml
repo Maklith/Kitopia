@@ -433,6 +433,9 @@
                                                     <TextBlock Text="{DynamicResource 'lang.kitopia.no_ratings'}" FontSize="11" Foreground="{DynamicResource SemiColorText2}"
                                                                IsVisible="{Binding !HasRatings}" />
                                                 </StackPanel>
+                                                <TextBlock Text="{Binding DependencyStatus}" FontSize="11" Margin="0,4,0,0"
+                                                           Foreground="{DynamicResource SemiColorText1}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding DependencySummary.Details}" />
                                                 <TextBlock Text="{Binding ReviewText}" TextWrapping="Wrap" MaxLines="2" Margin="0,5,0,0"
                                                            FontSize="11" Foreground="{DynamicResource SemiColorText2}" />
                                             </StackPanel>

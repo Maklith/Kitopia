@@ -45,6 +45,7 @@ internal sealed class ScenarioDraft
         var graph = new Scenario
         {
             Uuid = source.Uuid, Name = source.Name, Description = source.Description, SchedulesEnabled = source.SchedulesEnabled,
+            Dependencies = new(source.Dependencies, StringComparer.Ordinal), AutoDependencyNames = [.. source.AutoDependencyNames],
             ActionSurfaces = source.ActionSurfaces, IsHaveInputValue = source.IsHaveInputValue,
             AutoTriggers = [.. source.AutoTriggers], TickIntervalSecond = source.TickIntervalSecond,
             InputValue = CopyValues(source.InputValue), Values = CopyValues(source.Values), TempValue = CopyValues(source.TempValue)
@@ -133,6 +134,7 @@ internal sealed class ScenarioDraft
         string? planId = null, bool includeGraph = false, string? warning = null)
     {
         var errors = ScenarioGraphEditing.Validate(graph);
+        var compatibility = ScenarioDependencies.Check(graph);
         var bounds = nodes.Select(pair => (pair.Key, Box: new Rect(pair.Value.Location,
             ScenarioGraphEditing.EstimateSize(pair.Value)))).OrderBy(item => item.Box.X).ToArray();
         var warnings = ExecutionWarnings(graph, nodes).Take(10).ToList();
@@ -144,7 +146,9 @@ internal sealed class ScenarioDraft
                     warnings.Add(new { code = "NODE_OVERLAP", nodes = new[] { bounds[i].Key, bounds[j].Key } });
         return new { draftId = includeGraph && !dryRun ? Id : null, Revision, dryRun, warning,
             graph = includeGraph ? Describe(graph, nodes, 0, 30, compact: true) : null,
-            planId = errors.Count == 0 ? planId : null, valid = errors.Count == 0, graphValid = errors.Count == 0,
+            planId = errors.Count == 0 && compatibility.IsCompatible ? planId : null,
+            valid = errors.Count == 0 && compatibility.IsCompatible, graphValid = errors.Count == 0,
+            dependencies = compatibility.Dependencies, dependencyIssues = compatibility.Issues,
             layoutValid = warnings.Count == executionCount, layoutBasis = "estimated", warnings,
             execution = "not_tested", nodes = nodes.Count, edges = graph.Connections.Count, errors = errors.Take(30) };
     }

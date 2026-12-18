@@ -271,7 +271,14 @@ public sealed class FluentMotionAndStyleTests
         {
             var scenario = new ScenarioMarketItem { SourceUuid = "uuid-1", Name = "Sample" };
             var detailVm = new ScenarioDetailViewModel(scenario);
-            detailVm.Releases.Add(new ScenarioRelease { Version = "1.0.0", Status = 1, CanWithdraw = true });
+            detailVm.SetReleases([new ScenarioRelease
+            {
+                Version = "1.0.0", Status = 1, CanWithdraw = true, CanDownload = true,
+                DependencySummary = new ScenarioDependencySummary
+                {
+                    Source = "declared", Dependencies = new() { ["Kitopia"] = "[0.0.0,)" }
+                }
+            }]);
             var view = new ScenarioDetail { DataContext = detailVm };
             var window = new Window { Content = view, Width = 1000, Height = 750 };
             try
@@ -283,6 +290,16 @@ public sealed class FluentMotionAndStyleTests
                 var withdrawButton = view.GetVisualDescendants().OfType<Button>()
                     .Single(btn => Equals(btn.Content, withdrawText));
                 Assert.AreSame(Application.Current!.FindResource("KitopiaDangerOutlineButton"), withdrawButton.Theme);
+                var requirements = view.GetVisualDescendants().OfType<Expander>()
+                    .Single(item => Equals(item.Header, Lang.Get("lang.kitopia.scenarios.satisfied")));
+                requirements.IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(requirements.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(text => text.IsEffectivelyVisible && text.Text == "Kitopia  [0.0.0,)"));
+                Assert.IsTrue(view.GetVisualDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible &&
+                    text.Text == Lang.Get("lang.kitopia.scenarios.recommended")));
+                Assert.IsFalse(view.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible &&
+                    Equals(button.Content, Lang.Get("lang.kitopia.scenario_compatibility_repair"))));
             }
             finally
             {
