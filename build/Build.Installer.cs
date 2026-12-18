@@ -12,15 +12,25 @@ using Serilog;
 
 partial class Build
 {
+    [Parameter("Windows RID to stage without publishing: win-x64 or win-arm64")]
+    readonly string WindowsRuntime;
+
+    Target StageWindows => _ => _
+        .Executes(() =>
+        {
+            PublishWindows(WindowsRuntime);
+            BuildInstaller(WindowsRuntime, stageOnly: true);
+        });
+
     Target PackInstallerX64 => _ => _
         .DependsOn(CreateRelease, PackWindowsX64)
         .OnlyWhenDynamic(() => Release is not null)
-        .Executes(() => BuildInstaller("win-x64", "x86_64-pc-windows-msvc"));
+        .Executes(() => BuildInstaller("win-x64"));
 
     Target PackInstallerArm64 => _ => _
         .DependsOn(CreateRelease, PackWindowsArm64)
         .OnlyWhenDynamic(() => Release is not null)
-        .Executes(() => BuildInstaller("win-arm64", "aarch64-pc-windows-msvc"));
+        .Executes(() => BuildInstaller("win-arm64"));
 
     Target PackInstaller => _ => _
         .DependsOn(PackInstallerX64, PackInstallerArm64)
@@ -31,8 +41,14 @@ partial class Build
         .DependsOn(PackInstallerX64)
         .OnlyWhenDynamic(() => Release is not null);
 
-    void BuildInstaller(string runtime, string rustTarget)
+    void BuildInstaller(string runtime, bool stageOnly = false)
     {
+        var rustTarget = runtime switch
+        {
+            "win-x64" => "x86_64-pc-windows-msvc",
+            "win-arm64" => "aarch64-pc-windows-msvc",
+            _ => throw new ArgumentOutOfRangeException(nameof(runtime))
+        };
         PrepareInstallerAssets(runtime);
         PowerShellTasks.PowerShell(
             $"scripts/build_release.ps1 -Target {rustTarget}",
@@ -44,13 +60,19 @@ partial class Build
         artifact.DeleteFile();
         File.Copy(installer, artifact);
         Log.Information("Created {Runtime} installer {Installer}", runtime, artifact);
+        if (!stageOnly)
+            PublishInstaller(runtime, artifact);
+    }
+
+    void PublishInstaller(string runtime, AbsolutePath artifact)
+    {
         if (runtime == "win-x64")
         {
             // Existing x64 clients only know the legacy asset name.
             var legacyArtifact = RootDirectory /
                                  $"Kitopia{AvaloniaProject.GetProperty("Version")}_Installer.exe";
             legacyArtifact.DeleteFile();
-            File.Copy(installer, legacyArtifact);
+            File.Copy(artifact, legacyArtifact);
             Log.Information("Created legacy update installer {Installer}", legacyArtifact);
             UploadReleaseAsset(legacyArtifact);
         }

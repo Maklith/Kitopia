@@ -14,6 +14,7 @@ internal sealed class GitHubDraftRelease
 {
     internal const string Owner = "Maklith";
     internal const string Repository = "Kitopia";
+    internal const string UniversalApk = "Kitopia.Mobile_android-universal.apk";
     private readonly GitHubClient _client;
     private readonly Dictionary<string, (int Id, long Size, string Sha256, string Path)> _uploads = new(StringComparer.Ordinal);
     internal Release Draft { get; }
@@ -52,7 +53,7 @@ internal sealed class GitHubDraftRelease
         if (draft.Id <= 0 || !draft.Draft || draft.TagName != version || draft.Name != version ||
             draft.TargetCommitish != commit || draft.Prerelease != prerelease || draft.Body != body)
             throw new InvalidOperationException("GitHub did not return the expected draft release.");
-        Log.Information("Created GitHub draft {Id} for {Version} at {Commit}. Only a complete Clean run publishes it.",
+        Log.Information("Created GitHub draft {Id} for {Version} at {Commit}. Publication requires all verified assets.",
             draft.Id, version, commit);
         return new GitHubDraftRelease(client, draft);
     }
@@ -81,14 +82,13 @@ internal sealed class GitHubDraftRelease
         if (Draft.TargetCommitish != commit)
             throw new InvalidOperationException("HEAD changed during the release build.");
         var prefix = $"Kitopia{Draft.TagName}";
-        var required = new HashSet<string>(StringComparer.Ordinal) { $"{prefix}_Installer.exe" };
+        var required = new HashSet<string>(StringComparer.Ordinal) { $"{prefix}_Installer.exe", UniversalApk };
         foreach (var arch in new[] { "x64", "arm64" })
         {
             var installer = $"{prefix}_win-{arch}_Installer.exe";
             required.Add(installer);
             required.Add(installer + ".manifest.json");
             required.Add($"{prefix}_win-{arch}.zip");
-            required.Add($"Kitopia.Mobile_android-{arch}.apk");
         }
         if (!required.SetEquals(_uploads.Keys))
             throw new InvalidDataException("Incomplete or unexpected release assets. Missing: " +

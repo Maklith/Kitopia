@@ -18,24 +18,55 @@ using Octokit;
 partial class Build
 {
     Target CreateRelease => _ => _
+        .Executes(CreateReleaseAsync);
+
+    async Task CreateReleaseAsync()
+    {
+        if (!IsRelease)
+            throw new InvalidOperationException("GitHubToken is required to prepare a GitHub draft release.");
+        var client = new GitHubClient(new ProductHeaderValue("Kitopia"))
+        {
+            Credentials = new Credentials(GitHubToken)
+        };
+        var version = AvaloniaProject.GetProperty("Version");
+        var commit = GitTasks.GitCurrentCommit();
+        Release = await GitHubDraftRelease.CreateAsync(client, version, commit, async tags =>
+        {
+            var currentVersion = NuGetVersion.Parse(version);
+            var body = await BuildReleaseNotesAsync(client, tags, currentVersion, commit);
+            // Fail early on invalid signing material. Publication re-verifies both actual uploaded manifests.
+            SignInstaller(version, currentVersion.IsPrerelease, body, "win-x64", 1, new string('0', 64));
+            return body;
+        });
+    }
+
+    Target PublishStagedRelease => _ => _
         .Executes(async () =>
         {
-            if (!IsRelease)
-                throw new InvalidOperationException("GitHubToken is required to prepare a GitHub draft release.");
-            var client = new GitHubClient(new ProductHeaderValue("Kitopia"))
-            {
-                Credentials = new Credentials(GitHubToken)
-            };
+            // Missing or expired workflow artifacts must not leave a draft blocking retries.
+            var staging = ArtifactsDirectory / "release";
+            var apk = staging / GitHubDraftRelease.UniversalApk;
+            ValidateUniversalApk(apk);
             var version = AvaloniaProject.GetProperty("Version");
-            var commit = GitTasks.GitCurrentCommit();
-            Release = await GitHubDraftRelease.CreateAsync(client, version, commit, async tags =>
+            var packages = new[] { "win-x64", "win-arm64" }.Select(runtime =>
             {
-                var currentVersion = NuGetVersion.Parse(version);
-                var body = await BuildReleaseNotesAsync(client, tags, currentVersion, commit);
-                // Fail early on invalid signing material. Publication re-verifies both actual uploaded manifests.
-                SignInstaller(version, currentVersion.IsPrerelease, body, "win-x64", 1, new string('0', 64));
-                return body;
-            });
+                var prefix = $"Kitopia{version}_{runtime}";
+                var archive = staging / (prefix + ".zip");
+                var installer = staging / (prefix + "_Installer.exe");
+                if (new FileInfo(archive).Length == 0 || new FileInfo(installer).Length == 0)
+                    throw new InvalidDataException($"Empty staged ZIP or installer for {runtime}.");
+                return (runtime, archive, installer);
+            }).ToArray();
+
+            await CreateReleaseAsync();
+            if (Release is null) return;
+            foreach (var (runtime, archive, installer) in packages)
+            {
+                await Release.UploadAsync(archive);
+                PublishInstaller(runtime, installer);
+            }
+            await Release.UploadAsync(apk);
+            await PublishReleaseAsync();
         });
 
     async Task PublishReleaseAsync()

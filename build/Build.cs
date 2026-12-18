@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Fallout.Common;
 using Fallout.Common.CI.GitHubActions;
 using Fallout.Common.IO;
+using Fallout.Common.Tools.Git;
 using Fallout.Solutions;
 using NuGet.Versioning;
 using Serilog;
@@ -90,6 +91,14 @@ partial class Build : FalloutBuild
         .DependsOn(PackWindows, PackOnnxPlugins, PackAssetPlugins, PackAndroid, PackInstaller)
         .Executes(PublishReleaseAsync);
 
+    Target PublishPlugins => _ => _
+        .Executes(async () =>
+        {
+            GitTasks.Git("submodule update --init --recursive -- src/Kitopia.Desktop.PluginSdk");
+            await PublishOnnxPlugins();
+            await PublishAssetPlugins();
+        });
+
     Target LocalTest => _ => _
         .DependsOn(RestoreWindows)
         .Executes(async () =>
@@ -97,7 +106,7 @@ partial class Build : FalloutBuild
             PublishWindows("win-x64");
             await PublishOnnxPlugins();
             await PublishAssetPlugins();
-            BuildInstaller("win-x64", "x86_64-pc-windows-msvc");
+            BuildInstaller("win-x64");
         });
 
     internal IEnumerable<AbsolutePath> PluginProjects()

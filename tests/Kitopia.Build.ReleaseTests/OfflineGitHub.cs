@@ -69,7 +69,7 @@ internal sealed class OfflineGitHub : HttpMessageHandler
             case ("PATCH", path + "releases/42"):
                 PublishCount++;
                 Assert.IsTrue(_readAssets);
-                Assert.AreEqual(9, Assets.Count);
+                Assert.AreEqual(8, Assets.Count);
                 Assert.IsFalse(TagExists);
                 var update = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!;
                 Assert.IsFalse(update["draft"]!.GetValue<bool>());

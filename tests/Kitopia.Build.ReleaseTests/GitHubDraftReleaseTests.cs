@@ -1,4 +1,5 @@
 #pragma warning disable SYSLIB5006
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -52,7 +53,39 @@ public sealed class GitHubDraftReleaseTests
     }
 
     [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public void UniversalApk_RequiresBothNativeAotLibraries(bool arm64, bool x64)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using (var apk = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                foreach (var (abi, included) in new[] { ("arm64-v8a", arm64), ("x86_64", x64) })
+                {
+                    apk.CreateEntry($"lib/{abi}/libSkiaSharp.so");
+                    if (!included) continue;
+                    using var library = apk.CreateEntry($"lib/{abi}/libKitopia.Mobile.Android.so").Open();
+                    library.WriteByte(1);
+                }
+            }
+            if (arm64 && x64)
+                Build.ValidateUniversalApk(path);
+            else
+                Assert.ThrowsExactly<InvalidDataException>(() => Build.ValidateUniversalApk(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
     [DataRow("success")]
+    [DataRow("missing-apk")]
+    [DataRow("extra-split-apk")]
     [DataRow("stable")]
     [DataRow("missing-legacy")]
     [DataRow("wrong-legacy")]
@@ -110,13 +143,16 @@ public sealed class GitHubDraftReleaseTests
                 await release.UploadAsync(path);
             }
 
+            if (scenario != "missing-apk")
+                await Upload("Kitopia.Mobile_android-universal.apk", [3, 4]);
+            if (scenario == "extra-split-apk")
+                await Upload("Kitopia.Mobile_android-x64.apk", [3, 4]);
             foreach (var arch in new[] { "x64", "arm64" })
             {
                 var rid = "win-" + arch;
                 var name = $"Kitopia{version}_{rid}_Installer.exe";
                 var bytes = Encoding.UTF8.GetBytes(rid);
                 await Upload($"Kitopia{version}_{rid}.zip", [1, 2]);
-                await Upload($"Kitopia.Mobile_android-{arch}.apk", [3, 4]);
                 await Upload(name, bytes);
                 if (arch == "x64" && scenario != "missing-legacy")
                     await Upload($"Kitopia{version}_Installer.exe", scenario == "wrong-legacy" ? [5] : bytes);

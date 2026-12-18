@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using Fallout.Common;
 using Fallout.Common.IO;
@@ -23,43 +24,59 @@ partial class Build
         .OnlyWhenDynamic(() => Release is not null)
         .Executes(() => PublishAndroid("android-arm64"));
 
-    Target PackAndroid => _ => _
-        .DependsOn(PackAndroidX64, PackAndroidArm64)
-        .OnlyWhenDynamic(() => Release is not null);
+    Target StageAndroid => _ => _
+        .Executes(() => PublishAndroid());
 
-    void PublishAndroid(string runtime)
+    Target PackAndroid => _ => _
+        .DependsOn(CreateRelease, RestoreAndroid)
+        .OnlyWhenDynamic(() => Release is not null)
+        .Executes(() => PublishAndroid());
+
+    void PublishAndroid(string runtime = null)
     {
-        var output = ArtifactsDirectory / "android" / runtime;
+        var output = ArtifactsDirectory / "android" / (runtime ?? "universal");
         output.DeleteDirectory();
         var androidSdkDirectory = ResolveAndroidSdkDirectory();
 
-        DotNetPublish(c =>
+        // SignAndroidPackage builds each NativeAOT RID. The generic Publish target then tries
+        // to copy a single RID-less .so that does not exist for a universal APK.
+        DotNetMSBuild(c =>
         {
             c = c
-                .SetProject(AndroidProjectFile)
-                .SetOutput(output)
-                .SetRuntime(runtime)
-                .SetFramework("net10.0-android36.0")
+                .SetTargetPath(AndroidProjectFile)
+                .EnableRestore()
+                .SetTargets("SignAndroidPackage")
                 .SetConfiguration(ReleaseConfiguration)
+                .SetProperty("ArtifactsPath", output)
+                .SetProperty("AndroidPackageFormats", "apk")
                 .SetProperty("PublishAot", true);
+
+            if (runtime is not null)
+                c = c.SetProperty("RuntimeIdentifier", runtime);
 
             return androidSdkDirectory is null
                 ? c
                 : c.SetProperty("AndroidSdkDirectory", androidSdkDirectory);
         });
 
-        RemoveSymbolsAndDocs(output);
-        var apk = Directory.EnumerateFiles(output, "*.apk", SearchOption.AllDirectories)
-            .OrderByDescending(path => path.EndsWith("-Signed.apk", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault();
-        if (apk is null)
-            throw new InvalidOperationException($"Android publish did not produce an APK for {runtime}: {output}");
+        var apk = Directory.EnumerateFiles(output / "bin", "*-Signed.apk", SearchOption.AllDirectories).SingleOrDefault()
+                  ?? throw new InvalidOperationException($"Android build did not produce a signed APK: {output}");
+        if (runtime is null)
+            ValidateUniversalApk(apk);
 
-        var artifact = RootDirectory / $"Kitopia.Mobile_{runtime}.apk";
+        var artifact = RootDirectory / (runtime is null ? GitHubDraftRelease.UniversalApk : $"Kitopia.Mobile_{runtime}.apk");
         artifact.DeleteFile();
         File.Copy(apk, artifact);
         Log.Information("Created Android artifact {Artifact}", artifact);
         UploadReleaseAsset(artifact);
+    }
+
+    internal static void ValidateUniversalApk(string path)
+    {
+        using var apk = ZipFile.OpenRead(path);
+        foreach (var abi in new[] { "arm64-v8a", "x86_64" })
+            if (apk.GetEntry($"lib/{abi}/libKitopia.Mobile.Android.so") is not { Length: > 0 })
+                throw new InvalidDataException($"Missing NativeAOT application library for {abi} in {path}.");
     }
 
     static string ResolveAndroidSdkDirectory()
