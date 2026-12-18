@@ -10,6 +10,8 @@
         <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
         <AndroidPackageFormat>apk</AndroidPackageFormat>
         <UseMonoRuntime>false</UseMonoRuntime>
+        <!-- Android SDK 36.1.2 otherwise lets .NET append the host RID to the APK ABIs. -->
+        <UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
