@@ -148,46 +148,13 @@
                                 </Panel>
                             </Border>
 
-                            <!-- 进程输入与自动补全区域 -->
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <Panel>
-                                    <TextBox Name="ProcessNames" Height="34" CornerRadius="6"
-                                             VerticalContentAlignment="Center"
-                                             PlaceholderText="{DynamicResource 'lang.kitopia.enter_a_process_e_g_explorer_or_code_and_press_enter'}"
-                                             KeyDown="ProcessNames_OnKeyDown" />
-                                    <Popup Name="ProcessSuggestionsPopup"
-                                           PlacementTarget="{Binding #ProcessNames}"
-                                           Placement="BottomEdgeAlignedLeft"
-                                           IsLightDismissEnabled="True">
-                                        <Border Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                                                BorderBrush="{DynamicResource SemiColorBorder}"
-                                                BorderThickness="1" CornerRadius="8"
-                                                BoxShadow="{DynamicResource KitopiaCardHoverBoxShadow}"
-                                                MaxHeight="200"
-                                                Width="{Binding #ProcessNames.Bounds.Width}"
-                                                Margin="0,4,0,0">
-                                            <ListBox Name="ProcessSuggestionsList" Background="Transparent"
-                                                     BorderThickness="0" SelectionMode="Single"
-                                                     KeyDown="ProcessSuggestionsList_OnKeyDown"
-                                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                                <ListBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="x:String">
-                                                        <Border Background="Transparent" Padding="10,6" Cursor="Hand"
-                                                                PointerReleased="SuggestionItem_OnPointerReleased">
-                                                            <TextBlock Text="{Binding}" FontSize="12"
-                                                                       Foreground="{DynamicResource SemiColorText0}"
-                                                                       VerticalAlignment="Center" />
-                                                        </Border>
-                                                    </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
-                                        </Border>
-                                    </Popup>
-                                </Panel>
-                                <Button Grid.Column="1" Name="AddProcessButton" Content="{DynamicResource 'lang.kitopia.add'}"
-                                        Height="34" CornerRadius="6" Padding="16,0"
-                                        Click="AddProcessButton_OnClick" />
-                            </Grid>
+                            <Button Name="AddProcessButton" Theme="{DynamicResource KitopiaStandardButton}"
+                                    Height="34" Padding="12,0" Click="PickProcessButton_OnClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <controls:FontIcon Glyph="&#xf133;" FontSize="17" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.select_process}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <TextBlock Text="{DynamicResource 'lang.kitopia.case_insensitive_exe_is_optional_keys_retain_their_usual_behavior_outside_this_scope'}" FontSize="11"
                                        Foreground="{DynamicResource SemiColorText2}" TextWrapping="Wrap" />
                         </StackPanel>

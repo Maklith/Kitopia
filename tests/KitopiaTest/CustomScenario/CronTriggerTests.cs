@@ -134,6 +134,131 @@ public sealed class CronTriggerTests
     }
 
     [TestMethod]
+    [DataRow("modify")]
+    [DataRow("replace")]
+    [DataRow("nested")]
+    [DataRow("recreate")]
+    public async Task ExternalTrigger_FileEvents_StartSavedScenario(string operation)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
+        await session.Dispatch(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory();
+            var file = Path.Combine(root.CreateSubdirectory("nested").FullName, "document.txt");
+            var previous = ServiceManager.Services;
+            using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
+                .AddSingleton<IActionRegistry, ActionRegistry>()
+                .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+            ServiceManager.Services = services;
+            using var graph = ScenarioGraphEditing.Create();
+            try
+            {
+                var singleFile = operation is "modify" or "replace";
+                if (singleFile) File.WriteAllText(file, "initial");
+                graph.AutoTriggers.Add(singleFile ? "file:" + file : "directory:" + root.FullName);
+                Assert.IsTrue(CustomScenarioManger.Save(graph));
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                graph.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(graph.LastRun)) started.TrySetResult();
+                };
+                if (operation == "replace")
+                {
+                    File.WriteAllText(file + ".tmp", "replacement");
+                    File.Move(file + ".tmp", file, true);
+                }
+                else if (operation == "recreate")
+                {
+                    root.Delete(true);
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    while (!started.Task.IsCompleted)
+                    {
+                        await Task.Delay(150, timeout.Token);
+                        File.AppendAllText(file, "modified");
+                    }
+                }
+                else File.AppendAllText(file, "modified");
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (operation == "nested")
+                {
+                    await ((Task)typeof(Kitopia.Desktop.Features.CustomScenario.CustomScenario)
+                        .GetField("_runTask", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(graph)!)
+                        .WaitAsync(TimeSpan.FromSeconds(5));
+                    started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    File.WriteAllText(file + ".other", "new file");
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+            }
+            finally
+            {
+                try { await CustomScenarioManger.RemoveAsync(graph); }
+                finally
+                {
+                    ServiceManager.Services = previous;
+                    root.Delete(true);
+                }
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ExternalTrigger_SaveAndRemove_OnlyRunsCommittedRules()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var previous = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
+            .AddSingleton<IActionRegistry, ActionRegistry>()
+            .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+            .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+        ServiceManager.Services = services;
+        try
+        {
+            graph.AutoTriggers.Add("process:KitopiaTest.exe");
+            Assert.IsNull(graph.RunExternal("process:KitopiaTest"));
+            Assert.IsTrue(CustomScenarioManger.Save(graph));
+            Assert.AreEqual("process:KitopiaTest", graph.AutoTriggers.Single());
+            graph.AutoTriggers.Clear();
+            Assert.IsNull(graph.RunExternal("process:Other"));
+            var run = graph.RunExternal("process:KitopiaTest");
+            Assert.IsNotNull(run);
+            await run;
+            Assert.IsTrue(CustomScenarioManger.Save(graph));
+            Assert.IsNull(graph.RunExternal("process:KitopiaTest"));
+        }
+        finally
+        {
+            try { await CustomScenarioManger.RemoveAsync(graph); }
+            finally { ServiceManager.Services = previous; }
+        }
+    }
+
+    [TestMethod]
+    public void ExternalRule_ChangingKind_ClearsPathAndUsesDistinctPickerIcons()
+    {
+        var rule = new ExternalTriggerRuleViewModel("directory:" + Path.GetTempPath());
+        Assert.IsFalse(rule.HasError);
+        Assert.AreEqual("\uf42e", rule.PickerGlyph);
+        rule.Value = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Assert.IsTrue(rule.PathUnavailable);
+        Assert.IsFalse(rule.HasError);
+        rule.Kind = ExternalTriggerRuleViewModel.TriggerKind.File;
+        Assert.IsFalse(rule.PathUnavailable);
+        Assert.IsTrue(rule.HasError);
+        Assert.AreEqual("\uf378", rule.PickerGlyph);
+        rule.Value = Environment.ProcessPath!;
+        Assert.IsFalse(rule.HasError);
+        rule.Kind = ExternalTriggerRuleViewModel.TriggerKind.Process;
+        Assert.AreEqual(string.Empty, rule.Value);
+        Assert.AreEqual("\uf133", rule.PickerGlyph);
+        rule.Value = "Editor.exe";
+        Assert.AreEqual("process:Editor", rule.Trigger);
+        Assert.IsFalse(ScenarioExternalTrigger.TryParse("process:Editor.exe.exe", out _));
+    }
+
+    [TestMethod]
     public async Task SaveAndReload_UsesCommittedSchedulesOnly_ConsumesEachMinuteOnce()
     {
         using var graph = ScenarioGraphEditing.Create();

@@ -79,6 +79,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
         services.AddSingleton<IThemeChange, ThemeChange>();
         services.AddSingleton<IFeatureFilePicker, DesktopFeatureFilePicker>();
+        services.AddSingleton<IProcessPicker, DesktopProcessPicker>();
 
         services.AddSingleton<ConfigManger>();
         services.AddSingleton<IConfigService>(provider => provider.GetRequiredService<ConfigManger>());

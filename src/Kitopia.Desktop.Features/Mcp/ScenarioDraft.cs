@@ -87,7 +87,8 @@ internal sealed class ScenarioDraft
             var arrange = ScenarioGraphEditing.Apply(next, nodes, operations, catalog.Create, Original != null);
             if (triggers != null)
             {
-                next.AutoTriggers = [.. triggers.Distinct(StringComparer.Ordinal)];
+                next.AutoTriggers = [.. triggers.Select(ScenarioExternalTrigger.Canonicalize)
+                    .Distinct(StringComparer.Ordinal)];
             }
             if (nodes.Count > 512 || next.Connections.Count > 2048) throw new McpException("GRAPH_LIMIT");
             token.ThrowIfCancellationRequested();

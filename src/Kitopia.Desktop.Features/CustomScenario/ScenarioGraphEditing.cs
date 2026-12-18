@@ -298,15 +298,22 @@ public static class ScenarioGraphEditing
         var errors = new List<object>();
         foreach (var trigger in triggers)
             if (!CustomScenarioGlobe.IsValidTrigger(trigger))
-                errors.Add(new { code = ScenarioSchedule.IsReserved(trigger) ? "invalid_schedule" : "missing_trigger", trigger });
+                errors.Add(new
+                {
+                    code = ScenarioSchedule.IsReserved(trigger) ? "invalid_schedule" :
+                        ScenarioExternalTrigger.IsReserved(trigger) ? "invalid_external_trigger" : "missing_trigger",
+                    trigger
+                });
 
         for (var i = 0; i < 2; i++)
             if (graph.Nodes.ElementAtOrDefault(i) is not ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Default,
                     Input.Count: 0, Output.Count: > 0 } root || root.Output[0].InputObject.SerializeType != typeof(NodeConnectorClass))
                 errors.Add(new { code = "invalid_root", nodeIndex = i, expected = i == 0 ? "start" : "tick" });
 
-        if (graph.SchedulesEnabled && graph.InputValue.Count > 0 && triggers.Any(ScenarioSchedule.IsReserved))
-            errors.Add(new { code = "schedule_requires_no_inputs" });
+        var schedulesNeedInputs = graph.SchedulesEnabled && graph.InputValue.Count > 0 && triggers.Any(ScenarioSchedule.IsReserved);
+        var externalTriggersNeedInputs = graph.InputValue.Count > 0 && triggers.Any(ScenarioExternalTrigger.IsReserved);
+        if (schedulesNeedInputs || externalTriggersNeedInputs)
+            errors.Add(new { code = schedulesNeedInputs ? "schedule_requires_no_inputs" : "external_trigger_requires_no_inputs" });
         if (graph.IsHaveInputValue != (graph.InputValue.Count > 0)) errors.Add(new { code = "input_flag_mismatch" });
         if (graph.ActionSurfaces is { } entries && (entries & ~graph.CompatibleActionSurfaces) != 0)
             errors.Add(new { code = "incompatible_entries", entries = (entries & ~graph.CompatibleActionSurfaces).ToString() });

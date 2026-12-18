@@ -1,0 +1,108 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Kitopia.Desktop.Features.ViewModel.Windows"
+        xmlns:controls="using:Kitopia.Desktop.Controls"
+        x:Class="Kitopia.Desktop.Windows.ProcessPickerWindow"
+        x:DataType="vm:ProcessPickerWindowViewModel"
+        Title="{DynamicResource lang.kitopia.select_process}" Icon="/Assets/icon.ico"
+        Width="680" Height="560" MinWidth="460" MinHeight="360"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource SemiColorBackground0}">
+    <Window.Styles>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="4,0,10,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Height" Value="44" />
+        </Style>
+        <Style Selector="ListBoxItem:selected">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        </Style>
+        <Style Selector="ListBox.searching Button.branch">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+    </Window.Styles>
+    <Grid Margin="18,14,18,16" RowDefinitions="Auto,*,Auto" RowSpacing="14">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBox Name="SearchBox" Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
+                     PlaceholderText="{DynamicResource lang.kitopia.search_processes}" Classes="ClearButton"
+                     Height="36" CornerRadius="8" VerticalContentAlignment="Center">
+                <TextBox.InnerLeftContent>
+                    <controls:FontIcon Glyph="&#xf68f;" FontSize="17" Margin="10,0,4,0"
+                                       Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Center" />
+                </TextBox.InnerLeftContent>
+            </TextBox>
+            <Button Grid.Column="1" Width="36" Height="36" Padding="0" Theme="{DynamicResource KitopiaStandardButton}"
+                    Command="{Binding RefreshCommand}" ToolTip.Tip="{DynamicResource lang.kitopia.refresh}"
+                    AutomationProperties.Name="{DynamicResource lang.kitopia.refresh}">
+                <controls:FontIcon Glyph="&#xf13d;" FontSize="18" />
+            </Button>
+        </Grid>
+        <Border Grid.Row="1" Theme="{DynamicResource KitopiaCard}" CornerRadius="8" Padding="6">
+            <Grid RowDefinitions="Auto,*">
+                <Grid Margin="12,5,12,9" ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{DynamicResource lang.kitopia.process_name}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                    <TextBlock Grid.Column="1" Text="PID" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                </Grid>
+                <Border Height="1" VerticalAlignment="Bottom" Background="{DynamicResource KitopiaCardBorderBrush}" />
+                <ProgressBar Height="2" VerticalAlignment="Bottom" IsIndeterminate="True" IsVisible="{Binding RefreshCommand.IsRunning}" />
+                <ListBox Grid.Row="1" Name="Results" Classes.searching="{Binding IsSearching}" ItemsSource="{Binding Rows}"
+                         SelectedItem="{Binding SelectedNode, Mode=TwoWay}" Margin="0,4,0,0" Padding="0"
+                         Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProcessPickerNode">
+                            <Grid ColumnDefinitions="24,*" Margin="{Binding Indent}">
+                                <Panel IsVisible="{Binding HasChildren}" VerticalAlignment="Center">
+                                    <Button Classes="branch" Theme="{DynamicResource BorderlessButton}" Click="Toggle_Click"
+                                            Width="24" Height="26" Padding="0" Focusable="False"
+                                            ToolTip.Tip="{DynamicResource lang.kitopia.process_picker.toggle}">
+                                        <Panel>
+                                            <controls:FontIcon Glyph="&#xf2a3;" FontSize="14" IsVisible="{Binding Expanded}" />
+                                            <controls:FontIcon Glyph="&#xf2b0;" FontSize="14" IsVisible="{Binding !Expanded}" />
+                                        </Panel>
+                                    </Button>
+                                </Panel>
+                                <Grid Grid.Column="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Background="Transparent"
+                                      DoubleTapped="Row_DoubleTapped" ToolTip.Tip="{Binding Path}">
+                                    <controls:FontIcon Glyph="&#xe05c;" FontSize="20" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="{Binding ProcessName}" FontWeight="Medium" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Path}" IsVisible="{Binding Path, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                   Foreground="{DynamicResource SemiColorText2}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Border Grid.Column="2" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                        <TextBlock Text="{Binding ProcessId}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                    </Border>
+                                </Grid>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Panel Grid.Row="1" IsVisible="{Binding !Rows.Count}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       IsHitTestVisible="False">
+                    <TextBlock IsVisible="{Binding RefreshCommand.IsRunning}" Text="{DynamicResource lang.kitopia.loading}" />
+                    <Panel IsVisible="{Binding !RefreshCommand.IsRunning}">
+                        <TextBlock IsVisible="{Binding !LoadFailed}" Foreground="{DynamicResource SemiColorText2}"
+                                   Text="{DynamicResource lang.kitopia.process_picker.empty}" />
+                    </Panel>
+                </Panel>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+            <TextBlock Text="{Binding SelectedNode.ProcessName}" IsVisible="{Binding !LoadFailed}" FontWeight="Medium"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock IsVisible="{Binding LoadFailed}" Text="{DynamicResource lang.kitopia.process_picker.failed}"
+                       Foreground="{DynamicResource SemiColorDanger}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Theme="{DynamicResource KitopiaStandardButton}" MinWidth="84" Height="34"
+                    Content="{DynamicResource lang.kitopia.cancel}" IsCancel="True" Click="Cancel_Click" />
+            <Button Grid.Column="2" Classes="Primary" MinWidth="84" Height="34" CornerRadius="6" IsDefault="True"
+                    IsEnabled="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    Content="{DynamicResource lang.kitopia.external_trigger.select}" Click="Select_Click" />
+        </Grid>
+    </Grid>
+</Window>

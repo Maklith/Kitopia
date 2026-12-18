@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -20,10 +21,125 @@ public class CustomScenarioManger
     private sealed record ActionRegistration(CustomScenario Scenario, ActionDefinition Definition,
         IDisposable Token);
 
+    private sealed class ExternalTriggerRegistration : IDisposable
+    {
+        private readonly CustomScenario _scenario;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Dictionary<string, bool?> _processesSeen = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(string Trigger, string Path), long> _lastSignalTicks = [];
+
+        internal ExternalTriggerRegistration(CustomScenario scenario) => _scenario = scenario;
+
+        internal void Register(ScenarioExternalTrigger rule)
+        {
+            if (rule.Kind == ScenarioExternalTriggerKind.Process)
+                _processesSeen[rule.Value] = ScenarioExternalTrigger.IsProcessRunning(rule.Value);
+            else
+            {
+                var token = _stop.Token;
+                // Start local watches before Save returns. A disconnected share may block on open.
+                _ = rule.Value.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? Task.Run(() => WatchAsync(rule, token), token)
+                    : WatchAsync(rule, token);
+            }
+        }
+
+        private async Task WatchAsync(ScenarioExternalTrigger rule, CancellationToken token)
+        {
+            var single = rule.Kind == ScenarioExternalTriggerKind.File;
+            var directory = single ? Path.GetDirectoryName(rule.Value)! : rule.Value;
+            var retrying = false;
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    if (single && Directory.Exists(rule.Value)) throw new IOException("Expected a file, not a directory.");
+                    using var watcher = new FileSystemWatcher(directory, single ? Path.GetFileName(rule.Value) : "*")
+                    {
+                        IncludeSubdirectories = !single,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime
+                    };
+                    var failed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    watcher.Error += (_, error) => failed.TrySetResult(error.GetException());
+                    watcher.Changed += OnChanged;
+                    watcher.Created += OnChanged;
+                    watcher.Renamed += OnChanged;
+                    token.ThrowIfCancellationRequested();
+                    watcher.EnableRaisingEvents = true;
+                    var error = await failed.Task.WaitAsync(token).ConfigureAwait(false);
+                    Logger.Warning(error, "情景 {Scenario} 的文件监听中断: {Trigger}", _scenario.Name, rule.Trigger);
+                    retrying = true;
+                }
+                catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                {
+                    if (!retrying) Logger.Warning(error, "情景 {Scenario} 的文件监听注册失败: {Trigger}", _scenario.Name, rule.Trigger);
+                    retrying = true;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+            }
+
+            void OnChanged(object sender, FileSystemEventArgs args)
+            {
+                // A rename can match either the old or the new name. Only the destination counts.
+                if (token.IsCancellationRequested || (single && !string.Equals(args.FullPath, rule.Value,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) ||
+                    !File.Exists(args.FullPath)) return;
+                var now = Environment.TickCount64;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    var key = (rule.Trigger, args.FullPath);
+                    if (_lastSignalTicks.TryGetValue(key, out var previous) && now - previous < 500) return;
+                    _lastSignalTicks[key] = now;
+                    Run(rule.Trigger);
+                });
+            }
+        }
+
+        internal void Tick()
+        {
+            var cutoff = Environment.TickCount64 - 500;
+            foreach (var (key, ticks) in _lastSignalTicks)
+                if (ticks <= cutoff) _lastSignalTicks.Remove(key);
+            foreach (var (process, previous) in _processesSeen)
+            {
+                if (_stop.IsCancellationRequested) return;
+                var running = ScenarioExternalTrigger.IsProcessRunning(process);
+                if (running is null)
+                {
+                    // Preserve the last successful baseline. A first successful query still
+                    // establishes state without emitting an edge.
+                    continue;
+                }
+
+                _processesSeen[process] = running.Value;
+                if (running.Value && previous == false)
+                    Run(ScenarioExternalTrigger.Prefix(ScenarioExternalTriggerKind.Process) + process);
+            }
+        }
+
+        private void Run(string trigger)
+        {
+            if (ExternalTriggerRegistrations.TryGetValue(_scenario.Uuid, out var current) &&
+                ReferenceEquals(current.Registration, this)) _ = _scenario.RunExternal(trigger);
+        }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            _stop.Dispose();
+        }
+    }
+
+    private sealed record ExternalTriggerRegistrationEntry(CustomScenario Scenario,
+        ExternalTriggerRegistration Registration, IReadOnlyList<string> Triggers);
+
     public static ObservableCollection<CustomScenario> CustomScenarios = new();
     private static readonly Dictionary<string, ActionRegistration> ActionRegistrations = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ExternalTriggerRegistrationEntry> ExternalTriggerRegistrations = new(StringComparer.Ordinal);
     private static ILogger Logger = LogManager.Logger.ForContext<CustomScenarioManger>();
     private static DispatcherTimer? _scheduleTimer;
+    private static DispatcherTimer? _externalTriggerTimer;
 
 
     public static void Init()
@@ -41,12 +157,11 @@ public class CustomScenarioManger
 
     private static void RunTrigger(string? trigger)
     {
-        if (trigger is null || ScenarioSchedule.IsReserved(trigger)) return;
+        if (trigger is null || ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger)) return;
         //设置当前线程最高优先级
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
         StringBuilder sb = new();
-
-        foreach (var customScenario in CustomScenarios)
+        foreach (var customScenario in CustomScenarios.ToArray())
             if (customScenario.AutoTriggers.Contains(trigger))
             {
                 sb.AppendLine(customScenario.Name);
@@ -97,11 +212,14 @@ public class CustomScenarioManger
 
     private static void ReplaceScenarioInstance(CustomScenario scenario)
     {
+        var normalizedTriggers = scenario.AutoTriggers.Select(ScenarioExternalTrigger.Canonicalize).ToArray();
+        if (!scenario.AutoTriggers.SequenceEqual(normalizedTriggers)) scenario.AutoTriggers = [.. normalizedTriggers];
         scenario.CommitTriggers(DateTimeOffset.UtcNow);
         foreach (var previous in CustomScenarios.Where(existing => existing.Uuid == scenario.Uuid &&
                      !ReferenceEquals(existing, scenario)).ToArray())
         {
             UnregisterAction(previous.Uuid);
+            UnregisterExternalTriggers(previous.Uuid);
             previous.UnRegisterHotKey();
             previous.Dispose();
             CustomScenarios.Remove(previous);
@@ -109,6 +227,37 @@ public class CustomScenarioManger
 
         if (!CustomScenarios.Contains(scenario)) CustomScenarios.Add(scenario);
         RegisterAction(scenario);
+        RegisterExternalTriggers(scenario);
+    }
+
+    private static void RegisterExternalTriggers(CustomScenario scenario)
+    {
+        var triggers = scenario.AutoTriggers.Where(ScenarioExternalTrigger.IsReserved).Distinct().ToArray();
+        if (ExternalTriggerRegistrations.TryGetValue(scenario.Uuid, out var existing) &&
+            ReferenceEquals(existing.Scenario, scenario) && existing.Triggers.SequenceEqual(triggers))
+            return;
+
+        UnregisterExternalTriggers(scenario.Uuid);
+        if (triggers.Length == 0) return;
+        var registration = new ExternalTriggerRegistration(scenario);
+        ExternalTriggerRegistrations[scenario.Uuid] = new(scenario, registration, triggers);
+        foreach (var trigger in triggers)
+            if (ScenarioExternalTrigger.TryParse(trigger, out var rule)) registration.Register(rule);
+    }
+
+    private static void UnregisterExternalTriggers(string uuid)
+    {
+        if (!ExternalTriggerRegistrations.Remove(uuid, out var entry)) return;
+        entry.Registration.Dispose();
+    }
+
+    private static void ProcessExternalTriggers()
+    {
+        foreach (var entry in ExternalTriggerRegistrations.Values.ToArray())
+        {
+            try { entry.Registration.Tick(); }
+            catch (Exception error) { Logger.Warning(error, "检查情景外部进程触发器失败: {Scenario}", entry.Scenario.Name); }
+        }
     }
 
     private static bool DefinitionsEqual(ActionDefinition left, ActionDefinition right) =>
@@ -139,6 +288,15 @@ public class CustomScenarioManger
         }
         _scheduleTimer.Interval = UntilNextMinute();
         _scheduleTimer.Start();
+        if (_externalTriggerTimer == null)
+        {
+            _externalTriggerTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.UIThread)
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _externalTriggerTimer.Tick += (_, _) => ProcessExternalTriggers();
+        }
+        _externalTriggerTimer.Start();
     }
 
     private static void ScheduleTick(object? sender, EventArgs args)
@@ -164,6 +322,10 @@ public class CustomScenarioManger
     public static async Task UnloadAllAsync()
     {
         _scheduleTimer?.Stop();
+        _externalTriggerTimer?.Stop();
+        foreach (var registration in ExternalTriggerRegistrations.Values)
+            registration.Registration.Dispose();
+        ExternalTriggerRegistrations.Clear();
         foreach (var registration in ActionRegistrations.Values) registration.Token.Dispose();
         ActionRegistrations.Clear();
         foreach (var customScenario in CustomScenarios) {
@@ -356,9 +518,14 @@ public class CustomScenarioManger
 
     public static bool Save(CustomScenario scenario)
     {
-        if (scenario.AutoTriggers.Any(trigger => ScenarioSchedule.IsReserved(trigger) &&
-                !ScenarioSchedule.TryParse(trigger, out _))) return false;
-        if (!scenario.HasInit && scenario.AutoTriggers.Any(ScenarioSchedule.IsReserved)) scenario.VerifyGraph();
+        var normalizedTriggers = scenario.AutoTriggers.Select(ScenarioExternalTrigger.Canonicalize).ToArray();
+        if (!scenario.AutoTriggers.SequenceEqual(normalizedTriggers)) scenario.AutoTriggers = [.. normalizedTriggers];
+        if (scenario.AutoTriggers.Any(trigger =>
+                (ScenarioSchedule.IsReserved(trigger) && !ScenarioSchedule.TryParse(trigger, out _)) ||
+                (ScenarioExternalTrigger.IsReserved(trigger) &&
+                 !ScenarioExternalTrigger.TryParse(trigger, out _)))) return false;
+        if (!scenario.HasInit && scenario.AutoTriggers.Any(trigger =>
+                ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger))) scenario.VerifyGraph();
 
         var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
         var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -440,6 +607,7 @@ public class CustomScenarioManger
     private static void UnregisterScenario(CustomScenario scenario)
     {
         UnregisterAction(scenario.Uuid);
+        UnregisterExternalTriggers(scenario.Uuid);
         scenario.UnRegisterHotKey();
         CustomScenarios.Remove(scenario);
         ConfigManger.Save();
@@ -457,6 +625,7 @@ public class CustomScenarioManger
             {
                 var customScenario = CustomScenarios[i];
                 UnregisterAction(customScenario.Uuid);
+                UnregisterExternalTriggers(customScenario.Uuid);
                 customScenario.UnRegisterHotKey();
                 await customScenario.DisposeAsync();
                 CustomScenarios.RemoveAt(i);

@@ -524,12 +524,25 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
     }
 
+    internal Task? RunExternal(string trigger)
+    {
+        lock (_runGate)
+        {
+            if (_disposed || !HasInit || IsRunning || _runTask is { IsCompleted: false } || IsHaveInputValue ||
+                _savedTriggers?.Contains(trigger) != true || !ScenarioExternalTrigger.IsReserved(trigger) ||
+                ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
+                ScenarioGraphEditing.Validate(this, _savedTriggers).Count != 0) return null;
+            return StartRun(new(), false, CancellationToken.None, false);
+        }
+    }
+
     private void SaveRuntimeChanges()
     {
         if (_disposed || _savedTriggers == null || _savedSchedulesEnabled != SchedulesEnabled ||
             !_savedTriggers.SequenceEqual(AutoTriggers)) return;
         // The live graph can contain unsaved edits. Never wait for the UI while holding _runGate.
-        if (_schedules.Length != 0 && ServiceManager.Services?.GetService<ITaskEditorOpenService>() is { } editor &&
+        if ((_schedules.Length != 0 || _savedTriggers.Any(ScenarioExternalTrigger.IsReserved)) &&
+            ServiceManager.Services?.GetService<ITaskEditorOpenService>() is { } editor &&
             (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess() || editor.IsEditing(this))) return;
         CustomScenarioManger.Save(this);
     }
@@ -591,7 +604,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         foreach (var trigger in AutoTriggers) {
             if (CustomScenarioGlobe.IsValidTrigger(trigger)) continue;
             HasInit = false;
-            InitError = ScenarioSchedule.IsReserved(trigger) ? $"无效的定时规则：{trigger}" : $"触发器未找到：{trigger}";
+            InitError = ScenarioSchedule.IsReserved(trigger)
+                ? $"无效的定时规则：{trigger}"
+                : ScenarioExternalTrigger.IsReserved(trigger) ? $"无效的外部触发器：{trigger}" : $"触发器未找到：{trigger}";
             return false;
         }
 

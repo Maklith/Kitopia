@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,6 +43,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
     public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
+    public ObservableCollection<ExternalTriggerRuleViewModel> ExternalTriggers { get; } = [];
     private bool _savingSchedules;
     [ObservableProperty] private bool _schedulesEnabled = true;
 
@@ -515,6 +517,47 @@ public partial class TaskEditorViewModel : ObservableRecipient
         IsModified = true;
     }
 
+    [RelayCommand]
+    private void AddExternalTrigger()
+    {
+        if (IsPreview) return;
+        var rule = new ExternalTriggerRuleViewModel();
+        rule.Edited += ScheduleEdited;
+        ExternalTriggers.Add(rule);
+        IsModified = true;
+    }
+
+    [RelayCommand]
+    private async Task PickExternalTrigger(ExternalTriggerRuleViewModel rule)
+    {
+        if (IsPreview) return;
+        var services = ServiceManager.Services;
+        var kind = rule.Kind;
+        var title = Lang.Get(rule.PickerLabel);
+        string? selected = kind switch
+        {
+            ExternalTriggerRuleViewModel.TriggerKind.File =>
+                (await services.GetRequiredService<IFeatureFilePicker>().PickFilesAsync(
+                    title, false)).FirstOrDefault(),
+            ExternalTriggerRuleViewModel.TriggerKind.Directory =>
+                (await services.GetRequiredService<IFeatureFilePicker>().PickFoldersAsync(
+                    title, false)).FirstOrDefault(),
+            ExternalTriggerRuleViewModel.TriggerKind.Process =>
+                await services.GetRequiredService<IProcessPicker>().PickProcessAsync(
+                    title, _window),
+            _ => null
+        };
+        if (rule.Kind == kind && !string.IsNullOrWhiteSpace(selected)) rule.Value = selected;
+    }
+
+    [RelayCommand]
+    private void RemoveExternalTrigger(ExternalTriggerRuleViewModel rule)
+    {
+        if (IsPreview || !ExternalTriggers.Remove(rule)) return;
+        rule.Edited -= ScheduleEdited;
+        IsModified = true;
+    }
+
     private void ScheduleEdited()
     {
         if (!IsPreview) IsModified = true;
@@ -524,19 +567,24 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         if (IsPreview) return false;
         foreach (var rule in Schedules) rule.Refresh();
+        foreach (var rule in ExternalTriggers) rule.Refresh();
         var needsInputs = SchedulesEnabled && Schedules.Count > 0 && InputValues.Count > 0;
-        if (needsInputs || Schedules.Any(rule => rule.HasError))
+        var externalNeedsInputs = ExternalTriggers.Count > 0 && InputValues.Count > 0;
+        if (needsInputs || externalNeedsInputs || Schedules.Any(rule => rule.HasError) || ExternalTriggers.Any(rule => rule.HasError))
         {
             ServiceManager.Services?.GetService<IToastService>()?.Show(
                 Lang.Get("lang.kitopia.scenario_save_failed"),
-                Lang.Get(needsInputs ? "lang.kitopia.schedule.inputs" : "lang.kitopia.schedule.fix"));
+                Lang.Get(needsInputs ? "lang.kitopia.schedule.inputs" :
+                    externalNeedsInputs ? "lang.kitopia.external_trigger.inputs" :
+                    ExternalTriggers.Any(rule => rule.HasError) ? "lang.kitopia.external_trigger.fix" : "lang.kitopia.schedule.fix"));
             return false;
         }
         if (cleanUnused) CleanUnusedNode();
         var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
         var original = Scenario.AutoTriggers;
         var wasEnabled = Scenario.SchedulesEnabled;
-        var changed = !original.Where(ScenarioSchedule.IsReserved).SequenceEqual(Schedules.Select(rule => rule.Trigger));
+        var configured = Schedules.Select(rule => rule.Trigger).Concat(ExternalTriggers.Select(rule => rule.Trigger));
+        var changed = !original.Where(IsEditorReservedTrigger).SequenceEqual(configured);
         var saved = false;
         try
         {
@@ -545,8 +593,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
             if (changed)
             {
                 // Keep the live trigger list untouched while editing. Runtime autosaves use the committed snapshot.
-                Scenario.AutoTriggers = [.. original.Where(trigger => !ScenarioSchedule.IsReserved(trigger)),
-                    .. Schedules.Select(rule => rule.Trigger!)];
+                Scenario.AutoTriggers = [.. original.Where(trigger => !IsEditorReservedTrigger(trigger)),
+                    .. Schedules.Select(rule => rule.Trigger!), .. ExternalTriggers.Select(rule => rule.Trigger!)];
             }
             saved = Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
                 new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), _graphDraft);
@@ -570,6 +618,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
         return true;
     }
+
+    private static bool IsEditorReservedTrigger(string trigger) =>
+        ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger);
 
     private static ObservableDictionary<string, CustomScenarioValue> CopyInputValues(
         ObservableDictionary<string, CustomScenarioValue> source)
@@ -646,6 +697,14 @@ public partial class TaskEditorViewModel : ObservableRecipient
             var rule = new ScheduleRuleViewModel(trigger);
             rule.Edited += ScheduleEdited;
             Schedules.Add(rule);
+        }
+        foreach (var rule in ExternalTriggers) rule.Edited -= ScheduleEdited;
+        ExternalTriggers.Clear();
+        foreach (var trigger in Scenario.AutoTriggers.Where(ScenarioExternalTrigger.IsReserved))
+        {
+            var rule = new ExternalTriggerRuleViewModel(trigger);
+            rule.Edited += ScheduleEdited;
+            ExternalTriggers.Add(rule);
         }
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
         InputValues = CopyInputValues(Scenario.InputValue);

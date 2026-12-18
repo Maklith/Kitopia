@@ -144,6 +144,12 @@ Use `scenario_manage` with `{"action":"preview","id":"<draftId>","expectedRevisi
 
 ### Scenario editor
 
+**File and process triggers** apply on save to scenarios without inputs. `file:` watches writes and replacements at one file path; `directory:` watches new and modified files recursively, not deletions. The editor uses `IFeatureFilePicker` for both paths. Each rule coalesces notifications for the same file for 500 ms. Failed watches retry independently in the background; changes made while disconnected are not replayed.
+
+`process:` matches a process name (optional `.exe`), not a PID or path. Kitopia samples once per second and triggers on a transition from no matching process to at least one. Already-running processes do not trigger on registration and short-lived processes can be missed. Busy scenarios and unsaved edits skip runs. The schedule switch only affects schedules.
+
+Scenario triggers and hotkey process scopes share `IProcessPicker`. It lists running processes, with parent branches on Windows, and searches by name, PID or available executable path. Selecting a process returns its name; hotkeys can add multiple names. This picker does not request process termination rights or use the file-lock scanner.
+
 Use **Automatic triggers → Scheduled triggers** to add one or more rules. Choose once, a fixed interval in minutes, daily, weekly, monthly or a five-field Cronos expression. The editor shows up to five upcoming local times. Save to apply changes. The schedule switch pauses all rules for this scenario without deleting them. Kitopia runs schedules in process for scenarios without inputs. Busy scenarios, scenarios with unsaved editor changes and missed minutes are skipped. Multiple matching rules start at most one run per minute. Market imports clear triggers. MCP `scenario_nodes` with `triggers:true` lists examples of `cron:0 9 * * 1-5`, `once:2030-06-07T08:09` and `interval:15:32000000` (minutes and Unix start minute). Changing triggers requires separate approval.
 
 KitopiaEx `keyboard.chord` accepts typed gestures or **…** to record a keyboard shortcut in the existing shortcut editor. Recording changes only the node argument. On Windows, desktop nodes use `IDesktopControl` for mouse coordinates, screen information, window bounds and controls, playback volume, mute, locking and recycling a file. `window.find` supplies a compatible handle. Closing sends a normal close request. Prefer `file.recycle` for recoverable removal. `file.delete-permanently` requires explicit confirmation.

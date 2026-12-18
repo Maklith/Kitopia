@@ -155,7 +155,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         return ScenarioDraft.Describe(scenario, ScenarioDraft.Index(scenario), offset, limit, compact, layout);
     });
 
-    [McpServerTool(Name = "scenario_nodes", ReadOnly = true), Description("Start: mode=plan, 1-20 queries. For all Kitopia calls return only res.structuredContent ?? res.content, not both. Use refByTerm + nodes or example.edit. Explorer: set entry only; skip trigger lookup/config. compact=true skips guide; catalogVersion + knownIds for deltas. ids: ports; draftId+port: matches; check: fromType/toType; capabilities: rules. planId refreshes idle time.")]
+    [McpServerTool(Name = "scenario_nodes", ReadOnly = true), Description("Start: mode=plan, 1-20 queries. For all Kitopia calls return only res.structuredContent ?? res.content, not both. Use refByTerm + nodes or example.edit. Explorer: set entry only; skip trigger lookup/config. compact=true skips guide; catalogVersion + knownIds for deltas. ids: ports; draftId+port: matches; check: fromType/toType; capabilities: rules. triggers=true lists built-ins plus cron:<five fields>, once:<local yyyy-MM-ddTHH:mm>, interval:<positive minutes>:<Unix start minute>, file:<absolute path>, directory:<absolute path>, process:<process name>. planId refreshes idle time.")]
     public Task<CallToolResult> Nodes(CancellationToken ct, string query = "", string[]? ids = null, string? draftId = null,
         string? port = null, int offset = 0, int limit = 10, bool triggers = false, string mode = "search",
         string[]? queries = null, string? inputType = null, string? outputType = null, string? category = null,
@@ -186,7 +186,10 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
                 new { id = FormattableString.Invariant($"once:{now.AddDays(1):yyyy-MM-ddTHH:mm}"),
                     name = "Run once at local yyyy-MM-ddTHH:mm" },
                 new { id = FormattableString.Invariant($"interval:15:{now.ToUnixTimeSeconds() / 60 + 15}"),
-                    name = "Repeat every positive integer minutes from a Unix start minute" }
+                    name = "Repeat every positive integer minutes from a Unix start minute" },
+                new { id = "file:C:\\path\\to\\file.txt", name = "Run when the specified file changes" },
+                new { id = "directory:C:\\path\\to\\directory", name = "Run when a file is created or changed below the directory" },
+                new { id = "process:notepad", name = "Run when the process appears" }
             };
             return Complete(examples.Concat(CustomScenarioGlobe.Triggers.Select(p =>
                     new { id = p.Key, name = Lang.Get(p.Value.Name ?? p.Key) }))
@@ -315,7 +318,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         return Task.FromResult(draft.Diagnostics(draft.Graph, draft.Nodes));
     });
 
-    [McpServerTool(Name = "scenario_manage"), Description("Draft id + expectedRevision: preview then save separately, discard or action=triggers to replace triggers. See scenario_nodes triggers=true for examples. Use cron:<five fields>, once:<local yyyy-MM-ddTHH:mm> or interval:<positive minutes>:<Unix start minute>. Schedules require no inputs and run after save only. Missed minutes are skipped. First save: omit waitSeconds (default 40s). Only if pending, repeat save with same id, expectedRevision and returned approvalId. delete: saved id. Separate approvals.")]
+    [McpServerTool(Name = "scenario_manage"), Description("Draft id + expectedRevision: preview then save separately, discard or action=triggers to replace triggers. See scenario_nodes triggers=true for examples. Trigger formats: cron:<five fields>, once:<local yyyy-MM-ddTHH:mm>, interval:<positive minutes>:<Unix start minute>, file:<absolute path>, directory:<absolute path>, process:<process name>. Schedules and external triggers require no inputs; schedules run after save only. Missed minutes are skipped. First save: omit waitSeconds (default 40s). Only if pending, repeat save with same id, expectedRevision and returned approvalId. delete: saved id. Separate approvals.")]
     public Task<CallToolResult> Manage(string action, string id, CancellationToken ct, int? expectedRevision = null,
         string[]? triggers = null, string? approvalId = null, int waitSeconds = 40) => OnUi(ct, async () =>
     {

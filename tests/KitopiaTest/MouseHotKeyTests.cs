@@ -932,11 +932,12 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
-    public Task Editor_ProcessNameInput_DoesNotReplaceShortcut() => RunAsync(_ =>
+    public Task Editor_ProcessPicker_DoesNotReplaceShortcut() => RunAsync(_ =>
     {
         var recorder = new RecordingHotkeys();
         var originalServices = ServiceManager.Services;
-        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder)
+            .AddSingleton<IProcessPicker>(new ProcessPicker("explorer.exe")).BuildServiceProvider();
         var model = new HotKeyModel { IsEnabled = false, SelectKey = EKey.K };
         var window = new HotKeyEditorWindow(model);
         try
@@ -944,11 +945,10 @@ public sealed class MouseHotKeyTests
             ServiceManager.Services = services;
             window.Show();
             window.FindControl<ComboBox>("ProcessScope")!.SelectedIndex = (int)HotKeyProcessScope.Include;
-            window.FindControl<TextBox>("ProcessNames")!.Focus();
-            window.KeyPress(Key.E, RawInputModifiers.None, PhysicalKey.E, "e");
-            window.FindControl<TextBox>("ProcessNames")!.Text = "explorer.exe";
+            window.FindControl<Button>("AddProcessButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsNotNull(recorder.Modified);
+            CollectionAssert.AreEqual(new[] { "explorer" }, recorder.Modified.ProcessNames);
             Assert.AreEqual(EKey.K, recorder.Modified.SelectKey);
             Assert.IsFalse(recorder.Modified.IsEnabled);
         }
@@ -1004,7 +1004,8 @@ public sealed class MouseHotKeyTests
     {
         var recorder = new RecordingHotkeys();
         var originalServices = ServiceManager.Services;
-        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder)
+            .AddSingleton<IProcessPicker>(new ProcessPicker("explorer.exe", "CODE.exe", "explorer")).BuildServiceProvider();
         var model = new HotKeyModel { Type = originalType, MouseButton = 1, SelectKey = EKey.Q };
         var window = new HotKeyEditorWindow(model);
         try
@@ -1016,7 +1017,8 @@ public sealed class MouseHotKeyTests
             selectedOption.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.FindControl<Slider>("Slider")!.Value = 2300;
             window.FindControl<ComboBox>("ProcessScope")!.SelectedIndex = (int)HotKeyProcessScope.Exclude;
-            window.FindControl<TextBox>("ProcessNames")!.Text = "explorer.exe, CODE.exe; explorer";
+            for (var i = 0; i < 3; i++)
+                window.FindControl<Button>("AddProcessButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.UpdateLayout();
             if (selectedType == HotKeyType.Mouse)
             {
@@ -1059,11 +1061,12 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
-    public Task Editor_ProcessTags_AddRemoveAndMerge_SavesCorrectly() => RunAsync(_ =>
+    public Task Editor_ProcessTags_AddCancelAndRemove_SavesCorrectly() => RunAsync(_ =>
     {
         var recorder = new RecordingHotkeys();
         var originalServices = ServiceManager.Services;
-        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(recorder)
+            .AddSingleton<IProcessPicker>(new ProcessPicker("custom-app.exe", null, "pending-app.exe")).BuildServiceProvider();
         var model = new HotKeyModel
         {
             IsEnabled = true,
@@ -1081,21 +1084,20 @@ public sealed class MouseHotKeyTests
             var initialTags = ((System.Collections.IEnumerable)tagsControl.ItemsSource).Cast<string>().ToList();
             CollectionAssert.AreEqual(new[] { "notepad" }, initialTags);
 
-            var input = window.FindControl<TextBox>("ProcessNames")!;
             var addButton = window.FindControl<Button>("AddProcessButton")!;
-            input.Text = "custom-app.exe";
+            addButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             addButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
             var updatedTags = ((System.Collections.IEnumerable)tagsControl.ItemsSource).Cast<string>().ToList();
             CollectionAssert.AreEqual(new[] { "notepad", "custom-app" }, updatedTags);
-            Assert.AreEqual(string.Empty, input.Text);
-
-            // Also verify uncommitted text in TextBox is merged on save
-            input.Text = "pending-app.exe";
+            addButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            tagsControl.GetVisualDescendants().OfType<Button>().Single(b => b.DataContext as string == "notepad")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
             Assert.IsNotNull(recorder.Modified);
-            CollectionAssert.AreEqual(new[] { "notepad", "custom-app", "pending-app" }, recorder.Modified.ProcessNames);
+            CollectionAssert.AreEqual(new[] { "custom-app", "pending-app" }, recorder.Modified.ProcessNames);
         }
         finally
         {
@@ -1104,6 +1106,16 @@ public sealed class MouseHotKeyTests
         }
         return Task.CompletedTask;
     });
+
+    private sealed class ProcessPicker(params string?[] choices) : IProcessPicker
+    {
+        private readonly Queue<string?> _choices = new(choices);
+        public Task<string?> PickProcessAsync(string title, object? owner = null, CancellationToken cancellationToken = default)
+        {
+            Assert.IsInstanceOfType<HotKeyEditorWindow>(owner);
+            return Task.FromResult(_choices.Dequeue());
+        }
+    }
 
     private static HotKeyImpl.HotkeyInfo GetHotkey(string uuid) =>
         ((ConcurrentDictionary<string, HotKeyImpl.HotkeyInfo>)typeof(HotKeyImpl)
