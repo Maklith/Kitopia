@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Avalonia;
@@ -5,7 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Pages;
@@ -95,6 +98,126 @@ public sealed class SettingPageSaveTests
                 ConfigManger.RemoveConfig(key);
                 ConfigManger.Configs = originalConfigs;
                 ServiceManager.Services = originalServices;
+                File.Delete(path);
+                File.Delete(path + ".bak");
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    private sealed class SettingsServer : IMcpServer
+    {
+        public int Restarts { get; private set; }
+        public bool IsRunning { get; private set; }
+        public string? Error => null;
+
+        public Task RestartAsync()
+        {
+            Restarts++;
+            IsRunning = McpAccess.Enabled;
+            return Task.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    public async Task McpSettings_AutoSave_CoalescesPortEditsAndKeepsPermissionsLive()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageSaveTests));
+        await session.Dispatch(async () =>
+        {
+            var original = ConfigManger.Configs;
+            var key = "test-mcp-settings-" + Guid.NewGuid().ToString("N");
+            var path = KitopiaPaths.GetConfigFilePath(key);
+            var config = new KitopiaConfig { Name = key };
+            typeof(KitopiaConfig).GetField("_mcpToken", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(config, new Lazy<string>(new string('F', 64)));
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = config, [key] = config };
+            var window = new Window { Width = 700, Height = 850 };
+            try
+            {
+                var server = new SettingsServer();
+                var model = new McpSettingsViewModel(config, server);
+                await model.RefreshCommand.ExecutionTask!;
+                var view = new McpSettingsView { DataContext = model };
+                window.Content = new ScrollViewer { Content = view };
+                window.Show();
+                view.GetLogicalDescendants().OfType<Expander>().Single().IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+                var toggle = view.GetLogicalDescendants().OfType<ToggleSwitch>().Single();
+                var port = view.GetLogicalDescendants().OfType<TextBox>().Single();
+                var permission = view.GetVisualDescendants().OfType<ComboBox>().First();
+                Assert.IsFalse(File.Exists(path));
+                Assert.AreEqual(0, server.Restarts);
+
+                async Task ChangeAsync(Action edit)
+                {
+                    var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                    {
+                        if (e.PropertyName == nameof(model.IsBusy) && !model.IsBusy) completed.TrySetResult();
+                    }
+                    model.PropertyChanged += OnChanged;
+                    edit();
+                    await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    model.PropertyChanged -= OnChanged;
+                }
+
+                await ChangeAsync(() => toggle.IsChecked = true);
+                Assert.IsTrue(model.IsRunning);
+                Assert.AreEqual(1, server.Restarts);
+                await ChangeAsync(() => permission.SelectedItem = McpPermission.Deny);
+                Assert.AreEqual(McpPermission.Deny, config.mcpPermissions[model.Operations[0].Operation]);
+                Assert.AreEqual(1, server.Restarts);
+                await ChangeAsync(() =>
+                {
+                    port.Text = "3";
+                    port.Text = "370";
+                    port.Text = "37001";
+                    Assert.AreEqual(30513, config.mcpPort);
+                });
+                Assert.AreEqual(2, server.Restarts);
+                Assert.AreEqual("http://127.0.0.1:37001/mcp", model.Endpoint);
+                var saved = JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
+                Assert.AreEqual(37001, saved.mcpPort);
+                Assert.IsTrue(saved.mcpEnabled);
+                Assert.AreEqual(McpPermission.Deny, saved.mcpPermissions[model.Operations[0].Operation]);
+
+                port.Text = "65536";
+                Assert.AreEqual("lang.kitopia.mcp.invalid_port", model.PortHintKey);
+                await ChangeAsync(() => toggle.IsChecked = false);
+                Assert.IsFalse(model.IsRunning);
+                Assert.AreEqual(37001, config.mcpPort);
+                Assert.AreEqual(3, server.Restarts);
+                await ChangeAsync(() => toggle.IsChecked = true);
+                Assert.IsFalse(toggle.IsChecked);
+                Assert.IsFalse(config.mcpEnabled);
+                Assert.AreEqual(3, server.Restarts);
+                port.Text = "37001";
+                Assert.IsFalse(model.HasPendingPort);
+                Assert.AreEqual(string.Empty, model.FeedbackKey);
+                await ChangeAsync(() =>
+                {
+                    port.Text = "37002";
+                    model.IsBusy = true;
+                    window.Content = null;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(37001, config.mcpPort);
+                    model.IsBusy = false;
+                    Assert.AreEqual(37002, config.mcpPort);
+                });
+                Assert.AreEqual(37002, JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!.mcpPort);
+                Assert.AreEqual(3, server.Restarts);
+                config.Name = string.Empty;
+                await ChangeAsync(() => model.Operations[0].Permission = McpPermission.Allow);
+                Assert.AreEqual(McpPermission.Deny, model.Operations[0].Permission);
+                Assert.AreEqual(McpPermission.Deny, config.mcpPermissions[model.Operations[0].Operation]);
+                Assert.IsTrue(model.FeedbackKey.Contains("failed_to_save", StringComparison.Ordinal));
+            }
+            finally
+            {
+                window.Close();
+                ConfigManger.RemoveConfig(key);
+                ConfigManger.Configs = original;
                 File.Delete(path);
                 File.Delete(path + ".bak");
             }

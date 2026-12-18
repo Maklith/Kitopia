@@ -75,7 +75,9 @@ internal static class DesktopServiceCollectionExtensions
     public static IServiceCollection AddDesktopCoreServices(this IServiceCollection services)
     {
         services.AddDesktopPluginHost();
-        services.AddSingleton<IToastService, ToastService>();
+        services.AddSingleton<ToastService>();
+        services.AddSingleton<IToastService>(provider => provider.GetRequiredService<ToastService>());
+        services.AddSingleton<IToastConfirmationService>(provider => provider.GetRequiredService<ToastService>());
         services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
         services.AddSingleton<IThemeChange, ThemeChange>();
         services.AddSingleton<IFeatureFilePicker, DesktopFeatureFilePicker>();

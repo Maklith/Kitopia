@@ -4,64 +4,142 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              x:Class="Kitopia.Desktop.Features.Mcp.McpSettingsView"
              x:DataType="mcp:McpSettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.icon">
+            <Setter Property="FontFamily" Value="{DynamicResource FluentFont}" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.tool">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Border.divider">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="Margin" Value="0,4" />
+        </Style>
+        <Style Selector="Ellipse.status">
+            <Setter Property="Fill" Value="{DynamicResource SemiColorText3}" />
+        </Style>
+        <Style Selector="Ellipse.status.running">
+            <Setter Property="Fill" Value="{DynamicResource SemiColorSuccess}" />
+        </Style>
+    </UserControl.Styles>
     <StackPanel Spacing="12" IsEnabled="{Binding !IsBusy}">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <TextBlock Text="{DynamicResource lang.kitopia.mcp.enable}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" />
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="4" VerticalAlignment="Center">
+                <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.mcp.enable}" />
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Ellipse Classes="status" Classes.running="{Binding IsRunning}" Width="8" Height="8" />
+                    <TextBlock Grid.Column="1" Classes="hint" Text="{lang:Lang Value={Binding StatusKey}}" />
+                </Grid>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="tool" Command="{Binding RefreshCommand}"
+                    ToolTip.Tip="{DynamicResource lang.kitopia.refresh}" AutomationProperties.Name="{DynamicResource lang.kitopia.refresh}">
+                <TextBlock Classes="icon" Text="&#xf13d;" />
+            </Button>
+            <ToggleSwitch Grid.Column="2" IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}"
+                          AutomationProperties.Name="{DynamicResource lang.kitopia.mcp.enable}" />
         </Grid>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
             <TextBlock Text="{DynamicResource lang.kitopia.mcp.port}" VerticalAlignment="Center" />
-            <TextBox Grid.Column="1" Width="130" Text="{Binding Port, Mode=TwoWay}" />
+            <TextBlock Grid.Column="1" Classes="hint" Text="{lang:Lang Value={Binding PortHintKey}}"
+                       IsVisible="{Binding HasPendingPort}" VerticalAlignment="Center" />
+            <TextBox Grid.Column="2" Width="104" Text="{Binding Port, Mode=TwoWay}"
+                     AutomationProperties.Name="{DynamicResource lang.kitopia.mcp.port}" />
         </Grid>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <TextBlock Text="{Binding Endpoint}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Click="CopyClicked" Content="{DynamicResource lang.kitopia.mcp.copy_endpoint}" />
-        </Grid>
-        <TextBlock Text="{DynamicResource lang.kitopia.mcp.token_hint}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
-        <WrapPanel>
-            <Button Name="CopyToken" Click="CopyClicked" Content="{DynamicResource lang.kitopia.mcp.copy_token}" Margin="0,0,8,4" />
-            <Button Command="{Binding RegenerateCommand}" Content="{DynamicResource lang.kitopia.mcp.regenerate}" Margin="0,0,0,4" />
-        </WrapPanel>
-        <TextBlock Text="{DynamicResource lang.kitopia.mcp.agent_title}" FontWeight="SemiBold" />
-        <TextBlock Text="{DynamicResource lang.kitopia.mcp.agent_hint}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
+        <TextBlock Classes="hint" Text="{DynamicResource lang.kitopia.mcp.restart_hint}" IsVisible="{Binding IsRunning}" />
+        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <Expander.Header>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="icon" Text="&#xf6be;" />
+                    <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.mcp.permissions}" />
+                </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="8">
+                <TextBlock Classes="hint" Text="{DynamicResource lang.kitopia.mcp.permissions_hint}" />
+                <ItemsControl ItemsSource="{Binding Operations}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="mcp:McpOperationSetting">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                                <TextBlock Text="{lang:Lang Value={Binding LabelKey}}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" Width="144" ItemsSource="{x:Static mcp:McpSettingsViewModel.Permissions}"
+                                          AutomationProperties.Name="{lang:Lang Value={Binding LabelKey}}"
+                                          SelectedItem="{Binding Permission, Mode=TwoWay}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="mcp:McpPermission">
+                                            <TextBlock Text="{lang:Lang Value={Binding}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Expander>
+        <TextBlock Text="{Binding Error}" Foreground="{DynamicResource SemiColorDanger}" TextWrapping="Wrap"
+                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Text="{lang:Lang Value={Binding FeedbackKey}}" TextWrapping="Wrap"
+                   IsVisible="{Binding FeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+        <Border Classes="divider" />
+        <StackPanel Spacing="4">
+            <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.mcp.agent_title}" />
+            <TextBlock Classes="hint" Text="{DynamicResource lang.kitopia.mcp.agent_hint}" />
+        </StackPanel>
         <ItemsControl ItemsSource="{Binding Agents}" IsEnabled="{Binding !RefreshCommand.IsRunning}">
             <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.Styles>
-                <Style Selector="Button.agent PathIcon.logo">
-                    <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
-                    <Setter Property="Opacity" Value="0.55" />
-                </Style>
-                <Style Selector="Button.agent.configured PathIcon.logo">
-                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
-                    <Setter Property="Opacity" Value="1" />
-                </Style>
-                <Style Selector="Button.agent TextBlock.caption">
-                    <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
-                </Style>
-                <Style Selector="Button.agent.configured TextBlock.caption">
-                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+                <Style Selector="Button.agent">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
                 </Style>
                 <Style Selector="Button.agent.configured">
                     <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
                 </Style>
+                <Style Selector="Button.agent.configured PathIcon">
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+                </Style>
+                <Style Selector="Button.agent TextBlock.action">
+                    <Setter Property="Text" Value="{DynamicResource lang.kitopia.configure}" />
+                </Style>
+                <Style Selector="Button.agent.configured TextBlock.action">
+                    <Setter Property="Text" Value="{DynamicResource lang.kitopia.mcp.agent_remove}" />
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
+                </Style>
+                <Style Selector="Button.agent.issue TextBlock.action">
+                    <Setter Property="Text" Value="{DynamicResource lang.kitopia.mcp.agent_issue}" />
+                    <Setter Property="Foreground" Value="{DynamicResource SemiColorWarning}" />
+                </Style>
             </ItemsControl.Styles>
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="mcp:McpAgent">
-                    <Button Classes="agent" Classes.configured="{Binding IsConfigured}" Width="96" Height="76" Padding="0"
-                            Margin="0,0,8,8" CornerRadius="10" HorizontalContentAlignment="Stretch" Cursor="Hand"
+                    <Button Classes="agent" Classes.configured="{Binding IsConfigured}" Width="150" Height="60" Padding="10,6"
+                            Classes.issue="{Binding IssueKey, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            CornerRadius="8" HorizontalContentAlignment="Stretch" Cursor="Hand"
                             ToolTip.Tip="{Binding ConfigPath}" AutomationProperties.Name="{Binding Name}"
                             Command="{Binding $parent[ItemsControl].((mcp:McpSettingsViewModel)DataContext).ToggleAgentCommand}"
                             CommandParameter="{Binding}">
-                        <Grid RowDefinitions="38,Auto" RowSpacing="4">
-                            <PathIcon Classes="logo" Width="28" Height="28" Data="{Binding Name, Converter={x:Static mcp:McpSettingsView.AgentIcon}}" />
-                            <PathIcon Width="12" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,7,0"
-                                      Foreground="{DynamicResource SemiColorSuccess}" IsVisible="{Binding IsConfigured}"
-                                      Data="M0 5 L2 3 L5 6 L10 0 L12 2 L5 10 Z" />
-                            <TextBlock Text="!" FontWeight="Bold" Foreground="{DynamicResource SemiColorWarning}" HorizontalAlignment="Right"
-                                       Margin="0,0,8,0" IsVisible="{Binding IssueKey, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock Classes="caption" Grid.Row="1" Text="{Binding Name}" FontSize="12" HorizontalAlignment="Center" />
+                        <Grid ColumnDefinitions="24,*" ColumnSpacing="10">
+                            <PathIcon Width="22" Height="22" Data="{Binding Name, Converter={x:Static mcp:McpSettingsView.AgentIcon}}" />
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" />
+                                <TextBlock Classes="hint action" />
+                            </StackPanel>
                         </Grid>
                     </Button>
                 </DataTemplate>
@@ -69,32 +147,29 @@
         </ItemsControl>
         <TextBlock Text="{lang:Lang Value={Binding AgentFeedbackKey}}" TextWrapping="Wrap"
                    IsVisible="{Binding AgentFeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <Expander Header="{DynamicResource lang.kitopia.mcp.permissions}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-            <ItemsControl ItemsSource="{Binding Operations}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="mcp:McpOperationSetting">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
-                            <TextBlock Text="{lang:Lang Value={Binding LabelKey}}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" Width="150" ItemsSource="{x:Static mcp:McpSettingsViewModel.Permissions}"
-                                      SelectedItem="{Binding Permission, Mode=TwoWay}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate x:DataType="mcp:McpPermission">
-                                        <TextBlock Text="{lang:Lang Value={Binding}}" />
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </Expander>
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Text="{lang:Lang Value={Binding StatusKey}}" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="{DynamicResource lang.kitopia.refresh}" Command="{Binding RefreshCommand}" />
-            <Button Grid.Column="2" Content="{DynamicResource lang.kitopia.mcp.apply}" Command="{Binding ApplyCommand}" />
+
+        <Border Classes="divider" />
+        <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.mcp.manual}" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Border Background="{DynamicResource SemiColorFill0}" CornerRadius="6" Padding="10,6">
+                <SelectableTextBlock Text="{Binding Endpoint}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Border>
+            <Button Grid.Column="1" Classes="tool" Click="CopyClicked" ToolTip.Tip="{DynamicResource lang.kitopia.mcp.copy_endpoint}"
+                    AutomationProperties.Name="{DynamicResource lang.kitopia.mcp.copy_endpoint}">
+                <TextBlock Classes="icon" Text="&#xf32b;" />
+            </Button>
         </Grid>
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
-        <TextBlock Text="{lang:Lang Value={Binding FeedbackKey}}" TextWrapping="Wrap"
-                   IsVisible="{Binding FeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Classes="hint" Text="{DynamicResource lang.kitopia.mcp.token_hint}" />
+        <WrapPanel ItemSpacing="8" LineSpacing="8">
+            <Button Name="CopyToken" Click="CopyClicked" AutomationProperties.Name="{DynamicResource lang.kitopia.mcp.copy_token}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Classes="icon" Text="&#xf4b6;" />
+                    <TextBlock Text="{DynamicResource lang.kitopia.mcp.copy_token}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Name="RotateToken" Content="{DynamicResource lang.kitopia.mcp.regenerate}" Click="RotateClicked" />
+        </WrapPanel>
+        <TextBlock Text="{lang:Lang Value={Binding ManualFeedbackKey}}" TextWrapping="Wrap"
+                   IsVisible="{Binding ManualFeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     </StackPanel>
 </UserControl>

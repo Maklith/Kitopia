@@ -3,6 +3,10 @@ using Avalonia.Data.Converters;
 using Avalonia.Media;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Feature.Localization;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
 
 namespace Kitopia.Desktop.Features.Mcp;
 
@@ -21,6 +25,24 @@ public sealed partial class McpSettingsView : UserControl
         _ => "M0 0 H24 V24 H0 Z"
     }));
 
+    protected override void OnUnloaded(RoutedEventArgs e)
+    {
+        (DataContext as McpSettingsViewModel)?.CommitPort();
+        base.OnUnloaded(e);
+    }
+
+    private async void RotateClicked(object? sender, RoutedEventArgs args)
+    {
+        if (DataContext is not McpSettingsViewModel { IsBusy: false } model ||
+            TopLevel.GetTopLevel(this) is not Window owner ||
+            ServiceManager.Services?.GetService<IToastConfirmationService>() is not { } toast) return;
+
+        var regenerate = Lang.Get("lang.kitopia.mcp.regenerate");
+        if (await toast.ConfirmAsync(owner, regenerate, Lang.Get("lang.kitopia.mcp.rotate_warning"),
+                regenerate, Lang.Get("lang.kitopia.cancel")) && IsLoaded && ReferenceEquals(model, DataContext))
+            await model.RegenerateCommand.ExecuteAsync(null);
+    }
+
     private async void CopyClicked(object? sender, RoutedEventArgs args)
     {
         if (DataContext is not McpSettingsViewModel model) return;
@@ -29,20 +51,20 @@ public sealed partial class McpSettingsView : UserControl
             var text = ReferenceEquals(sender, CopyToken) ? McpAccess.Token : model.Endpoint;
             if (string.IsNullOrEmpty(text))
             {
-                model.FeedbackKey = "lang.kitopia.mcp.token_error";
+                model.ManualFeedbackKey = "lang.kitopia.mcp.token_error";
                 return;
             }
             if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             {
-                model.FeedbackKey = "lang.kitopia.mcp.copy_failed";
+                model.ManualFeedbackKey = "lang.kitopia.mcp.copy_failed";
                 return;
             }
             await clipboard.SetTextAsync(text);
-            model.FeedbackKey = "lang.kitopia.copied_to_clipboard_notice";
+            model.ManualFeedbackKey = "lang.kitopia.copied_to_clipboard_notice";
         }
         catch (Exception)
         {
-            model.FeedbackKey = "lang.kitopia.mcp.copy_failed";
+            model.ManualFeedbackKey = "lang.kitopia.mcp.copy_failed";
         }
     }
 }

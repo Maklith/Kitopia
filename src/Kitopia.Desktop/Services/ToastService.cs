@@ -11,6 +11,7 @@ using Avalonia.Controls.Notifications;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Interfaces;
 #if WINDOWS
 using Kitopia.Desktop.Platform.Windows;
 #endif
@@ -23,7 +24,7 @@ using Ursa.Controls;
 
 namespace Kitopia.Desktop.Services;
 
-public class ToastService : IToastService
+public class ToastService : IToastService, IToastConfirmationService
 {
     private static readonly TimeSpan CloseAnimationDuration = TimeSpan.FromMilliseconds(300);
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ToastService>();
@@ -40,6 +41,7 @@ public class ToastService : IToastService
     private WindowIcon? _trayNotifyIcon;
     private WindowIcon? _trayEmptyIcon;
     private bool _isUnregistered;
+    private bool _confirming;
     private bool _trayBlinkPhaseVisible = true;
 
     private const int MaxSuppressedQueueSize = 20;
@@ -96,7 +98,50 @@ public class ToastService : IToastService
         return dialogWindow is not null ? ShowDialog(request, dialogWindow) : ShowAndReturnCompletionTask(request);
     }
 
-    private static async Task ShowDialog(ToastRequest request, Window dialogWindow)
+    public async Task<bool> ConfirmAsync(Window owner, string header, string text, string confirm, string cancel,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Dispatcher.UIThread.CheckAccess() || _isUnregistered || _confirming || !owner.IsVisible ||
+            cancellationToken.IsCancellationRequested) return false;
+
+        var confirmed = false;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        void OnOwnerChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
+        {
+            // Closing the desktop to the tray hides the owner without closing it.
+            if (args.Property == Visual.IsVisibleProperty && !owner.IsVisible) lifetime.Cancel();
+        }
+
+        _confirming = true;
+        owner.PropertyChanged += OnOwnerChanged;
+        try
+        {
+            await ShowDialog(new ToastRequest
+            {
+                Header = header, Text = text, NotificationType = NotificationType.Warning,
+                Actions =
+                [
+                    new ToastAction { Text = cancel },
+                    new ToastAction { Text = confirm, IsPrimary = true, Callback = () => confirmed = true }
+                ]
+            }, owner, lifetime.Token);
+            return confirmed && !lifetime.IsCancellationRequested && owner.IsVisible && !_isUnregistered;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            Logger.Warning("Toast confirmation unavailable: {Type}", ex.GetType().Name);
+            return false;
+        }
+        finally
+        {
+            owner.PropertyChanged -= OnOwnerChanged;
+            _confirming = false;
+        }
+    }
+
+    private static async Task ShowDialog(ToastRequest request, Window dialogWindow,
+        CancellationToken cancellationToken = default)
     {
         var viewModel = new Controls.ToastDialogContentViewModel(request);
         var options = new OverlayDialogOptions
@@ -108,10 +153,16 @@ public class ToastService : IToastService
             IsCloseButtonVisible = false,
         };
 
-        await OverlayDialog.ShowCustomModal<Controls.ToastDialogContent, Controls.ToastDialogContentViewModel, object>(
+        var dialog = OverlayDialog.ShowCustomModal<Controls.ToastDialogContent, Controls.ToastDialogContentViewModel, object>(
             viewModel,
             null,
             options);
+        try { await dialog.WaitAsync(cancellationToken); }
+        catch (OperationCanceledException)
+        {
+            viewModel.Close();
+            throw;
+        }
         request.CloseAction?.Invoke();
     }
 

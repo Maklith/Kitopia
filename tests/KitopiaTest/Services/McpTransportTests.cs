@@ -18,12 +18,15 @@ using Avalonia.Headless;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Mcp;
+using Kitopia.Desktop.Controls;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Feature.Localization;
 
 namespace KitopiaTest.Services;
 
@@ -197,11 +200,16 @@ public sealed class McpTransportTests
         await session.Dispatch(async () =>
         {
             using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
-            var owner = lifetime.MainWindow = new Window();
+            var owner = lifetime.MainWindow = new Window
+            {
+                Width = 480, Height = 460, Content = new Ursa.Controls.OverlayDialogHost { IsAnimationDisabled = true }
+            };
             owner.Show();
+            Dispatcher.UIThread.RunJobs();
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
             using var services = new ServiceCollection().AddSingleton<ITaskEditorOpenService, BrokenPreview>()
+                .AddSingleton<IToastConfirmationService, ToastService>()
                 .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
                 .BuildServiceProvider();
             using var tools = new ScenarioTools(services);
@@ -223,12 +231,19 @@ public sealed class McpTransportTests
                     Assert.IsTrue(result.GetProperty("pending").GetBoolean());
                     return result.GetProperty("approvalId").GetString()!;
                 }
+                ToastDialogContent Prompt()
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsFalse(owner.OwnedWindows.Any(w => w.IsVisible));
+                    return owner.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                }
                 async Task Respond(bool allow)
                 {
-                    var dialog = owner.OwnedWindows.Single();
-                    dialog.UpdateLayout();
-                    var button = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel != allow);
-                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var text = Lang.Get(allow ? "lang.kitopia.mcp.allow_once" : "lang.kitopia.mcp.deny");
+                    var button = Prompt().GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, text));
+                    var point = button.TranslatePoint(new Point(10, 10), owner)!.Value;
+                    owner.MouseDown(point, MouseButton.Left);
+                    owner.MouseUp(point, MouseButton.Left);
                     await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                     Assert.IsFalse(File.Exists(path));
                 }
@@ -245,7 +260,7 @@ public sealed class McpTransportTests
                 key = await Pending(1);
                 await tools.Edit(default, [new ScenarioOperation("set_metadata", Name: "approved")], id, 1);
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.IsFalse(owner.OwnedWindows.Any(w => w.IsVisible));
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
                 await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 2, approvalId: key));
                 key = await Pending(2);
                 await Respond(true);
@@ -261,6 +276,75 @@ public sealed class McpTransportTests
                 ConfigManger.Configs = configs;
                 ServiceManager.Services = previous;
                 File.Delete(path);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ConfirmAsync_ToastMasksTokenAndDeniesDismissedOrStaleRequests()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(ApprovalApp));
+        await session.Dispatch(async () =>
+        {
+            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            var owner = lifetime.MainWindow = new Window
+            {
+                Width = 480, Height = 460, Content = new Ursa.Controls.OverlayDialogHost { IsAnimationDisabled = true }
+            };
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            var config = TestConfig();
+            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
+                .BuildServiceProvider();
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new() { [config.Name] = config };
+            try
+            {
+                owner.Show();
+                Dispatcher.UIThread.RunJobs();
+                ToastDialogContent Prompt()
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    return owner.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                }
+                var decision = McpAccess.ConfirmAsync("run", Token + new string((char)65, 4000), default);
+                var toast = Prompt();
+                var model = (ToastDialogContentViewModel)toast.DataContext!;
+                Assert.IsFalse(model.Text.Contains(Token, StringComparison.Ordinal));
+                StringAssert.Contains(model.Text, "••••");
+                Assert.IsTrue(toast.GetVisualDescendants().OfType<ScrollViewer>().Any(s => s.Extent.Height > s.Viewport.Height));
+                Assert.IsFalse(await McpAccess.ConfirmAsync("delete", "second", default).WaitAsync(TimeSpan.FromSeconds(3)));
+                model.Close();
+                Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
+
+                using var cancellation = new CancellationTokenSource();
+                decision = McpAccess.ConfirmAsync("run", "cancel", cancellation.Token);
+                Prompt();
+                cancellation.Cancel();
+                Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+
+                decision = McpAccess.ConfirmAsync("run", "revoked", default);
+                model = (ToastDialogContentViewModel)Prompt().DataContext!;
+                config.mcpPermissions["run"] = McpPermission.Deny;
+                model.Actions.Single(a => a.IsPrimary).Command.Execute(null);
+                Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
+
+                decision = McpAccess.ConfirmAsync("delete", "tray", default);
+                Prompt();
+                owner.Hide();
+                Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
+                owner.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+            }
+            finally
+            {
+                owner.Close();
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
             }
             return true;
         }, CancellationToken.None);

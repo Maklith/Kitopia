@@ -1,8 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -69,63 +67,17 @@ public static class McpAccess
                 return false;
             if (!owner.IsVisible || owner.WindowState == WindowState.Minimized) return false;
 
+            var toast = ServiceManager.Services?.GetService<IToastConfirmationService>();
             var token = Token;
-            var deny = new Button { Content = Lang.Get("lang.kitopia.mcp.deny"), IsCancel = true };
-            var allow = new Button { Content = Lang.Get("lang.kitopia.mcp.allow_once") };
-            var prompt = new Window
-            {
-                Title = Lang.Get("lang.kitopia.mcp.request"),
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Width = 480,
-                SizeToContent = SizeToContent.Height,
-                CanResize = false,
-                Content = new StackPanel
-                {
-                    Margin = new Thickness(20), Spacing = 14,
-                    Children =
-                    {
-                        new TextBlock
-                        {
-                            Text = Lang.Format("lang.kitopia.mcp.confirm", Lang.Get(Operations[operation])),
-                            FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
-                        },
-                        new ScrollViewer
-                        {
-                            MaxHeight = 240,
-                            Content = new TextBlock
-                            {
-                                Text = detail.Replace(token, "••••", StringComparison.Ordinal),
-                                TextWrapping = TextWrapping.Wrap
-                            }
-                        },
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                            Spacing = 8, Children = { deny, allow }
-                        }
-                    }
-                }
-            };
-            deny.Click += (_, _) => prompt.Close(false);
-            allow.Click += (_, _) => prompt.Close(true);
-            // The desktop closes to the tray instead of closing its main window.
-            void OnOwnerChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
-            {
-                if (args.Property == Visual.IsVisibleProperty && !owner.IsVisible && prompt.IsVisible)
-                    prompt.Close(false);
-            }
-            owner.PropertyChanged += OnOwnerChanged;
-            try
-            {
-                return await prompt.ShowDialog<bool>(owner).WaitAsync(TimeSpan.FromMinutes(2), cancellationToken) &&
-                       !cancellationToken.IsCancellationRequested && owner.IsVisible && Enabled && token == Token &&
-                       ReferenceEquals(config, ConfigManger.Config) && PermissionFor(config, operation) != McpPermission.Deny;
-            }
-            finally
-            {
-                owner.PropertyChanged -= OnOwnerChanged;
-                if (prompt.IsVisible) prompt.Close(false);
-            }
+            if (toast is null || token.Length == 0) return false;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            var question = Lang.Format("lang.kitopia.mcp.confirm", Lang.Get(Operations[operation]));
+            var confirmed = await toast.ConfirmAsync(owner, Lang.Get("lang.kitopia.mcp.request"),
+                question + "\n\n" + detail.Replace(token, "••••", StringComparison.Ordinal),
+                Lang.Get("lang.kitopia.mcp.allow_once"), Lang.Get("lang.kitopia.mcp.deny"), timeout.Token);
+            return confirmed && !timeout.IsCancellationRequested && owner.IsVisible && Enabled && token == Token &&
+                   ReferenceEquals(config, ConfigManger.Config) && PermissionFor(config, operation) != McpPermission.Deny;
         }
         catch (Exception)
         {

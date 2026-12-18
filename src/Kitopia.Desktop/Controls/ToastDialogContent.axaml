@@ -156,13 +156,14 @@
             </Grid>
 
             <!-- Row 1: Content Text -->
-            <TextBlock Grid.Row="1"
-                       Text="{Binding Text}"
-                       FontSize="14"
-                       LineHeight="20"
-                       Foreground="{DynamicResource SemiColorText1}"
-                       TextWrapping="Wrap"
-                       Margin="{Binding ContentMargin}" />
+            <ScrollViewer Grid.Row="1" MaxHeight="240" Margin="{Binding ContentMargin}"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <TextBlock Text="{Binding Text}"
+                           FontSize="14"
+                           LineHeight="20"
+                           Foreground="{DynamicResource SemiColorText1}"
+                           TextWrapping="Wrap" />
+            </ScrollViewer>
 
             <!-- Row 2: Progress Bar -->
             <ProgressBar Grid.Row="2"

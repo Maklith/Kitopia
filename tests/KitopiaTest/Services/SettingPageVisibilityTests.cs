@@ -11,12 +11,15 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Controls;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.ViewModel.Account;
+using Kitopia.Desktop.Mcp;
 using Kitopia.Desktop.Pages;
+using Kitopia.Desktop.Services;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -153,6 +156,105 @@ public sealed class SettingPageVisibilityTests
                 window.Close();
                 ConfigManger.Configs = originalConfigs;
                 ServiceManager.Services = originalServices;
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    [DataRow("zh-CN", 760, false)]
+    [DataRow("en-US", 360, true)]
+    public async Task McpSettings_AgentActionsAndTokenConfirmation_ReflectSavedState(string language, int width, bool dark)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
+        await session.Dispatch(async () =>
+        {
+            var originalLanguage = Lang.Current.Language;
+            var originalServices = ServiceManager.Services;
+            var home = Directory.CreateTempSubdirectory("kitopia-mcp-view-");
+            var window = new Window
+            {
+                Width = width, Height = 840,
+                RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light
+            };
+            try
+            {
+                Lang.Current.UseLanguage(language);
+                using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
+                    .BuildServiceProvider();
+                ServiceManager.Services = services;
+                await using var server = new McpServerHost(services);
+                var model = new McpSettingsViewModel(new KitopiaConfig(), server);
+                await model.RefreshCommand.ExecutionTask!;
+                var configured = new McpAgent("Claude Code", Path.Combine(home.FullName, "claude.json"));
+                configured.Configure(model.Endpoint, new string('A', 64));
+                configured.ReadStatus();
+                var conflict = new McpAgent("Cursor", Path.Combine(home.FullName, "cursor.json"));
+                File.WriteAllText(conflict.ConfigPath, "{broken");
+                conflict.ReadStatus();
+                model.Agents = [new McpAgent("Pi", Path.Combine(home.FullName, "pi.json")), configured, conflict];
+                model.AgentFeedbackKey = string.Empty;
+                var view = new McpSettingsView { DataContext = model, Margin = new Thickness(16) };
+                window.Content = new Grid
+                {
+                    Children = { new ScrollViewer { Content = view }, new Ursa.Controls.OverlayDialogHost { IsAnimationDisabled = true } }
+                };
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var labels = view.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("action")).ToArray();
+                CollectionAssert.AreEqual(new[] { Lang.Get("lang.kitopia.configure"), Lang.Get("lang.kitopia.mcp.agent_remove"),
+                    Lang.Get("lang.kitopia.mcp.agent_issue") }, labels.Select(t => t.Text).ToArray());
+                foreach (var label in labels)
+                    Assert.IsTrue(label.TranslatePoint(new Point(label.Bounds.Width, 0), view)!.Value.X <= view.Bounds.Width);
+                var port = view.GetLogicalDescendants().OfType<TextBox>().Single();
+                Assert.IsFalse(model.HasPendingPort);
+                port.Text = "37001";
+                Assert.IsTrue(model.HasPendingPort);
+                Assert.AreEqual("37001", model.Port);
+                Assert.AreEqual("http://127.0.0.1:30513/mcp", view.GetLogicalDescendants().OfType<SelectableTextBlock>().Single().Text);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                using var frame = window.CaptureRenderedFrame();
+                Assert.IsNotNull(frame);
+                var path = Path.Combine(TestContext.TestRunDirectory!, $"mcp-settings-{language}.png");
+                frame.Save(path);
+                TestContext.AddResultFile(path);
+
+                port.Text = "30513";
+                Assert.IsFalse(model.HasPendingPort);
+                var rotate = view.FindControl<Button>("RotateToken")!;
+                Assert.IsNull(rotate.Command);
+                rotate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                var toast = window.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                var prompt = (ToastDialogContentViewModel)toast.DataContext!;
+                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.rotate_warning"), prompt.Text);
+                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.regenerate"), prompt.Actions.Single(a => a.IsPrimary).Text);
+                prompt.Actions.Single(a => a.Text == Lang.Get("lang.kitopia.cancel")).Command.Execute(null);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Assert.IsFalse(window.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+                Assert.IsNull(model.RegenerateCommand.ExecutionTask);
+                rotate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                toast = window.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                ((ToastDialogContentViewModel)toast.DataContext!).Actions.Single(a => a.IsPrimary).Command.Execute(null);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                // The detached test config cannot rotate the real token.
+                Assert.IsNotNull(model.RegenerateCommand.ExecutionTask);
+
+                view.GetLogicalDescendants().OfType<Expander>().Single().IsExpanded = true;
+                Dispatcher.UIThread.RunJobs();
+                var choices = view.GetVisualDescendants().OfType<ComboBox>().ToArray();
+                Assert.HasCount(model.Operations.Length, choices);
+                choices[0].SelectedItem = McpPermission.Deny;
+                Assert.AreEqual(McpPermission.Deny, model.Operations[0].Permission);
+            }
+            finally
+            {
+                window.Close();
+                ServiceManager.Services = originalServices;
+                home.Delete(true);
+                Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
         }, CancellationToken.None);

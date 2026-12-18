@@ -478,6 +478,9 @@ public partial class SettingPage : UserControl
         if (control is McpSettingsView { DataContext: McpSettingsViewModel mcp })
             return Lang.Get("lang.kitopia.mcp.title").Contains(query, StringComparison.OrdinalIgnoreCase) ||
                    Lang.Get("lang.kitopia.mcp.description").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.manual").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.permissions").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   Lang.Get("lang.kitopia.mcp.regenerate").Contains(query, StringComparison.OrdinalIgnoreCase) ||
                    Lang.Get("lang.kitopia.mcp.token_hint").Contains(query, StringComparison.OrdinalIgnoreCase) ||
                    Lang.Get("lang.kitopia.mcp.copy_endpoint").Contains(query, StringComparison.OrdinalIgnoreCase) ||
                    Lang.Get("lang.kitopia.mcp.agent_title").Contains(query, StringComparison.OrdinalIgnoreCase) ||
