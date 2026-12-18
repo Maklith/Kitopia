@@ -57,6 +57,30 @@ public sealed class ScenarioMarketTests
     }
 
     [TestMethod]
+    public async Task ApplyMarketTagsAsync_MetadataResponse_UsesProvidedClientAndPersistsTags()
+    {
+        using var client = new HttpClient(new ScenarioResponseHandler(HttpStatusCode.OK,
+            """{"flag":true,"data":{"tags":["automation","图片"]}}"""));
+        var root = JsonNode.Parse("""{"Name":"Scenario"}""")!.AsObject();
+
+        await ScenarioMarketService.ApplyMarketTagsAsync(root, 42, client, CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "automation", "图片" }, root["Tags"]!.Deserialize<string[]>());
+    }
+
+    [TestMethod]
+    public async Task ApplyMarketTagsAsync_MetadataFailure_ContinuesWithEmptyTags()
+    {
+        using var client = new HttpClient(new ScenarioResponseHandler(HttpStatusCode.ServiceUnavailable, ""));
+        var root = JsonNode.Parse("""{"Name":"Scenario"}""")!.AsObject();
+
+        await ScenarioMarketService.ApplyMarketTagsAsync(root, 42, client, CancellationToken.None);
+
+        Assert.IsNotNull(root["Tags"]);
+        Assert.IsEmpty(root["Tags"]!.AsArray());
+    }
+
+    [TestMethod]
     public void PrepareImport_SerializedScenario_PreservesGraphAndDisablesAutomaticActivation()
     {
         var previousServices = ServiceManager.Services;
@@ -71,6 +95,8 @@ public sealed class ScenarioMarketTests
                 StopHotKey = new HotKeyModel { IsEnabled = true },
                 LastRun = DateTime.Now
             };
+            scenario.Tags.Add("automation");
+            scenario.Tags.Add("图片");
             scenario.Nodes.Add(new ScenarioNodeBase { Title = "Start" });
             scenario.Nodes.Add(new ScenarioNodeBase { Title = "Tick" });
             scenario.Connections.Add(new ConnectionItem
@@ -90,6 +116,7 @@ public sealed class ScenarioMarketTests
                 root.ToJsonString(), ConfigManger.DefaultOptions)!;
             Assert.AreEqual(uuid, imported.Uuid);
             Assert.AreEqual(scenario.Name, imported.Name);
+            CollectionAssert.AreEqual(new[] { "automation", "图片" }, imported.Tags.ToArray());
             Assert.AreEqual(2, imported.Nodes.Count);
             Assert.AreSame(imported.Nodes[0], imported.Connections[0].Source.Source);
             Assert.AreSame(imported.Nodes[1], imported.Connections[0].Target.Source);

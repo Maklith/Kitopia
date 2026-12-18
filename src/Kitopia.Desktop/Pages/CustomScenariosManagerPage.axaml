@@ -71,6 +71,20 @@
                                                        Foreground="{DynamicResource SemiColorText1}"
                                                        FontSize="13" LineHeight="18"
                                                        Height="36" />
+                                            <ItemsControl ItemsSource="{Binding Tags}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Border Margin="0,0,5,3" Padding="6,2" CornerRadius="4"
+                                                                Background="{DynamicResource KitopiaBadgeTagBackground}">
+                                                            <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11"
+                                                                       Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                             <TextBlock Text="{lang:Lang &apos;lang.kitopia.last_run_value&apos;, Value={Binding LastRun}}"
                                                        FontSize="11"
                                                        Foreground="{DynamicResource SemiColorText2}" />

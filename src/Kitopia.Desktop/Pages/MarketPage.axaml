@@ -415,7 +415,7 @@
                                                             <Button Theme="{DynamicResource KitopiaBadgeTagButton}"
                                                                     Command="{Binding Path=$parent[UserControl].((pages:MarketPageViewModel)DataContext).SearchTagCommand}"
                                                                     CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource 'lang.kitopia.filter_by_tag'}">
-                                                                <TextBlock Text="#{Binding}" FontSize="11" FontWeight="Medium"
+                                                                <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11" FontWeight="Medium"
                                                                            Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
                                                             </Button>
                                                         </DataTemplate>

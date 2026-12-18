@@ -88,7 +88,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="x:String">
                                             <Border Background="{DynamicResource KitopiaBadgeTagBackground}" CornerRadius="4" Padding="7,2">
-                                                <TextBlock Text="#{Binding}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
+                                                <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>

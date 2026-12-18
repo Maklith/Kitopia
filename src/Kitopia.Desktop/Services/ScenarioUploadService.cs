@@ -58,6 +58,7 @@ public sealed partial class ScenarioUploadService(IToastService toastService, IA
         Detail = "";
         IsPublic = false;
         Tags.Clear();
+        foreach (var tag in scenario.Tags) Tags.Add(tag);
         TagInput = "";
         OnPropertyChanged(nameof(HasTags));
         Error = "";
@@ -69,6 +70,7 @@ public sealed partial class ScenarioUploadService(IToastService toastService, IA
             {
                 var existing = own.Items[0];
                 _marketItem = existing;
+                Tags.Clear();
                 IsPublic = existing.PublicationStatus != 0;
                 var candidate = existing.Review is { Status: 0 } review && review.Kind != 2 ? review : null;
                 Name = candidate?.Name ?? existing.Name;

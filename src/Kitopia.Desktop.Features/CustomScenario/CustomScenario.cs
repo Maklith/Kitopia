@@ -32,6 +32,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private CancellationTokenSource _cancellationTokenSource = new();
 
     [ObservableProperty] private string _description = "";
+    [ObservableProperty] private ObservableCollection<string> _tags = new();
 
     [property: JsonIgnore] [JsonIgnore] [ObservableProperty]
     private Bitmap? _icon;

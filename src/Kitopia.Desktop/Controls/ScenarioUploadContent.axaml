@@ -43,7 +43,7 @@
                             <Border Margin="0,0,6,6" Padding="8,3" CornerRadius="6"
                                     Background="{DynamicResource KitopiaBadgeTagBackground}">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
-                                    <TextBlock Text="#{Binding}" FontSize="12"
+                                    <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="12"
                                                Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
                                     <Button Theme="{DynamicResource BorderlessButton}" Width="16" Height="16" Padding="0"
                                             Command="{Binding Path=$parent[UserControl].((services:ScenarioUploadService)DataContext).RemoveTagCommand}"

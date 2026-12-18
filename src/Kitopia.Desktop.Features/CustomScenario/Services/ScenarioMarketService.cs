@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -26,10 +27,11 @@ public static class ScenarioMarketService
         return await SendAsync<ScenarioMarketPage>(request, cancellationToken);
     }
 
-    public static async Task<ScenarioMarketItem> GetScenarioAsync(long id, CancellationToken cancellationToken = default)
+    public static async Task<ScenarioMarketItem> GetScenarioAsync(long id, CancellationToken cancellationToken = default,
+        HttpClient? httpClient = null)
     {
         using var request = CreateRequest(HttpMethod.Get, id.ToString());
-        return await SendAsync<ScenarioMarketItem>(request, cancellationToken);
+        return await SendAsync<ScenarioMarketItem>(request, cancellationToken, httpClient);
     }
 
     public static async Task<List<ScenarioRelease>> GetReleasesAsync(long id, CancellationToken cancellationToken = default)
@@ -140,6 +142,24 @@ public static class ScenarioMarketService
         }
     }
 
+    internal static async Task ApplyMarketTagsAsync(JsonObject root, long id, HttpClient? httpClient,
+        CancellationToken cancellationToken)
+    {
+        if (root["Tags"] is not null) return;
+
+        try
+        {
+            var metadata = await GetScenarioAsync(id, cancellationToken, httpClient);
+            root["Tags"] = JsonSerializer.SerializeToNode(metadata.Tags, ApiOptions);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException ||
+                                           exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            LogManager.Logger.Warning(exception, "无法读取情景 {ScenarioId} 的标签，继续导入情景", id);
+            root["Tags"] = new JsonArray();
+        }
+    }
+
     internal static string PrepareImport(JsonObject root)
     {
         if (root["Name"] is not JsonValue name || !name.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text) ||
@@ -203,6 +223,8 @@ public static class ScenarioMarketService
     {
         var root = await DownloadScenarioAsync(id, version, httpClient ?? PluginNetworkService.HttpClient,
             manager ?? DesktopDownloads.Manager, cancellationToken);
+        await ApplyMarketTagsAsync(root, id, httpClient, cancellationToken);
+
         var uuid = PrepareImport(root);
         Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
         var path = KitopiaPaths.GetCustomScenarioFilePath(uuid);
