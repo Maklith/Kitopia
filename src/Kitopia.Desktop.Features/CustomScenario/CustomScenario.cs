@@ -467,19 +467,19 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         if (e.PropertyName is nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
             nameof(ScenarioMethodNode.HasAdvanced) or nameof(ConnectorItem.Anchor) or
             nameof(ScenarioNodeBase.Status) or nameof(ScenarioNodeBase.RunError) or nameof(ConnectorItem.IsNotUsed) or
-            nameof(IsRunning) or nameof(LastRun) or nameof(InputValue) or nameof(IsHaveInputValue) or
-            nameof(CanRunManually)) return;
+            nameof(IsRunning) or nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
+            nameof(InputValue) or nameof(IsHaveInputValue) or nameof(CanRunManually)) return;
         if (s is CustomScenario) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
-                { Type = 1, Name = nameof(e), CustomScenario = this });
+                { Type = 1, Name = e.PropertyName ?? string.Empty, CustomScenario = this });
         }
         else if (s is ScenarioMethodNode methodNode) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
-                { Type = 0, Name = nameof(e), ScenarioMethodNode = methodNode, CustomScenario = this });
+                { Type = 0, Name = e.PropertyName ?? string.Empty, ScenarioMethodNode = methodNode, CustomScenario = this });
         }
         else if (s is ConnectorItem connectorItem) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg {
-                Type = 0, Name = nameof(e), ConnectorItem = connectorItem,
+                Type = 0, Name = e.PropertyName ?? string.Empty, ConnectorItem = connectorItem,
                 ScenarioMethodNode = connectorItem.Source as ScenarioMethodNode, CustomScenario = this
             });
         }
@@ -635,36 +635,46 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     internal bool VerifyGraph() {
+        string? error = null;
         foreach (var trigger in AutoTriggers) {
             if (CustomScenarioGlobe.IsValidTrigger(trigger)) continue;
-            HasInit = false;
-            InitError = ScenarioSchedule.IsReserved(trigger)
+            error = ScenarioSchedule.IsReserved(trigger)
                 ? $"无效的定时规则：{trigger}"
                 : ScenarioExternalTrigger.IsReserved(trigger) ? $"无效的外部触发器：{trigger}" : $"触发器未找到：{trigger}";
-            return false;
+            break;
         }
 
         if (Nodes.Count < 2 || ScenarioGraph.HasCycle(Connections)) {
             HasInit = false;
-            InitError = Nodes.Count < 2 ? "情景缺少开始或 Tick 节点" : "情景连接存在循环";
+            InitError = error ?? (Nodes.Count < 2 ? "情景缺少开始或 Tick 节点" : "情景连接存在循环");
             foreach (var node in Nodes) node.Status = NodeStatus.Error;
             return false;
         }
 
-        if (GetIterationOwners() is null) {
-            HasInit = false;
-            InitError = Lang.Get("lang.kitopia.nodes.for_each.scope");
-            return false;
-        }
-
-        if (!VerifyDependencies()) return false;
-        HasInit = true;
-        InitError = null;
+        // Keep the first graph diagnostic while refreshing input errors on every usable graph.
+        if (error is null && GetIterationOwners() is null)
+            error = Lang.Get("lang.kitopia.nodes.for_each.scope");
+        if (error is null && !VerifyDependencies()) error = InitError;
         foreach (var node in Nodes)
-            node.Status = node.IsUsed(Connections)
-                ? node.InputDataIsEnough(Connections) ? NodeStatus.PreliminaryVerified : NodeStatus.Error
-                : NodeStatus.Unverified;
-        return true;
+        {
+            if (!node.IsUsed(Connections))
+            {
+                node.Status = NodeStatus.Unverified;
+                node.RunError = null;
+            }
+            else
+            {
+                node.Status = node.InputDataIsEnough(Connections)
+                    ? NodeStatus.PreliminaryVerified
+                    : NodeStatus.Error;
+            }
+
+            if (node.Status == NodeStatus.Error)
+                error ??= $"{Lang.Get(node.Title ?? "")} · {node.RunError ?? Lang.Get("lang.kitopia.nodes.invalid")}";
+        }
+        InitError = error;
+        HasInit = error is null;
+        return HasInit;
     }
 
     internal bool TryCreateRunInputs(object?[] values,

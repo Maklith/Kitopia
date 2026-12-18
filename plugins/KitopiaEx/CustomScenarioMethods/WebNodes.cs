@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Net.Http;
 using System.Text;
@@ -38,7 +39,7 @@ public sealed class WebNodes(HttpClient? httpClient = null)
 
     [ScenarioMethod("lang.kitopiaex.web.read", "url=lang.kitopiaex.web.url", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.text", Id = "web.read-text")]
-    public async Task<string> ReadText([SelfInput] string url = "", CancellationToken ct = default)
+    public async Task<string> ReadText([SelfInput, Required] string url = "", CancellationToken ct = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -54,7 +55,7 @@ public sealed class WebNodes(HttpClient? httpClient = null)
     [ScenarioMethod("lang.kitopiaex.web.request", "url=lang.kitopiaex.web.url", "method=lang.kitopiaex.web.method",
         "headers=lang.kitopiaex.web.headers", "body=lang.kitopiaex.web.body", "contentType=lang.kitopiaex.web.content_type",
         "ct=lang.kitopiaex.utility.cancellation", "Text=lang.kitopiaex.text", "StatusCode=lang.kitopiaex.web.status", Id = "web.request")]
-    public async Task<Response> Request([SelfInput] string url = "", [SelfInput] string method = "GET",
+    public async Task<Response> Request([SelfInput, Required] string url = "", [SelfInput] string method = "GET",
         [SelfInput] string headers = "{}", [SelfInput] string body = "", [SelfInput] string contentType = "application/json",
         CancellationToken ct = default)
     {
@@ -95,7 +96,7 @@ public sealed class WebNodes(HttpClient? httpClient = null)
 
     [ScenarioMethod("lang.kitopiaex.web.download", "url=lang.kitopiaex.web.url", "destination=lang.kitopiaex.utility.destination",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.saved_path", Id = "web.download-new")]
-    public async Task<string> Download([SelfInput] string url = "", [SelfInput] string destination = "", CancellationToken ct = default)
+    public async Task<string> Download([SelfInput, Required] string url = "", [SelfInput, Required] string destination = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);

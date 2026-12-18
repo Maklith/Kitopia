@@ -6,14 +6,20 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Styling;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Pages;
+using Kitopia.Desktop.Services;
 using Kitopia.Desktop.Windows;
 using Kitopia.Desktop.Windows.TaskEditors;
 using Kitopia.Feature.Localization;
@@ -25,6 +31,7 @@ using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
 using Rect = Avalonia.Rect;
+using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
 namespace KitopiaTest.CustomScenario;
 
@@ -270,6 +277,181 @@ public sealed class TaskEditorLayoutTests
                 window.Close();
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
                 editor.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ConnectionEdits_RefreshRequiredInputOnCanvasWithoutRunning()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            using var graph = editor.Graph;
+            var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 720, DataContext = editor };
+            try
+            {
+                var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+                branch.Location = new Point(360, 50);
+                graph.Nodes.Add(branch);
+                editor.InputValues.Add("flag", new CustomScenarioValue(typeof(bool), null!));
+                var start = (ScenarioMethodNode)graph.Nodes[0];
+                editor.Connect(start.Output[0], branch.Input[0]);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var view = window.FindControl<NodifyEditor>("Editor")!.GetVisualDescendants().OfType<Node>()
+                    .Single(n => n.DataContext == branch);
+                var footer = view.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NodeFooterBorder");
+                Assert.AreEqual(NodeStatus.Error, branch.Status);
+                Assert.IsTrue(footer.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                    t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text) && t.Text == branch.RunError));
+
+                editor.Connect(start.Output.Single(p => p.BindingName == "flag"), branch.Input[1]);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(footer.IsEffectivelyVisible);
+                Assert.AreEqual(NodeStatus.PreliminaryVerified, branch.Status);
+                editor.InputValues.Remove("flag");
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(NodeStatus.Error, branch.Status);
+                Assert.IsTrue(footer.IsEffectivelyVisible);
+                editor.DisconnectConnectorCommand.Execute(branch.Input[0]);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(NodeStatus.Unverified, branch.Status);
+                Assert.IsNull(branch.RunError);
+                Assert.IsFalse(footer.IsEffectivelyVisible);
+                Assert.AreEqual(default, graph.LastRun);
+            }
+            finally
+            {
+                editor.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task ScenarioManager_InvalidScenarioCard_KeepsEditAccessibleAndShowsInlineError()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var scenario = ScenarioGraphEditing.Create();
+            scenario.Name = "归档剪贴板文件";
+            scenario.Description = "读取剪贴板中的文件路径，并将文件批量移动到目录。";
+            var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+            scenario.Nodes.Add(branch);
+            var start = (ScenarioMethodNode)scenario.Nodes[0];
+            Assert.IsTrue(TaskEditorViewModel.TryConnect(scenario, start.Output[0], branch.Input[0], null));
+            Assert.IsFalse(scenario.VerifyGraph());
+            Assert.IsNotNull(scenario.InitError);
+            var placeholder = new Scenario { HasInit = false, InitError = "无法加载原始文件" };
+            CustomScenarioManger.CustomScenarios.Add(scenario);
+            CustomScenarioManger.CustomScenarios.Add(placeholder);
+            var page = new CustomScenariosManagerPage { DataContext = new CustomScenariosManagerPageViewModel() };
+            var window = new Window { Width = 540, Height = 460, Content = page };
+            var previousServices = ServiceManager.Services;
+            var model = new TaskEditorViewModel();
+            using var original = model.Scenario;
+            var editor = new TaskEditor { DataContext = model, WindowState = WindowState.Normal };
+            using var services = new ServiceCollection().AddSingleton(editor)
+                .AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>().BuildServiceProvider();
+            ServiceManager.Services = services;
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var error = window.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(text => text.Text == scenario.InitError);
+                Assert.IsTrue(error.IsEffectivelyVisible);
+                Assert.AreEqual(scenario.InitError, ToolTip.GetTip(error));
+                Assert.AreEqual(2, error.MaxLines);
+                Assert.AreEqual(TextTrimming.CharacterEllipsis, error.TextTrimming);
+                var description = window.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(text => text.Text == scenario.Description);
+                Assert.IsTrue(description.IsEffectivelyVisible);
+                var buttons = window.GetVisualDescendants().OfType<Button>().ToArray();
+                Button ActionFor(Scenario item, string key) => buttons.Single(button =>
+                    button.CommandParameter == item && Equals(button.Content, Lang.Get("lang.kitopia." + key)));
+                var editButton = ActionFor(scenario, "edit");
+                Assert.IsTrue(editButton.IsEffectivelyVisible && editButton.IsEffectivelyEnabled);
+                Assert.IsFalse(ActionFor(placeholder, "edit").IsEffectivelyVisible);
+                foreach (var item in new[] { scenario, placeholder })
+                {
+                    Assert.IsTrue(ActionFor(item, "retry").IsEffectivelyVisible);
+                    Assert.IsTrue(ActionFor(item, "open_file").IsEffectivelyVisible);
+                    Assert.IsFalse(ActionFor(item, "run").IsEffectivelyVisible);
+                    Assert.IsFalse(ActionFor(item, "upload").IsEffectivelyVisible);
+                }
+                var point = editButton.TranslatePoint(new Point(editButton.Bounds.Width / 2, editButton.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(editor.IsVisible);
+                Assert.AreSame(scenario, model.Scenario);
+                Assert.AreEqual(NodeStatus.Error, branch.Status);
+                model.DisconnectConnectorCommand.Execute(branch.Input[0]);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(scenario.HasInit, scenario.InitError);
+                Assert.IsFalse(error.IsEffectivelyVisible);
+                Assert.IsTrue(ActionFor(scenario, "run").IsEffectivelyVisible);
+                Assert.IsTrue(ActionFor(scenario, "upload").IsEffectivelyVisible);
+                Assert.IsFalse(ActionFor(scenario, "retry").IsEffectivelyVisible);
+            }
+            finally
+            {
+                model.IsModified = false;
+                editor.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                page.DataContext = null;
+                window.Close();
+                ServiceManager.Services = previousServices;
+                CustomScenarioManger.CustomScenarios.Remove(scenario);
+                CustomScenarioManger.CustomScenarios.Remove(placeholder);
+                placeholder.Dispose();
+                scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task DynamicOutputCount_ClampsAndResizesOnUiThread()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var editor = new TaskEditorViewModel();
+            using var graph = editor.Graph;
+            var node = new ScenarioMethod(ScenarioMethodType.OneToMany).GenerateNode();
+            graph.Nodes.Add(node);
+            try
+            {
+                node.Input[1].InputObject.Value = 11;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(10, node.Input[1].InputObject.Value);
+                Assert.AreEqual(10, node.Output.Count);
+
+                var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+                graph.Nodes.Add(branch);
+                editor.Connect(node.Output[9], branch.Input[0]);
+                Assert.AreEqual(NodeStatus.Error, branch.Status);
+                node.Input[1].InputObject.Value = 0;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(1, node.Input[1].InputObject.Value);
+                Assert.AreEqual(1, node.Output.Count);
+                Assert.IsEmpty(graph.Connections);
+                Assert.AreEqual(NodeStatus.Unverified, branch.Status);
+                Assert.IsNull(branch.RunError);
+                Assert.IsTrue(graph.HasInit, graph.InitError);
+            }
+            finally
+            {
+                editor.IsModified = false;
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.CompletedTask;
         }, CancellationToken.None);
@@ -632,6 +814,46 @@ public sealed class TaskEditorLayoutTests
     }
 
     [TestMethod]
+    public async Task PathPicker_LanguageBinding_FollowsVisualLifetime()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            var input = new ScenarioCatalog(null, graph).Create("constant:directory").Input.Single();
+            var editor = (Grid)new NodeInputDataTemplateSelector().Build(input)!;
+            var window = new Window { Content = editor, DataContext = input };
+            var previous = Lang.Current.Language;
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var button = editor.Children.OfType<Button>().Single();
+                var path = editor.Children.OfType<TextBox>().Single();
+                Lang.Current.UseLanguage(previous == "en-US" ? "zh-CN" : "en-US");
+                Assert.AreEqual(Lang.Get("lang.kitopia.select_folder"), button.Content);
+                Assert.AreEqual(Lang.Get("lang.kitopia.nodes.enter_path"), path.PlaceholderText);
+                window.Content = null;
+                Dispatcher.UIThread.RunJobs();
+                var label = button.Content;
+                var hint = path.PlaceholderText;
+                Lang.Current.UseLanguage(previous);
+                Assert.AreEqual(label, button.Content);
+                Assert.AreEqual(hint, path.PlaceholderText);
+                window.Content = editor;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(Lang.Get("lang.kitopia.select_folder"), button.Content);
+                Assert.AreEqual(Lang.Get("lang.kitopia.nodes.enter_path"), path.PlaceholderText);
+            }
+            finally
+            {
+                window.Close();
+                Lang.Current.UseLanguage(previous);
+            }
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task Canvas_FixedPaths_BrowseButtonsMatchPortsAndFileListCanBeCleared()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
@@ -661,20 +883,38 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Nodes.Add(copy);
                 paths.Add("source", copy.Input[1]);
                 paths.Add("destination", copy.Input[2]);
+                var extract = typeof(FileLifecycleNodes).GetMethod(nameof(FileLifecycleNodes.ExtractZip))!;
+                var zip = new ScenarioMethod(extract, new PluginLocalInfo(), extract.GetCustomAttribute<ScenarioMethodAttribute>()!,
+                    ScenarioMethodType.PluginMethod, services).GenerateNode();
+                zip.Location = new Point(730, 300);
+                model.Scenario.Nodes.Add(zip);
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
                 var canvas = window.FindControl<NodifyEditor>("Editor")!;
                 var buttons = canvas.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                var newDirectory = zip.Input.Single(input => input.BindingName == "directory");
+                Assert.IsFalse(buttons.Any(b => b.DataContext == newDirectory));
+                Assert.AreEqual(Lang.Get("lang.kitopia.nodes.enter_new_directory"),
+                    canvas.GetVisualDescendants().OfType<TextBox>().Single(t => t.DataContext == newDirectory).PlaceholderText);
                 foreach (var (binding, input) in paths.Where(pair => pair.Key != "files"))
                 {
-                    var browse = buttons.Single(b => b.DataContext == input && Equals(b.Content, "…"));
+                    var browse = buttons.Single(b => b.DataContext == input && b.Content is string);
                     var label = binding switch
                     {
                         "directory" => "lang.kitopia.select_folder",
-                        "outputPath" or "destination" => "lang.kitopia.save_as",
+                        "outputPath" or "destination" => "lang.kitopia.nodes.choose_save_path",
                         _ => "lang.kitopia.select_file"
                     };
-                    Assert.AreEqual(Lang.Get(label), ToolTip.GetTip(browse), binding);
+                    Assert.AreEqual(Lang.Get(label), browse.Content, binding);
+                    Assert.IsTrue(browse.Bounds.Width > 30, $"{binding}: {browse.Bounds}");
+                    Assert.IsTrue(browse.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                        t.Text == Lang.Get(label) && t.IsEffectivelyVisible && t.Bounds.Width > 0), binding);
+                    var field = canvas.GetVisualDescendants().OfType<TextBox>().Single(t => t.DataContext == input);
+                    Assert.AreEqual(Lang.Get("lang.kitopia.nodes.enter_path"), field.PlaceholderText, binding);
+                    input.InputObject.Value = @"C:\Example\A long folder name\file.txt";
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(input.InputObject.Value, field.Text);
+                    Assert.AreEqual(field.Text, ToolTip.GetTip(field));
                 }
                 var list = paths["files"];
                 var select = buttons.Single(b => b.DataContext == list && Equals(b.Content, Lang.Get("lang.kitopia.nodes.select_files")));

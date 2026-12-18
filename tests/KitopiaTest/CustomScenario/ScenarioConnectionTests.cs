@@ -1,8 +1,10 @@
 using System.Reflection;
 using System.Reflection.Emit;
 using Avalonia;
+using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Feature.Localization;
 using PluginCore.CustomScenario;
 
 namespace KitopiaTest.CustomScenario;
@@ -172,6 +174,111 @@ public sealed class ScenarioConnectionTests
         Assert.IsTrue(first.IsConnected);
         Assert.IsTrue(second.IsConnected);
         Assert.IsTrue(input.IsConnected);
+    }
+
+    [TestMethod]
+    public void ConnectionEdits_RefreshRequiredInputWhileAnUnrelatedCollectorIsInvalid()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        editor.InputValues.Add("flag", new CustomScenarioValue(typeof(bool), null!));
+        var start = (ScenarioMethodNode)graph.Nodes[0];
+        var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+        var collector = new ScenarioMethod(ScenarioMethodType.Collect).GenerateNode();
+        graph.Nodes.Add(branch);
+        graph.Nodes.Add(collector);
+        editor.Connect(start.Output[0], branch.Input[0]);
+        Assert.AreEqual(NodeStatus.Error, branch.Status);
+        Assert.IsFalse(graph.HasInit);
+
+        var flag = start.Output.Single(port => port.BindingName == "flag");
+        editor.Connect(flag, branch.Input[1]);
+        Assert.AreEqual(NodeStatus.PreliminaryVerified, branch.Status);
+        Assert.IsNotNull(graph.InitError);
+        Assert.IsFalse(graph.HasInit);
+
+        var previousLanguage = Lang.Current.Language;
+        try
+        {
+            editor.DisconnectConnectorCommand.Execute(branch.Input[1]);
+            Assert.AreEqual(NodeStatus.Error, branch.Status);
+            Assert.IsNotNull(branch.RunError);
+            Assert.IsFalse(graph.HasInit);
+
+            Lang.Current.UseLanguage(previousLanguage == "en-US" ? "zh-CN" : "en-US");
+            editor.Connect(flag, branch.Input[1]);
+            Assert.AreEqual(NodeStatus.PreliminaryVerified, branch.Status);
+            Assert.IsNull(branch.RunError);
+            Assert.IsNotNull(graph.InitError);
+            Assert.IsFalse(graph.HasInit);
+        }
+        finally
+        {
+            Lang.Current.UseLanguage(previousLanguage);
+            editor.IsModified = false;
+            WeakReferenceMessenger.Default.UnregisterAll(editor);
+        }
+    }
+
+    [TestMethod]
+    public void ConnectionEdits_CheckMissingInputOnceAndPreserveCycleErrors()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        var start = (ScenarioMethodNode)graph.Nodes[0];
+        var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+        graph.Nodes.Add(branch);
+        var errors = 0;
+        branch.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(branch.RunError) && branch.RunError != null) errors++;
+        };
+        editor.Connect(start.Output[0], branch.Input[0]);
+        Assert.AreEqual(1, errors);
+        Assert.IsFalse(graph.HasInit);
+
+        // A previously saved cycle can exist even though the editor rejects new ones.
+        graph.Connections.Add(new ConnectionItem { Source = branch.Output[0], Target = branch.Input[0] });
+        editor.DelConnectionCommand.Execute(graph.Connections[0]);
+        Assert.IsFalse(graph.HasInit);
+        Assert.IsTrue(graph.Nodes.All(node => node.Status == NodeStatus.Error));
+        Assert.AreEqual(1, errors);
+        Assert.AreEqual(default, graph.LastRun);
+        WeakReferenceMessenger.Default.UnregisterAll(editor);
+    }
+
+    [TestMethod]
+    public void ConnectionEdits_RevalidateAfterRewiringSplittingAndDeletingSource()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        var start = (ScenarioMethodNode)graph.Nodes[0];
+        var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+        var constants = ScenarioMethodCategoryGroup.ForEditor(null, graph).Childrens["lang.kitopia.scenarios.base_types"];
+        var flag = (ScenarioMethodNode)constants.Methods.Values.Single(n => n.Input[0].InputObject.SerializeType == typeof(bool)).Copy();
+        var empty = (ScenarioMethodNode)flag.Copy();
+        empty.Input[0].InputObject.Value = null;
+        graph.Nodes.Add(branch);
+        graph.Nodes.Add(flag);
+        graph.Nodes.Add(empty);
+        editor.Connect(start.Output[0], branch.Input[0]);
+        Assert.AreEqual(NodeStatus.Error, branch.Status);
+        editor.Connect(flag.Output[0], branch.Input[1]);
+        Assert.IsTrue(graph.HasInit, graph.InitError);
+        editor.Connect(empty.Output[0], branch.Input[1]);
+        Assert.IsFalse(graph.HasInit);
+        Assert.IsNotNull(branch.RunError);
+        editor.Connect(flag.Output[0], branch.Input[1]);
+        Assert.IsNull(branch.RunError);
+        editor.SplitConnection(graph.Connections.Single(edge => edge.Target == branch.Input[1]), default);
+        Assert.AreEqual(NodeStatus.PreliminaryVerified, branch.Status);
+        editor.DelNodeCommand.Execute(flag);
+        Assert.AreEqual(NodeStatus.Error, branch.Status);
+        Assert.IsNotNull(branch.RunError);
+        Assert.IsFalse(graph.HasInit);
+        editor.Connect(empty.Output[0], ((KnotNodeViewModel)graph.Nodes[^1]).Connector);
+        Assert.AreEqual(NodeStatus.Error, branch.Status);
+        Assert.AreEqual(default, graph.LastRun);
     }
 
     [TestMethod]

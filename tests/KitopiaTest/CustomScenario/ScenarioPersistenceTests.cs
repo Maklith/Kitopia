@@ -192,6 +192,45 @@ public sealed class ScenarioPersistenceTests
     }
 
     [TestMethod]
+    public async Task Save_RepairedRequiredConnection_RestoresAvailabilityWithoutTriggers()
+    {
+        var previous = ServiceManager.Services;
+        using var provider = CreateServices();
+        ServiceManager.Services = provider;
+        using var scenario = ScenarioGraphEditing.Create();
+        scenario.Name = "Repaired branch";
+        var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
+        try
+        {
+            var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+            scenario.Nodes.Add(branch);
+            scenario.Connections.Add(new ConnectionItem
+                { Source = ((ScenarioMethodNode)scenario.Nodes[0]).Output[0], Target = branch.Input[0] });
+            Assert.IsFalse(scenario.VerifyGraph());
+            Assert.AreEqual(NodeStatus.Error, branch.Status);
+            var constants = ScenarioMethodCategoryGroup.ForEditor(null, scenario).Childrens["lang.kitopia.scenarios.base_types"];
+            var value = (ScenarioMethodNode)constants.Methods.Values.Single(node =>
+                node.Input.Single().InputObject.SerializeType == typeof(bool)).Copy();
+            Assert.AreEqual(false, value.Input.Single().InputObject.Value);
+            scenario.Nodes.Add(value);
+            scenario.Connections.Add(new ConnectionItem { Source = value.Output.Single(), Target = branch.Input[1] });
+            Assert.IsTrue(CustomScenarioManger.Save(scenario));
+            Assert.IsTrue(scenario.HasInit, scenario.InitError);
+            Assert.AreEqual(NodeStatus.PreliminaryVerified, branch.Status);
+            Assert.IsNull(branch.RunError);
+            var registry = (ActionRegistry)provider.GetRequiredService<IActionRegistry>();
+            await registry.RunScenarioManuallyAsync(scenario, CancellationToken.None);
+            Assert.AreNotEqual(default, scenario.LastRun);
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(scenario);
+            File.Delete(path);
+            ServiceManager.Services = previous;
+        }
+    }
+
+    [TestMethod]
     public void Save_TemporaryValue_PersistsDefinitionWithoutClearingRuntimeValue()
     {
         var scenario = NewScenario();
@@ -628,7 +667,7 @@ public sealed class ScenarioPersistenceTests
         Name = "persistence-test-" + Guid.NewGuid().ToString("N")
     };
 
-    private static ServiceProvider CreateServices() => new ServiceCollection()
+    internal static ServiceProvider CreateServices() => new ServiceCollection()
         .AddSingleton<OpenCvNodes>()
         .AddSingleton<IPluginManger, PluginMangerService>()
         .AddSingleton<IToastService, SilentToastService>()

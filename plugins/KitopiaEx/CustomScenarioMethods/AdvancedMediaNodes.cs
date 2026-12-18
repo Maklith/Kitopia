@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,7 +27,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.crop_video", Input, X, Y, "width=lang.kitopiaex.ffmpeg.width",
         "height=lang.kitopiaex.ffmpeg.height", VideoRate, DirectoryLabel, Output, Id = "ffmpeg.crop_video")]
-    public Task<string> CropVideo([SelfInput] string inputPath = "", [SelfInput] int x = 0, [SelfInput] int y = 0,
+    public Task<string> CropVideo([SelfInput, Required] string inputPath = "", [SelfInput] int x = 0, [SelfInput] int y = 0,
         [SelfInput] int width = 640, [SelfInput] int height = 360, [SelfInput] int bitrateKbps = 4000,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "cropped", ".mp4", ["-map", "0:V:0", "-map", "0:a:0?", "-vf",
@@ -34,21 +35,21 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.rotate_video", Input, "degrees=lang.kitopiaex.ffmpeg.rotation",
         VideoRate, DirectoryLabel, Output, Id = "ffmpeg.rotate_video")]
-    public Task<string> RotateVideo([SelfInput] string inputPath = "", [SelfInput] int degrees = 90,
+    public Task<string> RotateVideo([SelfInput, Required] string inputPath = "", [SelfInput] int degrees = 90,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "rotated", ".mp4", ["-map", "0:V:0", "-map", "0:a:0?", "-vf",
             Rotate(degrees) + "," + EvenSize, .. H264(bitrateKbps)], ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.flip_video", Input, "horizontal=lang.kitopiaex.ffmpeg.horizontal",
         VideoRate, DirectoryLabel, Output, Id = "ffmpeg.flip_video")]
-    public Task<string> FlipVideo([SelfInput] string inputPath = "", [SelfInput] bool horizontal = true,
+    public Task<string> FlipVideo([SelfInput, Required] string inputPath = "", [SelfInput] bool horizontal = true,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "flipped", ".mp4", ["-map", "0:V:0", "-map", "0:a:0?", "-vf",
             (horizontal ? "hflip," : "vflip,") + EvenSize, .. H264(bitrateKbps)], ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.speed_video", Input, Speed, VideoRate, DirectoryLabel, Output,
         Id = "ffmpeg.speed_video")]
-    public Task<string> ChangeVideoSpeed([SelfInput] string inputPath = "", [SelfInput] int speedPercent = 150,
+    public Task<string> ChangeVideoSpeed([SelfInput, Required] string inputPath = "", [SelfInput] int speedPercent = 150,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "speed", ".mp4", ["-map", "0:V:0", "-map", "0:a:0?", "-vf",
             $"setpts=(PTS-STARTPTS)*100/{Range(speedPercent, 25, 400)},{EvenSize}", "-fps_mode:v", "cfr",
@@ -56,7 +57,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.watermark", Input, "watermarkPath=lang.kitopiaex.ffmpeg.watermark_path",
         X, Y, VideoRate, DirectoryLabel, Output, Id = "ffmpeg.watermark")]
-    public Task<string> WatermarkVideo([SelfInput] string inputPath = "", [SelfInput] string watermarkPath = "",
+    public Task<string> WatermarkVideo([SelfInput, Required] string inputPath = "", [SelfInput, Required] string watermarkPath = "",
         [SelfInput] int x = 0, [SelfInput] int y = 0, [SelfInput] int bitrateKbps = 4000,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "watermarked", ".mp4", ["-filter_complex",
@@ -66,7 +67,7 @@ public sealed class AdvancedMediaNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.frames", Input, Start, Duration, "fps=lang.kitopiaex.ffmpeg.frame_fps",
         "maxFrames=lang.kitopiaex.ffmpeg.max_frames", DirectoryLabel, "return=lang.kitopiaex.ffmpeg.paths",
         Id = "ffmpeg.frames")]
-    public async Task<IReadOnlyList<string>> ExtractFrames([SelfInput] string inputPath = "",
+    public async Task<IReadOnlyList<string>> ExtractFrames([SelfInput, Required] string inputPath = "",
         [SelfInput] double startSeconds = 0, [SelfInput] double durationSeconds = 3, [SelfInput] int fps = 0,
         [SelfInput] int maxFrames = 100, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -101,7 +102,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.concat_audio", Input, "secondPath=lang.kitopiaex.ffmpeg.second_audio",
         Format, AudioRate, DirectoryLabel, Output, Id = "ffmpeg.concat_audio")]
-    public Task<string> ConcatAudio([SelfInput] string inputPath = "", [SelfInput] string secondPath = "",
+    public Task<string> ConcatAudio([SelfInput, Required] string inputPath = "", [SelfInput, Required] string secondPath = "",
         [SelfInput] AudioFormat format = AudioFormat.M4A, [SelfInput] int bitrateKbps = 192,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -113,13 +114,13 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.adjust_volume", Input, Gain, AudioRate, DirectoryLabel, Output,
         Id = "ffmpeg.adjust_volume")]
-    public Task<string> AdjustVolume([SelfInput] string inputPath = "", [SelfInput] int volumePercent = 100,
+    public Task<string> AdjustVolume([SelfInput, Required] string inputPath = "", [SelfInput] int volumePercent = 100,
         [SelfInput] int bitrateKbps = 192, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         FilterAudioTrack(inputPath, outputDirectory, Volume(volumePercent), bitrateKbps, ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.speed_audio", Input, Speed, Format, AudioRate, DirectoryLabel, Output,
         Id = "ffmpeg.speed_audio")]
-    public Task<string> ChangeAudioSpeed([SelfInput] string inputPath = "", [SelfInput] int speedPercent = 150,
+    public Task<string> ChangeAudioSpeed([SelfInput, Required] string inputPath = "", [SelfInput] int speedPercent = 150,
         [SelfInput] AudioFormat format = AudioFormat.M4A, [SelfInput] int bitrateKbps = 192,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "tempo", AudioExtension(format), ["-map", "0:a:0", "-af",
@@ -127,7 +128,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.fade_audio", Input, FadeIn, FadeOut, Format, AudioRate, DirectoryLabel,
         Output, Id = "ffmpeg.fade_audio")]
-    public async Task<string> FadeAudio([SelfInput] string inputPath = "", [SelfInput] double fadeInSeconds = 0.25,
+    public async Task<string> FadeAudio([SelfInput, Required] string inputPath = "", [SelfInput] double fadeInSeconds = 0.25,
         [SelfInput] double fadeOutSeconds = 0.25, [SelfInput] AudioFormat format = AudioFormat.M4A,
         [SelfInput] int bitrateKbps = 192, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -139,7 +140,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.fade_video", Input, FadeIn, FadeOut, VideoRate, DirectoryLabel, Output,
         Id = "ffmpeg.fade_video")]
-    public async Task<string> FadeVideo([SelfInput] string inputPath = "", [SelfInput] double fadeInSeconds = 0.25,
+    public async Task<string> FadeVideo([SelfInput, Required] string inputPath = "", [SelfInput] double fadeInSeconds = 0.25,
         [SelfInput] double fadeOutSeconds = 0.25, [SelfInput] int bitrateKbps = 4000,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -152,7 +153,7 @@ public sealed class AdvancedMediaNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.apply_filters", Input, "videoFilters=lang.kitopiaex.ffmpeg.video_filters",
         "audioFilters=lang.kitopiaex.ffmpeg.audio_filters", VideoRate, "audioKbps=lang.kitopiaex.ffmpeg.audio_rate",
         DirectoryLabel, Output, Id = "ffmpeg.apply_filters")]
-    public Task<string> ApplyFilters([SelfInput] string inputPath = "", [SelfInput] string videoFilters = "",
+    public Task<string> ApplyFilters([SelfInput, Required] string inputPath = "", [SelfInput] string videoFilters = "",
         [SelfInput] string audioFilters = "", [SelfInput] int bitrateKbps = 4000, [SelfInput] int audioKbps = 192,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -177,7 +178,7 @@ public sealed class AdvancedMediaNodes
         VideoRate, "fps=lang.kitopiaex.ffmpeg.frame_fps", "keyInterval=lang.kitopiaex.ffmpeg.gop",
         "keepAudio=lang.kitopiaex.video_compression.keep_audio", "audioKbps=lang.kitopiaex.ffmpeg.audio_rate",
         "filters=lang.kitopiaex.ffmpeg.video_filters", DirectoryLabel, Output, Id = "ffmpeg.encode_video")]
-    public Task<string> EncodeVideo([SelfInput] string inputPath = "", [SelfInput] VideoEncoder encoder = VideoEncoder.H264,
+    public Task<string> EncodeVideo([SelfInput, Required] string inputPath = "", [SelfInput] VideoEncoder encoder = VideoEncoder.H264,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] int fps = 0, [SelfInput] int keyInterval = 60,
         [SelfInput] bool keepAudio = true, [SelfInput] int audioKbps = 192, [SelfInput] string filters = "",
         [SelfInput] string outputDirectory = "", CancellationToken ct = default)
@@ -207,7 +208,7 @@ public sealed class AdvancedMediaNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.encode_audio", Input, Format, AudioRate,
         "sampleRate=lang.kitopiaex.ffmpeg.sample_rate", "channels=lang.kitopiaex.ffmpeg.channels",
         "filters=lang.kitopiaex.ffmpeg.audio_filters", DirectoryLabel, Output, Id = "ffmpeg.encode_audio")]
-    public Task<string> EncodeAudio([SelfInput] string inputPath = "", [SelfInput] AudioFormat format = AudioFormat.M4A,
+    public Task<string> EncodeAudio([SelfInput, Required] string inputPath = "", [SelfInput] AudioFormat format = AudioFormat.M4A,
         [SelfInput] int bitrateKbps = 192, [SelfInput] int sampleRate = 48000, [SelfInput] int channels = 2,
         [SelfInput] string filters = "", [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -222,7 +223,7 @@ public sealed class AdvancedMediaNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.media_info", Input, "return=lang.kitopiaex.utility.dictionary",
         Id = "ffmpeg.media_info")]
-    public async Task<Dictionary<string, object?>> ReadMediaInfo([SelfInput] string inputPath = "",
+    public async Task<Dictionary<string, object?>> ReadMediaInfo([SelfInput, Required] string inputPath = "",
         CancellationToken ct = default)
     {
         var (source, _, tools) = Prepare(inputPath, "", ct);

@@ -1,7 +1,12 @@
+using System.Reflection;
 using System.Text.Json;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Services.Plugin;
+using KitopiaEx.CustomScenarioMethods;
+using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.CustomScenario.Attribute.Scenario;
 using ScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
 namespace KitopiaTest.CustomScenario;
@@ -23,6 +28,73 @@ public sealed class McpGraphTests
             "equal" => new ScenarioMethod(ScenarioMethodType.Equal).GenerateNode(),
             _ => throw new ArgumentException("Unknown node type.")
         });
+    }
+
+    [TestMethod]
+    [DataRow(typeof(QrCoder), nameof(QrCoder.GenerateQrCode), "text")]
+    [DataRow(typeof(WaitDebugNodes), nameof(WaitDebugNodes.WaitForPath), "path")]
+    [DataRow(typeof(DateTimeNodes), nameof(DateTimeNodes.Difference), "start,end")]
+    [DataRow(typeof(WindowNodes), nameof(WindowNodes.Find), "title")]
+    public void Validate_EditablePluginArgumentWithoutUsableDefault_RequiresValueForMcp(Type type, string name, string fields)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var method = type.GetMethod(name)!;
+        var node = new ScenarioMethod(method, new PluginLocalInfo(), method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+            ScenarioMethodType.PluginMethod, services).GenerateNode();
+        graph.Nodes.Add(node);
+        var errors = JsonSerializer.SerializeToElement(ScenarioGraphEditing.Validate(graph));
+        Assert.IsFalse(node.InputDataIsEnough(graph.Connections));
+        CollectionAssert.AreEqual(fields.Split(','), errors.EnumerateArray().Select(error =>
+        {
+            Assert.AreEqual("missing_value", error.GetProperty("code").GetString());
+            return error.GetProperty("binding").GetString();
+        }).ToArray());
+        foreach (var field in fields.Split(',')) node.Input.Single(p => p.BindingName == field).InputObject.Value = "2026-01-01";
+        Assert.IsEmpty(ScenarioGraphEditing.Validate(graph));
+        Assert.IsTrue(node.InputDataIsEnough(graph.Connections));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Validate_RequiredValue_TracksBlankLiteralThroughForwarders(bool throughKnot)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var method = typeof(WaitDebugNodes).GetMethod(nameof(WaitDebugNodes.WaitForPath))!;
+        var node = new ScenarioMethod(method, new PluginLocalInfo(), method.GetCustomAttribute<ScenarioMethodAttribute>()!,
+            ScenarioMethodType.PluginMethod, services).GenerateNode();
+        var constants = ScenarioMethodCategoryGroup.ForEditor(null, graph).Childrens["lang.kitopia.scenarios.base_types"];
+        var text = (ScenarioMethodNode)constants.Methods.Values.Single(n =>
+            n.Input[0].InputObject.SerializeType == typeof(string) && !n.Input[0].OnlySelfInput).Copy();
+        text.Input[0].InputObject.Value = "  ";
+        graph.Nodes.Add(text);
+        graph.Nodes.Add(node);
+        var path = node.Input.Single(p => p.BindingName == "path");
+        if (throughKnot)
+        {
+            var edge = new ConnectionItem { Source = text.Output[0], Target = path };
+            graph.Connections.Add(edge);
+            var editor = new TaskEditorViewModel();
+            editor.Load(graph);
+            editor.SplitConnection(edge, default);
+        }
+        else
+        {
+            var forward = (ScenarioMethodNode)text.Copy();
+            forward.Input[0].InputObject.Value = "unused";
+            graph.Nodes.Add(forward);
+            graph.Connections.Add(new ConnectionItem { Source = text.Output[0], Target = forward.Input[0] });
+            graph.Connections.Add(new ConnectionItem { Source = forward.Output[0], Target = path });
+        }
+        var error = JsonSerializer.SerializeToElement(ScenarioGraphEditing.Validate(graph).Single());
+        Assert.AreEqual("missing_value", error.GetProperty("code").GetString());
+        Assert.AreEqual("path", error.GetProperty("binding").GetString());
+        Assert.IsFalse(node.InputDataIsEnough(graph.Connections));
+        text.Input[0].InputObject.Value = @"C:\Example";
+        Assert.IsEmpty(ScenarioGraphEditing.Validate(graph));
+        Assert.IsTrue(node.InputDataIsEnough(graph.Connections));
     }
 
     [TestMethod]

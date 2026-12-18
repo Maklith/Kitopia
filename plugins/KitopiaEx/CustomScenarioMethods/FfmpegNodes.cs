@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -44,7 +45,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.convert_video", Input, Format, Codec, Quality,
         "hdrToSdr=lang.kitopiaex.video_compression.hdr_to_sdr", DirectoryLabel, Output, Id = "ffmpeg.convert_video")]
-    public Task<string> ConvertVideo([SelfInput] string inputPath = "",
+    public Task<string> ConvertVideo([SelfInput, Required] string inputPath = "",
         [SelfInput] VideoCompressionFormat format = VideoCompressionFormat.MP4,
         [SelfInput] VideoCompressionCodec codec = VideoCompressionCodec.H264, [SelfInput] int quality = 80,
         [SelfInput] bool hdrToSdr = true, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
@@ -57,7 +58,7 @@ public sealed class FfmpegNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_video", Input, Quality, Format, Codec,
         Target, MaxDimension, "keepAudio=lang.kitopiaex.video_compression.keep_audio",
         DirectoryLabel, Output, Id = "ffmpeg.compress_video")]
-    public Task<string> CompressVideo([SelfInput] string inputPath = "", [SelfInput] int quality = 75,
+    public Task<string> CompressVideo([SelfInput, Required] string inputPath = "", [SelfInput] int quality = 75,
         [SelfInput] VideoCompressionFormat format = VideoCompressionFormat.MP4,
         [SelfInput] VideoCompressionCodec codec = VideoCompressionCodec.H264, [SelfInput] int targetPercent = 0,
         [SelfInput] int maxDimension = 0, [SelfInput] bool keepAudio = true,
@@ -71,7 +72,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.resize_video", Input, Scale,
         MaxDimension, Quality, DirectoryLabel, Output, Id = "ffmpeg.resize_video")]
-    public Task<string> ResizeVideo([SelfInput] string inputPath = "", [SelfInput] int resizePercent = 50,
+    public Task<string> ResizeVideo([SelfInput, Required] string inputPath = "", [SelfInput] int resizePercent = 50,
         [SelfInput] int maxDimension = 0, [SelfInput] int quality = 80,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         ProcessVideo(inputPath, new VideoCompressionOptions
@@ -115,7 +116,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.compress_image", Input, Format, Quality, Scale, MaxDimension, Lossless,
         Target, DirectoryLabel, OutputName, Output, Id = "ffmpeg.compress_image")]
-    public Task<string> CompressImage([SelfInput] string inputPath = "",
+    public Task<string> CompressImage([SelfInput, Required] string inputPath = "",
         [SelfInput] ImageCompressionFormat format = ImageCompressionFormat.WebP, [SelfInput] int quality = 80,
         [SelfInput] int resizePercent = 100, [SelfInput] int maxDimension = 0, [SelfInput] bool lossless = false,
         [SelfInput] int targetPercent = 0, [SelfInput] string outputDirectory = "",
@@ -173,7 +174,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.trim_video", Input, Start, Duration, VideoRate, DirectoryLabel, Output,
         Id = "ffmpeg.trim_video")]
-    public Task<string> TrimVideo([SelfInput] string inputPath = "", [SelfInput] double startSeconds = 0,
+    public Task<string> TrimVideo([SelfInput, Required] string inputPath = "", [SelfInput] double startSeconds = 0,
         [SelfInput] double durationSeconds = 10, [SelfInput] int bitrateKbps = 4000,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "clip", ".mp4", ["-map", "0:V:0", "-map", "0:a:0?",
@@ -182,7 +183,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.trim_audio", Input, Start, Duration, Format, AudioRate,
         DirectoryLabel, Output, Id = "ffmpeg.trim_audio")]
-    public Task<string> TrimAudio([SelfInput] string inputPath = "", [SelfInput] double startSeconds = 0,
+    public Task<string> TrimAudio([SelfInput, Required] string inputPath = "", [SelfInput] double startSeconds = 0,
         [SelfInput] double durationSeconds = 10, [SelfInput] AudioFormat format = AudioFormat.M4A,
         [SelfInput] int bitrateKbps = 192, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "clip", AudioExtension(format),
@@ -191,7 +192,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.convert_audio", Input, Format, AudioRate, Gain,
         "normalize=lang.kitopiaex.ffmpeg.normalize", DirectoryLabel, Output, Id = "ffmpeg.convert_audio")]
-    public Task<string> ConvertAudio([SelfInput] string inputPath = "", [SelfInput] AudioFormat format = AudioFormat.M4A,
+    public Task<string> ConvertAudio([SelfInput, Required] string inputPath = "", [SelfInput] AudioFormat format = AudioFormat.M4A,
         [SelfInput] int bitrateKbps = 192, [SelfInput] int volumePercent = 100, [SelfInput] bool normalize = false,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "audio", AudioExtension(format), ["-map", "0:a:0", "-af",
@@ -200,20 +201,20 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.extract_audio", Input, "track=lang.kitopiaex.ffmpeg.track",
         DirectoryLabel, Output, Id = "ffmpeg.extract_audio")]
-    public Task<string> ExtractAudio([SelfInput] string inputPath = "", [SelfInput] int track = 1,
+    public Task<string> ExtractAudio([SelfInput, Required] string inputPath = "", [SelfInput] int track = 1,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "track", ".mka", ["-map", $"0:a:{Range(track, 1, 256) - 1}",
             "-c:a", "copy"], ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.remove_audio", Input, DirectoryLabel, Output, Id = "ffmpeg.remove_audio")]
-    public Task<string> RemoveAudio([SelfInput] string inputPath = "", [SelfInput] string outputDirectory = "",
+    public Task<string> RemoveAudio([SelfInput, Required] string inputPath = "", [SelfInput] string outputDirectory = "",
         CancellationToken ct = default) => Export(inputPath, outputDirectory, "silent", ".mkv",
         ["-map", "0:V:0", "-c:v", "copy", "-an"], ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.mix_audio", Input, "secondPath=lang.kitopiaex.ffmpeg.second_audio",
         Gain, "secondVolumePercent=lang.kitopiaex.ffmpeg.second_volume", AudioRate, DirectoryLabel, Output,
         Id = "ffmpeg.mix_audio")]
-    public Task<string> MixAudio([SelfInput] string inputPath = "", [SelfInput] string secondPath = "",
+    public Task<string> MixAudio([SelfInput, Required] string inputPath = "", [SelfInput, Required] string secondPath = "",
         [SelfInput] int volumePercent = 100, [SelfInput] int secondVolumePercent = 30,
         [SelfInput] int bitrateKbps = 192, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "mix", ".m4a", ["-filter_complex",
@@ -223,20 +224,20 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.replace_audio", Input, "secondPath=lang.kitopiaex.ffmpeg.second_audio",
         AudioRate, DirectoryLabel, Output, Id = "ffmpeg.replace_audio")]
-    public Task<string> ReplaceAudio([SelfInput] string inputPath = "", [SelfInput] string secondPath = "",
+    public Task<string> ReplaceAudio([SelfInput, Required] string inputPath = "", [SelfInput, Required] string secondPath = "",
         [SelfInput] int bitrateKbps = 192, [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "dubbed", ".mkv", ["-map", "0:V:0", "-map", "1:a:0", "-c:v", "copy",
             "-af", "apad", "-shortest", .. AudioEncoder(AudioFormat.M4A, bitrateKbps)], ct, secondPath);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.frame", Input, Start, DirectoryLabel, Output, Id = "ffmpeg.frame")]
-    public Task<string> ExtractFrame([SelfInput] string inputPath = "", [SelfInput] double startSeconds = 0,
+    public Task<string> ExtractFrame([SelfInput, Required] string inputPath = "", [SelfInput] double startSeconds = 0,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "frame", ".png", ["-map", "0:V:0", "-frames:v", "1", "-c:v", "png",
             "-f", "image2", "-update", "1"], ct, startSeconds: startSeconds);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.gif", Input, Start, Duration, "width=lang.kitopiaex.ffmpeg.gif_width",
         "fps=lang.kitopiaex.ffmpeg.fps", DirectoryLabel, Output, Id = "ffmpeg.gif")]
-    public Task<string> CreateGif([SelfInput] string inputPath = "", [SelfInput] double startSeconds = 0,
+    public Task<string> CreateGif([SelfInput, Required] string inputPath = "", [SelfInput] double startSeconds = 0,
         [SelfInput] double durationSeconds = 3, [SelfInput] int width = 480, [SelfInput] int fps = 12,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "animation", ".gif", ["-map", "0:V:0", "-vf",
@@ -247,7 +248,7 @@ public sealed class FfmpegNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.filter_video", Input, "brightness=lang.kitopiaex.ffmpeg.brightness",
         "contrast=lang.kitopiaex.ffmpeg.contrast", "saturation=lang.kitopiaex.ffmpeg.saturation",
         "mirror=lang.kitopiaex.ffmpeg.mirror", VideoRate, DirectoryLabel, Output, Id = "ffmpeg.filter_video")]
-    public Task<string> FilterVideo([SelfInput] string inputPath = "", [SelfInput] int brightness = 0,
+    public Task<string> FilterVideo([SelfInput, Required] string inputPath = "", [SelfInput] int brightness = 0,
         [SelfInput] int contrast = 100, [SelfInput] int saturation = 100, [SelfInput] bool mirror = false,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -260,7 +261,7 @@ public sealed class FfmpegNodes
     [ScenarioMethod("lang.kitopiaex.ffmpeg.merge_video", Input, "secondPath=lang.kitopiaex.ffmpeg.second_video",
         "width=lang.kitopiaex.ffmpeg.width", "height=lang.kitopiaex.ffmpeg.height",
         "keepAudio=lang.kitopiaex.ffmpeg.merge_audio", VideoRate, DirectoryLabel, Output, Id = "ffmpeg.merge_video")]
-    public Task<string> MergeVideo([SelfInput] string inputPath = "", [SelfInput] string secondPath = "",
+    public Task<string> MergeVideo([SelfInput, Required] string inputPath = "", [SelfInput, Required] string secondPath = "",
         [SelfInput] int width = 1280, [SelfInput] int height = 720, [SelfInput] bool keepAudio = true,
         [SelfInput] int bitrateKbps = 4000, [SelfInput] string outputDirectory = "", CancellationToken ct = default)
     {
@@ -280,20 +281,20 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.add_subtitles", Input, "subtitlePath=lang.kitopiaex.ffmpeg.subtitle",
         DirectoryLabel, Output, Id = "ffmpeg.add_subtitles")]
-    public Task<string> AddSubtitles([SelfInput] string inputPath = "", [SelfInput] string subtitlePath = "",
+    public Task<string> AddSubtitles([SelfInput, Required] string inputPath = "", [SelfInput, Required] string subtitlePath = "",
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "subtitled", ".mkv", ["-map", "0:V:0", "-map", "0:a?", "-map", "1:s:0",
             "-c", "copy", "-c:s", "srt"], ct, subtitlePath);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.extract_subtitles", Input, "track=lang.kitopiaex.ffmpeg.track",
         DirectoryLabel, Output, Id = "ffmpeg.extract_subtitles")]
-    public Task<string> ExtractSubtitles([SelfInput] string inputPath = "", [SelfInput] int track = 1,
+    public Task<string> ExtractSubtitles([SelfInput, Required] string inputPath = "", [SelfInput] int track = 1,
         [SelfInput] string outputDirectory = "", CancellationToken ct = default) =>
         Export(inputPath, outputDirectory, "subtitles", ".srt", ["-map", $"0:s:{Range(track, 1, 256) - 1}",
             "-c:s", "srt"], ct);
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.metadata", Input, "return=lang.kitopiaex.ffmpeg.json", Id = "ffmpeg.metadata")]
-    public Task<string> ReadMetadata([SelfInput] string inputPath = "", CancellationToken ct = default)
+    public Task<string> ReadMetadata([SelfInput, Required] string inputPath = "", CancellationToken ct = default)
     {
         var (source, _, ffmpeg) = Prepare(inputPath, "", ct);
         return Probe(ffmpeg, source, ct);
@@ -301,7 +302,7 @@ public sealed class FfmpegNodes
 
     [ScenarioMethod("lang.kitopiaex.ffmpeg.read_duration", Input, "return=lang.kitopiaex.ffmpeg.duration",
         Id = "ffmpeg.read_duration")]
-    public async Task<double> ReadDuration([SelfInput] string inputPath = "", CancellationToken ct = default)
+    public async Task<double> ReadDuration([SelfInput, Required] string inputPath = "", CancellationToken ct = default)
     {
         using var json = JsonDocument.Parse(await ReadMetadata(inputPath, ct).ConfigureAwait(false));
         if (json.RootElement.GetProperty("format").TryGetProperty("duration", out var value) &&

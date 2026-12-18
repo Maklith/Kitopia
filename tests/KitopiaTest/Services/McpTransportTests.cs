@@ -59,6 +59,9 @@ public sealed class McpTransportTests
         StringAssert.Contains(manage.GetProperty("description").GetString(), "omit waitSeconds");
         Assert.AreEqual(40, manage.GetProperty("inputSchema").GetProperty("properties")
             .GetProperty("waitSeconds").GetProperty("default").GetInt32());
+        var editGuide = tools["scenario_edit"].GetProperty("description").GetString();
+        StringAssert.Contains(editGuide, "without a usable default");
+        StringAssert.Contains(editGuide, "Ask the user");
         var edit = tools["scenario_edit"].GetProperty("inputSchema");
         StringAssert.Contains(edit.ToString(), "\"op\"");
         StringAssert.Contains(edit.ToString(), "\"steps\"");

@@ -49,6 +49,13 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private void RetryScenario(Scenario scenario)
     {
+        // Reload disposes the registered graph; never replace it under an open editor.
+        var editor = ServiceManager.Services.GetRequiredService<ITaskEditorOpenService>();
+        if (editor.IsEditing(scenario))
+        {
+            editor.Open(scenario);
+            return;
+        }
         CustomScenarioManger.Reload(scenario);
     }
 

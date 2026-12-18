@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
@@ -101,7 +102,7 @@ public sealed class OpenCvNodes
     }
 
     [ScenarioMethod("lang.kitopiaex.opencv.read", "path=lang.kitopiaex.opencv.path", Output, Id = "opencv.read")]
-    public ScreenCaptureResult ReadFile([SelfInput] string path = "", CancellationToken ct = default)
+    public ScreenCaptureResult ReadFile([SelfInput, Required] string path = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

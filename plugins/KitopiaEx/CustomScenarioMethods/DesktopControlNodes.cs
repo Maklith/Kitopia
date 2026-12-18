@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -141,7 +142,7 @@ public sealed class DesktopControlNodes
     }
 
     [ScenarioMethod("lang.kitopiaex.desktop.recycle", "path=lang.kitopiaex.utility.path", Id = "file.recycle")]
-    public Task RecycleFile([SelfInput] string path = "", CancellationToken ct = default)
+    public Task RecycleFile([SelfInput, Required] string path = "", CancellationToken ct = default)
     {
         var control = Control(ct);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

@@ -319,7 +319,7 @@ public static class ScenarioGraphEditing
             errors.Add(new { code = "incompatible_entries", entries = (entries & ~graph.CompatibleActionSurfaces).ToString() });
 
         var ports = new HashSet<ConnectorItem>();
-        var targets = new HashSet<ConnectorItem>();
+        var targets = new Dictionary<ConnectorItem, ConnectorItem>();
         var flowSources = new HashSet<ConnectorItem>();
         for (var i = 0; i < graph.Nodes.Count; i++)
         {
@@ -365,7 +365,7 @@ public static class ScenarioGraphEditing
                      !ScenarioGraph.CanConnect(edge.Source, edge.Target))
                 errors.Add(new { code = "incompatible_connection", connectionIndex = i });
             else if (edge.Source.InputObject.SerializeType == typeof(NodeConnectorClass)
-                         ? !flowSources.Add(edge.Source) : !targets.Add(edge.Target))
+                         ? !flowSources.Add(edge.Source) : !targets.TryAdd(edge.Target, edge.Source))
                 errors.Add(new { code = "multiple_connections", connectionIndex = i });
         }
         if (ScenarioGraph.HasCycle(graph.Connections)) errors.Add(new { code = "cycle" });
@@ -374,8 +374,16 @@ public static class ScenarioGraphEditing
         {
             if (graph.Nodes[i] is ScenarioMethodNode node)
                 for (var j = 0; j < node.Input.Count; j++)
-                    if (node.Input[j].RequiresConnection && !targets.Contains(node.Input[j]))
-                        errors.Add(new { code = "missing_input", nodeIndex = i, port = $"i{j}" });
+                {
+                    var input = node.Input[j];
+                    var source = targets.GetValueOrDefault(input);
+                    if (!input.IsMissingInput(source, graph.Connections)) continue;
+                    if (source is null && !input.InputObject.IsSelf)
+                        errors.Add(new { code = "missing_input", nodeIndex = i, port = $"i{j}", binding = Binding(input) });
+                    else
+                        errors.Add(new { code = "missing_value", nodeIndex = i, port = $"i{j}", binding = Binding(input),
+                            message = "Supply a non-empty value or connect a source where allowed. Ask the user if unclear." });
+                }
             if (graph.Nodes[i] is KnotNodeViewModel knot && !graph.Connections.Any(e => e.Target == knot.Connector))
                 errors.Add(new { code = "missing_knot_source", nodeIndex = i });
         }

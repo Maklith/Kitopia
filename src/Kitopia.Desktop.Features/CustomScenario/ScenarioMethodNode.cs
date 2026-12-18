@@ -861,9 +861,12 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         RunError = null;
         foreach (var connectorItem in Input)
         {
-            if (!connectorItem.IsConnected && connectorItem.RequiresConnection)
+            var source = connectorItem.IsConnected
+                ? connectorItem.GetSourceOrNextConnectorItems(connections, true).FirstOrDefault() : null;
+            if (connectorItem.IsMissingInput(source, connections))
             {
-                RunError = Lang.Format("lang.kitopia.nodes.missing", Lang.Get(connectorItem.Title ?? ""));
+                var key = !connectorItem.InputObject.IsSelf && source is null ? "lang.kitopia.nodes.missing" : "lang.kitopia.nodes.missing_value";
+                RunError = Lang.Format(key, Lang.Get(connectorItem.Title ?? connectorItem.BindingName ?? ""));
                 return false;
             }
             if (connectorItem.InputObject.SerializeType == typeof(NodeConnectorClass))

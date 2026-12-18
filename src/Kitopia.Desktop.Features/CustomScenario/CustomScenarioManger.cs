@@ -463,8 +463,6 @@ public class CustomScenarioManger
                 (ScenarioSchedule.IsReserved(trigger) && !ScenarioSchedule.TryParse(trigger, out _)) ||
                 (ScenarioExternalTrigger.IsReserved(trigger) &&
                  !ScenarioExternalTrigger.TryParse(trigger, out _)))) return false;
-        if (!scenario.HasInit && scenario.AutoTriggers.Any(trigger =>
-                ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger))) scenario.VerifyGraph();
 
         string? temporaryPath = null;
         var persisted = false;
@@ -476,6 +474,7 @@ public class CustomScenarioManger
             File.WriteAllBytes(temporaryPath, json);
             File.Move(temporaryPath, path, true);
             persisted = true;
+            if (!scenario.HasInit) scenario.VerifyGraph();
             var wasRegistered = CustomScenarios.Contains(scenario);
             ReplaceScenarioInstance(scenario);
             if (!wasRegistered)

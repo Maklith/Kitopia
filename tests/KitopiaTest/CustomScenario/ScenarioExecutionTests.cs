@@ -160,6 +160,39 @@ public sealed class ScenarioExecutionTests
     }
 
     [TestMethod]
+    public async Task Run_MissingRequiredValue_StopsBeforeEarlierNodesAndAllowsRetryWithZero()
+    {
+        var previous = ServiceManager.Services;
+        using var services = ScenarioPersistenceTests.CreateServices();
+        using var graph = ScenarioGraphEditing.Create();
+        using var provider = new ServiceCollection().AddTransient<TestInputConnector>(_ => new TestInputConnector(42))
+            .BuildServiceProvider();
+        var method = typeof(ParameterMethods).GetMethod(nameof(ParameterMethods.Required))!;
+        var required = new ScenarioMethod(method, new PluginLocalInfo(), new ScenarioMethodAttribute("required"),
+            ScenarioMethodType.PluginMethod, provider).GenerateNode();
+        var split = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        var first = new CountingNode();
+        graph.Nodes.Add(split);
+        graph.Nodes.Add(first);
+        graph.Nodes.Add(required);
+        graph.Connections.Add(Connect(((ScenarioMethodNode)graph.Nodes[0]).Output[0], split.Input[0]));
+        graph.Connections.Add(Connect(split.Output[0], first.Input));
+        graph.Connections.Add(Connect(split.Output[1], required.Input[0]));
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => graph.RunAsync());
+        StringAssert.Contains(error.Message, "required");
+        Assert.AreEqual(NodeStatus.Error, required.Status);
+        Assert.AreEqual(0, first.Count);
+        Assert.AreEqual(default, graph.LastRun);
+        required.Input[1].InputObject.Value = 0;
+        ServiceManager.Services = services;
+        try { await graph.RunAsync(); }
+        finally { ServiceManager.Services = previous; }
+        Assert.AreEqual(1, first.Count);
+        Assert.IsTrue(graph.HasInit);
+        Assert.IsNull(graph.InitError);
+    }
+
+    [TestMethod]
     public void GenerateNode_RequiredCustomInput_StartsEmptyAndRejectsInvalidValues()
     {
         using var provider = new ServiceCollection()
@@ -187,6 +220,7 @@ public sealed class ScenarioExecutionTests
             ScenarioMethodType.PluginMethod, provider).GenerateNode();
         Assert.AreEqual(9, node.Input[1].InputObject.Value);
         node.Input[1].InputObject.Value = null;
+        Assert.IsTrue(node.InputDataIsEnough([]));
         var values = new ObservableDictionary<string, CustomScenarioValue>();
         Assert.IsTrue(node.Invoke(CancellationToken.None, [], values, values, values));
         Assert.AreEqual(9, node.Output[1].InputObject.Value);

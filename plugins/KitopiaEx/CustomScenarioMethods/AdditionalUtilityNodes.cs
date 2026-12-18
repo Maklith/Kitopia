@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -140,7 +141,7 @@ public sealed class FileManagementNodes
         "pattern=lang.kitopiaex.utility.glob", "folders=lang.kitopiaex.utility.folders_only",
         "recursive=lang.kitopiaex.utility.recursive", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.paths", Id = "path.traverse")]
-    public IReadOnlyList<string> Traverse([SelfInput] string directory = "", [SelfInput] string pattern = "*",
+    public IReadOnlyList<string> Traverse([SelfInput, Required] string directory = "", [SelfInput] string pattern = "*",
         [SelfInput] bool folders = false, [SelfInput] bool recursive = true, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -193,7 +194,7 @@ public sealed class FileManagementNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.move_many", "paths=lang.kitopiaex.utility.paths",
         "directory=lang.kitopiaex.utility.directory", "return=lang.kitopiaex.utility.moved_paths", Id = "path.move-many")]
-    public IReadOnlyList<string> MoveMany(IReadOnlyList<string> paths, [SelfInput] string directory = "",
+    public IReadOnlyList<string> MoveMany(IReadOnlyList<string> paths, [SelfInput, Required] string directory = "",
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -276,7 +277,7 @@ public sealed class FileManagementNodes
     [ScenarioMethod("lang.kitopiaex.utility.move", "source=lang.kitopiaex.utility.source_path",
         "destination=lang.kitopiaex.utility.new_path", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.path", Id = "path.move-new")]
-    public string Move([SelfInput] string source = "", [SelfInput] string destination = "", CancellationToken ct = default)
+    public string Move([SelfInput, Required] string source = "", [SelfInput, Required] string destination = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var target = Path.GetFullPath(destination);
@@ -288,7 +289,7 @@ public sealed class FileManagementNodes
     [ScenarioMethod("lang.kitopiaex.utility.rename", "source=lang.kitopiaex.utility.source_path",
         "name=lang.kitopiaex.utility.new_name", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.path", Id = "path.rename-new")]
-    public string Rename([SelfInput] string source = "", [SelfInput] string name = "", CancellationToken ct = default)
+    public string Rename([SelfInput, Required] string source = "", [SelfInput, Required] string name = "", CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -486,7 +487,7 @@ public sealed class WaitDebugNodes
     [ScenarioMethod("lang.kitopiaex.utility.wait_path", "path=lang.kitopiaex.utility.path",
         "timeout=lang.kitopiaex.utility.timeout", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.result", Id = "wait.path")]
-    public async Task<bool> WaitForPath([SelfInput] string path = "", [SelfInput] int timeout = 5000, CancellationToken ct = default)
+    public async Task<bool> WaitForPath([SelfInput, Required] string path = "", [SelfInput] int timeout = 5000, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentOutOfRangeException.ThrowIfNegative(timeout);

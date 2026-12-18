@@ -216,7 +216,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
             mode == "plan", catalogVersion, knownIds, compact));
     });
 
-    [McpServerTool(Name = "scenario_edit", Destructive = false), Description("New: name, entry, steps + dryRun=true, then {planId,includeGraph:true} for draft + validation + compact graph (one use, 5 min idle, 1 h max). Or operations: patch draftId + expectedRevision or fork scenarioId. Never saves or runs.")]
+    [McpServerTool(Name = "scenario_edit", Destructive = false), Description("New: name, entry, steps + dryRun=true, then {planId,includeGraph:true} for draft + validation + compact graph (one use, 5 min idle, 1 h max). Supply each input without a usable default by value or reference. Only inputs marked ? may be omitted. Never guess paths or leave required inputs blank. Ask the user if unclear. Or operations: patch draftId + expectedRevision or fork scenarioId. Never saves or runs.")]
     public Task<CallToolResult> Edit(CancellationToken ct, ScenarioOperation[]? operations = null, string? draftId = null,
         int? expectedRevision = null, string? scenarioId = null, string? name = null, string? entry = null,
         ScenarioStep[]? steps = null, bool dryRun = false, string? description = null, string? planId = null,

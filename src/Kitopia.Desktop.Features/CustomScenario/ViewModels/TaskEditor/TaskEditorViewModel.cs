@@ -114,62 +114,38 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 {
                     return;
                 }
-                if (e.Name == nameof(ScenarioModel.Nodes) && Dispatcher.UIThread.CheckAccess())
+                if (e.ConnectorItem != null && e.Name == nameof(ConnectorItem.IsConnected)) return;
+                if (Dispatcher.UIThread.CheckAccess()) ApplyChange();
+                else Dispatcher.UIThread.Post(ApplyChange);
+
+                void ApplyChange()
                 {
-                    IsModified = true;
-                    OnPropertyChanged(nameof(Dependencies));
-                    return;
-                }
-                Dispatcher.UIThread.Post(() =>
-                {
+                    if (e.CustomScenario != Graph && !(e.CustomScenario == Scenario && e.Type == 1)) return;
                     IsModified = true;
                     if (e.Type == 1 || e.Name == nameof(ScenarioModel.Nodes) ||
                         e.ConnectorItem != null && e.ScenarioMethodNode?.ScenarioMethod is
                             { Type: ScenarioMethodType.Action } or { HasLocalItemInputs: true })
                         OnPropertyChanged(nameof(Dependencies));
-                });
-                if (e.Type == 1)
-                {
-                    return;
-                }
-                if (e.ConnectorItem is not { InputObject: not null }) return;
+                    if (e.Type == 1 || e.ConnectorItem is not { InputObject: not null }) return;
 
-                if (e.ScenarioMethodNode?.ScenarioMethod.Type == ScenarioMethodType.OneToMany &&
-                    e.ConnectorItem.Title is "输出数量" or "lang.kitopia.output_count")
-                {
-                    int? value = null;
-                    if (e.ConnectorItem.InputObject.Value is int inputObject)
-                        value = inputObject;
-                    else
-                        value = Convert.ToInt32(e.ConnectorItem.InputObject.Value);
-
-                    if (value > 10)
+                    if (e.ScenarioMethodNode?.ScenarioMethod.Type == ScenarioMethodType.OneToMany &&
+                        e.ConnectorItem.Title is "输出数量" or "lang.kitopia.output_count")
                     {
-                        value = 10;
-                        Task.Run((() =>
+                        var value = Convert.ToInt32(e.ConnectorItem.InputObject.Value);
+                        if (value is < 1 or > 10)
                         {
-                            e.ConnectorItem.InputObject.Value = 10;
-                        }));
+                            e.ConnectorItem.InputObject.Value = Math.Clamp(value, 1, 10);
+                            return;
+                        }
+                        ResizeOutputs(Graph, e.ScenarioMethodNode, value);
                     }
 
-                    if (value<1)
-                    {
-                        value = 1;
-                        Task.Run((() =>
-                        {
-                            e.ConnectorItem.InputObject.Value = 1;
-                        }));
-
-                    }
-
-                    ResizeOutputs(Graph, e.ScenarioMethodNode, value.Value);
+                    if (e.ScenarioMethodNode is { ScenarioMethod.HasLocalItemInputs: true } node &&
+                        e.ConnectorItem == node.Input[1] && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected)
+                        SynchronizeLocalItemInputs(Graph, node);
+                    Graph.Run(realTime: true);
                 }
-
-                if (e.ScenarioMethodNode is { ScenarioMethod.HasLocalItemInputs: true } node &&
-                    e.ConnectorItem == node.Input[1] && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected)
-                    SynchronizeLocalItemInputs(Graph, node);
             });
-        
     }
 
     internal static void ResizeOutputs(ScenarioModel graph, ScenarioMethodNode node, int count)
@@ -272,11 +248,6 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private void StopCustomScenario()
     {
         Scenario.Stop();
-    }
-
-    private void ToFirstVerify(bool notRealTime = false)
-    {
-        Graph.Run(true);
     }
 
     [RelayCommand]
@@ -480,7 +451,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelNode(ScenarioNodeBase scenarioMethodNode)
     {
-        if (RemoveNode(Graph, scenarioMethodNode)) IsModified = true;
+        if (!RemoveNode(Graph, scenarioMethodNode)) return;
+        IsModified = true;
+        Graph.Run(realTime: true);
     }
 
     internal static bool RemoveNode(ScenarioModel graph, ScenarioNodeBase node)
@@ -496,7 +469,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         RemoveConnection(Graph, connection);
         IsModified = true;
-        ToFirstVerify();
+        Graph.Run(realTime: true);
     }
 
     internal static void RemoveConnection(ScenarioModel graph, ConnectionItem connection)
@@ -717,7 +690,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             IsModified = true;
         }
 
-        ToFirstVerify();
+        Graph.Run(realTime: true);
     }
 
 
@@ -764,6 +737,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         foreach (var node in Graph.Nodes.OfType<ScenarioMethodNode>().Where(node =>
                      node.ScenarioMethod.HasLocalItemInputs && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
             SynchronizeLocalItemInputs(Graph, node);
+        Graph.Run(realTime: true);
         OnPropertyChanged(nameof(Dependencies));
     }
 
@@ -888,7 +862,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
             compatible = ScenarioModel.GetCompatibleActionSurfaces(inputTypes);
         }
 
+        var connectionCount = Graph.Connections.Count;
         SynchronizeEntryPorts();
+        if (Graph.Connections.Count != connectionCount) Graph.Run(realTime: true);
         OnPropertyChanged(nameof(Dependencies));
         CanRunManually = (compatible & ActionSurface.Home) != 0;
         var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
@@ -1061,7 +1037,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         if (!TryConnect(Graph, source, target, SplitConnection)) return;
         IsModified = true;
-        if (toFirstVerify) ToFirstVerify();
+        if (toFirstVerify) Graph.Run(realTime: true);
     }
 
     internal static bool TryConnect(ScenarioModel graph, ConnectorItem source, ConnectorItem target,

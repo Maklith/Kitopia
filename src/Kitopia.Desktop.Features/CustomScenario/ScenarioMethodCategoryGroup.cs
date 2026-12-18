@@ -45,7 +45,7 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
                 {
                     SerializeType = type, IsSelf = true,
                     Value = type.IsValueType ? Activator.CreateInstance(type) :
-                        type == typeof(IReadOnlyList<string>) ? Array.Empty<string>() : pathPicker ? "" : null
+                        pathPicker && type == typeof(string) ? "" : null
                 }
             });
             node.Output.Add(new ConnectorItem

@@ -145,11 +145,18 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                         (method.Name.StartsWith("Save", StringComparison.Ordinal) || method.Name.StartsWith("Create", StringComparison.Ordinal));
                     if (!folder && !save && name is not ("path" or "source") && name?.EndsWith("Path", StringComparison.Ordinal) != true) return text;
 
+                    if (node.ScenarioMethod.Type == ScenarioMethodType.Default)
+                        text.GetChildOfType<TextBlock>()!.IsVisible = false;
+                    var path = text.GetChildOfType<TextBox>()!;
+                    path.MinWidth = 124;
+                    var newDirectory = name == "directory" && node.ScenarioMethod.Attribute?.Id == "zip.extract";
+                    var hint = newDirectory ? "lang.kitopia.nodes.enter_new_directory" : "lang.kitopia.nodes.enter_path";
+                    BindLabel(path, TextBox.PlaceholderTextProperty, hint);
+                    path.Bind(ToolTip.TipProperty, new Binding("InputObject.Value") { Source = item });
+                    if (newDirectory) return text;
                     var browse = CreateBrowseButton(item, folder, save);
-                    browse.Content = "…";
-                    browse.Width = 30;
-                    browse.Padding = new Avalonia.Thickness(0);
-                    ToolTip.SetTip(browse, Lang.Get(folder ? "lang.kitopia.select_folder" : save ? "lang.kitopia.save_as" : "lang.kitopia.select_file"));
+                    var action = folder ? "lang.kitopia.select_folder" : save ? "lang.kitopia.nodes.choose_save_path" : "lang.kitopia.select_file";
+                    BindLabel(browse, Button.ContentProperty, action);
                     text.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
                     Grid.SetColumn(browse, 2);
                     text.Children.Add(browse);
@@ -165,6 +172,18 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                 default:
                     return null;
             }
+    }
+
+    private static void BindLabel(Control control, AvaloniaProperty property, string key)
+    {
+        IDisposable? subscription = null;
+        control.AttachedToVisualTree += (_, _) =>
+            subscription = control.Bind(property, new Binding($"[{key}]") { Source = Lang.Current });
+        control.DetachedFromVisualTree += (_, _) =>
+        {
+            subscription?.Dispose();
+            subscription = null;
+        };
     }
 
     private static Button CreateCompactButton(object? content, Thickness padding)
@@ -223,10 +242,8 @@ public class NodeInputDataTemplateSelector : IDataTemplate
         static string LocalPath(IStorageItem entry) => entry.TryGetLocalPath() ?? throw new NotSupportedException(entry.Name);
     }
 
-    public bool Match(object? data)
-    {
-        return true;
-    }
+    // Nested content (e.g. browse button text) must use its own template.
+    public bool Match(object? data) => data is ConnectorItem;
 
     private IDataTemplate GetTemplate(string templateName)
     {

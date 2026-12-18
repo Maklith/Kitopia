@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -80,8 +81,56 @@ public partial class ConnectorItem : ObservableRecipient
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EntrySource { get; init; }
 
-    internal bool RequiresConnection =>
-        !InputObject.IsSelf && !IsOptional && InputObject.SerializeType != typeof(NodeConnectorClass);
+    // One rule for the signature's '?' marker, preflight and execution.
+    internal bool IsRequiredInput
+    {
+        get
+        {
+            if (IsOptional || ConnectorType != ConnectorType.Input || InputObject.SerializeType == typeof(NodeConnectorClass))
+                return false;
+            if (!InputObject.IsSelf) return true;
+            if (Source is not ScenarioMethodNode { ScenarioMethod: { } method }) return false;
+            if (method.Type == ScenarioMethodType.Default)
+                return OnlySelfInput && BindingName is "filePath" or "directory" or "outputPath" or "files";
+            if (method.Type == ScenarioMethodType.Action) return true;
+            var parameter = method.Method?.GetParameters().FirstOrDefault(p => p.Name == BindingName);
+            return parameter != null && (!parameter.HasDefaultValue || parameter.IsDefined(typeof(RequiredAttribute), false));
+        }
+    }
+
+    internal bool IsMissingInput(ConnectorItem? source, ObservableCollection<ConnectionItem> connections)
+    {
+        if (!IsRequiredInput) return false;
+        // Trace only pass-through nodes. A real producer's value is unknown until execution.
+        var literal = this;
+        var remaining = connections.Count;
+        while (source is not null)
+        {
+            if (remaining-- == 0) return true; // Malformed cycle in an unvalidated draft.
+            switch (source.Source)
+            {
+                case KnotNodeViewModel knot:
+                    literal = knot.Connector;
+                    break;
+                case ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Default, Input: [var constant] }:
+                    literal = constant;
+                    break;
+                default:
+                    return false;
+            }
+            source = literal.GetSourceOrNextConnectorItems(connections, true).FirstOrDefault();
+        }
+        if (!literal.InputObject.IsSelf) return true;
+        return literal.InputObject.Value switch
+        {
+            null or DBNull => true,
+            string text => string.IsNullOrWhiteSpace(text),
+            // An explicitly empty list is a valid constant and a zero-iteration loop input.
+            IReadOnlyList<string> { Count: 0 } => Source is ScenarioMethodNode
+                { ScenarioMethod.Type: ScenarioMethodType.PluginMethod or ScenarioMethodType.Action },
+            _ => false
+        };
+    }
 
     [JsonIgnore]
     public object? RuntimeValue => IsConnected && ConnectorType == ConnectorType.Input && InputObject.IsSelf

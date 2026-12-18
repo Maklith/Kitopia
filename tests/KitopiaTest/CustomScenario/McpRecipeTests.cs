@@ -306,6 +306,10 @@ public sealed class McpRecipeTests
             var explicitId = JsonSerializer.SerializeToElement(catalog.Search("ffmpeg.compress_image", null, 0, 10,
                 ["选中文件"], plan: true));
             Assert.AreEqual("ffmpeg.compress_image", explicitId.GetProperty("byTerm").GetProperty("ffmpeg.compress_image")[0].GetString());
+            var singleImage = explicitId.GetProperty("nodes").GetProperty("ffmpeg.compress_image");
+            Assert.AreEqual("inputPath", singleImage.GetProperty("required")[0].GetString());
+            Assert.IsFalse(singleImage.GetProperty("defaults").TryGetProperty("inputPath", out _));
+            Assert.AreEqual("", singleImage.GetProperty("defaults").GetProperty("outputDirectory").GetString());
             var steps = plan.GetProperty("example").GetProperty("edit").GetProperty("steps");
             Assert.AreEqual("path.combine", steps[2].GetProperty("use").GetString());
             var nodes = plan.GetProperty("nodes");
@@ -313,7 +317,15 @@ public sealed class McpRecipeTests
                 Assert.IsTrue(nodes.TryGetProperty(step.GetProperty("use").GetString()!, out _));
             var move = nodes.GetProperty("path.move-many");
             Assert.AreEqual("paths", move.GetProperty("referenceOnly")[0].GetString());
-            Assert.AreEqual("", move.GetProperty("defaults").GetProperty("directory").GetString());
+            CollectionAssert.AreEqual(new[] { "paths", "directory" }, move.GetProperty("required").EnumerateArray().Select(p => p.GetString()).ToArray());
+            Assert.AreEqual(JsonValueKind.Null, move.GetProperty("defaults").ValueKind);
+            Assert.IsFalse(move.GetProperty("signature").GetString()!.Contains("directory:string?"));
+            var directory = JsonSerializer.SerializeToElement(catalog.Describe(["path.move-many"]))[0].GetProperty("ports")
+                .EnumerateArray().Single(p => p.GetProperty("binding").GetString() == "directory");
+            Assert.IsTrue(directory.GetProperty("required").GetBoolean());
+            Assert.AreEqual(JsonValueKind.Null, directory.GetProperty("value").ValueKind);
+            Assert.AreEqual("", nodes.GetProperty("ffmpeg.compress_images").GetProperty("defaults").GetProperty("outputDirectory").GetString());
+            StringAssert.Contains(plan.GetProperty("steps").GetString(), "interaction.pick-folder");
             var moves = JsonSerializer.SerializeToElement(catalog.Search("move", null, 0, 30)).GetProperty("matches");
             Assert.IsFalse(moves.ToString().Contains("remove_audio"));
             var page = JsonSerializer.SerializeToElement(catalog.Search("", null, 0, 80));
@@ -324,6 +336,79 @@ public sealed class McpRecipeTests
             Assert.IsTrue(full.GetProperty("matches")[0].TryGetProperty("signature", out _));
         }
         finally { root.Childrens.Remove(group.Name); }
+    }
+
+    [TestMethod]
+    public void Preflight_MoveClipboardFiles_RequiresDestinationOrReference()
+    {
+        using var services = new ServiceCollection().AddSingleton<FileManagementNodes>().AddSingleton<InteractionNodes>()
+            .AddSingleton<DesktopInteractionNodes>().BuildServiceProvider();
+        var plugin = new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex" } };
+        var group = new ScenarioMethodCategoryGroup { Name = "clipboard-move" };
+        foreach (var type in new[] { typeof(FileManagementNodes), typeof(InteractionNodes), typeof(DesktopInteractionNodes) })
+        foreach (var method in type.GetMethods())
+        {
+            var attr = method.GetCustomAttribute<ScenarioMethodAttribute>();
+            if (attr?.Id is "clipboard.read-files" or "path.move-many" or "interaction.pick-folder" or
+                "interaction.pick-file" or "interaction.pick-files" or "interaction.pick-save-path")
+                group.Methods.Add(attr.Id, new ScenarioMethod(method, plugin, attr, ScenarioMethodType.PluginMethod, services).GenerateNode());
+        }
+        var root = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
+        var draft = new ScenarioDraft(null);
+        root.Childrens.Add(group.Name, group);
+        try
+        {
+            var catalog = new ScenarioCatalog(null, draft.Graph);
+            var choices = JsonSerializer.SerializeToElement(catalog.Search("", null, 0, 10,
+                ["选择文件", "选择目录", "选择多个文件", "选择保存位置", "固定目录"], plan: true)).GetProperty("byTerm");
+            Assert.AreEqual("interaction.pick-file", choices.GetProperty("选择文件")[0].GetString());
+            Assert.AreEqual("interaction.pick-folder", choices.GetProperty("选择目录")[0].GetString());
+            Assert.AreEqual("interaction.pick-files", choices.GetProperty("选择多个文件")[0].GetString());
+            Assert.AreEqual("interaction.pick-save-path", choices.GetProperty("选择保存位置")[0].GetString());
+            Assert.AreEqual("constant:directory", choices.GetProperty("固定目录")[0].GetString());
+            var steps = JsonSerializer.Deserialize<ScenarioStep[]>("""
+                [{"id":"files","use":"clipboard.read-files"},
+                 {"id":"move","use":"path.move-many","args":{"paths":"$files"}}]
+                """, JsonSerializerOptions.Web)!;
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+            JsonElement Preflight() => JsonSerializer.SerializeToElement(draft.Apply(
+                JsonSerializer.SerializeToElement(ScenarioStep.Expand("move", null, steps, null), json),
+                null, null, default, dryRun: true, planId: "checked"));
+            foreach (var value in new[] { null, "", "  " })
+            {
+                if (value != null) steps[^1].Args!["directory"] = JsonSerializer.SerializeToElement(value);
+                var result = Preflight();
+                Assert.IsFalse(result.GetProperty("graphValid").GetBoolean());
+                Assert.AreEqual(JsonValueKind.Null, result.GetProperty("planId").ValueKind);
+                var error = result.GetProperty("errors").EnumerateArray().Single();
+                Assert.AreEqual("missing_value", error.GetProperty("code").GetString());
+                Assert.AreEqual("directory", error.GetProperty("binding").GetString());
+            }
+            steps[^1].Args!["directory"] = JsonSerializer.SerializeToElement(@"C:\Archive");
+            Assert.IsTrue(Preflight().GetProperty("graphValid").GetBoolean());
+            steps = [steps[0], new ScenarioStep("folder", "interaction.pick-folder"), steps[1]];
+            steps[^1].Args!["directory"] = JsonSerializer.SerializeToElement("$folder");
+            Assert.IsTrue(Preflight().GetProperty("graphValid").GetBoolean());
+            using var wired = JsonDocument.Parse("""
+                [{"op":"add_node","id":"folder","type":"constant:String"},
+                 {"op":"set_value","port":"folder.i0","value":" "},
+                 {"op":"add_node","id":"files","type":"plugin:kitopiaex:clipboard.read-files"},
+                 {"op":"add_node","id":"move","type":"plugin:kitopiaex:path.move-many"},
+                 {"op":"connect","from":"files.o1","to":"move.i1"},
+                 {"op":"connect","from":"folder.o0","to":"move.i2"}]
+                """);
+            var wiredResult = JsonSerializer.SerializeToElement(draft.Apply(wired.RootElement, null, null, default, dryRun: true));
+            var blank = wiredResult.GetProperty("errors").EnumerateArray().Single();
+            Assert.AreEqual("missing_value", blank.GetProperty("code").GetString());
+            Assert.AreEqual("directory", blank.GetProperty("binding").GetString());
+            Assert.AreEqual(2, draft.Graph.Nodes.Count);
+        }
+        finally
+        {
+            draft.Graph.Dispose();
+            root.Childrens.Remove(group.Name);
+        }
     }
 
     [TestMethod]

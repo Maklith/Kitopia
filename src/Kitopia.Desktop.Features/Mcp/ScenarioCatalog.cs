@@ -124,7 +124,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         static string PortsOf(IEnumerable<ConnectorItem> ports) => string.Join(',', ports
             .Where(p => p.InputObject.SerializeType != typeof(NodeConnectorClass))
             .Select(p => $"{Argument(p)}:{TypeKey(p.InputObject.SerializeType)}" +
-                (p.ConnectorType == ConnectorType.Input && !p.RequiresConnection ? "?" : "")));
+                (p.ConnectorType == ConnectorType.Input && !p.IsRequiredInput ? "?" : "")));
         return PortsOf(node.Input) + " -> " + PortsOf(node.Output);
     }
 
@@ -151,6 +151,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 hash.Add(p.InputObject.IsSelf);
                 hash.Add(p.OnlySelfInput);
                 hash.Add(p.IsOptional);
+                hash.Add(p.IsRequiredInput);
                 hash.Add(DefaultValue(p));
             }
         }
@@ -175,7 +176,12 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
 
     private const string ExplorerGuide = "Set entry=Explorer only; skip trigger lookup/config. files is the selection; directory comes from the first selection.";
 
-    private string StepSyntax => "steps:[{id,use,args}] for linear flow or use:if. Use operations for constant nodes, loops and custom wiring. args: $entry.port, $id (=$id.result), $id.port; ? may be omitted, defaults accept literals, $$ escapes $. int32 -> double. if args:{value:$bool,then:[steps],else:[steps]}; auto join. Export via type,thenResult:$a,elseResult:$b; locals stay inside." +
+    private string StepSyntax => "steps:[{id,use,args}] for linear flow or use:if. Use operations for constant nodes, loops and custom wiring. " +
+        "args: $entry.port, $id (=$id.result), $id.port. Every input without ? is required. Only inputs marked ? may be omitted. " +
+        "For required inputs supply a literal or wire an entry/step output. Ask the user for missing values, never invent paths. " +
+        "path.move-many requires a nonblank directory. For per-run selection use interaction.pick-folder, interaction.pick-file, interaction.pick-files or interaction.pick-save-path. " +
+        "Guard cancellation (text.is-blank or list count) before side effects. $$ escapes $. int32 -> double. " +
+        "if args:{value:$bool,then:[steps],else:[steps]}; auto join. Export via type,thenResult:$a,elseResult:$b; locals stay inside." +
         $" Max if depth: {ScenarioStep.MaxConditionDepth}." +
         (SupportsNotEmpty
             ? " For lists replace value with condition:{notEmpty:$list}; $<ifId>_count available in both arms." : "");
@@ -193,6 +199,14 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         ["plugin:kitopiaex:path.filter-images"] = ["图片", "筛选图片", "过滤图片", "图片筛选"],
         ["plugin:kitopiaex:ffmpeg.compress_images"] = ["压缩", "图片压缩", "压缩图片", "批量压缩", "无损压缩", "compress images"],
         ["plugin:kitopiaex:path.move-many"] = ["移动", "归档", "移动文件", "批量移动", "归档原图", "move", "move files", "archive"],
+        ["constant:filePath"] = ["固定文件", "固定文件路径", "fixed file path"],
+        ["constant:files"] = ["固定文件列表", "fixed file list"],
+        ["constant:directory"] = ["固定目录", "固定文件夹", "fixed folder"],
+        ["constant:outputPath"] = ["固定保存路径", "fixed save path"],
+        ["plugin:kitopiaex:interaction.pick-file"] = ["选择文件", "选择单个文件", "select file", "pick file"],
+        ["plugin:kitopiaex:interaction.pick-files"] = ["选择多个文件", "选择文件列表", "select files", "pick files"],
+        ["plugin:kitopiaex:interaction.pick-folder"] = ["选择目录", "选择文件夹", "select folder", "pick folder"],
+        ["plugin:kitopiaex:interaction.pick-save-path"] = ["选择保存位置", "选择保存路径", "choose save path"],
         ["plugin:kitopiaex:interaction.notify"] = ["通知", "提示", "toast"],
         ["plugin:kitopiaex:text.format"] = ["格式化", "文本格式化"],
         ["plugin:kitopiaex:math.format"] = ["格式化", "数字格式化"],
@@ -407,7 +421,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 includeExample |= id == "plugin:kitopiaex:ffmpeg.compress_images";
                 naming ??= NamingHint(item.Node);
                 var inputs = item.Node.Input;
-                var defaults = inputs.Where(p => DefaultValue(p) is not null and not string { Length: > 64 })
+                var required = inputs.Where(p => p.IsRequiredInput).Select(Argument).ToArray();
+                var defaults = inputs.Where(p => !p.IsRequiredInput && DefaultValue(p) is not null and not string { Length: > 64 })
                     .ToDictionary(Argument, DefaultValue);
                 var choices = inputs.Where(p => p.InputObject.SerializeType.IsEnum)
                     .ToDictionary(Argument, p => Enum.GetNames(p.InputObject.SerializeType));
@@ -419,6 +434,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                     description = string.IsNullOrWhiteSpace(detail) || detail == item.DisplayName ? null :
                         detail.Length > 180 ? detail[..180] + "…" : detail,
                     choices = choices.Count > 0 ? choices : null, defaults = defaults.Count > 0 ? defaults : null,
+                    required = required.Length > 0 ? required : null,
                     literalOnly = literalOnly.Length > 0 ? literalOnly : null,
                     referenceOnly = referenceOnly.Length > 0 ? referenceOnly : null });
                 return use;
@@ -532,10 +548,12 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         {
             key = PortKey(p), name = Lang.Get(p.Title ?? ""), binding = ScenarioGraphEditing.Binding(p),
             type = TypeKey(type),
-            optional = p.IsOptional ? true : (bool?)null, constant = p.InputObject.IsSelf ? true : (bool?)null,
+            required = p.IsRequiredInput ? true : (bool?)null,
+            optional = p.ConnectorType == ConnectorType.Input && p.InputObject.SerializeType != typeof(NodeConnectorClass) && !p.IsRequiredInput
+                ? true : (bool?)null, constant = p.InputObject.IsSelf ? true : (bool?)null,
             literalOnly = p.OnlySelfInput ? true : (bool?)null,
             choices = type.IsEnum ? Enum.GetNames(type) : null,
-            value = defaults ? DefaultValue(p) : null
+            value = defaults && !p.IsRequiredInput ? DefaultValue(p) : null
         };
     });
 }

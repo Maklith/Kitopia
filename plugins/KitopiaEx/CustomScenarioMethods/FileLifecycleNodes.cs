@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -23,7 +24,7 @@ public sealed class FileLifecycleNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.delete_permanently", "path=lang.kitopiaex.utility.source",
         "confirm=lang.kitopiaex.utility.confirm_permanent", "ct=lang.kitopiaex.utility.cancellation", Id = "file.delete-permanently")]
-    public void DeletePermanently([SelfInput] string path = "", [SelfInput] bool confirm = false, CancellationToken ct = default)
+    public void DeletePermanently([SelfInput, Required] string path = "", [SelfInput] bool confirm = false, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (!confirm) throw new InvalidOperationException(Lang.Get("lang.kitopiaex.utility.confirm_required"));
@@ -34,7 +35,7 @@ public sealed class FileLifecycleNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.overwrite_text", "path=lang.kitopiaex.utility.path", "text=lang.kitopiaex.text",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.saved_path", Id = "file.overwrite-text")]
-    public async Task<string> OverwriteText([SelfInput] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
+    public async Task<string> OverwriteText([SelfInput, Required] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var target = CheckedPath(path);
@@ -58,7 +59,7 @@ public sealed class FileLifecycleNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.append_text", "path=lang.kitopiaex.utility.path", "text=lang.kitopiaex.text",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.saved_path", Id = "file.append-text")]
-    public async Task<string> AppendText([SelfInput] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
+    public async Task<string> AppendText([SelfInput, Required] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var target = CheckedPath(path);
@@ -92,16 +93,16 @@ public sealed class FileLifecycleNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.file_size", "path=lang.kitopiaex.utility.source",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.utility.bytes", Id = "file.size")]
-    public double FileSize([SelfInput] string path = "", CancellationToken ct = default) => ExistingFile(path, ct).Length;
+    public double FileSize([SelfInput, Required] string path = "", CancellationToken ct = default) => ExistingFile(path, ct).Length;
 
     [ScenarioMethod("lang.kitopiaex.utility.modified_time", "path=lang.kitopiaex.utility.source",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.utility.date", Id = "file.modified-time")]
-    public string ModifiedTime([SelfInput] string path = "", CancellationToken ct = default) =>
+    public string ModifiedTime([SelfInput, Required] string path = "", CancellationToken ct = default) =>
         ExistingFile(path, ct).LastWriteTimeUtc.ToString("O", CultureInfo.InvariantCulture);
 
     [ScenarioMethod("lang.kitopiaex.utility.sha256", "path=lang.kitopiaex.utility.source",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.utility.sha256_hex", Id = "file.sha256")]
-    public async Task<string> Sha256([SelfInput] string path = "", CancellationToken ct = default)
+    public async Task<string> Sha256([SelfInput, Required] string path = "", CancellationToken ct = default)
     {
         await using var stream = ExistingFile(path, ct).OpenRead();
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
@@ -110,7 +111,7 @@ public sealed class FileLifecycleNodes
     [ScenarioMethod("lang.kitopiaex.utility.zip_create", "paths=lang.kitopiaex.utility.paths",
         "destination=lang.kitopiaex.utility.destination", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.saved_path", Id = "zip.create")]
-    public async Task<string> CreateZip(IReadOnlyList<string> paths, [SelfInput] string destination = "", CancellationToken ct = default)
+    public async Task<string> CreateZip(IReadOnlyList<string> paths, [SelfInput, Required] string destination = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(paths);
@@ -153,7 +154,7 @@ public sealed class FileLifecycleNodes
     [ScenarioMethod("lang.kitopiaex.utility.zip_extract", "path=lang.kitopiaex.utility.source",
         "directory=lang.kitopiaex.utility.new_directory", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.paths", Id = "zip.extract")]
-    public async Task<IReadOnlyList<string>> ExtractZip([SelfInput] string path = "", [SelfInput] string directory = "",
+    public async Task<IReadOnlyList<string>> ExtractZip([SelfInput, Required] string path = "", [SelfInput, Required] string directory = "",
         CancellationToken ct = default)
     {
         var source = ExistingFile(path, ct);

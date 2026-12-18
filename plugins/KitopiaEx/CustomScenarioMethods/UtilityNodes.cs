@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -257,7 +258,7 @@ public sealed class DateTimeNodes
     [ScenarioMethod("lang.kitopiaex.utility.date_difference", "start=lang.kitopiaex.utility.start_date",
         "end=lang.kitopiaex.utility.end_date", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.utility.elapsed_seconds", Id = "time.difference")]
-    public double Difference([SelfInput] string start = "", [SelfInput] string end = "", CancellationToken ct = default)
+    public double Difference([SelfInput, Required] string start = "", [SelfInput, Required] string end = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var from = DateTimeOffset.Parse(start, CultureInfo.InvariantCulture);
@@ -314,14 +315,14 @@ public sealed class FileNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.create_folder", "directory=lang.kitopiaex.utility.directory",
         "return=lang.kitopiaex.utility.directory", Id = "path.create-directory")]
-    public string CreateDirectory([SelfInput] string directory = "", CancellationToken ct = default)
+    public string CreateDirectory([SelfInput, Required] string directory = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         return Directory.CreateDirectory(directory).FullName;
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.reveal", "path=lang.kitopiaex.utility.path", Id = "path.reveal")]
-    public void Reveal([SelfInput] string path = "", CancellationToken ct = default)
+    public void Reveal([SelfInput, Required] string path = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
@@ -345,16 +346,16 @@ public sealed class FileNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.list_files", "directory=lang.kitopiaex.utility.directory", "pattern=lang.kitopiaex.utility.glob",
         "return=lang.kitopiaex.utility.paths", Id = "file.list")]
-    public IReadOnlyList<string> ListFiles([SelfInput] string directory = "", [SelfInput] string pattern = "*", CancellationToken ct = default) =>
+    public IReadOnlyList<string> ListFiles([SelfInput, Required] string directory = "", [SelfInput] string pattern = "*", CancellationToken ct = default) =>
         Directory.EnumerateFiles(directory, pattern).Order(StringComparer.Ordinal).ToArray();
 
     [ScenarioMethod("lang.kitopiaex.utility.read", "path=lang.kitopiaex.utility.path", "ct=lang.kitopiaex.utility.cancellation",
         "return=lang.kitopiaex.text", Id = "file.read-text")]
-    public Task<string> ReadText([SelfInput] string path = "", CancellationToken ct = default) => File.ReadAllTextAsync(path, ct);
+    public Task<string> ReadText([SelfInput, Required] string path = "", CancellationToken ct = default) => File.ReadAllTextAsync(path, ct);
 
     [ScenarioMethod("lang.kitopiaex.utility.write", "path=lang.kitopiaex.utility.destination", "text=lang.kitopiaex.text",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.saved_path", Id = "file.create-text")]
-    public async Task<string> CreateText([SelfInput] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
+    public async Task<string> CreateText([SelfInput, Required] string path = "", [SelfInput] string text = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var destination = Path.GetFullPath(path);
@@ -366,7 +367,7 @@ public sealed class FileNodes
 
     [ScenarioMethod("lang.kitopiaex.utility.copy", "source=lang.kitopiaex.utility.source", "destination=lang.kitopiaex.utility.destination",
         "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.saved_path", Id = "file.copy-new")]
-    public async Task<string> Copy([SelfInput] string source = "", [SelfInput] string destination = "", CancellationToken ct = default)
+    public async Task<string> Copy([SelfInput, Required] string source = "", [SelfInput, Required] string destination = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var path = Path.GetFullPath(destination);
@@ -453,7 +454,7 @@ public sealed class WindowNodes
 {
     [ScenarioMethod("lang.kitopiaex.utility.find_window", "title=lang.kitopiaex.utility.title",
         "return=lang.kitopiaex.utility.window", Id = "window.find")]
-    public nint Find([SelfInput] string title = "", CancellationToken ct = default)
+    public nint Find([SelfInput, Required] string title = "", CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         return Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().GetAllWindows()
