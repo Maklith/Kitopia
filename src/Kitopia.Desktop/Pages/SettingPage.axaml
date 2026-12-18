@@ -54,7 +54,7 @@
 
         <!-- 3. Category Filter Navigation (Tab / Pill bar) -->
         <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <StackPanel Name="CategoryTabsPanel" Orientation="Horizontal" Spacing="6" />
+            <StackPanel Name="CategoryTabsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,0,12" />
         </ScrollViewer>
 
         <!-- 4. Settings Content List -->

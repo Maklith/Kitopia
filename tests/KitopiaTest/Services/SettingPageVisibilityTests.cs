@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
@@ -62,6 +63,9 @@ public sealed class SettingPageVisibilityTests
                 page.LoadAllConfigs();
                 window.Show();
                 var tabs = page.FindControl<StackPanel>("CategoryTabsPanel")!.Children.OfType<Button>().ToArray();
+                var categoryScroll = tabs[0].FindAncestorOfType<ScrollViewer>()!;
+                var scrollBar = categoryScroll.GetVisualDescendants().OfType<ScrollBar>()
+                    .Single(bar => bar.Orientation == Avalonia.Layout.Orientation.Horizontal);
                 var card = page.GetLogicalDescendants().OfType<Border>().First(border =>
                     border.Child is StackPanel stack && stack.Children.Count == 3 &&
                     stack.Children[1] is Avalonia.Controls.Shapes.Rectangle);
@@ -120,6 +124,15 @@ public sealed class SettingPageVisibilityTests
                         vm.Email = "user@example.com";
                         vm.PrimaryRole = "User";
                         Dispatcher.UIThread.RunJobs();
+                        if (width == 640)
+                        {
+                            Assert.IsTrue(categoryScroll.ScrollBarMaximum.X > 0);
+                            Assert.IsTrue(scrollBar.IsVisible);
+                            window.MouseMove(scrollBar.TranslatePoint(new Point(30, scrollBar.Bounds.Height - 1), window)!.Value);
+                            Dispatcher.UIThread.RunJobs();
+                            var tabBottom = tabs[0].TranslatePoint(new Point(0, tabs[0].Bounds.Height), scrollBar)!.Value.Y;
+                            Assert.IsTrue(tabBottom <= 0, $"Category scrollbar overlaps the tabs by {tabBottom} DIP.");
+                        }
                         Assert.IsLessThanOrEqualTo(64.0, account.Bounds.Height,
                             $"Account strip must stay compact: {width}/{state}.");
                         var accountBorder = (Border)account.Content!;
