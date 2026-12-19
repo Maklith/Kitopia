@@ -908,8 +908,9 @@ public partial class SettingPage : UserControl
                                 VerticalAlignment = VerticalAlignment.Center
                             };
                             if (isStartupSetting)
-                            {
                                 SettingsExpander.IsEnabled = !_startupChangePending;
+                            if (isStartupSetting || configBase is KitopiaConfig && fieldInfo.Name == nameof(KitopiaConfig.allowSilentUpdates))
+                            {
                                 EventHandler<ConfigChangedArgs> updateToggle = (_, args) =>
                                 {
                                     if (args.Name == fieldInfo.Name)

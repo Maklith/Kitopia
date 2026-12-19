@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
+using Kitopia.Feature.Localization;
 using PluginCore;
 using Ursa.Controls;
 using Point = Avalonia.Point;
@@ -22,6 +23,47 @@ public sealed class ToastDialogInteractionTests
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
         .UseSkia();
+
+    [TestMethod]
+    [DataRow("zh-CN")]
+    [DataRow("en-US")]
+    public async Task UpdateToast_SilentOptInFitsToRightOfCancel(string language)
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(ToastDialogInteractionTests));
+        await session.Dispatch(() =>
+        {
+            var originalLanguage = Lang.Current.Language;
+            var card = new Kitopia.Desktop.Controls.ToastCard();
+            // 380px host minus padding, card margins and space for a scrollbar.
+            var window = new Window { Content = card, Width = 336, Height = 250 };
+            try
+            {
+                Lang.Current.UseLanguage(language);
+                var item = new ToastItemViewModel(Guid.NewGuid(), new ToastRequest
+                {
+                    Header = "Kitopia", Text = "1.1.0", ShowCloseButton = false
+                }, () => { });
+                foreach (var key in new[] { "download_and_update", "cancel", "allow_silent_updates" })
+                    item.Actions.Add(new ToastActionViewModel(Lang.Get("lang.kitopia." + key), item.Actions.Count == 0, () => { }));
+                card.DataContext = item;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("toast-action")).ToArray();
+                Assert.HasCount(3, buttons);
+                var cancel = buttons[1].TranslatePoint(default, card)!.Value;
+                var optIn = buttons[2].TranslatePoint(default, card)!.Value;
+                Assert.AreEqual(cancel.Y, optIn.Y);
+                Assert.IsTrue(optIn.X >= cancel.X + buttons[1].Bounds.Width);
+                Assert.IsTrue(buttons[2].Bounds.Width > 0 && optIn.X + buttons[2].Bounds.Width <= card.Bounds.Width);
+            }
+            finally
+            {
+                window.Close();
+                Lang.Current.UseLanguage(originalLanguage);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
 
     [TestMethod]
     [DataRow(false)]

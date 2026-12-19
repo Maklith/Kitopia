@@ -48,7 +48,6 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
     {
         CleanupExpiredLogFiles();
         services.GetRequiredService<IToastService>().Init();
-        _ = RunPeriodicUpdateChecksAsync();
 
         services.GetRequiredService<IHotKetImpl>().Init();
         logger.Debug("注册热键管理器完成");
@@ -106,6 +105,7 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         }
 
         appService.Init();
+        _ = RunPeriodicUpdateChecksAsync();
         _ = InitializeSearchIndexAsync();
     }
 

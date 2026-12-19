@@ -9,6 +9,8 @@ using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Feature.Downloads;
 using PluginCore;
@@ -278,6 +280,75 @@ public sealed class GitHubUpdateServiceTests
         }
     }
 
+    [TestMethod]
+    [DataRow(false, false, null)]
+    [DataRow(false, false, 0)]
+    [DataRow(false, false, 1)]
+    [DataRow(false, false, 2)]
+    [DataRow(true, false, null)]
+    [DataRow(true, true, 1)]
+    public async Task CheckUpdate_OnlyExplicitOptInPersistsAndBackgroundUpdatesSilently(
+        bool enabled, bool manual, int? button)
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        byte[] content = [1, 2, 3];
+        var handler = new ArtifactResponseHandler(fixture, CreateClientManifest("1.1.0", content), content);
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast { Button = button };
+        var shell = new RecordingShell { FailLaunch = true };
+        using var services = new ServiceCollection()
+            .AddSingleton<IToastService>(toast)
+            .AddSingleton<IDesktopShell>(shell)
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
+            .BuildServiceProvider();
+        var config = JsonSerializer.Deserialize<KitopiaConfig>("{}", ConfigManger.DefaultOptions)!;
+        Assert.IsFalse(config.allowSilentUpdates);
+        config.allowSilentUpdates = enabled;
+        config.createShortcutsOnUpdate = enabled;
+        config.Name = $"TestSilentUpdate-{Guid.NewGuid():N}";
+        var path = KitopiaPaths.GetConfigFilePath(config.Name);
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = config, [config.Name] = config };
+        ServiceManager.Version = "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var keepChecking = await new ApplicationService().CheckUpdate(manual);
+            Assert.AreEqual(button != 1, keepChecking);
+            if (enabled && !manual) Assert.IsEmpty(toast.Requests);
+            else
+            {
+                var offer = toast.Requests.Single();
+                Assert.IsNull(offer.CloseAction);
+                Assert.HasCount(enabled ? 2 : 3, offer.Actions);
+                Assert.AreEqual(Lang.Get("lang.kitopia.download_and_update"), offer.Actions[0].Text);
+                Assert.AreEqual(Lang.Get("lang.kitopia.cancel"), offer.Actions[1].Text);
+                if (!enabled) Assert.AreEqual(Lang.Get("lang.kitopia.allow_silent_updates"), offer.Actions[^1].Text);
+            }
+            Assert.AreEqual(enabled || button == 2, config.allowSilentUpdates);
+            Assert.AreEqual(button == 2, File.Exists(path));
+            if (button == 2)
+                Assert.IsTrue(JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!.allowSilentUpdates);
+            Assert.AreEqual(button == 0, toast.ProgressShown);
+            if (button is 0 or 2 || enabled && !manual)
+            {
+                Assert.AreEqual(enabled ? "--silent" : "--silent --no-shortcuts", shell.Arguments);
+                Assert.IsTrue(shell.WasLockedDuringOpen);
+                Assert.AreEqual(NotificationType.Error, toast.Notifications.Last());
+            }
+            else Assert.IsNull(handler.ContentRequestUri);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+            File.Delete(path);
+        }
+    }
+
     private static ArtifactManifest CreateClientManifest(string version, byte[] bytes)
     {
         var cleanVersion = version.StartsWith('v') || version.StartsWith('V') ? version[1..] : version;
@@ -346,6 +417,7 @@ public sealed class GitHubUpdateServiceTests
         public string? OpenedPath { get; private set; }
         public string? Arguments { get; private set; }
         public bool WasLockedDuringOpen { get; private set; }
+        public bool FailLaunch { get; init; }
 
         public void Open(string path, string? arguments = "", string? workingDirectory = "")
         {
@@ -359,14 +431,17 @@ public sealed class GitHubUpdateServiceTests
             {
                 WasLockedDuringOpen = true;
             }
+            if (FailLaunch) throw new IOException("Simulated installer launch failure");
         }
 
         public void RunAsAdmin(string path, string arguments = "") => throw new NotSupportedException();
         public void OpenFolderAndSelect(string path) => throw new NotSupportedException();
     }
 
-    private sealed class RecordingToast : IToastService
+    private sealed class RecordingToast : IToastService, IToastProgressHandle
     {
+        public int? Button { get; init; }
+        public bool ProgressShown { get; private set; }
         public List<NotificationType> Notifications { get; } = [];
         public List<ToastRequest> Requests { get; } = [];
         public void Init() { }
@@ -379,10 +454,19 @@ public sealed class GitHubUpdateServiceTests
         public Task Show(ToastRequest request, Window? dialogWindow = null)
         {
             Requests.Add(request);
+            if (Button is int button) request.Actions[button].Callback!();
             return Show(request.Header, request.Text, request.NotificationType, dialogWindow);
         }
         public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false) => throw new NotSupportedException();
+            double initialProgress = 0, bool isIndeterminate = false)
+        {
+            ProgressShown = true;
+            return this;
+        }
+        public void Update(double? progress, string? text, string? header, bool? isIndeterminate) { }
+        public void Complete(string? text, string? header, TimeSpan? autoCloseDelay) { }
+        public void Fail(string? text, string? header, TimeSpan? autoCloseDelay) => Notifications.Add(NotificationType.Error);
+        public void Close() { }
         public bool HasUnreadSuppressedNotifications() => false;
         public bool TryOpenLatestSuppressedNotification() => false;
         public bool ShowSuppressedNotificationCenter() => false;

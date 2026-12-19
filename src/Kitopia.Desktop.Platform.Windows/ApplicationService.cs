@@ -83,62 +83,82 @@ public partial class ApplicationService : IApplicationService {
     }
 
     public async Task<bool> CheckUpdate(bool toastIfNoUpdate) {
-        bool continueUpdate = true;
         var updates = ServiceManager.Services.GetRequiredService<GitHubUpdateService>();
+        var toast = ServiceManager.Services.GetRequiredService<IToastService>();
         var (succeeded, update) = await updates.CheckForUpdatesAsync();
-        if (update is not null) {
-            var latestVersion = update.Version;
-            Logger.Information("发现新版本:{Version}", latestVersion);
-            var releaseNotes = await TranslateReleaseNotesAsync(update.ReleaseNotes);
-            var dialog = new DialogContent {
-                Title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", latestVersion),
-                Content = Lang.Format("lang.kitopia.messages.new_version_value_is_available_download_now_release_notes_value", latestVersion, releaseNotes ?? Lang.Get("lang.kitopia.no_release_notes")),
-                PrimaryButtonText = Lang.Get("lang.kitopia.download_and_update"),
-                SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-                PrimaryAction = async void () => {
-                    IToastProgressHandle? progressToast = null;
-                    try {
-                        var toastService = ServiceManager.Services.GetService<IToastService>()!;
-                        progressToast = toastService.ShowProgress("更新", "开始下载更新...", NotificationType.Information);
-                        var lastProgress = -1;
-                        var installerArguments = ConfigManger.Config.createShortcutsOnUpdate
-                            ? "--silent"
-                            : "--silent --no-shortcuts";
-                        await updates.DownloadAndLaunchAsync(update, ServiceManager.Services.GetRequiredService<IDesktopShell>(),
-                            installerArguments, (downloaded, _) => {
-                                var progress = (int)((double)downloaded / update.FileSize * 100);
-                                if (progress <= lastProgress) return;
-                                lastProgress = progress;
-                                progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
-                            });
-                        progressToast.Complete("下载完成，正在启动安装程序...");
-                        await Task.Delay(2000);
-                        await ExitAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception ex) {
-                        Logger.Error(ex, "更新失败");
-                        if (progressToast is not null) {
-                            progressToast.Fail(Lang.Format("lang.kitopia.messages.download_failed_value", ex.Message), "更新失败");
-                        }
-                        else {
-                            _ =ServiceManager.Services.GetService<IToastService>()!
-                                .Show(Lang.Get("lang.kitopia.update_failed"), Lang.Format("lang.kitopia.messages.download_failed_value", ex.Message), NotificationType.Error);
-                        }
-                    }
-                },
-                CloseAction = () => { continueUpdate = false; },
-                SecondaryAction = () => { continueUpdate = false; }
-            };
-            await ServiceManager.Services.GetService<IToastService>()!.Show(dialog.ToToastRequest());
-        }
-        else {
-            if (succeeded && toastIfNoUpdate) {
-                var toastService = ServiceManager.Services.GetService<IToastService>()!;
-                await toastService.Show(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
-            }
+        if (update is null) {
+            if (succeeded && toastIfNoUpdate)
+                await toast.Show(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
+            return true;
         }
 
-        return continueUpdate;
+        Logger.Information("发现新版本:{Version}", update.Version);
+        var config = ConfigManger.Config;
+        var silent = config.allowSilentUpdates && !toastIfNoUpdate;
+        if (!silent) {
+            var releaseNotes = await TranslateReleaseNotesAsync(update.ReleaseNotes);
+            var offerSilent = !config.allowSilentUpdates;
+            var installOnce = false;
+            var cancelled = false;
+            var dialog = new DialogContent {
+                Title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", update.Version),
+                Content = Lang.Format(offerSilent ? "lang.kitopia.silent_update_prompt"
+                    : "lang.kitopia.messages.new_version_value_is_available_download_now_release_notes_value",
+                    update.Version, releaseNotes ?? Lang.Get("lang.kitopia.no_release_notes")),
+                PrimaryButtonText = Lang.Get("lang.kitopia.download_and_update"),
+                PrimaryAction = () => installOnce = true,
+                SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
+                SecondaryAction = () => cancelled = true,
+                CloseButtonText = offerSilent ? Lang.Get("lang.kitopia.allow_silent_updates") : null,
+                CloseAction = () => {
+                    if (!config.allowSilentUpdates) {
+                        config.allowSilentUpdates = true;
+                        try {
+                            ConfigManger.Save(config.Name);
+                        }
+                        catch (Exception ex) {
+                            config.allowSilentUpdates = false;
+                            Logger.Error(ex, "保存静默更新设置失败");
+                            return;
+                        }
+                        config.OnConfigChanged(this, nameof(config.allowSilentUpdates), true);
+                    }
+                    silent = true;
+                }
+            };
+            await toast.Show(dialog.ToToastRequest());
+            if (cancelled) return false;
+            if (!installOnce && !silent) return true;
+        }
+
+        IToastProgressHandle? progressToast = null;
+        try {
+            if (!silent)
+                progressToast = toast.ShowProgress(Lang.Get("lang.kitopia.update"),
+                    Lang.Get("lang.kitopia.update_download_started"), NotificationType.Information);
+            var lastProgress = -1;
+            var installerArguments = config.createShortcutsOnUpdate ? "--silent" : "--silent --no-shortcuts";
+            await updates.DownloadAndLaunchAsync(update, ServiceManager.Services.GetRequiredService<IDesktopShell>(),
+                installerArguments, progressToast is null ? null : (downloaded, _) => {
+                    var progress = (int)((double)downloaded / update.FileSize * 100);
+                    if (progress <= lastProgress) return;
+                    lastProgress = progress;
+                    progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
+                });
+            if (progressToast is not null) {
+                progressToast.Complete(Lang.Get("lang.kitopia.update_launching_installer"));
+                await Task.Delay(2000);
+            }
+            await ExitAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            Logger.Error(ex, "更新失败");
+            var title = Lang.Get("lang.kitopia.update_failed");
+            var message = Lang.Format("lang.kitopia.messages.download_failed_value", ex.Message);
+            if (progressToast is not null) progressToast.Fail(message, title);
+            else _ = toast.Show(title, message, NotificationType.Error);
+        }
+        return true;
     }
 
     internal static async Task<string?> TranslateReleaseNotesAsync(

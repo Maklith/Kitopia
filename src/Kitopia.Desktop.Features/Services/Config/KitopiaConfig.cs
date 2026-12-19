@@ -558,6 +558,9 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.create_shortcuts_on_update", "lang.kitopia.create_desktop_and_start_menu_shortcuts_when_updating", 0xF4EC, ConfigFieldType.布尔)]
     public bool createShortcutsOnUpdate = false;
 
+    [ConfigField("lang.kitopia.allow_silent_updates", "lang.kitopia.allow_silent_updates_description", 0xF191, ConfigFieldType.布尔)]
+    public bool allowSilentUpdates = false;
+
     [ConfigField("lang.kitopia.allow_prerelease_updates", "lang.kitopia.allow_prerelease_updates_description", 0xF1D8, ConfigFieldType.布尔)]
     public bool allowPrereleaseUpdates = false;
 
