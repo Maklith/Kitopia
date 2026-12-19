@@ -100,17 +100,34 @@ public partial class CustomScenario
     }
 
     private static bool Exited(IEnumerable<ScenarioNodeBase> completed) => completed.Any(node =>
-        node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Stop or ScenarioMethodType.Return });
+        node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Stop or ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn });
 
     // Policy belongs to the host, never to a saved graph. All nested bodies share this phase's budget.
-    private sealed class ExecutionPhase(Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners, int remaining)
+    private sealed class ExecutionPhase(Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners, CustomScenario program,
+        Dictionary<string, HashSet<ScenarioNodeBase>> functions, int remaining)
     {
         internal Dictionary<ScenarioNodeBase, ScenarioMethodNode> Owners { get; } = owners;
+        internal CustomScenario Program { get; } = program;
+        internal Dictionary<string, HashSet<ScenarioNodeBase>> Functions { get; } = functions;
+        internal ExecutionPhase? Root { get; }
+        internal int Depth { get; }
+        internal bool InParallel { get; }
+        internal object? Argument { get; }
+        internal object? Result { get; set; }
+
+        internal ExecutionPhase(ExecutionPhase caller, Dictionary<ScenarioNodeBase, ScenarioMethodNode> scopedOwners,
+            object? argument, bool parallel) : this(scopedOwners, caller.Program, caller.Functions, 0)
+        {
+            Root = caller.Root ?? caller;
+            Depth = caller.Depth + 1;
+            InParallel = parallel || caller.InParallel;
+            Argument = argument;
+        }
 
         internal void EnterBody()
         {
-            if (remaining == 0) throw new ScenarioLimitException(Lang.Get("lang.kitopia.flow.quotaExceeded"));
-            remaining--;
+            if (Interlocked.Decrement(ref remaining) < 0)
+                throw new ScenarioLimitException(Lang.Get("lang.kitopia.flow.quotaExceeded"));
         }
     }
 
@@ -149,13 +166,13 @@ public partial class CustomScenario
             // Lazily evaluated external dependencies survive the next iteration, including their images.
             foreach (var node in completed)
                 if ((owners.GetValueOrDefault(node) != loop || node is ScenarioMethodNode
-                        { ScenarioMethod.Type: ScenarioMethodType.Return or ScenarioMethodType.Stop }) && outer.Add(node))
+                        { ScenarioMethod.Type: ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn or ScenarioMethodType.Stop }) && outer.Add(node))
                     executed.Add(node);
             ReleaseRunImages(outer);
         }
         async Task<bool> RunBody(int iteration)
         {
-            phase.EnterBody();
+            (phase.Root ?? phase).EnterBody();
             var index = kind == ScenarioMethodType.ForEach ? 2 : 1;
             outputs[index].InputObject.Value = iteration;
             loop.PublishOutputs(outputs.Skip(1).Take(index), Connections);
@@ -164,7 +181,7 @@ public partial class CustomScenario
                 await ExecuteBranchAsync(loop, inputs, token, outer, phase, loop, completed).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 return !completed.Any(node => node is ScenarioMethodNode { ScenarioMethod.Type:
-                    ScenarioMethodType.Break or ScenarioMethodType.Return or ScenarioMethodType.Stop });
+                    ScenarioMethodType.Break or ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn or ScenarioMethodType.Stop });
             }
             finally { FinishIteration(); }
         }

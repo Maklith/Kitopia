@@ -1,0 +1,172 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+             xmlns:local="clr-namespace:Kitopia.Desktop.Windows.TaskEditors"
+             xmlns:scenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
+             xmlns:vm="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
+             xmlns:ctr="clr-namespace:Kitopia.Desktop.Converter.TaskEditor"
+             x:Class="Kitopia.Desktop.Windows.TaskEditors.DebugPanel" x:DataType="vm:TaskEditorViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.meta">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="ToggleButton.row">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="ToggleButton.row:pointerover, ToggleButton.row.Section">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeNeutralBackground}" />
+        </Style>
+        <Style Selector="ToggleButton.row TextBlock:not(.meta), local|NodePreviewTip TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="ToggleButton.row.Section TextBlock:not(.meta)">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeNeutralForeground}" />
+        </Style>
+        <Style Selector="ToggleButton.row.changed">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        </Style>
+        <Style Selector="PathIcon.arrow.open">
+            <Setter Property="RenderTransform" Value="rotate(90deg)" />
+        </Style>
+        <Style Selector="PathIcon.arrow">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeNeutralForeground}" />
+            <Setter Property="Data" Value="M2,0 L8,5 2,10 0,8 4,5 0,2 Z" />
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="10" />
+        </Style>
+    </UserControl.Styles>
+    <Border Theme="{DynamicResource KitopiaCard}" Padding="10">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
+            <StackPanel Spacing="5">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Text="{DynamicResource lang.kitopia.editor.watch}" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" Name="InspectResult" Theme="{DynamicResource KitopiaStandardButton}"
+                            Padding="8,4" IsVisible="{Binding CanInspectResult}" Content="{DynamicResource lang.kitopia.editor.debug_inspect}"
+                            ToolTip.Tip="{DynamicResource lang.kitopia.editor.debug_hint}"
+                            Command="{Binding ResumeDebugCommand}" CommandParameter="{x:Static scenario:ScenarioDebugAction.InspectResult}" />
+                </Grid>
+                <Button Name="LocateCurrent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        Padding="8,5" Background="{DynamicResource KitopiaPrimaryLightBrush}"
+                        Tag="{Binding DebugWatch.CanvasNode}" Click="Locate" IsVisible="{Binding IsDebugPaused}">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding DebugWatch.Location}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding DebugWatch.Location}" />
+                        <TextBlock Classes="meta" Text="{Binding DebugWatch.Visit}" />
+                    </StackPanel>
+                </Button>
+                <CheckBox Name="RevealText" IsVisible="{Binding IsDebugPaused}" MinHeight="24" IsChecked="{Binding ShowDebugText, Mode=TwoWay}"
+                          Content="{DynamicResource lang.kitopia.editor.reveal_text}" />
+                <TextBlock Classes="meta" TextWrapping="Wrap" Text="{DynamicResource lang.kitopia.editor.debug_hint}" />
+            </StackPanel>
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="meta" IsVisible="{Binding !IsDebugPaused}" Text="{DynamicResource lang.kitopia.editor.debug_running}" />
+                    <StackPanel IsVisible="{Binding IsDebugPaused}" Spacing="4">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <TextBlock Classes="meta" VerticalAlignment="Center" Text="{DynamicResource lang.kitopia.editor.debug_stack}" />
+                            <TextBlock Name="MainFrame" Grid.Column="1" IsVisible="{Binding !HasDebugCallers}"
+                                       Foreground="{DynamicResource SemiColorText0}" Text="{DynamicResource lang.kitopia.editor.debug_main}" />
+                            <ComboBox Name="Frames" Grid.Column="1" HorizontalAlignment="Stretch" MinHeight="28" IsVisible="{Binding HasDebugCallers}"
+                                      ItemsSource="{Binding DebugFrames}" SelectedIndex="{Binding DebugFrame, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Text="{Binding}" Foreground="{DynamicResource SemiColorText0}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock Classes="meta" IsVisible="{Binding DebugWatch.Empty}" Text="{DynamicResource lang.kitopia.editor.debug_empty}" />
+                        <ItemsControl Name="DebugValues" ItemsSource="{Binding DebugWatch.Groups}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="scenario:DebugGroup">
+                                    <StackPanel Margin="0,3">
+                                        <ToggleButton Name="GroupHeader" Classes="row Section" IsChecked="True">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                                <PathIcon Classes="arrow" Classes.open="{Binding #GroupHeader.IsChecked}" />
+                                                <TextBlock Name="GroupTitle" Grid.Column="1" FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap" />
+                                                <TextBlock Grid.Column="2" Classes="meta" Text="{Binding Values.Count}" />
+                                            </Grid>
+                                        </ToggleButton>
+                                        <ItemsControl ItemsSource="{Binding Values}" IsVisible="{Binding #GroupHeader.IsChecked}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="scenario:DebugValue">
+                                                    <StackPanel>
+                                                        <ToggleButton Name="ValueRow" Classes="row" Classes.changed="{Binding Changed}" IsChecked="True">
+                                                            <Grid ColumnDefinitions="Auto,2*,3*,Auto" ColumnSpacing="6" RowDefinitions="Auto,Auto">
+                                                                <Ellipse Width="7" Height="7" Fill="{Binding Type, Converter={x:Static ctr:NodeTypeNameConverter.PortBrush}}" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                                                <TextBlock Grid.Column="2" Classes="meta" Text="{Binding TypeName}" IsVisible="{Binding #ValueRow.IsChecked}" />
+                                                                <TextBlock Grid.Column="2" Text="{Binding Preview.Display}" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                           IsVisible="{Binding !#ValueRow.IsChecked}" TextWrapping="Wrap" />
+                                                                <PathIcon Grid.Column="3" Classes="arrow" Classes.open="{Binding #ValueRow.IsChecked}" />
+                                                                <TextBlock Name="Change" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" IsVisible="{Binding Changed}"
+                                                                           FontWeight="SemiBold" Text="{Binding Change}" TextWrapping="Wrap" />
+                                                            </Grid>
+                                                        </ToggleButton>
+                                                        <Border IsVisible="{Binding #ValueRow.IsChecked}" Background="{DynamicResource KitopiaPopoverCanvasBrush}"
+                                                                Padding="6,3" CornerRadius="5">
+                                                            <StackPanel Spacing="2">
+                                                                <TextBlock Classes="meta" TextWrapping="Wrap" Text="{Binding Source}" IsVisible="{Binding Source, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                                                                    <Border Width="14" Height="14" CornerRadius="3" IsVisible="{Binding Preview.Swatch, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                                        <Border.Background><SolidColorBrush Color="{Binding Preview.Swatch}" /></Border.Background>
+                                                                    </Border>
+                                                                    <ScrollViewer Grid.Column="1" MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
+                                                                        <local:NodePreviewTip Snapshot="{Binding Preview}" Expanded="True" IsVisible="{Binding #ValueRow.IsChecked}" />
+                                                                    </ScrollViewer>
+                                                                    <Button Grid.Column="2" Padding="5,2" MinHeight="22" FontSize="12" VerticalAlignment="Top" IsVisible="{Binding Preview.CanCopy}" Click="Copy"
+                                                                            Content="{DynamicResource lang.kitopia.copy}" ToolTip.Tip="{DynamicResource lang.kitopia.editor.debug_copy_preview}" />
+                                                                </Grid>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel IsVisible="{Binding !!Breakpoints.Length}" Spacing="3">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <ToggleButton Classes="row Section" Name="BreakpointHeader" IsChecked="True">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <PathIcon Classes="arrow" Classes.open="{Binding #BreakpointHeader.IsChecked}" />
+                                    <TextBlock FontWeight="SemiBold" Text="{DynamicResource lang.kitopia.editor.debug_breakpoints}" />
+                                    <TextBlock Classes="meta" Text="{Binding Breakpoints.Length}" />
+                                </StackPanel>
+                            </ToggleButton>
+                            <Button Grid.Column="1" Command="{Binding ClearBreakpointsCommand}" Padding="8,3" Content="{DynamicResource lang.kitopia.clear}" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Breakpoints}" IsVisible="{Binding #BreakpointHeader.IsChecked}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="scenario:ScenarioNodeBase">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                        <CheckBox Name="BreakpointEnabled" IsChecked="{Binding !BreakpointDisabled, Mode=TwoWay}" MinHeight="28" />
+                                        <Button Grid.Column="1" Padding="6,3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                Background="Transparent" Tag="{Binding}" Click="Locate">
+                                            <TextBlock Text="{lang:Lang Value={Binding Title}}" TextTrimming="CharacterEllipsis" />
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="2" IsVisible="{Binding IsDebugPaused}" Spacing="2">
+                <TextBlock Classes="meta" Text="{Binding DebugWatch.Iteration}" IsVisible="{Binding DebugWatch.Iteration, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Classes="meta" Text="{Binding DebugWatch.Statistics}" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

@@ -40,7 +40,52 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Graph))]
     private ScenarioModel _scenario = ScenarioGraphEditing.Create();
-    [ObservableProperty] private bool _isPreview;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEdit))] private bool _isPreview;
+    private ScenarioDebugger? _debugger;
+    public bool IsDebugging => _debugger != null;
+    public bool CanEdit => !IsPreview && !IsDebugging;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsDebugPaused), nameof(CanInspectResult))]
+    private ScenarioNodeBase? _debugNode;
+    [ObservableProperty] private bool _showDebugText;
+    [ObservableProperty] private int _debugFrame = -1;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDebugCallers))] private string[] _debugFrames = [];
+    public bool HasDebugCallers => DebugFrames.Length > 1;
+    [ObservableProperty] private ScenarioInspection? _debugWatch;
+    public bool IsDebugPaused => DebugNode != null;
+    public bool CanInspectResult => IsDebugPaused && DebugFrame == 0 && _debugger is { IsResult: false };
+    public ScenarioNodeBase[] Breakpoints => Graph.Nodes.Where(n => n.HasBreakpoint).ToArray();
+
+    partial void OnDebugNodeChanged(ScenarioNodeBase? oldValue, ScenarioNodeBase? newValue)
+    {
+        if (oldValue != null) oldValue.IsDebugCurrent = false;
+        if (newValue != null) newValue.IsDebugCurrent = true;
+        DebugFrames = newValue == null ? [] : _debugger?.Frames().ToArray() ?? [];
+        // Match the selector's empty state so that the next pause always selects frame zero
+        // after replacing ItemsSource, even on consecutive stops at the same depth.
+        DebugFrame = newValue == null ? -1 : 0;
+        if (newValue == null) DebugWatch = null;
+    }
+
+    partial void OnDebugFrameChanged(int value)
+    {
+        if (value < 0 || !IsDebugPaused) return;
+        DebugWatch = _debugger?.Watch(ShowDebugText, value);
+        OnPropertyChanged(nameof(CanInspectResult));
+    }
+
+    partial void OnShowDebugTextChanged(bool value)
+    {
+        if (IsDebugPaused) DebugWatch = _debugger?.Watch(value, DebugFrame);
+    }
+
+    [RelayCommand]
+    private void ClearBreakpoints()
+    {
+        foreach (var node in Breakpoints) node.HasBreakpoint = false;
+        OnPropertyChanged(nameof(Breakpoints));
+    }
+
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
     public IReadOnlyDictionary<string, string> Dependencies => IsPreview
@@ -78,7 +123,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     public ObservableDictionary<string, CustomScenarioValue> ManualInputs { get; } = new();
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(VerifyNodeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(VerifyNodeCommand), nameof(StartDebugCommand))]
     private bool _canRunManually = true;
 
     public sealed partial class ActionSurfaceOption(ActionSurface surface, string label) : ObservableObject
@@ -134,6 +179,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 {
                     return;
                 }
+                if (e.Name is nameof(ScenarioNodeBase.HasBreakpoint) or nameof(ScenarioNodeBase.IsDebugCurrent)) return;
                 if (e.ConnectorItem != null && e.Name == nameof(ConnectorItem.IsConnected)) return;
                 if (Dispatcher.UIThread.CheckAccess()) ApplyChange();
                 else Dispatcher.UIThread.Post(ApplyChange);
@@ -264,20 +310,81 @@ public partial class TaskEditorViewModel : ObservableRecipient
         OnPropertyChanged(nameof(ScenarioMethodCategoryGroup));
     }
 
+    private bool PrepareManualRun()
+    {
+        if (!CanEdit || !CanRunManually || Scenario.IsRunning || !SaveScenario()) return false;
+        IsModified = false;
+        OnPropertyChanged(nameof(IsSaveInLocal));
+        return true;
+    }
+
     [RelayCommand(CanExecute = nameof(CanRunManually))]
     private async Task VerifyNode(CancellationToken cancellationToken)
     {
-        if (!CanRunManually || !SaveScenario()) return;
-        IsModified = false;
-        OnPropertyChanged(nameof(IsSaveInLocal));
+        if (!PrepareManualRun()) return;
         await ServiceManager.Services.GetRequiredService<ActionRegistry>()
             .RunScenarioManuallyAsync(Scenario, cancellationToken);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRunManually))]
+    private async Task StartDebug(CancellationToken cancellationToken)
+    {
+        if (VerifyNodeCommand.IsRunning || !PrepareManualRun()) return;
+        var scenario = Scenario;
+        var session = new ScenarioDebugger(async () =>
+            await Dispatcher.UIThread.InvokeAsync(() => { DebugNode = null; }));
+        if (!scenario.Nodes.Any(node => node.HasBreakpoint && !node.BreakpointDisabled)) session.Pause();
+        OnPropertyChanged(nameof(Breakpoints));
+        session.Paused += OnPaused;
+        _debugger = session;
+        OnPropertyChanged(nameof(IsDebugging));
+        OnPropertyChanged(nameof(CanEdit));
+        Task? run = null;
+        try
+        {
+            await ServiceManager.Services.GetRequiredService<ActionRegistry>().RunScenarioManuallyAsync(
+                scenario, cancellationToken, inputs => run = session.RunAsync(scenario, inputs, cancellationToken));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            // RunCoreAsync reports execution failures. Input collection and validation happen earlier.
+            if (run == null) ServiceManager.Services.GetService<IToastService>()?.Show(
+                Lang.Get("lang.kitopia.editor.debug"), error.Message);
+        }
+        finally
+        {
+            session.Paused -= OnPaused;
+            DebugNode = null;
+            ShowDebugText = false;
+            _debugger = null;
+            OnPropertyChanged(nameof(IsDebugging));
+            OnPropertyChanged(nameof(CanEdit));
+        }
+
+        void OnPaused(ScenarioNodeBase node) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_debugger == session && session.IsPaused && !cancellationToken.IsCancellationRequested)
+                DebugNode = node;
+        });
+    }
+
+    [RelayCommand]
+    private void PauseDebug() => _debugger?.Pause();
+
+    [RelayCommand]
+    private void ResumeDebug(ScenarioDebugAction action)
+    {
+        if (DebugNode == null || action == ScenarioDebugAction.InspectResult && !CanInspectResult) return;
+        DebugNode = null;
+        _debugger?.Resume(action);
     }
 
     [RelayCommand]
     private void StopCustomScenario()
     {
-        Scenario.Stop();
+        if (IsDebugging) StartDebugCommand.Cancel();
+        else Scenario.Stop();
     }
 
     [RelayCommand]
@@ -509,6 +616,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             edge.Source == connection.Source || edge.Target == connection.Source);
         connection.Target.IsConnected = graph.Connections.Any(edge =>
             edge.Source == connection.Target || edge.Target == connection.Target);
+        ScenarioGraph.InferTypes(graph);
     }
 
 
@@ -926,7 +1034,12 @@ public partial class TaskEditorViewModel : ObservableRecipient
             {
                 AutoTriggers = Scenario.AutoTriggers, Values = Scenario.Values, TempValue = Scenario.TempValue
             };
-            CopyGraph(Scenario, draft, SplitConnection);
+            ScenarioGraph.CopyGraph(Scenario, draft, SplitConnection);
+            foreach (var (original, copy) in Scenario.Nodes.Zip(draft.Nodes))
+            {
+                copy.HasBreakpoint = original.HasBreakpoint;
+                copy.BreakpointDisabled = original.BreakpointDisabled;
+            }
             _graphDraft = draft;
             OnPropertyChanged(nameof(Graph));
         }
@@ -935,29 +1048,6 @@ public partial class TaskEditorViewModel : ObservableRecipient
             if (!_autoCreatedInputNames.Contains(name)) ManualInputs.Add(name, value);
         SynchronizeEntryPorts(Graph, InputValues, _autoCreatedInputNames);
         if (_graphDraft != null) _graphDraft.InputValue = InputValues;
-    }
-
-    internal static void CopyGraph(ScenarioModel source, ScenarioModel draft, Action<ConnectionItem, Point>? split)
-    {
-        var ports = new Dictionary<ConnectorItem, ConnectorItem>();
-        foreach (var node in source.Nodes)
-        {
-            var copy = node.Copy();
-            draft.Nodes.Add(copy);
-            if (node is ScenarioMethodNode method && copy is ScenarioMethodNode edited)
-            {
-                foreach (var pair in method.Input.Zip(edited.Input)) ports.Add(pair.First, pair.Second);
-                foreach (var pair in method.Output.Zip(edited.Output)) ports.Add(pair.First, pair.Second);
-            }
-            else if (node is KnotNodeViewModel knot && copy is KnotNodeViewModel editedKnot)
-                ports.Add(knot.Connector, editedKnot.Connector);
-        }
-        foreach (var edge in source.Connections)
-        {
-            var copy = new ConnectionItem { Source = ports[edge.Source], Target = ports[edge.Target] };
-            if (split != null) copy.Init(split);
-            draft.Connections.Add(copy);
-        }
     }
 
     internal static void SynchronizeEntryPorts(ScenarioModel graph,
@@ -1008,6 +1098,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private void Window_Closed(object? sender, EventArgs e)
     {
+        if (IsDebugging) StartDebugCommand.Cancel();
         _graphDraft?.Dispose();
         if (_registry is not null) _registry.ActionsChanged -= ActionsChanged;
         Scenario.Values.CollectionChanged -= VariablesChanged;
@@ -1025,10 +1116,11 @@ public partial class TaskEditorViewModel : ObservableRecipient
     public void ReloadScenario(CancelEventArgs e)
     {
         if (IsPreview) return;
+        if (IsDebugging) StartDebugCommand.Cancel();
         if (IsModified)
         {
             e.Cancel = true;
-            Scenario.Stop();
+            if (!IsDebugging) Scenario.Stop();
             var dialog = new DialogContent
             {
                 Content = Lang.Get("lang.kitopia.exit_without_saving_changes"),
@@ -1089,6 +1181,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         var connectionItem = new ConnectionItem { Source = source, Target = target };
         if (split != null) connectionItem.Init(split);
         graph.Connections.Add(connectionItem);
+        ScenarioGraph.InferTypes(graph);
         return true;
     }
 

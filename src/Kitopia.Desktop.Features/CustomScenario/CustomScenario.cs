@@ -440,6 +440,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             connectorItem.InputObjectHandler = (_, change) => {
                 // Only self-input values are persisted; connected inputs receive transient results.
                 if (change.PropertyName == nameof(CustomScenarioValue.Value) && !connectorItem.InputObject.IsSelf) return;
+                if (methodNode.ScenarioMethod?.Type is ScenarioMethodType.Expression or ScenarioMethodType.Record or ScenarioMethodType.DictionaryGet)
+                    ScenarioGraph.InferTypes(this);
                 WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg {
                     Type = 0, Name = nameof(ConnectorItem.InputObject), ConnectorItem = connectorItem,
                     ScenarioMethodNode = connectorItem.Source as ScenarioMethodNode,
@@ -465,7 +467,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
 
     private void CustomScenarioPropertyChangedEventHandler(object? s, PropertyChangedEventArgs e) {
-        if (e.PropertyName is nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
+        if (e.PropertyName is nameof(ScenarioNodeBase.BreakpointDisabled) or nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
             nameof(ScenarioMethodNode.HasAdvanced) or nameof(ConnectorItem.Anchor) or
             nameof(ScenarioNodeBase.Status) or nameof(ScenarioNodeBase.RunError) or nameof(ConnectorItem.IsNotUsed) or
             nameof(IsRunning) or nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
@@ -687,9 +689,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             return false;
         }
 
+        ScenarioGraph.InferTypes(this);
+        if (error == null && Connections.Any(edge => edge.Source.EffectiveType != edge.Source.InputObject.SerializeType &&
+            !ScenarioGraph.CanConnect(edge.Source, edge.Target))) error = Lang.Get("lang.kitopia.type_mismatch");
         // Keep the first graph diagnostic while refreshing input errors on every usable graph.
         if (error is null && GetIterationOwners() is null)
             error = Lang.Get("lang.kitopia.nodes.for_each.scope");
+        if (error is null && Functions() == null) error = Lang.Get("lang.kitopia.flow.functionScope");
         if (error is null && !VerifyDependencies()) error = InitError;
         foreach (var node in Nodes)
         {
@@ -805,12 +811,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         if (initialized is not null)
             foreach (var node in initialized.OfType<ScenarioMethodNode>())
                 foreach (var output in node.Output)
-                    if (output.RuntimeValue is ScreenCaptureResult { Source: { } source }) retained!.Add(source);
+                    retained!.UnionWith(ScenarioData.Images(output.RuntimeValue));
 
         foreach (var variable in Values.Values.Concat(TempValue.Values)) {
-            if (variable.Value is not ScreenCaptureResult { Source: { } source } || !_runImages.Contains(source)) continue;
-            if (retained is null) variable.Value = null;
-            else retained.Add(source);
+            var images = ScenarioData.Images(variable.Value);
+            if (retained != null) retained.UnionWith(images);
+            else if (images.Any(_runImages.Contains)) variable.Value = null;
         }
 
         _runImages.RemoveWhere(image => {
@@ -835,8 +841,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         var owners = GetIterationOwners() ??
             throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.scope"));
         var config = ConfigManger.Config;
-        var phase = new ExecutionPhase(owners, Math.Max(1, config?.scenarioIterationQuota ?? KitopiaConfig.DefaultScenarioIterationQuota));
-        if (!Nodes.OfType<ScenarioMethodNode>().Any(node => node.ScenarioMethod?.HasBody == true))
+        var functions = Functions() ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.flow.functionScope"));
+        var phase = new ExecutionPhase(owners, this, functions, Math.Max(1, config?.scenarioIterationQuota ?? KitopiaConfig.DefaultScenarioIterationQuota));
+        if (functions.Count == 0 && Debugger == null && !Nodes.OfType<ScenarioMethodNode>().Any(node => node.ScenarioMethod?.HasBody == true))
             return await ExecuteBranchAsync(start, inputs, token, available, phase, null);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -929,7 +936,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 throw new InvalidOperationException($"节点 '{node.Title}' 缺少输入或执行失败");
 
             if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Break or ScenarioMethodType.Continue
-                    or ScenarioMethodType.Stop or ScenarioMethodType.Return } ||
+                    or ScenarioMethodType.Stop or ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn } ||
                 node is ScenarioMethodNode { ScenarioMethod.HasBody: true } && Exited(executed)) break;
             foreach (var completed in executed) EnqueueSuccessors(completed);
             if (available?.Contains(node) == true) EnqueueSuccessors(node);
@@ -1003,9 +1010,24 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
 
         token.ThrowIfCancellationRequested();
+        var debugger = phase.Program.Debugger;
+        var inspectResult = debugger != null &&
+            await debugger.PauseAtNodeAsync(node, this, token, inputs).ConfigureAwait(false);
+        object? previous = null;
+        if (debugger != null && node is ScenarioMethodNode { ScenarioMethod: { } write } &&
+            write.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
+        {
+            var variables = write.Type == ScenarioMethodType.VariableSet ? Values : TempValue;
+            if (variables.TryGetValue(write.ValueName, out var variable)) previous = variable.Value;
+        }
+        token.ThrowIfCancellationRequested();
         node.Status = NodeStatus.Running;
         try {
-            if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } loop) {
+            if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Function or ScenarioMethodType.Call
+                or ScenarioMethodType.FunctionReturn or ScenarioMethodType.ParallelCall or ScenarioMethodType.Map } function) {
+                await InvokeFunctionNodeAsync(function, phase, inputs, token).ConfigureAwait(false);
+            }
+            else if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } loop) {
                 await ExecuteScopeAsync(loop, inputs, token, executed, available, phase).ConfigureAwait(false);
             }
             else if (!await node.InvokeAsync(token, Connections, Values, TempValue, inputs).ConfigureAwait(false)) {
@@ -1025,16 +1047,24 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
         finally {
             // New image results transfer to the run; entry images and pass-through results are borrowed.
-            if (IsRunning && node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.PluginMethod } method)
+            if ((IsRunning || phase.Root != null) && node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.PluginMethod } method)
+            {
+                HashSet<Mat>? borrowed = null;
                 foreach (var output in method.Output)
-                    if (output.RuntimeValue is ScreenCaptureResult { Source: { } image } &&
-                        !method.Input.Any(port => port.RuntimeValue is ScreenCaptureResult input
-                            ? ReferenceEquals(input.Source, image) : ReferenceEquals(port.RuntimeValue, image)))
-                        _runImages.Add(image);
+                foreach (var image in ScenarioData.Images(output.RuntimeValue))
+                {
+                    borrowed ??= new HashSet<Mat>(method.Input.SelectMany(port => ScenarioData.Images(port.RuntimeValue)),
+                        ReferenceEqualityComparer.Instance);
+                    if (!borrowed.Contains(image)) _runImages.Add(image);
+                }
+            }
         }
 
         node.Status = NodeStatus.Verified;
         executed.Add(node);
+        debugger?.RecordCompletion(this, node, previous);
+        if (inspectResult)
+            await debugger!.PauseAtNodeAsync(node, this, token, inputs, completed: true, previous: previous).ConfigureAwait(false);
         return true;
     }
 
@@ -1062,5 +1092,6 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         PropertyChanged += CustomScenarioPropertyChangedEventHandler;
         DetachNodesCollection(Nodes);
         AttachNodesCollection(Nodes);
+        ScenarioGraph.InferTypes(this);
     }
 }

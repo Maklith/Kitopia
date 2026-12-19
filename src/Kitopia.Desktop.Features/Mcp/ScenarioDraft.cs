@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Rect = Avalonia.Rect;
 using Kitopia.Desktop.Features.CustomScenario;
-using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Localization;
@@ -53,7 +52,7 @@ internal sealed class ScenarioDraft
         graph.AutoCreatedInputNames.UnionWith(source.AutoCreatedInputNames);
         try
         {
-            TaskEditorViewModel.CopyGraph(source, graph, null);
+            ScenarioGraph.CopyGraph(source, graph, null);
             return graph;
         }
         catch

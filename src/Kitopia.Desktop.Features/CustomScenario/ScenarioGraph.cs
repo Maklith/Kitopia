@@ -24,7 +24,82 @@ internal static class ScenarioGraph
         if (source.ConnectorType == ConnectorType.Input || target.ConnectorType == ConnectorType.Output)
             (source, target) = (target, source);
 
-        return !target.OnlySelfInput && CanAssign(source.InputObject.SerializeType, target.InputObject.SerializeType);
+        return !target.OnlySelfInput && CanAssign(source.EffectiveType, target.InputObject.SerializeType);
+    }
+
+    internal static void CopyGraph(CustomScenario source, CustomScenario draft, Action<ConnectionItem, Avalonia.Point>? split,
+        IReadOnlySet<ScenarioNodeBase>? component = null)
+    {
+        var ports = new Dictionary<ConnectorItem, ConnectorItem>();
+        foreach (var node in component ?? source.Nodes.AsEnumerable())
+        {
+            var copy = node.Copy();
+            if (component != null) copy.DebugSource = node;
+            draft.Nodes.Add(copy);
+            if (node is ScenarioMethodNode method && copy is ScenarioMethodNode edited)
+            {
+                foreach (var pair in method.Input.Zip(edited.Input)) ports.Add(pair.First, pair.Second);
+                foreach (var pair in method.Output.Zip(edited.Output)) ports.Add(pair.First, pair.Second);
+            }
+            else if (node is KnotNodeViewModel knot && copy is KnotNodeViewModel editedKnot)
+                ports.Add(knot.Connector, editedKnot.Connector);
+        }
+        foreach (var edge in source.Connections)
+        {
+            if (component != null && !component.Contains(edge.Source.Source)) continue;
+            var copy = new ConnectionItem { Source = ports[edge.Source], Target = ports[edge.Target] };
+            if (split != null) copy.Init(split);
+            draft.Connections.Add(copy);
+        }
+        if (component == null) InferTypes(draft);
+    }
+
+    internal static void InferTypes(CustomScenario graph)
+    {
+        // Only narrow dynamic outputs with a statically known source. Calls and mixed values stay dynamic.
+        var dynamicPorts = graph.Nodes.OfType<ScenarioMethodNode>()
+            .Where(n => n.ScenarioMethod?.Type is ScenarioMethodType.Select or ScenarioMethodType.ListAt or
+                ScenarioMethodType.ForEach or ScenarioMethodType.Expression or ScenarioMethodType.DictionaryGet or
+                ScenarioMethodType.ListAppend or ScenarioMethodType.ListMerge or ScenarioMethodType.ListDistinct)
+            .SelectMany(n => n.Output)
+            .Concat(graph.Nodes.OfType<KnotNodeViewModel>().Select(knot => knot.Connector))
+            .Where(p => p.InputObject.SerializeType == typeof(object)).ToArray();
+        if (dynamicPorts.Length == 0) return;
+        var sources = graph.Connections.ToLookup(edge => edge.Target, edge => edge.Source);
+        var inferred = new Dictionary<ConnectorItem, Type>();
+        foreach (var port in dynamicPorts) port.EffectiveType = Resolve(port, 0);
+
+        Type Resolve(ConnectorItem? port, int depth)
+        {
+            if (port == null || depth > 128) return typeof(object);
+            if (inferred.TryGetValue(port, out var cached)) return cached;
+            inferred[port] = typeof(object);
+            if (port.Source is KnotNodeViewModel) return inferred[port] = Resolve(sources[port].FirstOrDefault(), depth + 1);
+            if (port.InputObject.SerializeType != typeof(object) || port.Source is not ScenarioMethodNode node)
+                return inferred[port] = port.InputObject.SerializeType;
+            ConnectorItem? Source(int index) => index < node.Input.Count ? sources[node.Input[index]].FirstOrDefault() : null;
+            Type Input(int index) => Resolve(Source(index), depth + 1);
+            Type? Element(int index) => ScenarioData.ElementType(Input(index));
+            var kind = node.ScenarioMethod?.Type;
+            Type? type = kind switch
+            {
+                ScenarioMethodType.Select when Input(2) == Input(3) => Input(2),
+                ScenarioMethodType.ListAt or ScenarioMethodType.ForEach => Element(1),
+                ScenarioMethodType.Expression => ScenarioExpression.Infer(node.Input[1].RuntimeValue as string ?? ""),
+                ScenarioMethodType.ListAppend when Input(2) != typeof(object) &&
+                    (Source(1) == null || Element(1) == Input(2)) => Input(2).MakeArrayType(),
+                ScenarioMethodType.ListMerge when Element(1) == Element(2) => Element(1)?.MakeArrayType(),
+                ScenarioMethodType.ListDistinct => Element(1)?.MakeArrayType(),
+                _ => null
+            };
+            if (kind == ScenarioMethodType.DictionaryGet && Source(2) == null && node.Input[2].RuntimeValue is string key &&
+                Source(1)?.Source is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Record } record)
+            {
+                try { type = ScenarioData.Schema(record.Input[2].RuntimeValue as string ?? "").GetValueOrDefault(key); }
+                catch (FormatException) { /* A partially edited schema has no reliable field types. */ }
+            }
+            return inferred[port] = type ?? typeof(object);
+        }
     }
 
     public static bool HasCycle(IEnumerable<ConnectionItem> connections)

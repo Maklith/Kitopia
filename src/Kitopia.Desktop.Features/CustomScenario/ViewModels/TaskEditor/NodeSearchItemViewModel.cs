@@ -90,7 +90,7 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
 
     internal static string TypeName(ConnectorItem port)
     {
-        var type = port.InputObject.SerializeType;
+        var type = port.EffectiveType;
         if (ScenarioNodePresentation.ListKind(port) is { } kind)
             return Lang.Get(kind switch
             {
@@ -109,7 +109,7 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
     {
         if (source.ConnectorType == ConnectorType.Input || target.ConnectorType == ConnectorType.Output)
             (source, target) = (target, source);
-        var from = source.InputObject.SerializeType;
+        var from = source.EffectiveType;
         var to = target.InputObject.SerializeType;
         if (from == to)
         {

@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+        xmlns:scenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
         xmlns:viewModelBase="clr-namespace:NodifyM.Avalonia.ViewModelBase;assembly=NodifyM.Avalonia">
     <Styles.Resources>
         <ControlTemplate x:Key="KitopiaConnectorThumbTemplate" TargetType="TemplatedControl">
@@ -147,9 +148,27 @@
                                 BorderThickness="0,0,0,1"
                                 CornerRadius="11,11,0,0"
                                 Padding="12,8">
-                            <ContentPresenter Name="HeaderContentPresenter"
-                                              HorizontalAlignment="Stretch"
-                                              Content="{TemplateBinding Header}" />
+                            <Grid ColumnDefinitions="Auto,*">
+                                <ToggleButton Name="Breakpoint" x:DataType="scenario:ScenarioNodeBase"
+                                              Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" Margin="-6,-4,4,-4"
+                                              Background="Transparent" BorderThickness="0"
+                                              IsChecked="{Binding HasBreakpoint, Mode=TwoWay}"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.editor.breakpoint}"
+                                              ToolTip.Tip="{DynamicResource lang.kitopia.editor.breakpoint}">
+                                    <Ellipse Width="12" Height="12" StrokeThickness="2"
+                                             Stroke="{DynamicResource KitopiaBadgeDangerForeground}"
+                                             Classes.active="{Binding HasBreakpoint}">
+                                        <Ellipse.Styles>
+                                            <Style Selector="Ellipse.active">
+                                                <Setter Property="Fill" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                            </Style>
+                                        </Ellipse.Styles>
+                                    </Ellipse>
+                                </ToggleButton>
+                                <ContentPresenter Grid.Column="1" Name="HeaderContentPresenter"
+                                                  HorizontalAlignment="Stretch"
+                                                  Content="{TemplateBinding Header}" />
+                            </Grid>
                         </Border>
 
                         <!-- Body -->
@@ -185,6 +204,11 @@
                                           HorizontalAlignment="Stretch"
                                           Content="{TemplateBinding Footer}" />
 
+                        <Border Grid.RowSpan="3" x:DataType="scenario:ScenarioNodeBase"
+                                IsVisible="{Binding IsDebugCurrent}" IsHitTestVisible="False"
+                                BorderBrush="{DynamicResource KitopiaBadgeWarningForeground}"
+                                BorderThickness="3" CornerRadius="11" />
+
                         <!-- Resize Thumbs -->
                         <Thumb Name="PART_TopLeft" Cursor="TopLeftCorner" Grid.Row="0" Grid.RowSpan="3"
                                HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -212,6 +236,10 @@
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="controls|Node:not(.Editor) /template/ ToggleButton#Breakpoint, controls|NodifyEditor.preview controls|Node /template/ ToggleButton#Breakpoint">
+        <Setter Property="IsVisible" Value="False" />
     </Style>
 
     <Style Selector="controls|Node.View /template/ Border#NodeHeaderBorder">

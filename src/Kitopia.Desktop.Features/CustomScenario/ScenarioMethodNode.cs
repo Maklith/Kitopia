@@ -187,10 +187,12 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     internal void RefreshEntryOptions() => OnPropertyChanged(nameof(HasAdvanced));
 
     [JsonIgnore]
-    public ScenarioPreview? Preview => ScenarioMethod?.Type == ScenarioMethodType.ForEach ? Output.LastOrDefault()?.Preview :
-        Output.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
-        Input.FirstOrDefault(port => port.Preview?.Thumbnail != null)?.Preview ??
-        Output.FirstOrDefault(port => port.Preview != null)?.Preview;
+    public ScenarioPreview? Preview => PreviewPort?.Preview;
+
+    internal ConnectorItem? PreviewPort => ScenarioMethod?.Type == ScenarioMethodType.ForEach ? Output.LastOrDefault() :
+        Output.FirstOrDefault(port => port.Preview?.Thumbnail != null) ??
+        Input.FirstOrDefault(port => port.Preview?.Thumbnail != null) ??
+        Output.FirstOrDefault(port => port.Preview != null);
 
     [JsonIgnore]
     public string Description
@@ -597,6 +599,84 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 }
                 break;
             }
+            case ScenarioMethodType.Expression:
+                Output[1].InputObject.Value = ScenarioExpression.Evaluate((string)Input[1].RuntimeValue!,
+                    Input[2].RuntimeValue, Input[3].RuntimeValue);
+                break;
+            case ScenarioMethodType.IntegerMath:
+            case ScenarioMethodType.IntegerCompare:
+            {
+                if (Input[1].RuntimeValue is not BigInteger left || Input[3].RuntimeValue is not BigInteger right) return false;
+                var op = (Input[2].RuntimeValue as string)?.Trim();
+                Output[1].InputObject.Value = ScenarioMethod.Type == ScenarioMethodType.IntegerMath ? op switch
+                {
+                    "+" => left + right, "-" => left - right, "*" => left * right, "/" => left / right, "%" => left % right,
+                    "min" => BigInteger.Min(left, right), "max" => BigInteger.Max(left, right),
+                    _ => throw new ArgumentException(Lang.Get("lang.kitopia.flow.invalidOperator"))
+                } : op switch
+                {
+                    "=" or "==" => left == right, "!=" => left != right, ">" => left > right, "<" => left < right,
+                    ">=" => left >= right, "<=" => left <= right,
+                    _ => throw new ArgumentException(Lang.Get("lang.kitopia.flow.invalidOperator"))
+                };
+                break;
+            }
+            case ScenarioMethodType.ListAppend:
+            case ScenarioMethodType.ListMerge:
+            case ScenarioMethodType.ListDistinct:
+            case ScenarioMethodType.ListContains:
+            {
+                var source = Input[1].RuntimeValue;
+                if (source == null && !Input[1].IsConnected && ScenarioMethod.Type == ScenarioMethodType.ListAppend)
+                    source = Array.Empty<object>();
+                if (source is not System.Collections.IEnumerable items || ScenarioData.ElementType(source.GetType()) is not { } element) return false;
+                var sequence = items.Cast<object?>();
+                if (ScenarioMethod.Type == ScenarioMethodType.ListContains)
+                {
+                    Output[1].InputObject.Value = sequence.Any(value =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return Equals(value, Input[2].RuntimeValue);
+                    });
+                    break;
+                }
+                if (ScenarioMethod.Type == ScenarioMethodType.ListMerge)
+                {
+                    if (Input[2].RuntimeValue is not System.Collections.IEnumerable other || ScenarioData.ElementType(other.GetType()) is not { } otherElement)
+                        return false;
+                    if (element != otherElement) element = null;
+                    sequence = sequence.Concat(other.Cast<object?>());
+                }
+                else if (ScenarioMethod.Type == ScenarioMethodType.ListAppend) sequence = sequence.Append(Input[2].RuntimeValue);
+                var valuesList = new List<object?>();
+                HashSet<object?>? seen = ScenarioMethod.Type == ScenarioMethodType.ListDistinct ? [] : null;
+                foreach (var value in sequence)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (seen == null || seen.Add(value)) valuesList.Add(value);
+                }
+                Output[1].InputObject.Value = ScenarioData.ToArray(valuesList,
+                    ScenarioMethod.Type == ScenarioMethodType.ListAppend ? null : element);
+                break;
+            }
+            case ScenarioMethodType.DictionaryPair:
+                if (Input[1].RuntimeValue is not string key || string.IsNullOrWhiteSpace(key)) return false;
+                Output[1].InputObject.Value = new Dictionary<string, object?>(StringComparer.Ordinal) { [key] = Input[2].RuntimeValue };
+                break;
+            case ScenarioMethodType.DictionaryGet:
+            case ScenarioMethodType.Record:
+            {
+                if (Input[1].RuntimeValue is not Dictionary<string, object?> dictionary || Input[2].RuntimeValue is not string field)
+                    return false;
+                if (ScenarioMethod.Type == ScenarioMethodType.Record)
+                    Output[1].InputObject.Value = ScenarioData.Record(dictionary, field);
+                else
+                {
+                    Output[2].InputObject.Value = dictionary.TryGetValue(field, out var value);
+                    Output[1].InputObject.Value = ScenarioData.Read(value);
+                }
+                break;
+            }
             case ScenarioMethodType.Increment:
             case ScenarioMethodType.Decrement:
             case ScenarioMethodType.IsZero:
@@ -615,6 +695,11 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             case ScenarioMethodType.DeleteValue:
                 await AccessStoredValueAsync((ScenarioRunInputs)inputValues, cancellationToken).ConfigureAwait(false);
                 break;
+            case ScenarioMethodType.Function:
+            case ScenarioMethodType.FunctionReturn:
+            case ScenarioMethodType.Call:
+            case ScenarioMethodType.ParallelCall:
+            case ScenarioMethodType.Map:
             case ScenarioMethodType.While:
             case ScenarioMethodType.WaitUntil:
             case ScenarioMethodType.Repeat:
@@ -649,8 +734,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 if (values.TryGetValue(ScenarioMethod.ValueName, out var variable))
                 {
                     var value = Input[1].RuntimeValue;
-                    // Dynamic outputs can pass graph checks without matching the stored counter type.
-                    if (variable.SerializeType == typeof(BigInteger) && value is not BigInteger) return false;
+                    // A dynamic function or collection output must not corrupt a persisted variable.
+                    if (value == null ? variable.SerializeType.IsValueType : !variable.SerializeType.IsInstanceOfType(value)) return false;
                     variable.Value = value!;
                 }
 
@@ -816,7 +901,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         return image;
     }
 
-    private static object? ConvertJsonValue(JsonElement value)
+    internal static object? ConvertJsonValue(JsonElement value)
     {
         return value.ValueKind switch
         {
@@ -936,6 +1021,21 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         return item;
     }
 
+    internal string? ProgrammingInputError()
+    {
+        switch (ScenarioMethod?.Type)
+        {
+            case ScenarioMethodType.Expression:
+                if (ScenarioExpression.Infer(Input[1].RuntimeValue as string ?? "") == null) return "invalidExpression";
+                break;
+            case ScenarioMethodType.Record:
+                try { ScenarioData.Schema(Input[2].RuntimeValue as string ?? ""); }
+                catch (FormatException) { return "invalidSchema"; }
+                break;
+        }
+        return null;
+    }
+
     public override IEnumerable<ScenarioNodeBase> GetForwardNodes(
         ObservableCollection<ConnectionItem> connections)
     {
@@ -955,6 +1055,11 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     public override bool InputDataIsEnough(ObservableCollection<ConnectionItem> connections)
     {
         RunError = null;
+        if (ProgrammingInputError() is { } error)
+        {
+            RunError = Lang.Get("lang.kitopia.flow." + error);
+            return false;
+        }
         foreach (var connectorItem in Input)
         {
             var source = connectorItem.IsConnected

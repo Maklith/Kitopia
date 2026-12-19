@@ -44,6 +44,14 @@ public partial class ConnectorItem : ObservableRecipient
     /// </summary>
     [JsonConverter(typeof(CustomScenarioInputValueJsonConverter))]
     public required CustomScenarioValue InputObject { get; init; }
+    // Derived from the draft's wires, never persisted as a declaration or plugin dependency.
+    [JsonIgnore]
+    public Type EffectiveType
+    {
+        get => field ?? InputObject.SerializeType;
+        internal set => SetProperty(ref field, value);
+    }
+
     [JsonIgnore]
     public PropertyChangedEventHandler? InputObjectHandler { get; set; }
     [ObservableProperty] private bool _isConnected;

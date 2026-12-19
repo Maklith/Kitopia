@@ -538,7 +538,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
 
     internal static object Ports(ScenarioMethodNode node, bool defaults) => node.Input.Concat(node.Output).Select(p =>
     {
-        var type = p.InputObject.SerializeType;
+        var type = p.EffectiveType;
         return new
         {
             key = PortKey(p), name = Lang.Get(p.Title ?? ""), binding = ScenarioGraphEditing.Binding(p),

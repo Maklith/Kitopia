@@ -84,7 +84,7 @@
                 Command="{Binding AddNodesCommand}" />
 
         <!-- 左侧栏：分段标签页（设置 / 变量 / 节点） -->
-        <Border x:Name="Border" Grid.Column="0" Margin="12,4,0,12">
+        <Border x:Name="Border" Grid.Column="0" Margin="12,4,0,12" IsVisible="{Binding !IsDebugging}">
             <TabControl Classes="kitopia-segmented-tabs" SelectedIndex="0">
                 <TabItem Header="{DynamicResource lang.kitopia.settings}">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled" Padding="16">
@@ -575,6 +575,8 @@
             </TabControl>
         </Border>
 
+        <taskEditors:DebugPanel Grid.Column="0" Margin="12,4,0,12" IsVisible="{Binding IsDebugging}" />
+
         <!-- 分隔拖拽条 -->
         <GridSplitter Grid.Row="0" Grid.Column="1"
                       Width="8"
@@ -604,7 +606,19 @@
                         <TextBlock Classes="section-title" Text="{Binding Scenario.Name}" ToolTip.Tip="{Binding Scenario.Name}"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding !IsPreview}">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsDebugging}">
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34" IsVisible="{Binding !IsDebugPaused}"
+                                Content="{DynamicResource lang.kitopia.editor.pause}" Command="{Binding PauseDebugCommand}" />
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34" IsVisible="{Binding IsDebugPaused}"
+                                Content="{DynamicResource lang.kitopia.editor.continue}" Command="{Binding ResumeDebugCommand}"
+                                CommandParameter="{x:Static customScenario1:ScenarioDebugAction.Continue}" />
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34" IsVisible="{Binding IsDebugPaused}"
+                                Content="{DynamicResource lang.kitopia.editor.step}" Command="{Binding ResumeDebugCommand}"
+                                CommandParameter="{x:Static customScenario1:ScenarioDebugAction.Step}" />
+                        <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Height="34"
+                                Content="{DynamicResource lang.kitopia.stop}" Command="{Binding StopCustomScenarioCommand}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding CanEdit}">
                         <Button x:Name="ArrangeNodesButton" Theme="{DynamicResource KitopiaStandardButton}" Height="34"
                                 ToolTip.Tip="{DynamicResource lang.kitopia.editor.arrange}"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.editor.arrange}" Click="ArrangeNodes_Click">
@@ -638,6 +652,15 @@
                                 <PathIcon Width="15" Height="15"
                                           Data="M10,3 H5 A2,2 0 0,0 3,5 V19 A2,2 0 0,0 5,21 H10 V19 H5 V5 H10 Z M15,7 L20,12 L15,17 V13.5 H9 V10.5 H15 Z" />
                                 <TextBlock Classes="toolbar-detail" Text="{DynamicResource lang.kitopia.exit_and_save}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34" Padding="10,0"
+                                IsVisible="{Binding !Scenario.IsRunning}" Command="{Binding StartDebugCommand}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.editor.debug}"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.editor.debug}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Width="16" Height="16" Data="M2,3 L13,10 L2,17 Z M15,3 H18 V17 H15 Z" />
+                                <TextBlock Classes="toolbar-detail" Text="{DynamicResource lang.kitopia.editor.debug}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="Primary" Height="34" CornerRadius="6" Padding="16,0"
@@ -678,15 +701,19 @@
                     <controls2:NodifyEditor x:Name="Editor"
                                             Background="Transparent"
                                             Classes.preview="{Binding IsPreview}"
-                                            DragDrop.AllowDrop="{Binding !IsPreview}"
+                                            Classes.readonly="{Binding !CanEdit}"
+                                            Classes.paused="{Binding IsDebugPaused}"
+                                            DragDrop.AllowDrop="{Binding CanEdit}"
                                             PendingConnection="{Binding PendingConnection}"
                                             DisconnectConnectorCommand="{Binding DisconnectConnectorCommand}"
                                             Connections="{Binding Graph.Connections}"
                                             ItemsSource="{Binding Graph.Nodes}">
                         <controls2:NodifyEditor.Styles>
                             <!-- Leave the canvas interactive for pan and zoom. -->
-                            <Style Selector="controls2|NodifyEditor.preview /template/ ItemsPresenter, controls2|NodifyEditor.preview /template/ ItemsControl">
+                            <Style Selector="controls2|NodifyEditor.readonly /template/ ItemsPresenter, controls2|NodifyEditor.readonly /template/ ItemsControl">
                                 <Setter Property="IsEnabled" Value="False" />
+                            </Style>
+                            <Style Selector="controls2|NodifyEditor.readonly:not(.paused) /template/ ItemsPresenter, controls2|NodifyEditor.readonly:not(.paused) /template/ ItemsControl">
                                 <Setter Property="IsHitTestVisible" Value="False" />
                             </Style>
                         </controls2:NodifyEditor.Styles>

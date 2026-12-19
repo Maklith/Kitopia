@@ -121,7 +121,7 @@ public sealed class McpGraphTests
         Assert.IsTrue(nodes["b"].Location.X > nodes["a"].Location.X);
         Assert.IsEmpty(ScenarioGraphEditing.Validate(graph));
         using var copy = new ScenarioModel();
-        TaskEditorViewModel.CopyGraph(graph, copy, null);
+        ScenarioGraph.CopyGraph(graph, copy, null);
         Assert.HasCount(2, copy.Connections);
         Assert.IsTrue(copy.Connections.All(edge => edge.Source.IsConnected && edge.Target.IsConnected &&
             edge.SplitConnectionCommand == null));

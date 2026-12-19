@@ -72,6 +72,13 @@ internal static class ScenarioNodePresentation
     internal static readonly Dictionary<string, string[]> Aliases = new(StringComparer.Ordinal)
     {
         ["ForEach"] = ["循环", "遍历", "逐个", "逐项", "loop", "for each"],
+        ["Function"] = ["函数定义", "子流程", "局部作用域", "function", "subroutine"],
+        ["Call"] = ["递归", "调用子流程", "call", "recursion"],
+        ["ParallelCall"] = ["并发", "异步", "等待全部完成", "parallel", "async", "join"],
+        ["Expression"] = ["公式", "计算器", "数学函数", "比较", "逻辑", "formula", "expression"],
+        ["Record"] = ["结构体", "自定义数据结构", "字段", "schema", "record"],
+        ["Map"] = ["映射", "泛型收集", "map"],
+        ["ListAppend"] = ["创建泛型列表", "添加元素", "append"],
         ["Condition"] = ["判断", "条件分支", "真假分支", "if"],
         ["Equal"] = ["相等", "等于", "是否相同", "equals", "equal"],
         ["OneToTwo"] = ["OneToTwo", "builtin:OneToTwo"],

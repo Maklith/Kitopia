@@ -671,7 +671,8 @@ public sealed class ScenarioPersistenceTests
         .AddSingleton<OpenCvNodes>()
         .AddSingleton<IPluginManger, PluginMangerService>()
         .AddSingleton<IToastService, SilentToastService>()
-        .AddSingleton<IActionRegistry, ActionRegistry>()
+        .AddSingleton<ActionRegistry>()
+        .AddSingleton<IActionRegistry>(provider => provider.GetRequiredService<ActionRegistry>())
         .BuildServiceProvider();
 
     private sealed class CapturePicker(Mat image, bool cancel) : IScreenCaptureWindow

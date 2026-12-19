@@ -6,19 +6,23 @@
                     xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
                     xmlns:u="https://irihi.tech/ursa"
                     xmlns:controls1="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+                    xmlns:taskEditor1="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
                     xmlns:taskEditor="clr-namespace:Kitopia.Desktop.Converter.TaskEditor"
                     xmlns:system="clr-namespace:System;assembly=System.Runtime"
                     xmlns:customScenario="clr-namespace:PluginCore.CustomScenario;assembly=PluginCore">
     <taskEditor:NodeTypeNameConverter x:Key="NodeTypeNameConverter" />
     <DataTemplate x:Key="InputTemplate" DataType="{x:Type customScenario1:ConnectorItem}">
-        <controls1:NodeInput ToolTip.ShowDelay="0"
+        <controls1:NodeInput x:Name="InputPort" ToolTip.ShowDelay="0" ToolTip.ShowOnDisabled="True"
+                             Tag="{Binding $parent[u:UrsaWindow].DataContext}"
                              BorderBrush="{Binding InputObject.SerializeType, Converter={x:Static taskEditor:NodeTypeNameConverter.PortBrush}}"
                              IsConnected="{Binding IsConnected}"
                              Anchor="{Binding Anchor, Mode=TwoWay}">
             <ToolTip.Tip>
                 <StackPanel Spacing="4">
                     <TextBlock Text="{lang:Lang Value={Binding InputObject.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
-                    <editor:NodePreviewTip Snapshot="{Binding Preview}" />
+                    <editor:NodePreviewTip Snapshot="{Binding Preview}"
+                                           IsDebugging="{Binding #InputPort.((taskEditor1:TaskEditorViewModel)Tag).IsDebugging}"
+                                           Inspection="{Binding #InputPort.((taskEditor1:TaskEditorViewModel)Tag).DebugWatch}" />
                 </StackPanel>
             </ToolTip.Tip>
             <controls1:NodeInput.Header>

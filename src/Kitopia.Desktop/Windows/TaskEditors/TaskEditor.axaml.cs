@@ -78,7 +78,7 @@ public partial class TaskEditor : UrsaWindow
 
     private void ShowNodeSearch(ConnectorItem? source)
     {
-        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
+        if (DataContext is not TaskEditorViewModel { CanEdit: true }) return;
         var point = _lastMousePosition;
         // Calculate canvas location: (LocalPoint - Offset)
         var canvasLocation = point - new Point(Editor.OffsetX, Editor.OffsetY);
@@ -196,7 +196,7 @@ public partial class TaskEditor : UrsaWindow
 
     private void Editor_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
+        if (DataContext is not TaskEditorViewModel { CanEdit: true }) return;
         if (e.Source is Visual visual && visual.GetSelfAndVisualAncestors().Any(item => item is TextBox or ComboBox)) return;
         if (e.Key == Key.Space)
         {
@@ -216,7 +216,7 @@ public partial class TaskEditor : UrsaWindow
 
     private void NodifyEditor_Drop(object? sender, DragEventArgs e)
     {
-        if (DataContext is TaskEditorViewModel { IsPreview: true }) return;
+        if (DataContext is not TaskEditorViewModel { CanEdit: true }) return;
         if (TaskEditorViewModel.CurrentDragPayload is ScenarioMethodNode fromListNode)
         {
             var command = Add.Command;

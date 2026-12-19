@@ -66,5 +66,20 @@ public enum ScenarioMethodType
     DeleteValue,
     Increment,
     Decrement,
-    IsZero
+    IsZero,
+    Function,
+    Call,
+    FunctionReturn,
+    ParallelCall,
+    Expression,
+    IntegerMath,
+    IntegerCompare,
+    ListAppend,
+    ListMerge,
+    ListDistinct,
+    ListContains,
+    DictionaryGet,
+    DictionaryPair,
+    Record,
+    Map
 }

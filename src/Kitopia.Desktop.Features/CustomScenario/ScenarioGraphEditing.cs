@@ -306,6 +306,7 @@ public static class ScenarioGraphEditing
 
     internal static IReadOnlyList<object> Validate(CustomScenario graph, IEnumerable<string> triggers)
     {
+        ScenarioGraph.InferTypes(graph);
         var errors = new List<object>();
         foreach (var trigger in triggers)
             if (!CustomScenarioGlobe.IsValidTrigger(trigger))
@@ -362,6 +363,8 @@ public static class ScenarioGraphEditing
                              node.Output.ElementAtOrDefault(1)?.InputObject.SerializeType != value.SerializeType)
                         errors.Add(new { code = "changed_declaration_type", nodeIndex = i, name = method.ValueName });
                 }
+                if (node.ProgrammingInputError() is { } error)
+                    errors.Add(new { code = error == "invalidSchema" ? "invalid_schema" : "invalid_expression", nodeIndex = i });
                 if (method.Type == ScenarioMethodType.PluginMethod && method.Method == null)
                     errors.Add(new { code = "missing_method", nodeIndex = i });
             }
@@ -381,6 +384,7 @@ public static class ScenarioGraphEditing
         }
         if (ScenarioGraph.HasCycle(graph.Connections)) errors.Add(new { code = "cycle" });
         else if (graph.GetIterationOwners() == null) errors.Add(new { code = "invalid_iteration_scope" });
+        else if (graph.Nodes.Count >= 2 && graph.Functions() == null) errors.Add(new { code = "invalid_function_scope" });
         for (var i = 0; i < graph.Nodes.Count; i++)
         {
             if (graph.Nodes[i] is ScenarioMethodNode node)

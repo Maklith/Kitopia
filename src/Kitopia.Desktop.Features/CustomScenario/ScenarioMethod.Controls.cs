@@ -23,10 +23,10 @@ public partial class ScenarioMethod
     {
         const string prefix = "lang.kitopia.flow.";
         node.Title = prefix + Type.ToString().ToLowerInvariant();
-        void Input(string id, Type type, object? value = null, bool literal = false) => node.Input.Add(new ConnectorItem
+        void Input(string id, Type type, object? value = null, bool literal = false, bool optional = false) => node.Input.Add(new ConnectorItem
         {
             Source = node, Title = id == "flow" ? "lang.kitopia.stream_input" : prefix + id,
-            BindingName = id, OnlySelfInput = literal,
+            BindingName = id, OnlySelfInput = literal, IsOptional = optional,
             InputObject = new CustomScenarioValue(type, value!) { IsSelf = value != null }
         });
         void Output(string id, Type? type = null) => node.Output.Add(new ConnectorItem
@@ -37,9 +37,76 @@ public partial class ScenarioMethod
             InputObject = new CustomScenarioValue(type ?? typeof(NodeConnectorClass), null!)
         });
 
-        Input("flow", typeof(NodeConnectorClass));
+        if (Type != ScenarioMethodType.Function) Input("flow", typeof(NodeConnectorClass));
         switch (Type)
         {
+            case ScenarioMethodType.Function:
+                Input("functionName", typeof(string), "f", true);
+                Output("body");
+                Output("argument", typeof(object));
+                break;
+            case ScenarioMethodType.Call:
+            case ScenarioMethodType.ParallelCall:
+            case ScenarioMethodType.Map:
+                Input("functionName", typeof(string), "f", true);
+                if (Type == ScenarioMethodType.Map) Input("items", typeof(IEnumerable));
+                else Input("argument", typeof(object), optional: true);
+                Output("done");
+                Output("result", typeof(object));
+                if (Type == ScenarioMethodType.ParallelCall)
+                {
+                    Input("secondFunction", typeof(string), "g", true);
+                    Input("secondArgument", typeof(object), optional: true);
+                    Output("secondResult", typeof(object));
+                }
+                break;
+            case ScenarioMethodType.FunctionReturn:
+                Input("result", typeof(object));
+                break;
+            case ScenarioMethodType.Expression:
+                Input("formula", typeof(string), "x + y", true);
+                Input("operandX", typeof(double), 0d);
+                Input("operandY", typeof(double), 0d);
+                Output("done");
+                Output("result", typeof(object));
+                break;
+            case ScenarioMethodType.IntegerMath:
+            case ScenarioMethodType.IntegerCompare:
+                Input("left", typeof(BigInteger), BigInteger.Zero);
+                Input("operator", typeof(string), Type == ScenarioMethodType.IntegerMath ? "+" : "==", true);
+                Input("right", typeof(BigInteger), BigInteger.Zero);
+                Output("done");
+                Output("result", Type == ScenarioMethodType.IntegerMath ? typeof(BigInteger) : typeof(bool));
+                break;
+            case ScenarioMethodType.ListAppend:
+            case ScenarioMethodType.ListMerge:
+            case ScenarioMethodType.ListDistinct:
+            case ScenarioMethodType.ListContains:
+                Input("items", typeof(IEnumerable), optional: Type == ScenarioMethodType.ListAppend);
+                if (Type == ScenarioMethodType.ListMerge) Input("others", typeof(IEnumerable));
+                if (Type is ScenarioMethodType.ListAppend or ScenarioMethodType.ListContains) Input("value", typeof(object));
+                Output("done");
+                Output("result", Type == ScenarioMethodType.ListContains ? typeof(bool) : typeof(object));
+                break;
+            case ScenarioMethodType.DictionaryPair:
+                Input("key", typeof(string), "name");
+                Input("value", typeof(object));
+                Output("done");
+                Output("dictionary", typeof(Dictionary<string, object?>));
+                break;
+            case ScenarioMethodType.DictionaryGet:
+                Input("dictionary", typeof(Dictionary<string, object?>));
+                Input("key", typeof(string), "name");
+                Output("done");
+                Output("value", typeof(object));
+                Output("found", typeof(bool));
+                break;
+            case ScenarioMethodType.Record:
+                Input("dictionary", typeof(Dictionary<string, object?>));
+                Input("schema", typeof(string), "name:string,age:int", true);
+                Output("done");
+                Output("dictionary", typeof(Dictionary<string, object?>));
+                break;
             case ScenarioMethodType.TriggerContext:
                 Output("done");
                 Output("triggerKind", typeof(string));
