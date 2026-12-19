@@ -916,6 +916,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     {
         cancellationToken.ThrowIfCancellationRequested();
         HashSet<string>? transientKeys = null;
+        List<SearchViewItem>? pathItems = null;
         var suggestionIndex = transientEntries.Count;
         var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
         if (actionRegistry is not null)
@@ -924,7 +925,6 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             foreach (var suggestion in action.GetSuggestions(actionContext))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                transientKeys ??= new HashSet<string>(transientItems.Keys, StringComparer.Ordinal);
                 var item = new SearchViewItem
                 {
                     ItemDisplayName = suggestion.DisplayName,
@@ -938,6 +938,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                     ActionValues = suggestion.Values ?? actionContext.Values,
                     Arguments = suggestion.Description
                 };
+                // A resolved path is an exact match, even though its action label only shows the leaf name.
+                if (action is PathAnalyzer)
+                {
+                    (pathItems ??= []).Add(item);
+                    continue;
+                }
+                transientKeys ??= new HashSet<string>(transientItems.Keys, StringComparer.Ordinal);
                 var key = item.OnlyKey;
                 if (string.IsNullOrWhiteSpace(key) || !transientKeys.Add(key))
                 {
@@ -970,7 +977,11 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             transientEntries);
         cancellationToken.ThrowIfCancellationRequested();
         var pinyinItems = CreateSearchItems(pinyinResults, transientItems);
-        if (pinyinItems.Count == 0)
+        if (pathItems is not null)
+        {
+            pinyinItems.InsertRange(0, pathItems);
+        }
+        else if (pinyinItems.Count == 0)
         {
             pinyinItems.AddRange([
                 new SearchViewItem
@@ -1019,7 +1030,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             UpdateDisplayMode();
         });
 
-        if (!SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count)) return;
+        if (pathItems is not null || !SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count)) return;
         await Task.Delay(
             TimeSpan.FromMilliseconds(Math.Max(100, ConfigManger.Config.semanticSearchDebounceMilliseconds)),
             cancellationToken);

@@ -1,5 +1,5 @@
-using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.SearchWindow.InputData;
@@ -23,45 +23,25 @@ public sealed class PathAnalyzer : IAction
 
     public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
     {
-        var inputs = BuiltInSearchInputs.GetInputs(context);
-        if (inputs.Count == 0) yield break;
-
-        var appTool = ServiceManager.Services.GetRequiredService<IAppToolService>();
-        foreach (var input in inputs)
+        foreach (var input in BuiltInSearchInputs.GetInputs(context))
         {
-            if (input.InputType is not (InputType.文件 or InputType.目录) || input.Data is not string path)
-                continue;
+            if (input is not PathIdentifier.PathInput target || target.Data is not string path) continue;
 
-            var index = new SearchIndex();
-            appTool.IndexItem(index, path);
-            var sourceName = input.InputType == InputType.文件
-                ? new FileInfo(path).Name
-                : new DirectoryInfo(path).Name;
-            var displayFormat = input.InputType == InputType.文件
-                ? "lang.kitopia.messages.open_file_value"
-                : "lang.kitopia.messages.open_folder_value";
-
-            foreach (var (_, entry) in index.GetEntriesSnapshot())
+            var isFolder = target.InputType == InputType.目录;
+            var format = isFolder ? "lang.kitopia.messages.open_folder_value" : "lang.kitopia.messages.open_file_value";
+            var entry = new SearchEntry
             {
-                var values = BuiltInSearchInputs.Bind(context);
-                values["path"] = entry.OnlyKey;
-                values["searchEntry"] = entry;
-                values["fileType"] = entry.FileType;
-                values["arguments"] = entry.Arguments;
-                values["startDirectory"] = entry.StartDirectory;
-                values["launchPath"] = entry.LaunchPath;
-                values["iconPath"] = entry.IconPath;
-                values["fileSize"] = entry.FileSize;
-                values["dateModified"] = entry.DateModified;
-                values["isFolder"] = entry.IsFolder;
-                yield return new ActionSuggestion(
-                    Kitopia.Feature.Localization.Lang.Format(displayFormat, sourceName),
-                    values,
-                    null,
-                    entry.IconSymbol == 0 ? Definition.IconSymbol : entry.IconSymbol,
-                    false,
-                    entry.OnlyKey);
-            }
+                DisplayName = target.Name,
+                OnlyKey = path,
+                StartDirectory = isFolder ? null : Path.GetDirectoryName(path),
+                FileType = isFolder ? FileType.文件夹 : FileType.文件,
+                IsFolder = isFolder
+            };
+            var values = BuiltInSearchInputs.Bind(context);
+            values["path"] = path;
+            values["searchEntry"] = entry;
+            yield return new ActionSuggestion(Lang.Format(format, target.Name), values,
+                IconSymbol: 0, ShowAsMiniApp: false, OnlyKey: path, FileType: entry.FileType);
         }
     }
 

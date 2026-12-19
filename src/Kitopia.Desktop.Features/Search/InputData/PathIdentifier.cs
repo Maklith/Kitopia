@@ -10,43 +10,36 @@ public class PathIdentifier : IInputDataIdentifier
 {
     private static ILogger Logger = LogManager.Logger.ForContext<SearchWindowViewModel>();
 
-    public IEnumerable<PluginCore.SearchWindow.InputData.InputData> IdentifyInputData(
-        InputDataAnalyzeTimeFlags analyzeTimeFlags, string? text)
+    // Keep typed targets distinct from pasted attachments without changing the SDK's string payload.
+    internal sealed class PathInput : InputData
     {
-        foreach (var inputData in PathChecker(text)) yield return inputData;
+        public PathInput(FileSystemInfo target)
+        {
+            InputType = target is DirectoryInfo ? InputType.目录 : InputType.文件;
+            Data = target.FullName;
+            Name = target.Name;
+        }
+
+        public string Name { get; }
     }
 
-    private static IEnumerable<PluginCore.SearchWindow.InputData.InputData> PathChecker(string? text)
+    public IEnumerable<InputData> IdentifyInputData(InputDataAnalyzeTimeFlags analyzeTimeFlags, string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) yield break;
-        if (text.StartsWith("\"")) text = text.Remove(0, 1);
-        if (text.EndsWith("\"")) text = text.Remove(text.Length - 1, 1);
+        text = text.Trim().Trim('"');
         if (!Path.IsPathRooted(text)) yield break;
         if (File.Exists(text))
         {
             var fileInfo = new FileInfo(text);
             Logger.Debug($"检测路径{fileInfo.FullName}");
-            yield return new PluginCore.SearchWindow.InputData.InputData
-            {
-                InputType = InputType.文件,
-                Data = fileInfo.FullName
-            };
-            if (fileInfo.Directory?.FullName != null)
-                yield return new PluginCore.SearchWindow.InputData.InputData
-                {
-                    InputType = InputType.目录,
-                    Data = fileInfo.Directory?.FullName
-                };
+            yield return new PathInput(fileInfo);
+            if (fileInfo.Directory is { } directory) yield return new PathInput(directory);
         }
         else if (Directory.Exists(text))
         {
             var directoryInfo = new DirectoryInfo(text);
             Logger.Debug($"检测路径{directoryInfo.FullName}");
-            yield return new PluginCore.SearchWindow.InputData.InputData
-            {
-                InputType = InputType.目录,
-                Data = directoryInfo.FullName
-            };
+            yield return new PathInput(directoryInfo);
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using Avalonia.Threading;
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.Search.InputProcessing;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,7 @@ internal static class KitopiaActions
 
     internal static IReadOnlyList<IAction> Create(IServiceProvider? services = null) =>
     [
+        new PathAnalyzer(),
         new NavigateAction(Definition("kitopia/search", "lang.kitopia.quick_search", "lang.kitopia.find_and_launch_apps_files_and_actions", "lang.kitopia.search_and_windows", 0xf690, 10, CommonSurfaces), "search", services),
         new NavigateAction(Definition("kitopia/index", "lang.kitopia.file_and_app_index", "lang.kitopia.manage_the_local_index_and_everything_search", "lang.kitopia.search_and_windows", 0xf3ae, 20, CommonSurfaces), "search", services),
         new NavigateAction(Definition("kitopia/window-switcher", "lang.kitopia.window_switcher", "lang.kitopia.find_open_windows_by_title_and_switch_to_them", "lang.kitopia.search_and_windows", 0xf60a, 30, CommonSurfaces), "search", services),

@@ -81,12 +81,8 @@ public class SearchItemTool : ISearchItemTool
 
                     case FileType.文件夹:
                     {
-                        if (searchViewItem.Arguments == null)
-                            DesktopShell.Open(searchViewItem.OnlyKey, "", 
-                                searchViewItem.OnlyKey.Remove(searchViewItem.OnlyKey.LastIndexOf('\\'))); 
-                        else
-                            DesktopShell.Open(searchViewItem.OnlyKey, searchViewItem.Arguments,
-                                searchViewItem.OnlyKey.Remove(searchViewItem.OnlyKey.LastIndexOf('\\')));
+                        DesktopShell.Open(searchViewItem.OnlyKey, searchViewItem.Arguments ?? string.Empty,
+                            Path.GetDirectoryName(searchViewItem.OnlyKey) ?? searchViewItem.OnlyKey);
 
                         break;
                     }

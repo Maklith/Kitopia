@@ -16,9 +16,12 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Search.ProcessUsage;
+using Kitopia.Desktop.Features.Search.Services;
 using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -1185,6 +1188,99 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    [DataRow("report 1.txt", false)]
+    [DataRow("README", true)]
+    [DataRow(null, false)]
+    public async Task Search_TypedPath_OffersFileAndContainingFolderOrDirectory(string? name, bool quoted)
+    {
+        var directory = Directory.CreateTempSubdirectory("Kitopia Search.v1-");
+        var folder = directory.FullName;
+        var path = name is null ? folder : Path.Combine(folder, name);
+        try
+        {
+            if (name is not null) File.WriteAllText(path, "test");
+            var clipboard = new SearchClipboard { Files = [Path.GetTempPath()] };
+            await RunAsync(CheckPathAsync, clipboard: clipboard, registerBuiltIns: true);
+        }
+        finally { directory.Delete(true); }
+
+        async Task CheckPathAsync(SearchWindow window, SearchWindowViewModel model, SearchServicesProxy itemTool)
+        {
+            var input = window.FindControl<TextBox>("tx")!;
+            if (quoted)
+            {
+                input.Paste();
+                Assert.HasCount(1, model.PastedInputs);
+            }
+            input.Text = quoted ? $"\"{path}\"" : path;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (model.Items.Count == 0 && sw.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var rows = model.ItemsViewList;
+            CollectionAssert.AreEqual(name is null ? new[] { folder } : new[] { path, folder },
+                rows.Select(item => item.OnlyKey).ToArray());
+            Assert.AreSame(rows[0], model.SelectedItem);
+            Assert.AreEqual(FileType.文件夹, rows[^1].FileType);
+            Assert.AreEqual(Lang.Format("lang.kitopia.messages.open_folder_value", directory.Name), rows[^1].ItemDisplayName);
+            if (name is not null)
+            {
+                Assert.AreEqual(FileType.文件, rows[0].FileType);
+                Assert.AreEqual(Lang.Format("lang.kitopia.messages.open_file_value", name), rows[0].ItemDisplayName);
+            }
+            var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+            foreach (var row in rows)
+            {
+                Assert.AreEqual("kitopia/search/path", row.ActionId);
+                Assert.AreEqual(row.OnlyKey, row.ActionValues!["path"]);
+            }
+            await registry.ExecuteAsync(rows[0].ActionId!, new ActionContext(ActionOrigin.Search, rows[0].ActionValues));
+            var opened = await itemTool.Opened.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.AreEqual(path, opened.OnlyKey);
+            Assert.AreEqual(rows[0].FileType, opened.FileType);
+            Assert.IsNull(opened.ActionId);
+            if (name is not null) Assert.AreEqual(folder, opened.StartDirectory);
+
+            var missing = Path.Combine(folder, "missing.txt");
+            input.Text = missing;
+            sw.Restart();
+            while (!model.Items.Any(item => item.OnlyKey == missing) && sw.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.IsTrue(model.Items.Any(item => item.OnlyKey == missing && item.FileType == FileType.便签));
+            Assert.IsFalse(model.Items.Any(item => item.ActionId == "kitopia/search/path"));
+        }
+    }
+
+    [TestMethod]
+    public void OpenFolder_UsesPlatformParentOrRootAsWorkingDirectory()
+    {
+        var previousServices = ServiceManager.Services;
+        var shell = DispatchProxy.Create<IDesktopShell, SearchServicesProxy>();
+        using var services = new ServiceCollection().AddSingleton(shell).BuildServiceProvider();
+        try
+        {
+            ServiceManager.Services = services;
+            var tool = new SearchItemTool();
+            var root = Path.GetPathRoot(Path.GetTempPath())!;
+            foreach (var path in new[] { root, Path.Combine(root, "one", "two").Replace('\\', '/') })
+            {
+                var item = new SearchViewItem { ItemDisplayName = path, OnlyKey = path, FileType = FileType.文件夹 };
+                Assert.ThrowsExactly<OperationCanceledException>(() => tool.OpenFile(item));
+                var (target, workingDirectory) = ((SearchServicesProxy)shell).ShellOpen;
+                Assert.AreEqual(path, target);
+                Assert.AreEqual(path == root ? root : Path.Combine(root, "one"), workingDirectory);
+            }
+        }
+        finally { ServiceManager.Services = previousServices; }
+    }
+
+    [TestMethod]
     public async Task ClipboardFiles_Backspace_RemovesWholePasteBatchesInFiloOrder()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"kitopia-search-paste-batches-{Guid.NewGuid():N}");
@@ -2068,12 +2164,14 @@ public sealed class SearchWindowKeyboardTests
                 PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] = [];
             }
             var itemTool = DispatchProxy.Create<ISearchItemTool, SearchServicesProxy>();
-            using var services = new ServiceCollection()
+            var collection = new ServiceCollection();
+            if (registerBuiltIns) collection.AddDesktopPluginHost();
+            else collection.AddSingleton<IActionRegistry, ActionRegistry>();
+            using var services = collection
                 .AddSingleton(DispatchProxy.Create<IWindowTool, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IIndexService, SearchServicesProxy>())
                 .AddSingleton<IClipboardService>(clipboard ?? new SearchClipboard())
-                .AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton(itemTool).BuildServiceProvider();
             ServiceManager.Services = services;
             if (registerImageActions)
@@ -2083,7 +2181,8 @@ public sealed class SearchWindowKeyboardTests
                 registry.Register(new SaveImageToFile());
                 registry.Register(new ImageCompressionAction());
                 // OcrAction is private; the built-in factory is the supported internal access point.
-                registry.Register(KitopiaActions.Create().Single(action => action.Definition.Id == "kitopia/ocr"));
+                if (!registerBuiltIns)
+                    registry.Register(KitopiaActions.Create().Single(action => action.Definition.Id == "kitopia/ocr"));
             }
             var model = new SearchWindowViewModel();
             var window = new SearchWindow { DataContext = model };
@@ -2156,11 +2255,18 @@ public sealed class SearchWindowKeyboardTests
         public bool WindowEnumerationOnUiThread { get; private set; }
         public Bitmap? WindowIcon { get; set; }
         public nint LastIconWindow { get; private set; }
+        public (string Path, string? WorkingDirectory) ShellOpen { get; private set; }
         public nint ActivatedWindow { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(IWindowTool.GetAllWindows))
+            if (targetMethod!.Name == nameof(IDesktopShell.Open))
+            {
+                ShellOpen = ((string)args![0]!, (string?)args[2]);
+                // Stop at the shell boundary before SearchItemTool persists history.
+                throw new OperationCanceledException();
+            }
+            if (targetMethod.Name == nameof(IWindowTool.GetAllWindows))
             {
                 WindowEnumerationCount++;
                 WindowEnumerationOnUiThread |= Dispatcher.UIThread.CheckAccess();
