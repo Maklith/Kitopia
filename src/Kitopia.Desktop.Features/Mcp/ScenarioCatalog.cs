@@ -57,7 +57,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         return method.Type switch
         {
             ScenarioMethodType.Action => "action:" + method.ValueName,
-            ScenarioMethodType.PluginMethod => "plugin:" + (method.PluginInfo?.PluginBaseInfo.NameSign ?? "device") + ":" +
+            ScenarioMethodType.PluginMethod => "plugin:" + (method.PluginInfo?.PluginBaseInfo.NameSign ??
+                (method.MethodId?.StartsWith("host.", StringComparison.Ordinal) == true ? "host" : "device")) + ":" +
                 (method.MethodId ?? method.MethodAbsolutelyName),
             ScenarioMethodType.VariableGet or ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableGet or
                 ScenarioMethodType.TempVariableSet => $"{method.Type}:{method.ValueName}",
@@ -119,6 +120,16 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
 
     private static string Argument(ConnectorItem port) => ScenarioGraphEditing.Binding(port) ?? PortKey(port);
 
+    // `files` is the existing wire type for all IReadOnlyList<string> ports, including text.
+    private static Dictionary<string, string>? ListKinds(ScenarioMethodNode node)
+    {
+        Dictionary<string, string>? kinds = null;
+        foreach (var port in node.Input.Concat(node.Output))
+            if (ScenarioNodePresentation.ListKind(port) is { } kind)
+                (kinds ??= new())[Argument(port)] = kind;
+        return kinds;
+    }
+
     private static string Signature(ScenarioMethodNode node)
     {
         static string PortsOf(IEnumerable<ConnectorItem> ports) => string.Join(',', ports
@@ -143,11 +154,14 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             hash.Add(id);
             hash.Add(item.DisplayName);
             hash.Add(item.Detail);
+            hash.Add(item.Category);
+            foreach (var alias in item.Aliases) hash.Add(alias);
             hash.Add(item.Node.ScenarioMethod.Method);
             foreach (var p in item.Node.Input.Concat(item.Node.Output))
             {
                 hash.Add(p.BindingName);
                 hash.Add(p.InputObject.SerializeType);
+                hash.Add(ScenarioNodePresentation.ListKind(p));
                 hash.Add(p.InputObject.IsSelf);
                 hash.Add(p.OnlySelfInput);
                 hash.Add(p.IsOptional);
@@ -180,38 +194,12 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         "args: $entry.port, $id (=$id.result), $id.port. Every input without ? is required. Only inputs marked ? may be omitted. " +
         "For required inputs supply a literal or wire an entry/step output. Ask the user for missing values, never invent paths. " +
         "path.move-many requires a nonblank directory. For per-run selection use interaction.pick-folder, interaction.pick-file, interaction.pick-files or interaction.pick-save-path. " +
+        "files is a string list. Check listKinds for paths vs text. " +
         "Guard cancellation (text.is-blank or list count) before side effects. $$ escapes $. int32 -> double. " +
         "if args:{value:$bool,then:[steps],else:[steps]}; auto join. Export via type,thenResult:$a,elseResult:$b; locals stay inside." +
         $" Max if depth: {ScenarioStep.MaxConditionDepth}." +
         (SupportsNotEmpty
             ? " For lists replace value with condition:{notEmpty:$list}; $<ifId>_count available in both arms." : "");
-
-    private static readonly Dictionary<string, string[]> Aliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["builtin:ForEach"] = ["循环", "遍历", "逐个", "逐项", "loop", "for each"],
-        ["builtin:Condition"] = ["判断", "条件分支", "if"],
-        ["plugin:kitopiaex:list.count"] = ["数量", "长度", "计数", "列表长度", "count", "length"],
-        ["plugin:kitopiaex:math.compare"] = ["大于", "小于", "比较", "数值比较", "greater than", "less than"],
-        ["plugin:kitopiaex:path.combine"] = ["拼接", "路径拼接", "拼接路径", "子目录", "subfolder", "join path"],
-        ["plugin:kitopiaex:path.directory"] = ["parent directory", "父目录", "所在目录", "get directory"],
-        ["plugin:kitopiaex:path.move-new"] = ["move a file", "移动单个文件"],
-        ["plugin:kitopiaex:text.concat"] = ["拼接", "文本拼接", "字符串拼接", "拼接文本"],
-        ["plugin:kitopiaex:path.filter-images"] = ["图片", "筛选图片", "过滤图片", "图片筛选"],
-        ["plugin:kitopiaex:ffmpeg.compress_images"] = ["压缩", "图片压缩", "压缩图片", "批量压缩", "无损压缩", "compress images"],
-        ["plugin:kitopiaex:path.move-many"] = ["移动", "归档", "移动文件", "批量移动", "归档原图", "move", "move files", "archive"],
-        ["constant:filePath"] = ["固定文件", "固定文件路径", "fixed file path"],
-        ["constant:files"] = ["固定文件列表", "fixed file list"],
-        ["constant:directory"] = ["固定目录", "固定文件夹", "fixed folder"],
-        ["constant:outputPath"] = ["固定保存路径", "fixed save path"],
-        ["plugin:kitopiaex:interaction.pick-file"] = ["选择文件", "选择单个文件", "select file", "pick file"],
-        ["plugin:kitopiaex:interaction.pick-files"] = ["选择多个文件", "选择文件列表", "select files", "pick files"],
-        ["plugin:kitopiaex:interaction.pick-folder"] = ["选择目录", "选择文件夹", "select folder", "pick folder"],
-        ["plugin:kitopiaex:interaction.pick-save-path"] = ["选择保存位置", "选择保存路径", "choose save path"],
-        ["plugin:kitopiaex:interaction.notify"] = ["通知", "提示", "toast"],
-        ["plugin:kitopiaex:text.format"] = ["格式化", "文本格式化"],
-        ["plugin:kitopiaex:math.format"] = ["格式化", "数字格式化"],
-        ["plugin:kitopiaex:mouse.click"] = ["鼠标右键", "右键点击"]
-    };
 
     // Match complete English words (move != remove), and overlapping Chinese pairs without a dictionary.
     private static readonly Regex Words = new(@"[a-zA-Z0-9]+|[\u3400-\u9fff]+", RegexOptions.NonBacktracking);
@@ -298,7 +286,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             {
                 "当前目录" or "当前文件夹" or "选中文件所在目录" or "current directory" or "current folder" or
                     "explorer directory" or "$entry.directory" => ("Explorer", "directory"),
-                "选中文件" or "选中的文件" or "已选文件" or "$entry.files" => ("Explorer", "files"),
+                _ when ScenarioNodePresentation.IsSelectionQuery(term) => ("Explorer", "files"),
                 "搜索文本" or "search text input" or "$entry.text" => ("Search", "text"),
                 "搜索输入项" or "$entry.inputs" => ("Search", "inputs"),
                 "来源窗口" or "source window" or "$entry.sourcewindow" => ("QuickMenu", "sourceWindow"),
@@ -339,7 +327,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         {
             const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
             if (id.Equals(term, comparison) || id.EndsWith(":" + term, comparison)) return -1;
-            if (Aliases.TryGetValue(id, out var aliases) && aliases.Contains(term, StringComparer.OrdinalIgnoreCase)) return 0;
+            if (plan && item.Legacy) return int.MaxValue;
+            if (item.Aliases.Contains(term, StringComparer.OrdinalIgnoreCase)) return 0;
             if (item.DisplayName.Equals(term, comparison)) return 0;
             if (term.IndexOfAny(['.', ':', '_', '-']) >= 0 && !term.Contains(' '))
                 return id.Contains(term, comparison) ? 1 : int.MaxValue;
@@ -363,10 +352,10 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 }
                 Add(id[(id.LastIndexOf(':') + 1)..], 8);
                 Add(item.DisplayName, 8);
-                if (aliases != null) foreach (var alias in aliases) Add(alias, 7);
+                foreach (var alias in item.Aliases) Add(alias, 7);
                 var ports = item.Node.Input.Concat(item.Node.Output);
                 foreach (var p in ports) Add(p.BindingName, 4);
-                foreach (var p in ports) Add(TypeKey(p.InputObject.SerializeType), 3);
+                foreach (var p in ports) Add(ScenarioNodePresentation.ListKind(p) == "text" ? "text list" : TypeKey(p.InputObject.SerializeType), 3);
                 Add(item.Category, 2);
                 Add(item.Detail, 1);
             }
@@ -395,7 +384,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             .Select(p => (p.Key, Rank: plan || terms.Length == 0 ? 0 : terms.Min(t => entryByTerm.ContainsKey(t) ? int.MaxValue : Rank(p.Key, p.Value, t)),
                 Item: port == null ? p.Value : new NodeSearchItemViewModel(p.Value.Node, p.Value.Category, port)))
             .Where(p => p.Rank != int.MaxValue && (port == null || p.Item.Ports.Length > 0))
-            .OrderBy(p => p.Rank).ThenBy(p => p.Item.MatchRank).ThenBy(p => p.Key, StringComparer.Ordinal)
+            .OrderBy(p => p.Rank >= 0 && p.Item.Legacy).ThenBy(p => p.Rank).ThenBy(p => p.Item.MatchRank)
+            .ThenBy(p => p.Item.OpensTool).ThenBy(p => p.Key, StringComparer.Ordinal)
             .Select(p => new { id = p.Key, item = p.Item, batch = p.Item.Node.Input.Any(input =>
                 input.InputObject.SerializeType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(input.InputObject.SerializeType)) })
             .ToArray();
@@ -430,7 +420,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 var referenceOnly = inputs.Where(p => !p.InputObject.IsSelf && p.InputObject.SerializeType != typeof(NodeConnectorClass))
                     .Select(Argument).ToArray();
                 var detail = item.Detail;
-                picks.Add(use, new { name = item.DisplayName, signature = Signature(item.Node),
+                picks.Add(use, new { name = item.DisplayName, signature = Signature(item.Node), listKinds = ListKinds(item.Node),
                     description = string.IsNullOrWhiteSpace(detail) || detail == item.DisplayName ? null :
                         detail.Length > 180 ? detail[..180] + "…" : detail,
                     choices = choices.Count > 0 ? choices : null, defaults = defaults.Count > 0 ? defaults : null,
@@ -447,9 +437,10 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                     continue;
                 }
                 var candidates = matches.Select(p => (p.id, p.item, rank: Rank(p.id, p.item, term),
-                        acceptsSelection: selectedFiles && Matches(p.item.Node.Input, "files")))
+                        acceptsSelection: selectedFiles && p.item.Node.Input.Any(input => !input.OnlySelfInput &&
+                            ScenarioNodePresentation.ListKind(input) is "paths" or "textOrPaths")))
                     .Where(p => p.rank != int.MaxValue).OrderBy(p => p.rank).ThenByDescending(p => p.acceptsSelection)
-                    .ThenBy(p => p.item.MatchRank)
+                    .ThenBy(p => p.item.MatchRank).ThenBy(p => p.item.OpensTool)
                     .ThenByDescending(p => p.item.Primary)
                     .ThenBy(p => p.id, StringComparer.Ordinal).Take(2).ToArray();
                 var uses = new List<string>();
@@ -521,8 +512,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             example = terms.Length > 0 && page.Any(p => p.id == "plugin:kitopiaex:ffmpeg.compress_images") ? CompressionExample() : null,
             offset, limit, hint = requested != limit ? "Page size is 1-30. Follow nextOffset; use mode=plan for tasks." : null,
             nextOffset = offset < matches.Length - limit ? offset + limit : (int?)null,
-            matches = brief ? (object)page.Select(p => new { p.id, name = p.item.DisplayName }) : page.Select(p => new { p.id, name = p.item.DisplayName,
-                category = p.item.Category, signature = Signature(p.item.Node), p.batch,
+            matches = brief ? (object)page.Select(p => new { p.id, name = p.item.DisplayName, hint = p.item.Hint }) : page.Select(p => new { p.id, name = p.item.DisplayName,
+                category = p.item.Category, signature = Signature(p.item.Node), listKinds = ListKinds(p.item.Node), hint = p.item.Hint, p.batch,
                 compatible = port == null ? null : p.item.Ports.Select(PortKey) }),
             reason = matches.Length != 0 || entryByTerm.Count != 0 ? null : results.Length == 0 ? "NO_MATCH" : "NO_MATCHING_SIGNATURE",
             related = matches.Length != 0 ? null : results.Take(3).Select(p => new { p.id, signature = Signature(p.item.Node), p.batch }) };
@@ -547,7 +538,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         return new
         {
             key = PortKey(p), name = Lang.Get(p.Title ?? ""), binding = ScenarioGraphEditing.Binding(p),
-            type = TypeKey(type),
+            type = TypeKey(type), listKind = ScenarioNodePresentation.ListKind(p),
             required = p.IsRequiredInput ? true : (bool?)null,
             optional = p.ConnectorType == ConnectorType.Input && p.InputObject.SerializeType != typeof(NodeConnectorClass) && !p.IsRequiredInput
                 ? true : (bool?)null, constant = p.InputObject.IsSelf ? true : (bool?)null,

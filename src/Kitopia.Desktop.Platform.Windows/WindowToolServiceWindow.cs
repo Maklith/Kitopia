@@ -238,12 +238,16 @@ public class WindowToolServiceWindow : IWindowTool
         }, IntPtr.Zero);
         return list;
     }
+    public static int GetWindowProcessId(nint window) =>
+        User32.GetWindowThreadProcessId(window, out var processId) == 0 ? 0 : (int)processId;
+
     public static string? GetProcessName(HWND window)
     {
-        if (User32.GetWindowThreadProcessId(window, out var processId) == 0 || processId == 0) return null;
+        var processId = GetWindowProcessId((nint)window);
+        if (processId == 0) return null;
         try
         {
-            using var process = Process.GetProcessById((int)processId);
+            using var process = Process.GetProcessById(processId);
             return process.ProcessName;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)

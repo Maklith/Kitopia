@@ -3,6 +3,7 @@ using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.PluginHost.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
@@ -264,6 +265,256 @@ public sealed class ScenarioCollectionTests
         Assert.IsTrue(ScenarioGraph.WouldCreateCycle(graph.Connections, loop.Output[4], loop.Input[1]));
     }
 
+    [TestMethod]
+    [DataRow(ScenarioMethodType.Break, 1)]
+    [DataRow(ScenarioMethodType.Continue, 3)]
+    public async Task Repeat_ControlTransfer_SkipsRemainingWorkAndCompletes(ScenarioMethodType control, int expected)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var repeat = Add(graph, ScenarioMethodType.Repeat);
+        repeat.Input[1].InputObject.Value = 3;
+        var split = Add(graph, ScenarioMethodType.OneToMany);
+        var transfer = Add(graph, control);
+        var fail = Add(graph, ScenarioMethodType.Throw);
+        var done = Add(graph, ScenarioMethodType.Stop);
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], repeat.Input[0]);
+        Connect(graph, repeat.Output[0], split.Input[0]);
+        Connect(graph, split.Output[0], transfer.Input[0]);
+        Connect(graph, split.Output[1], fail.Input[0]);
+        Connect(graph, repeat.Output[2], done.Input[0]);
+        var executed = await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.IsTrue(executed.Contains(done));
+        Assert.AreEqual(expected, repeat.Output[3].RuntimeValue);
+        Assert.AreEqual(NodeStatus.Unverified, fail.Status);
+    }
+
+    [TestMethod]
+    [DataRow(0, false)]
+    [DataRow(1, true)]
+    public async Task Try_RetriesOnlyFailures_ReportsAttemptAndRoutesResult(int retries, bool success)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        attempt.Input[1].InputObject.Value = retries;
+        attempt.Input[2].InputObject.Value = 0;
+        var first = Add(graph, ScenarioMethodType.Equal);
+        first.Input[2].InputObject.IsSelf = true;
+        first.Input[2].InputObject.Value = 1;
+        var branch = Add(graph, ScenarioMethodType.Condition);
+        var fail = Add(graph, ScenarioMethodType.Throw);
+        fail.Input[1].InputObject.Value = "expected";
+        var ok = Add(graph, ScenarioMethodType.Concat);
+        var error = Add(graph, ScenarioMethodType.Concat);
+        var afterHandler = Add(graph, ScenarioMethodType.Concat);
+        var finish = Add(graph, ScenarioMethodType.Stop);
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], attempt.Input[0]);
+        Connect(graph, attempt.Output[0], branch.Input[0]);
+        Connect(graph, attempt.Output[1], first.Input[1]);
+        Connect(graph, first.Output[0], branch.Input[1]);
+        Connect(graph, branch.Output[0], fail.Input[0]);
+        Connect(graph, attempt.Output[2], ok.Input[0]);
+        Connect(graph, attempt.Output[3], error.Input[0]);
+        Connect(graph, (success ? ok : error).Output[0], afterHandler.Input[0]);
+        Connect(graph, attempt.Output[7], finish.Input[0]);
+        var executed = await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.IsTrue(executed.Contains(afterHandler));
+        Assert.IsTrue(executed.Contains(finish));
+        Assert.AreEqual(success, executed.Contains(ok));
+        Assert.AreEqual(!success, executed.Contains(error));
+        Assert.AreEqual(success ? "" : "expected", attempt.Output[4].RuntimeValue);
+        Assert.AreEqual(retries + 1, attempt.Output[6].RuntimeValue);
+    }
+
+    [TestMethod]
+    [DataRow(ScenarioMethodType.While)]
+    [DataRow(ScenarioMethodType.WaitUntil)]
+    public async Task Polling_RecomputesCondition_AndDoesNotScheduleItOutsideScope(ScenarioMethodType kind)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var probe = new Probe();
+        using var services = new ServiceCollection().AddSingleton(probe).BuildServiceProvider();
+        var check = new ScenarioMethod(typeof(Probe).GetMethod(nameof(Probe.Check))!, new PluginLocalInfo(),
+            new ScenarioMethodAttribute("check"), ScenarioMethodType.PluginMethod, services).GenerateNode();
+        graph.Nodes.Add(check);
+        var poll = Add(graph, kind);
+        var done = Add(graph, ScenarioMethodType.Stop);
+        var wait = kind == ScenarioMethodType.WaitUntil;
+        if (wait) poll.Input[3].InputObject.Value = 1;
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], poll.Input[0]);
+        Connect(graph, check.Output[1], poll.Input[1]);
+        Connect(graph, poll.Output[wait ? 0 : 2], done.Input[0]);
+        var executed = await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.IsTrue(executed.Contains(done));
+        Assert.IsFalse(executed.Contains(check));
+        Assert.AreEqual(wait ? 1 : 3, probe.Calls);
+        if (!wait) Assert.AreEqual(2, poll.Output[3].RuntimeValue);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    public async Task Repeat_NestedTryWaitsForExternalProducerBeforeEnteringBody(int loopBranch)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var split = Add(graph, ScenarioMethodType.OneToTwo);
+        var loop = Add(graph, ScenarioMethodType.Repeat);
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        var consumer = Add(graph, ScenarioMethodType.Concat);
+        var producer = Add(graph, ScenarioMethodType.Concat);
+        producer.Input[2].InputObject.Value = "ready";
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], split.Input[0]);
+        Connect(graph, split.Output[loopBranch], loop.Input[0]);
+        Connect(graph, split.Output[1 - loopBranch], producer.Input[0]);
+        Connect(graph, loop.Output[0], attempt.Input[0]);
+        Connect(graph, attempt.Output[0], consumer.Input[0]);
+        Connect(graph, producer.Output[1], consumer.Input[2]);
+        await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.AreEqual("ready", consumer.Output[1].RuntimeValue);
+        Assert.AreEqual("", attempt.Output[4].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task Try_SiblingCanConsumeFinallyOutput_AfterSelectedHandlerFinishes()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var split = Add(graph, ScenarioMethodType.OneToTwo);
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        var handler = Add(graph, ScenarioMethodType.Concat);
+        var end = Add(graph, ScenarioMethodType.Concat);
+        var cleanup = Add(graph, ScenarioMethodType.Concat);
+        var consumer = Add(graph, ScenarioMethodType.Concat);
+        handler.Input[2].InputObject.Value = "handled";
+        cleanup.Input[3].InputObject.Value = "!";
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], split.Input[0]);
+        Connect(graph, split.Output[0], attempt.Input[0]);
+        Connect(graph, split.Output[1], consumer.Input[0]);
+        Connect(graph, attempt.Output[2], handler.Input[0]);
+        Connect(graph, handler.Output[0], end.Input[0]);
+        Connect(graph, handler.Output[1], end.Input[2]);
+        Connect(graph, attempt.Output[7], cleanup.Input[0]);
+        Connect(graph, end.Output[1], cleanup.Input[2]);
+        Connect(graph, cleanup.Output[1], consumer.Input[2]);
+        await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.AreEqual("handled!", consumer.Output[1].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task Try_DataJoinConsumesHandlerAndFinallyWithoutFlowInput()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        var handler = Add(graph, ScenarioMethodType.Concat);
+        var cleanup = Add(graph, ScenarioMethodType.Concat);
+        var join = Add(graph, ScenarioMethodType.Concat);
+        handler.Input[2].InputObject.Value = "handled";
+        cleanup.Input[2].InputObject.Value = "!";
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], attempt.Input[0]);
+        Connect(graph, attempt.Output[2], handler.Input[0]);
+        Connect(graph, attempt.Output[7], cleanup.Input[0]);
+        Connect(graph, handler.Output[1], join.Input[2]);
+        Connect(graph, cleanup.Output[1], join.Input[3]);
+        await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.AreEqual("handled!", join.Output[1].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task ForEach_RetryBody_CapturesCurrentItemOnEveryAttempt()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        attempt.Input[1].InputObject.Value = 1;
+        attempt.Input[2].InputObject.Value = 0;
+        var loop = AddLoop(graph, ["first", "last"]);
+        var fail = Add(graph, ScenarioMethodType.Throw);
+        Connect(graph, loop.Output[0], attempt.Input[0]);
+        Connect(graph, attempt.Output[0], fail.Input[0]);
+        Connect(graph, loop.Output[1], fail.Input[1]);
+        await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.AreEqual("last", attempt.Output[4].RuntimeValue);
+        Assert.AreEqual(2, attempt.Output[6].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task NestedReturn_StopsBothScopesAndReturnsTextOnce()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var repeat = Add(graph, ScenarioMethodType.Repeat);
+        repeat.Input[1].InputObject.Value = 4;
+        var attempt = Add(graph, ScenarioMethodType.Try);
+        var result = Add(graph, ScenarioMethodType.Return);
+        result.Input[1].InputObject.Value = "returned";
+        var fail = Add(graph, ScenarioMethodType.Throw);
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], repeat.Input[0]);
+        Connect(graph, repeat.Output[0], attempt.Input[0]);
+        Connect(graph, attempt.Output[0], result.Input[0]);
+        Connect(graph, repeat.Output[2], fail.Input[0]);
+        var results = new List<string>();
+        var executed = await graph.ExecutePhaseAsync(graph.Nodes[0], new ScenarioRunInputs { ReturnResult = results.Add }, default);
+        Assert.IsTrue(executed.Contains(result));
+        Assert.IsFalse(executed.Contains(fail));
+        CollectionAssert.AreEqual(new[] { "returned" }, results);
+    }
+
+    [TestMethod]
+    public async Task RegisteredChild_ReturnsPersistedTextAcrossRuns_AndDeleteClearsIt()
+    {
+        var previous = ServiceManager.Services;
+        using var services = ScenarioPersistenceTests.CreateServices();
+        ServiceManager.Services = services;
+        using var child = ScenarioGraphEditing.Create();
+        var directory = KitopiaPaths.GetScenarioDataDirectory(Guid.Parse(child.Uuid));
+        try
+        {
+            var read = Add(child, ScenarioMethodType.ReadValue);
+            var result = Add(child, ScenarioMethodType.Return);
+            read.Input[1].InputObject.Value = "a/b";
+            Connect(child, ((ScenarioMethodNode)child.Nodes[0]).Output[0], read.Input[0]);
+            Connect(child, read.Output[0], result.Input[0]);
+            Connect(child, read.Output[2], result.Input[1]);
+            Assert.IsTrue(child.VerifyGraph(), child.InitError);
+            var registry = services.GetRequiredService<IActionRegistry>();
+            using var registration = registry.Register(child);
+            var call = ScenarioMethod.CreateActionNode(child);
+            var inputs = new ScenarioRunInputs { ScenarioId = child.Uuid };
+            var write = new ScenarioMethod(ScenarioMethodType.StoreValue).GenerateNode();
+            write.Input[1].InputObject.Value = "a/b";
+            write.Input[2].InputObject.Value = "状态";
+            Assert.IsTrue(await write.InvokeAsync(default, [], child.Values, child.TempValue, inputs));
+            Assert.IsTrue(await call.InvokeAsync(default, [], child.Values, child.TempValue, inputs));
+            Assert.AreEqual("状态", call.Output[1].RuntimeValue);
+            Assert.AreEqual(true, read.Output[1].RuntimeValue);
+            var remove = new ScenarioMethod(ScenarioMethodType.DeleteValue).GenerateNode();
+            remove.Input[1].InputObject.Value = "a/b";
+            Assert.IsTrue(await remove.InvokeAsync(default, [], child.Values, child.TempValue, inputs));
+            Assert.IsTrue(await call.InvokeAsync(default, [], child.Values, child.TempValue, inputs));
+            Assert.AreEqual("", call.Output[1].RuntimeValue);
+            Assert.AreEqual(false, read.Output[1].RuntimeValue);
+        }
+        finally
+        {
+            ServiceManager.Services = previous;
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ListAt_PreservesNativeWindowHandles_AndRejectsScalarText()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var at = Add(graph, ScenarioMethodType.ListAt);
+        var count = Add(graph, ScenarioMethodType.ListCount);
+        var handles = new nint[] { 15, 42 };
+        Assert.IsTrue(ScenarioGraph.CanAssign(typeof(IReadOnlyList<nint>), at.Input[1].InputObject.SerializeType));
+        Assert.IsFalse(ScenarioGraph.CanAssign(typeof(string), at.Input[1].InputObject.SerializeType));
+        at.Input[1].Receive(handles);
+        count.Input[1].Receive(handles);
+        at.Input[2].InputObject.Value = 1;
+        Assert.IsTrue(await at.InvokeAsync(default, [], graph.Values, graph.TempValue, new()));
+        Assert.IsTrue(await count.InvokeAsync(default, [], graph.Values, graph.TempValue, new()));
+        Assert.AreEqual((nint)42, at.Output[1].RuntimeValue);
+        Assert.AreEqual(2, count.Output[1].RuntimeValue);
+    }
+
     private static ScenarioMethodNode AddLoop(Scenario graph, string[] items)
     {
         var files = (ScenarioMethodNode)ScenarioMethodCategoryGroup.ForEditor(null, graph)
@@ -278,8 +529,8 @@ public sealed class ScenarioCollectionTests
 
     private static ScenarioMethodNode Add(Scenario graph, ScenarioMethodType type)
     {
-        var template = ScenarioMethodCategoryGroup.ForEditor(null, graph).Childrens["lang.kitopia.scenarios.node_controls"]
-            .Methods.Values.Single(node => node.ScenarioMethod.Type == type);
+        var template = ScenarioMethodCategoryGroup.ForEditor(null, graph).Childrens.Values
+            .SelectMany(group => group.Methods.Values).Single(node => node.ScenarioMethod.Type == type);
         var node = (ScenarioMethodNode)template.Copy();
         graph.Nodes.Add(node);
         return node;
@@ -328,6 +579,8 @@ public sealed class ScenarioCollectionTests
             LastImage = new OpenCvSharp.Mat(4, 4, OpenCvSharp.MatType.CV_8UC4, OpenCvSharp.Scalar.White);
             return new ScreenCaptureResult { Source = LastImage };
         }
+
+        public bool Check() => ++Calls <= 2;
 
         public string Read()
         {

@@ -15,6 +15,7 @@ public static class CustomScenarioGlobe
         { typeof(bool).FullName!, "lang.kitopia.boolean_type" },
         { typeof(int).FullName!, "lang.kitopia.types.integer" },
         { typeof(double).FullName!, "lang.kitopia.decimal" },
+        { typeof(System.Collections.IEnumerable).FullName!, "lang.kitopia.flow.items" },
         { typeof(object).FullName!, "lang.kitopia.any" },
         { typeof(ScreenCaptureResult).FullName!, "lang.kitopia.capture_data" },
         { typeof(Mat).FullName!, "lang.kitopia.image_data" },

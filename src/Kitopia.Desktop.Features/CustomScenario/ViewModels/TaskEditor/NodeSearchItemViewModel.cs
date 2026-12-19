@@ -10,7 +10,12 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
     public string Category { get; }
     public string Title => Node.Title;
     public string DisplayName => Lang.Get(Title ?? "");
-    public string Detail => Node.Description;
+    public string Detail => Hint is { } hint ? $"{hint} · {Node.Description}" : Node.Description;
+    internal string? Hint => _hintKey == null ? null : Lang.Get(_hintKey);
+    private readonly string? _hintKey;
+    internal string[] Aliases { get; }
+    internal bool Legacy { get; }
+    internal bool OpensTool => Node.ScenarioMethod?.ValueName == "kitopia/screenshot";
     public ConnectorItem[] Ports { get; }
     public bool CanSwitchPort => Ports.Length > 1;
     internal int MatchRank { get; }
@@ -44,10 +49,15 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
         }
     }
 
-    internal NodeSearchItemViewModel(ScenarioMethodNode node, string category, ConnectorItem? source)
+    internal NodeSearchItemViewModel(ScenarioMethodNode node, string category, ConnectorItem? source,
+        TaskEditorViewModel? editor = null)
     {
         Node = node;
         Category = category;
+        var key = ScenarioNodePresentation.Key(node);
+        Aliases = ScenarioNodePresentation.Aliases.GetValueOrDefault(key) ?? [];
+        Legacy = ScenarioNodePresentation.IsLegacy(node);
+        _hintKey = ScenarioNodePresentation.Hint(key);
         if (source is null)
         {
             Ports = [];
@@ -60,6 +70,12 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
             ConnectorType.Input => node.Output,
             _ => node.Input.Concat(node.Output)
         };
+        if (node.ScenarioMethod?.Type == ScenarioMethodType.TriggerContext && editor != null)
+        {
+            var fields = editor.ActiveTriggerFields;
+            var hotKey = editor.Scenario.RunHotKey?.IsEnabled == true;
+            candidates = candidates.Where(port => fields.Includes(port.BindingName, hotKey));
+        }
         Ports = candidates.Where(target => ScenarioGraph.CanConnect(source, target))
             .OrderBy(target => Rank(source, target)).ThenBy(target => target.IsAdvanced)
             .ThenBy(target => target.IsOptional).ToArray();
@@ -75,6 +91,13 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
     internal static string TypeName(ConnectorItem port)
     {
         var type = port.InputObject.SerializeType;
+        if (ScenarioNodePresentation.ListKind(port) is { } kind)
+            return Lang.Get(kind switch
+            {
+                "paths" => "lang.kitopia.scenario_input_file_paths",
+                "textOrPaths" => "lang.kitopia.nodes.for_each.items",
+                _ => "lang.kitopia.nodes.text_list"
+            });
         var label = ScenarioMethod.InputLabel(type);
         if (label != type.FullName) return Lang.Get(label);
         if (type.IsGenericType)
@@ -88,7 +111,12 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
             (source, target) = (target, source);
         var from = source.InputObject.SerializeType;
         var to = target.InputObject.SerializeType;
-        if (from == to) return 0;
+        if (from == to)
+        {
+            var sourceKind = ScenarioNodePresentation.ListKind(source);
+            var targetKind = ScenarioNodePresentation.ListKind(target);
+            return sourceKind == targetKind || sourceKind == "textOrPaths" || targetKind == "textOrPaths" ? 0 : 1;
+        }
         if (from == typeof(object)) return 4;
         if (to == typeof(object)) return 3;
         return to.IsAssignableFrom(from) ? 1 : 2;

@@ -1,11 +1,9 @@
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 using KitopiaEx.INodeInputConnector.ScreenCaptureInfoSelfConnector;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario.Attribute.Scenario;
-using PluginCore.Localization;
 
 namespace KitopiaEx.CustomScenarioMethods;
 
@@ -41,12 +39,6 @@ public class ScreenCaptureNode
     [ScenarioMethod("lang.kitopiaex.save_image_to_file", "captureResult=lang.kitopiaex.image_data",
         "path=lang.kitopiaex.optional_save_path", "return=lang.kitopiaex.saved_path", Id = "保存图片到文件")]
     public string SaveImage(ScreenCaptureResult captureResult, [SelfInput] string? path = null,
-        CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (captureResult.Source is null)
-            throw new ArgumentException(Lang.Get("lang.kitopiaex.no_image_data"), nameof(captureResult));
-        if (string.IsNullOrWhiteSpace(path)) path = ScreenCaptureExs.SaveImageToFile.GetSavePath();
-        return Image.Save(captureResult, path, false, ct);
-    }
+        CancellationToken ct = default) =>
+        Image.Save(captureResult, path, ImageSaveConflict.Overwrite, false, ct);
 }

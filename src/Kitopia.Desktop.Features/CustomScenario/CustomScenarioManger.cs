@@ -34,7 +34,7 @@ public class CustomScenarioManger
         internal void Register(ScenarioExternalTrigger rule)
         {
             if (rule.Kind == ScenarioExternalTriggerKind.Process)
-                _processesSeen[rule.Value] = ScenarioExternalTrigger.IsProcessRunning(rule.Value);
+                _processesSeen[rule.Value] = ScenarioExternalTrigger.IsProcessRunning(rule.Value, false, out _);
             else
             {
                 var token = _stop.Token;
@@ -86,13 +86,18 @@ public class CustomScenarioManger
                         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) ||
                     !File.Exists(args.FullPath)) return;
                 var now = Environment.TickCount64;
+                var occurred = DateTimeOffset.Now;
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested) return;
                     var key = (rule.Trigger, args.FullPath);
                     if (_lastSignalTicks.TryGetValue(key, out var previous) && now - previous < 500) return;
                     _lastSignalTicks[key] = now;
-                    Run(rule.Trigger);
+                    Run(rule.Trigger, new ScenarioRunInputs
+                    {
+                        TriggerKind = single ? "file" : "directory", TriggerTime = occurred,
+                        Path = args.FullPath, Change = args.ChangeType
+                    });
                 });
             }
         }
@@ -105,7 +110,7 @@ public class CustomScenarioManger
             foreach (var (process, previous) in _processesSeen)
             {
                 if (_stop.IsCancellationRequested) return;
-                var running = ScenarioExternalTrigger.IsProcessRunning(process);
+                var running = ScenarioExternalTrigger.IsProcessRunning(process, previous == false, out var start);
                 if (running is null)
                 {
                     // Preserve the last successful baseline. A first successful query still
@@ -114,15 +119,15 @@ public class CustomScenarioManger
                 }
 
                 _processesSeen[process] = running.Value;
-                if (running.Value && previous == false)
-                    Run(ScenarioExternalTrigger.Prefix(ScenarioExternalTriggerKind.Process) + process);
+                if (start != null)
+                    Run(ScenarioExternalTrigger.Prefix(ScenarioExternalTriggerKind.Process) + process, start);
             }
         }
 
-        private void Run(string trigger)
+        private void Run(string trigger, ScenarioRunInputs inputs)
         {
             if (ExternalTriggerRegistrations.TryGetValue(_scenario.Uuid, out var current) &&
-                ReferenceEquals(current.Registration, this)) _ = _scenario.RunExternal(trigger);
+                ReferenceEquals(current.Registration, this)) _ = _scenario.RunExternal(trigger, inputs);
         }
 
         public void Dispose()

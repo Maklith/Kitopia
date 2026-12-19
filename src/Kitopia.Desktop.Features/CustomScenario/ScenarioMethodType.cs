@@ -44,5 +44,24 @@ public enum ScenarioMethodType
     Action,
 
     ForEach,
-    Collect
+    Collect,
+    TriggerContext,
+    Repeat,
+    While,
+    Break,
+    Continue,
+    Stop,
+    Return,
+    Throw,
+    Try,
+    Switch,
+    WaitUntil,
+    Select,
+    CreateList,
+    Concat,
+    ListAt,
+    ListCount,
+    StoreValue,
+    ReadValue,
+    DeleteValue
 }

@@ -314,6 +314,24 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             var properties = savedReturnType.GetProperties()
                 .Where(property => property.GetCustomAttribute<AutoUnboxProperty>() is not null)
                 .ToArray();
+            // A picker used to return one scalar. Keep its connector identity and all existing edges.
+            if (ScenarioMethod.PluginInfo?.PluginBaseInfo.NameSign == "kitopiaex" &&
+                ScenarioMethod.MethodId is "interaction.pick-file" or "interaction.pick-files" or
+                    "interaction.pick-save-path" or "interaction.pick-folder" &&
+                savedOutputs is [var original] && string.IsNullOrEmpty(original.AutoUnboxPropertyName) &&
+                properties is [var first, { Name: "Confirmed" } confirmed] && first.PropertyType == original.InputObject.SerializeType)
+            {
+                if (original.Title == previous.GetParameterName("return")) original.Title = current.GetParameterName(first.Name);
+                original.AutoUnboxPropertyName = first.Name;
+                original.AutoUnboxIndex = 1;
+                Output.Add(new ConnectorItem
+                {
+                    Source = this, ConnectorType = ConnectorType.Output, AutoUnboxIndex = 1,
+                    AutoUnboxPropertyName = confirmed.Name, Title = current.GetParameterName(confirmed.Name),
+                    InputObject = new CustomScenarioValue(confirmed.PropertyType, null!)
+                });
+                savedOutputs = Output.Skip(1).ToArray();
+            }
             if (savedOutputs.Length != properties.Length ||
                 savedOutputs.Any(connector => string.IsNullOrWhiteSpace(connector.AutoUnboxPropertyName)))
                 Invalid("返回值的自动展开属性数量不匹配");
@@ -371,7 +389,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 {
                     var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
                     var id = ScenarioMethod.ValueName;
-                    var definition = registry.Find(id)?.Definition ?? throw new KeyNotFoundException(Lang.Get(Title));
+                    var targetAction = registry.Find(id) ?? throw new KeyNotFoundException(Lang.Get(Title));
+                    var definition = targetAction.Definition;
                     var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
                     foreach (var parameter in definition.Inputs)
                     {
@@ -380,6 +399,11 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                         if (value is null) continue;
                         parameters[parameter.Name] = parameter.Type == ActionInputType.Image && value is ScreenCaptureResult capture
                             ? capture.Source : value;
+                    }
+                    if (targetAction is CustomScenario && Output.Count > 1)
+                    {
+                        Output[1].InputObject.Value = "";
+                        parameters.Add(ScenarioRunInputs.ResultCallbackKey, (Action<string>)(result => Output[1].InputObject.Value = result));
                     }
                     if (id == "kitopia/ocr") parameters["recognizedText"] = (Action<string>)(text => Output[1].InputObject.Value = text);
                     await registry.ExecuteAsync(id, new ActionContext(ActionOrigin.Scenario, parameters), cancellationToken)
@@ -477,6 +501,10 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
                     var input = Input[index++];
                     var inputObject = input.RuntimeValue;
+                    if (parameterInfo.Name == "path" && parameterInfo.HasDefaultValue &&
+                        ScenarioNodePresentation.Key(this) is "保存图片到文件" or "image.save" &&
+                        (inputObject is null || inputObject is string path && string.IsNullOrWhiteSpace(path)))
+                        inputObject = input.IsConnected ? "" : null;
                     if (inputObject is not null)
                     {
                         if (!parameterInfo.ParameterType.IsInstanceOfType(inputObject)) return false;
@@ -528,6 +556,55 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
                 break;
             }
+            case ScenarioMethodType.TriggerContext:
+                CustomScenario.PublishTriggerContext(this, inputValues);
+                break;
+            case ScenarioMethodType.Throw:
+                throw new InvalidOperationException(Input[1].RuntimeValue is string { Length: > 0 } message ? message : Lang.Get(Title));
+            case ScenarioMethodType.Return:
+                (inputValues as ScenarioRunInputs)?.ReturnResult?.Invoke(Input[1].RuntimeValue as string ?? "");
+                break;
+            case ScenarioMethodType.Switch:
+            {
+                var selected = 0;
+                for (var i = 2; i < Input.Count; i++)
+                    if (Input[i].RuntimeValue is true) { selected = i - 1; break; }
+                for (var i = 0; i < Output.Count; i++) Output[i].IsNotUsed = i != selected;
+                break;
+            }
+            case ScenarioMethodType.Select:
+                if (Input[1].RuntimeValue is not bool choose) return false;
+                Output[1].InputObject.Value = Input[choose ? 2 : 3].RuntimeValue;
+                break;
+            case ScenarioMethodType.CreateList:
+            case ScenarioMethodType.Concat:
+            {
+                var items = Input.Skip(2).Select(p => p.RuntimeValue as string ?? "");
+                Output[1].InputObject.Value = ScenarioMethod.Type == ScenarioMethodType.Concat ? string.Concat(items) : items.ToArray();
+                break;
+            }
+            case ScenarioMethodType.ListCount:
+            case ScenarioMethodType.ListAt:
+            {
+                if (Input[1].RuntimeValue is not System.Collections.IEnumerable items || items is string) return false;
+                if (ScenarioMethod.Type == ScenarioMethodType.ListCount)
+                    Output[1].InputObject.Value = items is System.Collections.ICollection list ? list.Count : items.Cast<object>().Count();
+                else
+                {
+                    var index = (int)Input[2].RuntimeValue!;
+                    Output[1].InputObject.Value = items is System.Collections.IList indexed ? indexed[index] : items.Cast<object>().ElementAt(index);
+                }
+                break;
+            }
+            case ScenarioMethodType.ReadValue:
+            case ScenarioMethodType.StoreValue:
+            case ScenarioMethodType.DeleteValue:
+                await AccessStoredValueAsync((ScenarioRunInputs)inputValues, cancellationToken).ConfigureAwait(false);
+                break;
+            case ScenarioMethodType.While:
+            case ScenarioMethodType.WaitUntil:
+            case ScenarioMethodType.Repeat:
+            case ScenarioMethodType.Try:
             case ScenarioMethodType.ForEach:
                 // Only the graph executor can enter an iteration scope.
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.scope"));

@@ -200,6 +200,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddKeyedSingleton<UserControl, HomePage>("HomePage",
             (provider, _) => new HomePage { DataContext = provider.GetService<HomePageViewModel>() });
         services.AddSingleton<DeviceScenarioNodes>();
+        services.AddSingleton<HostScenarioNodes>();
         services.AddSingleton<CustomScenariosManagerPageViewModel>(_ => new CustomScenariosManagerPageViewModel { IsActive = true });
         services.AddKeyedSingleton<UserControl, CustomScenariosManagerPage>("CustomScenariosManagerPage",
             (provider, _) => new CustomScenariosManagerPage { DataContext = provider.GetService<CustomScenariosManagerPageViewModel>() });
@@ -246,6 +247,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IClipboardService, ClipboardWindow>();
         services.AddTransient<SharedApplication.IChatClipboardService, DesktopChatClipboardService>();
         services.AddSingleton<IWindowTool, WindowToolServiceWindow>();
+        services.AddSingleton<WindowProcessId>(WindowToolServiceWindow.GetWindowProcessId);
         services.AddTransient<IDesktopControl, WindowsDesktopControl>();
         services.AddSingleton<ITextSelectionService, WindowsTextSelectionService>();
         services.AddSingleton<SelectionTranslationWindowViewModel>();

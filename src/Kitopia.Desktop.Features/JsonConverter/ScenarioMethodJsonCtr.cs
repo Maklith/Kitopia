@@ -48,7 +48,9 @@ public class ScenarioMethodJsonCtr : JsonConverter<ScenarioMethod>
 
         else if (scenario.Type == ScenarioMethodType.PluginMethod)
         {
-            return DeviceScenarioNodes.CreateMethods(ServiceManager.Services)
+            var host = scenario.MethodId?.StartsWith("host.", StringComparison.Ordinal) == true
+                ? typeof(HostScenarioNodes) : typeof(DeviceScenarioNodes);
+            return DeviceScenarioNodes.CreateMethods(ServiceManager.Services, host)
                 .SingleOrDefault(method => method.MethodId == scenario.MethodId)
                 ?? throw new JsonException($"Unknown host scenario method: {scenario.MethodId}");
         }

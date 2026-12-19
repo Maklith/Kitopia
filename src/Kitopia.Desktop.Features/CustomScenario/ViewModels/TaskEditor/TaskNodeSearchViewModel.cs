@@ -23,20 +23,22 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
     private IndexService.PinyinSearchItem<NodeSearchItemViewModel>[]? _pinyin;
     private string? _searchLanguage;
 
-    [ObservableProperty] private string _searchText = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Context))] private string _searchText = string.Empty;
     [ObservableProperty] private IReadOnlyList<object> _rows = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(SelectedNode))] private object? _selectedRow;
     public NodeSearchItemViewModel? SelectedNode => SelectedRow as NodeSearchItemViewModel;
     public IReadOnlyList<NodeSearchItemViewModel> FilteredNodes { get; private set; } = [];
     public Action? CloseAction { get; set; }
-    public string Context { get; }
+    private readonly string _context;
+    public string Context => ScenarioNodePresentation.IsSelectionQuery(SearchText)
+        ? Lang.Get("lang.kitopia.nodes.selection_hint") : _context;
 
     public TaskNodeSearchViewModel(ConnectorItem? sourceConnector, TaskEditorViewModel editorViewModel, Point location)
     {
         _source = sourceConnector;
         _editor = editorViewModel;
         _location = location;
-        Context = _source is null ? Lang.Get("lang.kitopia.editor.library") : Lang.Format(_source.ConnectorType switch
+        _context = _source is null ? Lang.Get("lang.kitopia.editor.library") : Lang.Format(_source.ConnectorType switch
         {
             ConnectorType.Input => "lang.kitopia.editor.provide",
             ConnectorType.Output => "lang.kitopia.editor.consume",
@@ -47,7 +49,7 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
         var recent = _editor.RecentNodeKeys;
         var flow = _source?.InputObject.SerializeType == typeof(NodeConnectorClass);
         var candidates = _editor.ScenarioMethodCategoryGroup.Childrens.Values.SelectMany(group =>
-            group.Methods.Values.Select(node => new NodeSearchItemViewModel(node, Lang.Get(group.DisplayName ?? group.Name), _source)))
+            group.Methods.Values.Select(node => new NodeSearchItemViewModel(node, Lang.Get(group.DisplayName ?? group.Name), _source, _editor)))
             .Where(item => _source is null || item.Port != null)
             .Select(item =>
             {
@@ -55,14 +57,15 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
                 var index = recent.IndexOf(key);
                 return (Item: item, Used: used.Contains(key), Recent: index < 0 ? int.MaxValue : index, Key: key);
             });
-        var ranked = candidates.OrderBy(c => c.Item.MatchRank)
+        var ranked = candidates.OrderBy(c => c.Item.Legacy).ThenBy(c => c.Item.MatchRank)
             .ThenBy(c => flow ? c.Recent : 0).ThenByDescending(c => c.Used)
             .ThenByDescending(c => c.Item.Primary).ThenBy(c => c.Recent)
             .ThenBy(c => c.Item.Category, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(c => c.Item.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(c => c.Key, StringComparer.Ordinal).ToArray();
         _nodes = ranked.Select(c => c.Item).ToArray();
-        var count = ranked.Take(5).TakeWhile(c => _source != null && !flow || c.Used || c.Recent != int.MaxValue).Count();
+        var count = ranked.Take(5).TakeWhile(c => !c.Item.Legacy &&
+            (_source != null && !flow || c.Used || c.Recent != int.MaxValue)).Count();
         if (count > 0)
             _groups.Add(new NodeSearchGroup(Lang.Get("lang.kitopia.editor.recommended"), _nodes[..count]) { Expanded = true });
         foreach (var group in _nodes.Skip(count).GroupBy(item => item.Category))
@@ -89,6 +92,16 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
             return;
         }
 
+        if (ScenarioNodePresentation.IsSelectionQuery(query))
+        {
+            // The Explorer selection is an entry output, not a runtime file picker.
+            FilteredNodes = _nodes.Where(item => item.Node.Input.Any(port => !port.OnlySelfInput &&
+                ScenarioNodePresentation.ListKind(port) is "paths" or "textOrPaths")).ToArray();
+            Rows = FilteredNodes;
+            SelectedRow = Rows.FirstOrDefault();
+            return;
+        }
+
         if (_pinyin is null || _searchLanguage != Lang.Current.Language)
         {
             _pinyin = IndexService.CreatePinyinSearchItems(_nodes, item => item.DisplayName);
@@ -98,17 +111,23 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
         const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
         int Relevance(NodeSearchItemViewModel item)
         {
-            var title = item.DisplayName;
-            if (title.Equals(query, comparison)) return 0;
-            if (title.StartsWith(query, comparison)) return 1;
-            if (title.Contains(query, comparison)) return 2;
-            if (pinyin.Contains(item)) return 3;
             var method = item.Node.ScenarioMethod;
+            if (method?.MethodId?.Equals(query, comparison) == true ||
+                method?.Type == ScenarioMethodType.Action && query.Equals(method.ValueName, comparison)) return -1;
+            var title = item.DisplayName;
+            if (item.Aliases.Contains(query, StringComparer.OrdinalIgnoreCase)) return 0;
+            if (title.Equals(query, comparison)) return 1;
+            if (title.StartsWith(query, comparison)) return 2;
+            if (title.Contains(query, comparison)) return 3;
+            if (item.Aliases.Any(alias => alias.Contains(query, comparison))) return 4;
+            if (pinyin.Contains(item)) return 5;
             return item.Category.Contains(query, comparison) || item.Detail.Contains(query, comparison) ||
-                method?.Method?.Name.Contains(query, comparison) == true || method?.MethodId?.Contains(query, comparison) == true ? 4 : -1;
+                method?.Method?.Name.Contains(query, comparison) == true || method?.MethodId?.Contains(query, comparison) == true ? 6 : int.MaxValue;
         }
-        FilteredNodes = _nodes.Select(item => (Item: item, Rank: Relevance(item))).Where(c => c.Rank >= 0)
-            .OrderBy(c => c.Rank).Select(c => c.Item).ToArray();
+        FilteredNodes = _nodes.Select(item => (Item: item, Rank: Relevance(item))).Where(c => c.Rank != int.MaxValue)
+            .OrderBy(c => c.Rank == -1 ? -1 : c.Item.Legacy ? 7 : c.Rank)
+            .ThenBy(c => c.Item.OpensTool).ThenBy(c => c.Item.Node.ScenarioMethod?.MethodId == "path.copy-many")
+            .Select(c => c.Item).ToArray();
         Rows = FilteredNodes;
         SelectedRow = Rows.FirstOrDefault();
     }

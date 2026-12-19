@@ -8,9 +8,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
@@ -403,14 +400,28 @@ public sealed class InteractionNodes
         return result.Confirmed ? result.Text : throw new TaskCanceledException();
     }
 
+    [AutoUnbox]
+    public sealed record PathResult([property: AutoUnboxProperty] string Path)
+    {
+        [AutoUnboxProperty] public bool Confirmed => !string.IsNullOrWhiteSpace(Path);
+    }
+
+    [AutoUnbox]
+    public sealed record PathsResult([property: AutoUnboxProperty] IReadOnlyList<string> Paths)
+    {
+        [AutoUnboxProperty] public bool Confirmed => Paths.Count > 0;
+    }
+
     [ScenarioMethod("lang.kitopiaex.utility.pick_file", "ct=lang.kitopiaex.utility.cancellation",
-        "return=lang.kitopiaex.utility.path", Id = "interaction.pick-file")]
-    public async Task<string> PickFile(CancellationToken ct = default) =>
-        (await PickFiles(false, ct).ConfigureAwait(false)).FirstOrDefault() ?? "";
+        "return=lang.kitopiaex.utility.path", "Path=lang.kitopiaex.utility.path", "Confirmed=lang.kitopiaex.dialog.confirmed",
+        Id = "interaction.pick-file")]
+    public async Task<PathResult> PickFile(CancellationToken ct = default) =>
+        new((await PickFiles(false, ct).ConfigureAwait(false)).Paths.FirstOrDefault() ?? "");
 
     [ScenarioMethod("lang.kitopiaex.utility.pick_save_path", "fileName=lang.kitopiaex.utility.filename",
-        "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.save_path", Id = "interaction.pick-save-path")]
-    public Task<string> PickSavePath([SelfInput] string fileName = "", CancellationToken ct = default) =>
+        "ct=lang.kitopiaex.utility.cancellation", "return=lang.kitopiaex.save_path", "Path=lang.kitopiaex.save_path",
+        "Confirmed=lang.kitopiaex.dialog.confirmed", Id = "interaction.pick-save-path")]
+    public Task<PathResult> PickSavePath([SelfInput] string fileName = "", CancellationToken ct = default) =>
         Dispatcher.UIThread.InvokeAsync(async () =>
         {
             ct.ThrowIfCancellationRequested();
@@ -422,13 +433,14 @@ public sealed class InteractionNodes
                 SuggestedFileName = string.IsNullOrWhiteSpace(fileName) ? null : Path.GetFileName(fileName)
             });
             ct.ThrowIfCancellationRequested();
-            return file?.TryGetLocalPath() ?? "";
+            return new PathResult(file?.TryGetLocalPath() ?? "");
         });
 
     [ScenarioMethod("lang.kitopiaex.utility.pick", "multiple=lang.kitopiaex.utility.multiple", "ct=lang.kitopiaex.utility.cancellation",
-        "return=lang.kitopiaex.utility.paths", Id = "interaction.pick-files")]
-    public Task<IReadOnlyList<string>> PickFiles([SelfInput] bool multiple = true, CancellationToken ct = default) =>
-        Dispatcher.UIThread.InvokeAsync<IReadOnlyList<string>>(async () =>
+        "return=lang.kitopiaex.utility.paths", "Paths=lang.kitopiaex.utility.paths", "Confirmed=lang.kitopiaex.dialog.confirmed",
+        Id = "interaction.pick-files")]
+    public Task<PathsResult> PickFiles([SelfInput] bool multiple = true, CancellationToken ct = default) =>
+        Dispatcher.UIThread.InvokeAsync(async () =>
         {
             ct.ThrowIfCancellationRequested();
             if (DesktopInteractionNodes.ActiveWindow()?.StorageProvider is not { CanOpen: true } storage)
@@ -440,7 +452,8 @@ public sealed class InteractionNodes
             try
             {
                 ct.ThrowIfCancellationRequested();
-                return files.Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
+                return new PathsResult(files.Select(file => file.TryGetLocalPath()).OfType<string>()
+                    .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray());
             }
             finally
             {

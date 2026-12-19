@@ -1009,6 +1009,81 @@ public sealed class TaskEditorLayoutTests
     }
 
     [TestMethod]
+    public async Task Canvas_TriggerContextFollowsDraftRulesAndKeepsWiredOutputs()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1100, Height = 800 };
+            try
+            {
+                var context = new ScenarioMethod(ScenarioMethodType.TriggerContext).GenerateNode();
+                var concat = new ScenarioMethod(ScenarioMethodType.Concat).GenerateNode();
+                model.Graph.Nodes.Add(context);
+                model.Graph.Nodes.Add(concat);
+                var path = context.Output.Single(p => p.BindingName == "path");
+                var canvas = window.FindControl<NodifyEditor>("Editor")!;
+                window.Show();
+                void Check(params string[] extra)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    var visible = canvas.GetVisualDescendants().OfType<NodeOutput>()
+                        .Where(p => p.IsEffectivelyVisible && p.DataContext is ConnectorItem item && item.Source == context)
+                        .Select(p => ((ConnectorItem)p.DataContext!).BindingName).ToArray();
+                    CollectionAssert.AreEquivalent(new[] { "flow", "triggerKind", "time" }.Concat(extra).ToArray(), visible);
+                }
+
+                Check();
+                model.AddExternalTriggerCommand.Execute(null);
+                var rule = model.ExternalTriggers.Single();
+                Check("path", "directory", "change");
+                rule.Kind = ExternalTriggerRuleViewModel.TriggerKind.Directory;
+                model.Connect(path, concat.Input[2]);
+                rule.Kind = ExternalTriggerRuleViewModel.TriggerKind.Process;
+                Check("path", "processName", "pid", "executable");
+                var search = new TaskNodeSearchViewModel(concat.Input[3], model, default);
+                var result = search.FilteredNodes.Single(n => n.Node.ScenarioMethod.Type == ScenarioMethodType.TriggerContext);
+                Assert.IsTrue(result.Ports.Any(p => p.BindingName == "processName"));
+                Assert.IsFalse(result.Ports.Any(p => p.BindingName == "path"));
+                model.AddScheduleCommand.Execute(null);
+                Check("path", "processName", "pid", "executable", "scheduledTime");
+                model.SchedulesEnabled = false;
+                model.RemoveExternalTriggerCommand.Execute(rule);
+                Check("path");
+                Assert.AreSame(path, model.Graph.Connections.Single().Source);
+                model.DisconnectConnectorCommand.Execute(path);
+                Check();
+                model.Scenario.RunHotKey = new HotKeyModel { IsEnabled = true };
+                Check("window", "x", "y");
+                model.Scenario.RunHotKey.IsEnabled = false;
+                Check();
+                model.SchedulesEnabled = true;
+                Check("scheduledTime");
+                model.RemoveScheduleCommand.Execute(model.Schedules.Single());
+                Check();
+
+                // Reopen a configured graph: use its rules, not the previous editor state.
+                model.Scenario.AutoTriggers = ["process:notepad", "directory:" + Path.GetTempPath(), "interval:1:0"];
+                model.Scenario.SchedulesEnabled = false;
+                model.Load(model.Scenario);
+                Check("path", "directory", "change", "processName", "pid", "executable");
+                model.SchedulesEnabled = true;
+                Check("path", "directory", "change", "processName", "pid", "executable", "scheduledTime");
+                Assert.AreEqual(13, context.Output.Count);
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task Canvas_ConnectedEditorsRestoreValuesAndAdvancedOutputsStayVisibleWhenWired()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));

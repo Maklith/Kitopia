@@ -97,14 +97,43 @@ internal sealed record ScenarioExternalTrigger(
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
 
-    internal static bool? IsProcessRunning(string name)
+    internal static bool? IsProcessRunning(string name, bool captureStart, out ScenarioRunInputs? start)
     {
+        start = null;
         try
         {
             var processes = System.Diagnostics.Process.GetProcessesByName(name);
-            var running = processes.Length != 0;
-            foreach (var process in processes) process.Dispose();
-            return running;
+            try
+            {
+                if (processes.Length == 0) return false;
+                if (!captureStart) return true;
+
+                // Sample metadata only on a rising edge, from the same process that matched.
+                var process = processes[0];
+                var now = DateTimeOffset.Now;
+                var processName = name;
+                string? executable = null;
+                try
+                {
+                    processName = process.ProcessName;
+                    executable = process.MainModule?.FileName;
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or
+                    UnauthorizedAccessException or NotSupportedException or IOException)
+                {
+                    // An exited or protected process still counts as a detected start.
+                }
+                start = new ScenarioRunInputs
+                {
+                    TriggerKind = "process", TriggerTime = now, ProcessName = processName,
+                    Pid = process.Id, Executable = executable
+                };
+                return true;
+            }
+            finally
+            {
+                foreach (var process in processes) process.Dispose();
+            }
         }
         catch (ArgumentException) { return null; }
         catch (InvalidOperationException) { return null; }

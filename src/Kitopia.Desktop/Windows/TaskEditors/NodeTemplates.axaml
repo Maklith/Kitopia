@@ -42,6 +42,53 @@
             </ContentPresenter.DataTemplates>
         </ContentPresenter>
     </DataTemplate>
+    <DataTemplate x:Key="OutputContent" DataType="customScenario1:ConnectorItem">
+        <controls2:NodeOutput x:Name="NodeOutput"
+                              BorderBrush="{Binding InputObject.SerializeType, Converter={x:Static taskEditor:NodeTypeNameConverter.PortBrush}}"
+                              ToolTip.ShowDelay="0"
+                              VerticalAlignment="Center"
+                              IsConnected="{Binding IsConnected}"
+                              Anchor="{Binding Anchor, Mode=TwoWay}">
+            <ToolTip.Tip>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{lang:Lang Value={Binding InputObject.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
+                    <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" />
+                </StackPanel>
+            </ToolTip.Tip>
+            <controls2:NodeOutput.Header>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="6">
+                    <TextBlock VerticalAlignment="Center"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource SemiColorText0}"
+                               Text="{lang:Lang Value={Binding Title}}" />
+                </StackPanel>
+            </controls2:NodeOutput.Header>
+        </controls2:NodeOutput>
+    </DataTemplate>
+    <taskEditor:TriggerOutputVisibilityConverter x:Key="TriggerOutputVisibility" />
+    <DataTemplate x:Key="StandardOutput" DataType="customScenario1:ConnectorItem">
+        <ContentPresenter Content="{Binding .}" ContentTemplate="{StaticResource OutputContent}">
+            <ContentPresenter.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="!IsAdvanced" />
+                    <Binding Path="IsConnected" />
+                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
+                </MultiBinding>
+            </ContentPresenter.IsVisible>
+        </ContentPresenter>
+    </DataTemplate>
+    <DataTemplate x:Key="TriggerOutput" DataType="customScenario1:ConnectorItem">
+        <ContentPresenter Content="{Binding .}" ContentTemplate="{StaticResource OutputContent}">
+            <ContentPresenter.IsVisible>
+                <MultiBinding Converter="{StaticResource TriggerOutputVisibility}">
+                    <Binding Path="BindingName" />
+                    <Binding Path="IsConnected" />
+                    <Binding Path="$parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).ActiveTriggerFields" />
+                    <Binding Path="$parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).Scenario.RunHotKey.IsEnabled" FallbackValue="False" />
+                </MultiBinding>
+            </ContentPresenter.IsVisible>
+        </ContentPresenter>
+    </DataTemplate>
     <DataTemplates x:Key="NodifyEditorNodeTemplates">
         <DataTemplate DataType="customScenario1:KnotNodeViewModel">
             <controls2:KnotNode Location="{Binding Location,Mode=TwoWay}" Content="{Binding Connector}">
@@ -95,6 +142,12 @@
                                 </BehaviorCollection>
                             </BehaviorCollectionTemplate>
                         </Setter>
+                    </Style>
+                    <Style Selector="controls2|Node:not(.trigger-context)">
+                        <Setter Property="OutputConnectorTemplate" Value="{StaticResource StandardOutput}" />
+                    </Style>
+                    <Style Selector="controls2|Node.trigger-context">
+                        <Setter Property="OutputConnectorTemplate" Value="{StaticResource TriggerOutput}" />
                     </Style>
                     <Style Selector="controls2|Node:not(.Editor)">
                         <Setter Property="InputConnectorTemplate" Value="{StaticResource ViewInputConnectorTemplate}" />
@@ -218,44 +271,6 @@
                         </controls:FontIcon>
                     </Grid>
                 </controls2:Node.Header>
-                <controls2:Node.OutputConnectorTemplate>
-                    <DataTemplate DataType="{x:Type customScenario1:ConnectorItem}">
-                        <ContentPresenter Content="{Binding .}">
-                            <ContentPresenter.IsVisible>
-                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                                    <Binding Path="!IsAdvanced" />
-                                    <Binding Path="IsConnected" />
-                                    <Binding Path="((customScenario1:ScenarioMethodNode)Source).ShowAdvanced" />
-                                </MultiBinding>
-                            </ContentPresenter.IsVisible>
-                            <ContentPresenter.ContentTemplate>
-                                <DataTemplate DataType="customScenario1:ConnectorItem">
-                        <controls2:NodeOutput x:Name="NodeOutput"
-                                              BorderBrush="{Binding InputObject.SerializeType, Converter={x:Static taskEditor:NodeTypeNameConverter.PortBrush}}"
-                                              ToolTip.ShowDelay="0"
-                                              VerticalAlignment="Center"
-                                              IsConnected="{Binding IsConnected}"
-                                              Anchor="{Binding Anchor, Mode=TwoWay}">
-                            <ToolTip.Tip>
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="{lang:Lang Value={Binding InputObject.SerializeType, Converter={StaticResource NodeTypeNameConverter}}}" />
-                                    <taskEditors:NodePreviewTip Snapshot="{Binding Preview}" />
-                                </StackPanel>
-                            </ToolTip.Tip>
-                            <controls2:NodeOutput.Header>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="6">
-                                    <TextBlock VerticalAlignment="Center"
-                                               FontSize="12.5"
-                                               Foreground="{DynamicResource SemiColorText0}"
-                                               Text="{lang:Lang Value={Binding Title}}" />
-                                </StackPanel>
-                            </controls2:NodeOutput.Header>
-                        </controls2:NodeOutput>
-                                </DataTemplate>
-                            </ContentPresenter.ContentTemplate>
-                        </ContentPresenter>
-                    </DataTemplate>
-                </controls2:Node.OutputConnectorTemplate>
             </controls2:Node>
         </DataTemplate>
     </DataTemplates>

@@ -43,6 +43,13 @@ public static class ScenarioGraphEditing
         var type = port.InputObject.SerializeType;
         if (port.EntrySource != null && type == typeof(string)) return "directory";
         if (port.Source is not ScenarioMethodNode node) return null;
+        // A picker kept its original scalar result and appended a separate confirmation flag.
+        if (port.ConnectorType == ConnectorType.Output && ScenarioNodePresentation.Key(node) is
+            "interaction.pick-file" or "interaction.pick-files" or "interaction.pick-save-path" or "interaction.pick-folder")
+        {
+            if (port.AutoUnboxPropertyName is "Path" or "Paths") return "result";
+            if (port.AutoUnboxPropertyName == "Confirmed") return "confirmed";
+        }
         var ports = port.ConnectorType == ConnectorType.Output ? node.Output : node.Input;
         var flow = type == typeof(NodeConnectorClass);
         if (ports.Count(p => (p.InputObject.SerializeType == typeof(NodeConnectorClass)) == flow) != 1) return null;
@@ -166,7 +173,7 @@ public static class ScenarioGraphEditing
                     if (node.ScenarioMethod.HasLocalItemInputs && node.Input.IndexOf(port) == 1 &&
                         literal is string key && key.StartsWith("CustomScenario:", StringComparison.Ordinal))
                         throw new ArgumentException("Bind nested scenarios in the local editor.");
-                    if (node.ScenarioMethod.Type == ScenarioMethodType.OneToMany)
+                    if (node.ScenarioMethod.HasPortCount && port == node.Input[1])
                     {
                         if (literal is not int count || count is < 1 or > 10)
                             throw new ArgumentException("Output count must be between 1 and 10.");

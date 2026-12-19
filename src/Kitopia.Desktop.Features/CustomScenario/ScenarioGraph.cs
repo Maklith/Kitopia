@@ -7,7 +7,10 @@ internal static class ScenarioGraph
 {
     internal static bool CanAssign(Type source, Type target) => source == typeof(NodeConnectorClass) || target == typeof(NodeConnectorClass)
         ? source == target
-        : source == typeof(object) || target.IsAssignableFrom(source) || source == typeof(int) && target == typeof(double);
+        : target == typeof(System.Collections.IEnumerable)
+            ? source == typeof(object) || source == target || source.IsArray || source.GetInterfaces().Append(source)
+                .Any(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
+            : source == typeof(object) || target.IsAssignableFrom(source) || source == typeof(int) && target == typeof(double);
 
     public static bool CanConnect(ConnectorItem source, ConnectorItem target)
     {
@@ -71,7 +74,7 @@ internal static class ScenarioGraph
         {
             ScenarioMethodNode methodNode => methodNode.Output.Where(output =>
                 output.InputObject.SerializeType == typeof(NodeConnectorClass) &&
-                (methodNode.ScenarioMethod.Type != ScenarioMethodType.Condition || !output.IsNotUsed)),
+                !output.IsNotUsed),
             KnotNodeViewModel knot when knot.Connector.InputObject.SerializeType == typeof(NodeConnectorClass) =>
                 [knot.Connector],
             _ => []

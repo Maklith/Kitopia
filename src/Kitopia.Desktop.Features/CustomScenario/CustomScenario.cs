@@ -338,7 +338,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private void InitHotKeyUiCommand(HotKeyModel? hotKeyModel) {
         if (hotKeyModel == null) return;
         if (hotKeyModel.UUID == RunHotKey.UUID)
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, _ => Run(), false);
+            ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, RunFromHotKey, false);
 
         if (hotKeyModel.UUID == StopHotKey.UUID)
             ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, _ => Stop(), false);
@@ -356,7 +356,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             IsSelectShift = false, SelectKey = EKey.未设置
         };
         if (RunHotKey.IsEnabled)
-            if (!ServiceManager.Services.GetService<IHotKetImpl>()!.Register(RunHotKey, _ => Run())) {
+            if (!ServiceManager.Services.GetService<IHotKetImpl>()!.Register(RunHotKey, RunFromHotKey)) {
                 
                 ServiceManager.Services.GetService<IToastService>()!.Show(new DialogContent {
                     Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", RunHotKey.Name),
@@ -518,6 +518,35 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
 
+    private void RunFromHotKey(HotKeyModel _)
+    {
+        var inputs = ScenarioRunInputs.FromHotKey(ServiceManager.Services?.GetService<IDesktopControl>());
+        lock (_runGate)
+        {
+            if (_disposed || _runTask is { IsCompleted: false } || IsRunning || !VerifyGraph() || IsHaveInputValue) return;
+            StartRun(inputs, false, CancellationToken.None, false);
+        }
+    }
+
+    internal static void PublishTriggerContext(ScenarioMethodNode node,
+        ObservableDictionary<string, CustomScenarioValue> inputValues)
+    {
+        var context = inputValues as ScenarioRunInputs;
+        var output = node.Output;
+        output[1].InputObject.Value = context?.TriggerKind ?? "";
+        output[2].InputObject.Value = context?.Path ?? "";
+        output[3].InputObject.Value = Path.GetDirectoryName(context?.Path) ?? "";
+        output[4].InputObject.Value = context?.Change?.ToString() ?? "";
+        output[5].InputObject.Value = context?.TriggerTime?.ToLocalTime().ToString("O") ?? "";
+        output[6].InputObject.Value = context?.ProcessName ?? "";
+        output[7].InputObject.Value = context?.Pid ?? 0;
+        output[8].InputObject.Value = context?.Executable ?? "";
+        output[9].InputObject.Value = context?.ScheduledTime?.ToLocalTime().ToString("O") ?? "";
+        output[10].InputObject.Value = context?.Window ?? (nint)0;
+        output[11].InputObject.Value = context?.Mouse.X ?? 0;
+        output[12].InputObject.Value = context?.Mouse.Y ?? 0;
+    }
+
     internal void CommitTriggers(DateTimeOffset now)
     {
         lock (_runGate)
@@ -545,11 +574,14 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 // The editor can mutate the live graph before committing it.
                 ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
                 ScenarioGraphEditing.Validate(this, _savedTriggers!).Count != 0 || !VerifyDependencies()) return null;
-            return StartRun(new(), false, CancellationToken.None, false);
+            return StartRun(new ScenarioRunInputs
+            {
+                TriggerKind = "schedule", TriggerTime = now, ScheduledTime = boundary
+            }, false, CancellationToken.None, false);
         }
     }
 
-    internal Task? RunExternal(string trigger)
+    internal Task? RunExternal(string trigger, ScenarioRunInputs? inputs = null)
     {
         lock (_runGate)
         {
@@ -557,7 +589,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 _savedTriggers?.Contains(trigger) != true || !ScenarioExternalTrigger.IsReserved(trigger) ||
                 ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
                 ScenarioGraphEditing.Validate(this, _savedTriggers).Count != 0 || !VerifyDependencies()) return null;
-            return StartRun(new(), false, CancellationToken.None, false);
+            return StartRun(inputs ?? new ScenarioRunInputs(), false, CancellationToken.None, false);
         }
     }
 
@@ -604,12 +636,15 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (!TryCreateRunInputs(runValues, out var inputs))
                 throw new ArgumentException("情景输入数量或类型不匹配。", nameof(inputValues));
 
+            if (inputValues?.GetValueOrDefault(ScenarioRunInputs.ResultCallbackKey) is Action<string> callback)
+                ((ScenarioRunInputs)inputs).ReturnResult = callback;
             return StartRun(inputs, false, cancellationToken, true);
         }
     }
 
     private Task StartRun(ObservableDictionary<string, CustomScenarioValue> inputs, bool onExit,
         CancellationToken cancellationToken, bool propagateErrors) {
+        if (inputs is ScenarioRunInputs runInputs) runInputs.ScenarioId = Uuid;
         foreach (var node in Nodes) node.ResetData();
         LastRun = DateTime.Now;
         SaveRuntimeChanges();
@@ -679,7 +714,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     internal bool TryCreateRunInputs(object?[] values,
         out ObservableDictionary<string, CustomScenarioValue> inputs) {
-        inputs = new ObservableDictionary<string, CustomScenarioValue>();
+        inputs = new ScenarioRunInputs();
         if (!IsHaveInputValue) return values.Length == 0;
         if (values.Length != InputValue.Count) return false;
 
@@ -726,13 +761,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         var token = cancellation.Token;
         try {
             var initialized = await ExecutePhaseAsync(Nodes[0], inputs, token);
-            if (!onExit && ScenarioGraph.GetFlowSuccessors(Nodes[1], Connections).Any()) {
+            if (!onExit && !Exited(initialized) && ScenarioGraph.GetFlowSuccessors(Nodes[1], Connections).Any()) {
                 ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
                     $"情景'{Name}'进入Tick");
                 using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(0.1, TickIntervalSecond ?? 0.1)));
                 do {
                     token.ThrowIfCancellationRequested();
-                    await ExecutePhaseAsync(Nodes[1], inputs, token, initialized);
+                    if (Exited(await ExecutePhaseAsync(Nodes[1], inputs, token, initialized))) break;
                     ReleaseRunImages(initialized);
                 } while (await timer.WaitForNextTickAsync(token));
             }
@@ -804,11 +839,15 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private async Task<HashSet<ScenarioNodeBase>> ExecuteBranchAsync(ScenarioNodeBase start,
         ObservableDictionary<string, CustomScenarioValue> inputs, CancellationToken token,
         IReadOnlySet<ScenarioNodeBase>? available, Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners,
-        ScenarioMethodNode? iteration) {
-        var executed = new HashSet<ScenarioNodeBase>();
+        ScenarioMethodNode? iteration, HashSet<ScenarioNodeBase>? members = null) {
+        var executed = members ?? new HashSet<ScenarioNodeBase>();
         var pending = new Queue<ScenarioNodeBase>();
         var scheduled = new HashSet<ScenarioNodeBase> { start };
         var expanded = new HashSet<ScenarioNodeBase>();
+        // Only work scheduled by the selected handler delays its finally branch. A sibling
+        // can itself be waiting for a value produced by finally.
+        ILookup<ScenarioNodeBase, ConnectionItem>? outgoing = null;
+        var continuations = new List<(ScenarioNodeBase Next, HashSet<ScenarioNodeBase> Handler, HashSet<ScenarioNodeBase> After)>();
         var deferred = 0;
         if (iteration is null) pending.Enqueue(start);
         else EnqueueSuccessors(iteration);
@@ -817,14 +856,38 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         {
             if (!expanded.Add(completed)) return;
 
-            foreach (var next in ScenarioGraph.GetFlowSuccessors(completed, Connections))
-                if (owners.GetValueOrDefault(next) == iteration && !executed.Contains(next) && scheduled.Add(next))
-                    pending.Enqueue(next);
+            var cleanupPort = completed is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Try } attempt &&
+                attempt != iteration ? attempt.Output[^1] : null;
+            var continuation = cleanupPort?.GetSourceOrNextPointItems(Connections, false).FirstOrDefault();
+            if (continuation != null && owners.GetValueOrDefault(continuation) == iteration &&
+                !executed.Contains(continuation) && scheduled.Add(continuation))
+            {
+                foreach (var (_, handler, after) in continuations)
+                    if (handler.Contains(completed) && !after.Contains(continuation)) handler.Add(continuation);
+                outgoing ??= Connections.ToLookup(edge => edge.Source.Source);
+                continuations.Add((continuation, [completed], Descendants([cleanupPort!], outgoing)));
+            }
 
+            void Schedule(ScenarioNodeBase next, bool flow)
+            {
+                if (owners.GetValueOrDefault(next) != iteration || executed.Contains(next) || !scheduled.Add(next)) return;
+                // A join consuming both branches needs finally's value; finally must not wait for it.
+                foreach (var (cleanup, handler, after) in continuations)
+                    if ((flow || cleanup != continuation) && handler.Contains(completed) && !after.Contains(next))
+                        handler.Add(next);
+                pending.Enqueue(next);
+            }
+            foreach (var next in ScenarioGraph.GetFlowSuccessors(completed, Connections)) Schedule(next, true);
             foreach (var next in ScenarioGraph.GetDataSuccessors(completed, Connections))
-                if (owners.GetValueOrDefault(next) == iteration && !ScenarioGraph.HasFlowInput(next, Connections) &&
-                    !executed.Contains(next) && scheduled.Add(next))
-                    pending.Enqueue(next);
+                if (!ScenarioGraph.HasFlowInput(next, Connections)) Schedule(next, false);
+
+            for (var i = continuations.Count - 1; i >= 0; i--)
+            {
+                var (next, handler, _) = continuations[i];
+                if (!handler.Remove(completed) || handler.Count != 0) continue;
+                continuations.RemoveAt(i);
+                pending.Enqueue(next);
+            }
         }
 
         while (pending.Count > 0) {
@@ -846,6 +909,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (result == false)
                 throw new InvalidOperationException($"节点 '{node.Title}' 缺少输入或执行失败");
 
+            if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Break or ScenarioMethodType.Continue
+                    or ScenarioMethodType.Stop or ScenarioMethodType.Return } ||
+                node is ScenarioMethodNode { ScenarioMethod.HasBody: true } && Exited(executed)) break;
             foreach (var completed in executed) EnqueueSuccessors(completed);
             if (available?.Contains(node) == true) EnqueueSuccessors(node);
         }
@@ -869,6 +935,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
         var dependencies = ScenarioGraph.GetDataDependencies(node, Connections).Distinct().ToArray();
         foreach (var source in dependencies) {
+            if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.While or ScenarioMethodType.WaitUntil } polling &&
+                Connections.Any(edge => edge.Target == polling.Input[1] && edge.Source.Source == source)) continue;
             if (executed.Contains(source) || available?.Contains(source) == true) continue;
             var result = await TryInvokeNodeAsync(source, inputs, executed, available, false, token, owners)
                 .ConfigureAwait(false);
@@ -876,8 +944,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
 
         // Defer the whole loop before any body side effects if another flow branch supplies its data.
-        if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.ForEach } pendingLoop &&
-            pendingLoop.Input[1].RuntimeValue is IReadOnlyList<string> { Count: > 0 })
+        if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } pendingLoop &&
+            !(pendingLoop.ScenarioMethod.Type == ScenarioMethodType.ForEach &&
+              pendingLoop.Input[1].RuntimeValue is System.Collections.ICollection { Count: 0 }))
         {
             var visited = new HashSet<ScenarioNodeBase>();
             var reached = new HashSet<ScenarioNodeBase>();
@@ -900,15 +969,24 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                     ? CanStillRun(source)
                     : ScenarioGraph.GetDataDependencies(source, Connections).Any(Waiting);
             }
-            if (Connections.Any(edge => owners.GetValueOrDefault(edge.Target.Source) == pendingLoop &&
-                    !owners.ContainsKey(edge.Source.Source) && Waiting(edge.Source.Source))) return null;
+            bool InBody(ScenarioNodeBase member)
+            {
+                while (owners.TryGetValue(member, out var owner))
+                {
+                    if (owner == pendingLoop) return true;
+                    member = owner;
+                }
+                return false;
+            }
+            if (Connections.Any(edge => InBody(edge.Target.Source) && !InBody(edge.Source.Source) &&
+                    Waiting(edge.Source.Source))) return null;
         }
 
         token.ThrowIfCancellationRequested();
         node.Status = NodeStatus.Running;
         try {
-            if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.ForEach } loop) {
-                await ExecuteForEachAsync(loop, inputs, token, executed, available, owners).ConfigureAwait(false);
+            if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } loop) {
+                await ExecuteScopeAsync(loop, inputs, token, executed, available, owners).ConfigureAwait(false);
             }
             else if (!await node.InvokeAsync(token, Connections, Values, TempValue, inputs).ConfigureAwait(false)) {
                 node.Status = NodeStatus.Error;

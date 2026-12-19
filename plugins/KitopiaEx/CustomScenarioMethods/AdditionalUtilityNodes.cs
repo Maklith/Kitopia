@@ -87,8 +87,9 @@ public sealed class DesktopInteractionNodes
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.pick_folder", "ct=lang.kitopiaex.utility.cancellation",
-        "return=lang.kitopiaex.utility.directory", Id = "interaction.pick-folder")]
-    public Task<string> PickFolder(CancellationToken ct = default) => Dispatcher.UIThread.InvokeAsync(async () =>
+        "return=lang.kitopiaex.utility.directory", "Path=lang.kitopiaex.utility.directory",
+        "Confirmed=lang.kitopiaex.dialog.confirmed", Id = "interaction.pick-folder")]
+    public Task<InteractionNodes.PathResult> PickFolder(CancellationToken ct = default) => Dispatcher.UIThread.InvokeAsync(async () =>
     {
         ct.ThrowIfCancellationRequested();
         if (ActiveWindow()?.StorageProvider is not { CanPickFolder: true } storage)
@@ -99,7 +100,7 @@ public sealed class DesktopInteractionNodes
         });
         using var folder = folders.FirstOrDefault();
         ct.ThrowIfCancellationRequested();
-        return folder?.TryGetLocalPath() ?? "";
+        return new InteractionNodes.PathResult(folder?.TryGetLocalPath() ?? "");
     });
 }
 

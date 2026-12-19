@@ -41,6 +41,8 @@ public class NodeTemplatesSelector : IDataTemplate
                 {
                     var control = dataTemplate.Build(param);
                     control?.Classes.Add(TemplateType.ToString());
+                    if (param is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.TriggerContext })
+                        control?.Classes.Add("trigger-context");
                     return control;
                 }
             }

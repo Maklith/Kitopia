@@ -51,6 +51,26 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private bool _savingSchedules;
     [ObservableProperty] private bool _schedulesEnabled = true;
 
+    public readonly record struct TriggerFields(bool Files, bool Processes, bool Schedule)
+    {
+        public bool Includes(string? bindingName, bool hotKey) => bindingName switch
+        {
+            "path" or "directory" or "change" => Files,
+            "processName" or "pid" or "executable" => Processes,
+            "scheduledTime" => Schedule,
+            "window" or "x" or "y" => hotKey,
+            _ => true // Flow, trigger kind and actual time are common to all sources.
+        };
+    }
+
+    public TriggerFields ActiveTriggerFields { get; private set => SetProperty(ref field, value); }
+
+    private void RefreshTriggerFields() => ActiveTriggerFields = new(
+        ExternalTriggers.Any(rule => rule.Kind is ExternalTriggerRuleViewModel.TriggerKind.File
+            or ExternalTriggerRuleViewModel.TriggerKind.Directory),
+        ExternalTriggers.Any(rule => rule.Kind == ExternalTriggerRuleViewModel.TriggerKind.Process),
+        SchedulesEnabled && Schedules.Count > 0);
+
     partial void OnSchedulesEnabledChanged(bool value) => ScheduleEdited();
 
     [ObservableProperty] private ObservableDictionary<string, CustomScenarioValue> _inputValues = new();
@@ -128,8 +148,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
                         OnPropertyChanged(nameof(Dependencies));
                     if (e.Type == 1 || e.ConnectorItem is not { InputObject: not null }) return;
 
-                    if (e.ScenarioMethodNode?.ScenarioMethod.Type == ScenarioMethodType.OneToMany &&
-                        e.ConnectorItem.Title is "输出数量" or "lang.kitopia.output_count")
+                    if (e.ScenarioMethodNode is { ScenarioMethod.HasPortCount: true } control &&
+                        e.ConnectorItem == control.Input[1])
                     {
                         var value = Convert.ToInt32(e.ConnectorItem.InputObject.Value);
                         if (value is < 1 or > 10)
@@ -150,6 +170,16 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     internal static void ResizeOutputs(ScenarioModel graph, ScenarioMethodNode node, int count)
     {
+        if (node.ScenarioMethod.Type != ScenarioMethodType.OneToMany)
+        {
+            var branches = node.ScenarioMethod.Type == ScenarioMethodType.Switch;
+            foreach (var edge in graph.Connections.Where(edge =>
+                         edge.Target.Source == node && node.Input.IndexOf(edge.Target) >= count + 2 ||
+                         branches && edge.Source.Source == node && node.Output.IndexOf(edge.Source) > count).ToArray())
+                RemoveConnection(graph, edge);
+            graph.ResizeControlInputs(node, count);
+            return;
+        }
         while (node.Output.Count > count)
         {
             var port = node.Output[^1];
@@ -515,7 +545,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         var rule = new ScheduleRuleViewModel();
         rule.Edited += ScheduleEdited;
         Schedules.Add(rule);
-        IsModified = true;
+        ScheduleEdited();
     }
 
     [RelayCommand]
@@ -523,7 +553,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         if (IsPreview || !Schedules.Remove(rule)) return;
         rule.Edited -= ScheduleEdited;
-        IsModified = true;
+        ScheduleEdited();
     }
 
     [RelayCommand]
@@ -533,7 +563,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         var rule = new ExternalTriggerRuleViewModel();
         rule.Edited += ScheduleEdited;
         ExternalTriggers.Add(rule);
-        IsModified = true;
+        ScheduleEdited();
     }
 
     [RelayCommand]
@@ -564,11 +594,12 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         if (IsPreview || !ExternalTriggers.Remove(rule)) return;
         rule.Edited -= ScheduleEdited;
-        IsModified = true;
+        ScheduleEdited();
     }
 
     private void ScheduleEdited()
     {
+        RefreshTriggerFields();
         if (!IsPreview) IsModified = true;
     }
 
@@ -716,6 +747,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             rule.Edited += ScheduleEdited;
             ExternalTriggers.Add(rule);
         }
+        RefreshTriggerFields();
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
         InputValues = CopyInputValues(Scenario.InputValue);
         InputValues.PropertyChanged += OnScenarioInputsChanged;

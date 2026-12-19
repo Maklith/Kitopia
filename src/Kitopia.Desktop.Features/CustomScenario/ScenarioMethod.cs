@@ -12,7 +12,7 @@ using PluginCore.CustomScenario.Attribute.Scenario;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
 
-public class ScenarioMethod
+public partial class ScenarioMethod
 {
     public string _methodAbsolutelyName;
 
@@ -103,13 +103,27 @@ public class ScenarioMethod
     {
         var definition = action.Definition;
         var ocr = definition.Id == "kitopia/ocr";
+        var navigation = ScenarioNodePresentation.Navigation.GetValueOrDefault(definition.Id);
+        var title = navigation ?? definition.Id switch
+        {
+            "kitopia/screenshot" => "lang.kitopia.nodes.open_screenshot",
+            "kitopia/window-topmost" => "lang.kitopia.nodes.pick_topmost",
+            "kitopia/ocr" => "lang.kitopia.nodes.ocr",
+            "kitopiaex/qr-code" => "lang.kitopia.nodes.qr_copy",
+            "kitopiaex/window-switcher" => "lang.kitopia.nodes.activate_window",
+            "kitopia/file-locksmith" => "lang.kitopia.nodes.open_locksmith",
+            "kitopia/lan-file-share" => "lang.kitopia.nodes.open_share",
+            "kitopia/mouse-quick" => "lang.kitopia.nodes.open_preview",
+            _ => null
+        };
         var node = new ScenarioMethodNode
         {
-            Title = ocr ? "lang.kitopia.nodes.ocr" : definition.Name,
+            Title = title ?? definition.Name,
             ScenarioMethod = new ScenarioMethod(ScenarioMethodType.Action)
             {
                 ValueName = definition.Id,
-                DescriptionKey = ocr ? "lang.kitopia.nodes.ocr.description" : definition.Description
+                DescriptionKey = navigation != null ? "lang.kitopia.nodes.navigate.description" :
+                    title != null ? title + ".description" : definition.Description
             }
         };
         node.Input.Add(new ConnectorItem { Source = node, Title = "lang.kitopia.stream_input",
@@ -118,6 +132,10 @@ public class ScenarioMethod
             Title = "lang.kitopia.stream_output", InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!) });
         if (ocr) node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
             Title = "lang.kitopia.nodes.text", InputObject = new CustomScenarioValue(typeof(string), null!) });
+
+        if (action is CustomScenario)
+            node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
+                BindingName = "result", Title = "lang.kitopia.flow.result", InputObject = new CustomScenarioValue(typeof(string), null!) });
 
         foreach (var input in definition.Inputs)
         {
@@ -339,6 +357,9 @@ public class ScenarioMethod
         {
             switch (Type)
             {
+                case >= ScenarioMethodType.TriggerContext:
+                    ConfigureControl(pointItem);
+                    break;
                 case ScenarioMethodType.ForEach:
                 case ScenarioMethodType.Collect:
                 {
@@ -353,10 +374,10 @@ public class ScenarioMethod
                         pointItem.Input.Add(new ConnectorItem
                         {
                             Source = pointItem, Title = "lang.kitopia.nodes.for_each.items", BindingName = "items",
-                            InputObject = new CustomScenarioValue(typeof(IReadOnlyList<string>), null!)
+                            InputObject = new CustomScenarioValue(typeof(System.Collections.IEnumerable), null!)
                         });
                         AddOutput("each", typeof(NodeConnectorClass), "lang.kitopia.nodes.for_each.each");
-                        AddOutput("item", typeof(string), "lang.kitopia.nodes.for_each.item");
+                        AddOutput("item", typeof(object), "lang.kitopia.nodes.for_each.item");
                         AddOutput("index", typeof(int), "lang.kitopia.nodes.for_each.index");
                         AddOutput("done", typeof(NodeConnectorClass), "lang.kitopia.nodes.for_each.done");
                         AddOutput("results", typeof(IReadOnlyList<string>), "lang.kitopia.nodes.for_each.results");

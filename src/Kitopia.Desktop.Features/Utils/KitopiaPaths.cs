@@ -21,6 +21,8 @@ public static class KitopiaPaths
     public static string GetCustomScenarioFilePath(string uuid) =>
         Path.Combine(CustomScenariosDirectory, $"{uuid}.json");
 
+    internal static string GetScenarioDataDirectory(Guid uuid) => Path.Combine(AppRoot, "scenarioData", uuid.ToString("N"));
+
     public static string GetCustomScenarioIconPath(string uuid) =>
         Path.Combine(CustomScenariosDirectory, $"{uuid}.png");
 

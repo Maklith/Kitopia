@@ -24,7 +24,10 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         valueScenarioMethodCategoryGroup.DisplayName = "lang.kitopia.scenarios.base_types";
         scenarioMethodCategoryGroup.Childrens.Add("基本数据类型", valueScenarioMethodCategoryGroup);
         foreach (var (key, type) in CustomScenarioGlobe._baseType)
-            AddConstant(key, type, CustomScenarioGlobe.GetTypeNameKey(type.FullName!));
+            AddConstant(key, type, type == typeof(string) ? "lang.kitopia.nodes.fixed_text" :
+                type == typeof(int) ? "lang.kitopia.nodes.fixed_integer" :
+                type == typeof(double) ? "lang.kitopia.nodes.fixed_decimal" :
+                type == typeof(bool) ? "lang.kitopia.nodes.fixed_boolean" : CustomScenarioGlobe.GetTypeNameKey(type.FullName!));
 
         AddConstant("filePath", typeof(string), "lang.kitopia.nodes.fixed_file", pathPicker: true);
         AddConstant("files", typeof(IReadOnlyList<string>), "lang.kitopia.nodes.fixed_files", pathPicker: true);
@@ -74,7 +77,7 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         var scenarioMethodNode4 = new ScenarioMethod(ScenarioMethodType.Equal).GenerateNode();
         controlScenarioMethodCategoryGroup.Methods.Add("Equal", scenarioMethodNode4);
 
-        foreach (var type in new[] { ScenarioMethodType.ForEach, ScenarioMethodType.Collect })
+        foreach (var type in Enum.GetValues<ScenarioMethodType>().Where(t => t >= ScenarioMethodType.ForEach))
             controlScenarioMethodCategoryGroup.Methods.Add(type.ToString(), new ScenarioMethod(type).GenerateNode());
 
         var scenarioMethodNode5 = new ScenarioMethod(ScenarioMethodType.OpenRunLocalProject).GenerateNode();
@@ -90,8 +93,9 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         {
             foreach (var (key, method) in source.Methods)
             {
-                var category = method.ScenarioMethod?.Method?.GetCustomAttributes(typeof(CategoryAttribute), false)
-                    .OfType<CategoryAttribute>().FirstOrDefault()?.Category ?? source.DisplayName ?? source.Name ?? "Kitopia";
+                var category = ScenarioNodePresentation.IsLegacy(method) ? "lang.kitopia.nodes.compatibility" :
+                    method.ScenarioMethod?.Method?.GetCustomAttributes(typeof(CategoryAttribute), false)
+                        .OfType<CategoryAttribute>().FirstOrDefault()?.Category ?? source.DisplayName ?? source.Name ?? "Kitopia";
                 if (!root.Childrens.TryGetValue(category, out var group))
                     root.Childrens[category] = group = new ScenarioMethodCategoryGroup { Name = category, Parent = root };
                 group.Methods[$"{method.ScenarioMethod?.PluginInfo}:{key}"] = method;
@@ -107,12 +111,24 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
             foreach (var method in DeviceScenarioNodes.CreateMethods(ServiceManager.Services))
                 deviceGroup.Methods[method.MethodId!] = method.GenerateNode();
         }
+        if (ServiceManager.Services?.GetService<IServiceProviderIsService>()?.IsService(typeof(HostScenarioNodes)) == true)
+        {
+            const string host = "lang.kitopia.nodes.host.category";
+            if (!root.Childrens.TryGetValue(host, out var hostGroup))
+                root.Childrens[host] = hostGroup = new ScenarioMethodCategoryGroup { Name = host, Parent = root };
+            foreach (var method in DeviceScenarioNodes.CreateMethods(ServiceManager.Services, typeof(HostScenarioNodes)))
+                hostGroup.Methods[method.MethodId!] = method.GenerateNode();
+        }
         if (registry is null) return root;
         foreach (var action in registry.GetActions(ActionSurface.Scenario))
         {
             var definition = action.Definition;
             if (definition.Id == current.Definition.Id) continue;
-            var category = string.IsNullOrWhiteSpace(definition.Category) ? "Kitopia" : definition.Category;
+            var category = ScenarioNodePresentation.Navigation.ContainsKey(definition.Id) ||
+                definition.Id is "kitopia/screenshot" or "kitopia/window-topmost" or "kitopia/file-locksmith" or
+                    "kitopia/lan-file-share" or "kitopia/mouse-quick"
+                ? "lang.kitopia.nodes.feature_entries"
+                : string.IsNullOrWhiteSpace(definition.Category) ? "Kitopia" : definition.Category;
             if (!root.Childrens.TryGetValue(category, out var group))
                 root.Childrens[category] = group = new ScenarioMethodCategoryGroup { Name = category, Parent = root };
             group.Methods[definition.Id] = ScenarioMethod.CreateActionNode(action);

@@ -57,12 +57,12 @@ public partial class ConnectorItem : ObservableRecipient
     /// <summary>
     /// 自动拆箱索引 / Auto unbox index
     /// </summary>
-    public int AutoUnboxIndex { get; init; }
+    public int AutoUnboxIndex { get; set; }
     
     /// <summary>
     /// 自动拆箱属性名称 / Auto unbox property name
     /// </summary>
-    public string AutoUnboxPropertyName { get; init; } = string.Empty;
+    public string AutoUnboxPropertyName { get; set; } = string.Empty;
 
     /// <summary>
     /// 连接器标题 / Connector title

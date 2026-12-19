@@ -12,10 +12,10 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 [ScenarioMethodCategory("lang.kitopia.nodes.device.category")]
 public sealed class DeviceScenarioNodes(IDeviceDiscoveryService discovery, IMessageAppService messages)
 {
-    internal static IEnumerable<ScenarioMethod> CreateMethods(IServiceProvider services)
+    internal static IEnumerable<ScenarioMethod> CreateMethods(IServiceProvider services, Type? host = null)
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
-        foreach (var method in typeof(DeviceScenarioNodes).GetMethods(flags))
+        foreach (var method in (host ?? typeof(DeviceScenarioNodes)).GetMethods(flags))
         {
             if (method.GetCustomAttribute<ScenarioMethodAttribute>() is not { } attribute) continue;
             yield return new ScenarioMethod(ScenarioMethodType.PluginMethod)
