@@ -102,10 +102,25 @@ public partial class CustomScenario
     private static bool Exited(IEnumerable<ScenarioNodeBase> completed) => completed.Any(node =>
         node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Stop or ScenarioMethodType.Return });
 
+    // Policy belongs to the host, never to a saved graph. All nested bodies share this phase's budget.
+    private sealed class ExecutionPhase(Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners, int remaining)
+    {
+        internal Dictionary<ScenarioNodeBase, ScenarioMethodNode> Owners { get; } = owners;
+
+        internal void EnterBody()
+        {
+            if (remaining == 0) throw new ScenarioLimitException(Lang.Get("lang.kitopia.flow.quotaExceeded"));
+            remaining--;
+        }
+    }
+
+    internal sealed class ScenarioLimitException(string message) : InvalidOperationException(message);
+
     private async Task ExecuteScopeAsync(ScenarioMethodNode loop, ObservableDictionary<string, CustomScenarioValue> inputs,
         CancellationToken token, HashSet<ScenarioNodeBase> executed, IReadOnlySet<ScenarioNodeBase>? available,
-        Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners)
+        ExecutionPhase phase)
     {
+        var owners = phase.Owners;
         var started = DateTime.Now;
         var outer = new HashSet<ScenarioNodeBase>(executed) { loop };
         if (available is not null) outer.UnionWith(available);
@@ -140,12 +155,13 @@ public partial class CustomScenario
         }
         async Task<bool> RunBody(int iteration)
         {
+            phase.EnterBody();
             var index = kind == ScenarioMethodType.ForEach ? 2 : 1;
             outputs[index].InputObject.Value = iteration;
             loop.PublishOutputs(outputs.Skip(1).Take(index), Connections);
             try
             {
-                await ExecuteBranchAsync(loop, inputs, token, outer, owners, loop, completed).ConfigureAwait(false);
+                await ExecuteBranchAsync(loop, inputs, token, outer, phase, loop, completed).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 return !completed.Any(node => node is ScenarioMethodNode { ScenarioMethod.Type:
                     ScenarioMethodType.Break or ScenarioMethodType.Return or ScenarioMethodType.Stop });
@@ -155,15 +171,15 @@ public partial class CustomScenario
         async Task<bool> CheckCondition(CancellationToken checkToken)
         {
             var source = loop.Input[1].GetSourceOrNextPointItems(Connections, true).Single();
-            if (await TryInvokeNodeAsync(source, inputs, completed, outer, false, checkToken, owners).ConfigureAwait(false) != true ||
+            if (await TryInvokeNodeAsync(source, inputs, completed, outer, false, checkToken, phase).ConfigureAwait(false) != true ||
                 loop.Input[1].RuntimeValue is not bool condition)
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.invalid"));
             checkToken.ThrowIfCancellationRequested();
             return condition;
         }
-        int Number(int index, int minimum, int maximum = int.MaxValue)
+        int Number(int index, int minimum)
         {
-            if (loop.Input[index].RuntimeValue is not int value || value < minimum || value > maximum)
+            if (loop.Input[index].RuntimeValue is not int value || value < minimum)
                 throw new ArgumentOutOfRangeException(loop.Input[index].BindingName);
             return value;
         }
@@ -182,7 +198,8 @@ public partial class CustomScenario
                 {
                     if (index > 0) Prepare();
                     outputs[1].InputObject.Value = item ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.invalid_list"));
-                    if (!await RunBody(index++).ConfigureAwait(false)) break;
+                    if (!await RunBody(index).ConfigureAwait(false)) break;
+                    index++;
                     if (collector != null && completed.Contains(collector) && collector.Input[2].RuntimeValue is true &&
                         !completed.Any(node => node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Continue }))
                         results.Add((string)collector.Input[1].RuntimeValue!);
@@ -193,9 +210,9 @@ public partial class CustomScenario
             case ScenarioMethodType.Repeat:
             case ScenarioMethodType.While:
             {
-                var limit = Number(loop.Input.Count - 1, 0, 1000000);
+                var limit = Number(loop.Input.Count - 1, kind == ScenarioMethodType.While ? -1 : 0);
                 var count = 0;
-                while (count < limit)
+                while (limit == -1 || count < limit)
                 {
                     if (count > 0) Prepare();
                     if (kind == ScenarioMethodType.While && !await CheckCondition(token).ConfigureAwait(false))
@@ -203,14 +220,16 @@ public partial class CustomScenario
                         FinishIteration();
                         break;
                     }
-                    if (!await RunBody(count++).ConfigureAwait(false)) break;
+                    var resume = await RunBody(count).ConfigureAwait(false);
+                    count++;
+                    if (!resume) break;
                 }
                 outputs[3].InputObject.Value = count;
                 break;
             }
             case ScenarioMethodType.Try:
             {
-                var retries = Number(1, 0, 100);
+                var retries = Number(1, 0);
                 var delay = Number(2, 0);
                 for (var attempt = 1; ; attempt++)
                 {
@@ -223,7 +242,8 @@ public partial class CustomScenario
                         outputs[5].InputObject.Value = "";
                         break;
                     }
-                    catch (Exception ex) when (!token.IsCancellationRequested && ex.GetBaseException() is not OperationCanceledException)
+                    catch (Exception ex) when (!token.IsCancellationRequested &&
+                        ex.GetBaseException() is not (OperationCanceledException or ScenarioLimitException))
                     {
                         if (attempt > retries)
                         {

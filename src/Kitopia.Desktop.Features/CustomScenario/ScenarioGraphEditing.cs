@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using Avalonia;
 using PluginCore;
@@ -242,6 +243,7 @@ public static class ScenarioGraphEditing
                     "string" => typeof(string),
                     "bool" or "boolean" => typeof(bool),
                     "int" or "int32" => typeof(int),
+                    "bigint" or "biginteger" when !input => typeof(BigInteger),
                     "double" => typeof(double),
                     "string[]" => typeof(string[]),
                     "files" => typeof(IReadOnlyList<string>),
@@ -250,7 +252,7 @@ public static class ScenarioGraphEditing
                     "inputs" when input => typeof(InputData[]),
                     _ => throw new ArgumentException("Unsupported declaration type.")
                 };
-            object? initial = null;
+            object? initial = !input && !temporary && type == typeof(BigInteger) ? BigInteger.Zero : null;
             if (operation.TryGetProperty("value", out var value))
             {
                 if (input || temporary) throw new ArgumentException("Only stored variables accept initial values.");
@@ -285,6 +287,8 @@ public static class ScenarioGraphEditing
     {
         if (type == typeof(string) && value.ValueKind == JsonValueKind.String) return value.GetString()!;
         if (type == typeof(bool) && value.ValueKind is JsonValueKind.True or JsonValueKind.False) return value.GetBoolean();
+        if (type == typeof(BigInteger) && value.ValueKind is JsonValueKind.Number or JsonValueKind.String &&
+            BigInteger.TryParse(value.ToString(), CultureInfo.InvariantCulture, out var bigInteger)) return bigInteger;
         if (value.ValueKind == JsonValueKind.Number)
         {
             if (type == typeof(int) && value.TryGetInt32(out var integer)) return integer;

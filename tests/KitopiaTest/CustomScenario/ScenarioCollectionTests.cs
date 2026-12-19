@@ -1,4 +1,6 @@
+using System.Numerics;
 using System.Text.Json;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.PluginHost.Services;
 using Kitopia.Desktop.Features.Services.Config;
@@ -513,6 +515,177 @@ public sealed class ScenarioCollectionTests
         Assert.IsTrue(await count.InvokeAsync(default, [], graph.Values, graph.TempValue, new()));
         Assert.AreEqual((nint)42, at.Output[1].RuntimeValue);
         Assert.AreEqual(2, count.Output[1].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task VariableSet_DynamicTextCannotCorruptStoredCounterOrPreventSaving()
+    {
+        var previous = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>().BuildServiceProvider();
+        ServiceManager.Services = services;
+        try
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            graph.Values.Add("a", new CustomScenarioValue(typeof(BigInteger), BigInteger.One));
+            var list = Add(graph, ScenarioMethodType.CreateList);
+            list.Input[2].InputObject.Value = "not a number";
+            var at = Add(graph, ScenarioMethodType.ListAt);
+            var write = new ScenarioCatalog(null, graph).Create("VariableSet:a");
+            graph.Nodes.Add(write);
+            Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], list.Input[0]);
+            Connect(graph, list.Output[1], at.Input[1]);
+            Connect(graph, at.Output[1], write.Input[1]);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => graph.ExecutePhaseAsync(graph.Nodes[0], new(), default));
+            Assert.AreEqual(NodeStatus.Error, write.Status);
+            Assert.AreEqual(BigInteger.One, graph.Values["a"].Value);
+            var json = JsonSerializer.Serialize(graph, ConfigManger.DefaultOptions);
+            using var saved = JsonSerializer.Deserialize<Scenario>(json, ConfigManger.DefaultOptions)!;
+            Assert.AreEqual(BigInteger.One, saved.Values["a"].Value);
+        }
+        finally { ServiceManager.Services = previous; }
+    }
+
+    [TestMethod]
+    public async Task While_TwoCountersRoundTrip_BranchesOnZeroAndTransfersUnitsWithoutOverflow()
+    {
+        var previous = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>().BuildServiceProvider();
+        ServiceManager.Services = services;
+        try
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            var catalog = new ScenarioCatalog(null, graph);
+            var initial = BigInteger.One << 160;
+            using var operations = JsonDocument.Parse($$"""
+                [{"op":"add_variable","name":"a","type":"bigint","value":3},
+                 {"op":"add_variable","name":"b","type":"bigint","value":"{{initial}}"}]
+                """);
+            ScenarioGraphEditing.Apply(graph, new(), operations.RootElement, catalog.Create);
+            ScenarioMethodNode Variable(string id)
+            {
+                var node = catalog.Create(id);
+                graph.Nodes.Add(node);
+                return node;
+            }
+            var loop = Add(graph, ScenarioMethodType.While);
+            loop.Input[2].InputObject.Value = -1;
+            var always = Add(graph, ScenarioMethodType.IsZero);
+            var readA = Variable("VariableGet:a");
+            var zero = Add(graph, ScenarioMethodType.IsZero);
+            var branch = Add(graph, ScenarioMethodType.Condition);
+            var leave = Add(graph, ScenarioMethodType.Break);
+            var dec = Add(graph, ScenarioMethodType.Decrement);
+            var writeA = Variable("VariableSet:a");
+            var readB = Variable("VariableGet:b");
+            var inc = Add(graph, ScenarioMethodType.Increment);
+            var writeB = Variable("VariableSet:b");
+            Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], loop.Input[0]);
+            Connect(graph, always.Output[1], loop.Input[1]);
+            Connect(graph, loop.Output[0], readA.Input[0]);
+            Connect(graph, readA.Output[1], zero.Input[1]);
+            Connect(graph, zero.Output[1], branch.Input[1]);
+            Connect(graph, branch.Output[0], leave.Input[0]);
+            Connect(graph, branch.Output[1], dec.Input[0]);
+            Connect(graph, readA.Output[1], dec.Input[1]);
+            Connect(graph, dec.Output[1], writeA.Input[1]);
+            Connect(graph, writeA.Output[0], readB.Input[0]);
+            Connect(graph, readB.Output[1], inc.Input[1]);
+            Connect(graph, inc.Output[1], writeB.Input[1]);
+            var json = JsonSerializer.Serialize(graph, ConfigManger.DefaultOptions);
+            using var loaded = JsonSerializer.Deserialize<Scenario>(json, ConfigManger.DefaultOptions)!;
+            Assert.IsTrue(loaded.VerifyGraph(), loaded.InitError);
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await loaded.ExecutePhaseAsync(loaded.Nodes[0], new(), guard.Token);
+            Assert.AreEqual(BigInteger.Zero, loaded.Values["a"].Value);
+            Assert.AreEqual(initial + 3, loaded.Values["b"].Value);
+            Assert.AreEqual(4, loaded.Nodes.OfType<ScenarioMethodNode>()
+                .Single(n => n.ScenarioMethod.Type == ScenarioMethodType.While).Output[3].RuntimeValue);
+        }
+        finally { ServiceManager.Services = previous; }
+    }
+
+    [TestMethod]
+    [DataRow(ScenarioMethodType.Repeat, 1_000_001, 1)]
+    [DataRow(ScenarioMethodType.While, 1_000_001, 1)]
+    [DataRow(ScenarioMethodType.While, 0, 0)]
+    [DataRow(ScenarioMethodType.While, -1, 1)]
+    public async Task Loop_LimitDoesNotRejectLargeBoundsOrReinterpretZero(ScenarioMethodType kind, int limit, int expected)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var loop = Add(graph, kind);
+        loop.Input[^1].InputObject.Value = limit;
+        if (kind == ScenarioMethodType.While)
+            Connect(graph, Add(graph, ScenarioMethodType.IsZero).Output[1], loop.Input[1]);
+        Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], loop.Input[0]);
+        Connect(graph, loop.Output[0], Add(graph, ScenarioMethodType.Break).Input[0]);
+        await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+        Assert.AreEqual(expected, loop.Output[3].RuntimeValue);
+    }
+
+    [TestMethod]
+    public async Task While_HostQuotaIsSharedWithTry_AndCannotBeCaughtOrResetByRetry()
+    {
+        var previous = ConfigManger.Configs;
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { scenarioIterationQuota = 3 } };
+        try
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            var attempt = Add(graph, ScenarioMethodType.Try);
+            attempt.Input[1].InputObject.Value = 101;
+            attempt.Input[2].InputObject.Value = 0;
+            var loop = Add(graph, ScenarioMethodType.While);
+            loop.Input[2].InputObject.Value = -1;
+            var inc = Add(graph, ScenarioMethodType.Increment);
+            Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], attempt.Input[0]);
+            Connect(graph, attempt.Output[0], loop.Input[0]);
+            Connect(graph, Add(graph, ScenarioMethodType.IsZero).Output[1], loop.Input[1]);
+            Connect(graph, loop.Output[1], inc.Input[1]);
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await Assert.ThrowsExactlyAsync<Scenario.ScenarioLimitException>(
+                () => graph.ExecutePhaseAsync(graph.Nodes[0], new(), guard.Token));
+            Assert.AreEqual(1, attempt.Output[6].RuntimeValue);
+            Assert.AreEqual(1, loop.Output[1].RuntimeValue);
+            Assert.IsNull(loop.Output[3].RuntimeValue);
+            ConfigManger.Config.scenarioIterationQuota = 4;
+            loop.Input[2].InputObject.Value = 3;
+            await graph.ExecutePhaseAsync(graph.Nodes[0], new(), guard.Token);
+            Assert.AreEqual(3, loop.Output[3].RuntimeValue);
+            Assert.AreEqual(new BigInteger(3), inc.Output[1].RuntimeValue);
+        }
+        finally { ConfigManger.Configs = previous; }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task While_CallerCancellationAndHostDeadline_AreDistinctFromCompletion(bool cancel)
+    {
+        var previous = ConfigManger.Configs;
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { scenarioPhaseTimeoutSeconds = 1 } };
+        try
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            var loop = Add(graph, ScenarioMethodType.While);
+            loop.Input[2].InputObject.Value = -1;
+            Connect(graph, ((ScenarioMethodNode)graph.Nodes[0]).Output[0], loop.Input[0]);
+            Connect(graph, Add(graph, ScenarioMethodType.IsZero).Output[1], loop.Input[1]);
+            var wait = Add(graph, ScenarioMethodType.WaitUntil);
+            var never = Add(graph, ScenarioMethodType.IsZero);
+            never.Input[1].InputObject.Value = BigInteger.One;
+            Connect(graph, loop.Output[0], wait.Input[0]);
+            Connect(graph, never.Output[1], wait.Input[1]);
+            using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var run = graph.ExecutePhaseAsync(graph.Nodes[0], new(), caller.Token);
+            if (cancel)
+            {
+                caller.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+            }
+            else await Assert.ThrowsExactlyAsync<Scenario.ScenarioLimitException>(() => run);
+            Assert.IsNull(loop.Output[3].RuntimeValue);
+        }
+        finally { ConfigManger.Configs = previous; }
     }
 
     private static ScenarioMethodNode AddLoop(Scenario graph, string[] items)

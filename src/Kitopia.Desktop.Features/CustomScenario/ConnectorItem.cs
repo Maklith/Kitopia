@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
@@ -88,7 +89,7 @@ public partial class ConnectorItem : ObservableRecipient
         {
             if (IsOptional || ConnectorType != ConnectorType.Input || InputObject.SerializeType == typeof(NodeConnectorClass))
                 return false;
-            if (!InputObject.IsSelf) return true;
+            if (!InputObject.IsSelf || InputObject.SerializeType == typeof(BigInteger)) return true;
             if (Source is not ScenarioMethodNode { ScenarioMethod: { } method }) return false;
             if (method.Type == ScenarioMethodType.Default)
                 return OnlySelfInput && BindingName is "filePath" or "directory" or "outputPath" or "files";
@@ -158,6 +159,7 @@ public partial class ConnectorItem : ObservableRecipient
     {
         Preview = preview;
         if (value is int number && InputObject.SerializeType == typeof(double)) value = (double)number;
+        if (value is int integer && InputObject.SerializeType == typeof(BigInteger)) value = new BigInteger(integer);
         if (InputObject.IsSelf && IsConnected && ConnectorType == ConnectorType.Input)
         {
             _connectedValue = value;

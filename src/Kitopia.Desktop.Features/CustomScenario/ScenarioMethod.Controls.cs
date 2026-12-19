@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Numerics;
 using PluginCore.CustomScenario;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
@@ -132,6 +133,14 @@ public partial class ScenarioMethod
                     Output("found", typeof(bool));
                     Output("value", typeof(string));
                 }
+                break;
+            case ScenarioMethodType.Increment:
+            case ScenarioMethodType.Decrement:
+            case ScenarioMethodType.IsZero:
+                Input("value", typeof(BigInteger), BigInteger.Zero);
+                Output("done");
+                Output(Type == ScenarioMethodType.IsZero ? "isZero" : "value",
+                    Type == ScenarioMethodType.IsZero ? typeof(bool) : typeof(BigInteger));
                 break;
             case ScenarioMethodType.Break:
             case ScenarioMethodType.Continue:

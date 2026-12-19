@@ -239,6 +239,18 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.allow_clipboard_access", "lang.kitopia.required_for_reading_clipboard_paths_and_saving_clipboard_images", 0xF2CA, ConfigFieldType.布尔)]
     public bool canReadClipboard = true;
 
+    internal const int DefaultScenarioIterationQuota = 1_000_000;
+    internal const int DefaultScenarioTimeoutSeconds = 3600;
+
+    [ConfigFieldCategory("lang.kitopia.scenarios", 0xE065)]
+    [ConfigField("lang.kitopia.flow.quota", "lang.kitopia.flow.quota.description", 0xF47F,
+        ConfigFieldType.整数, null, int.MaxValue, 1, 1)]
+    public int scenarioIterationQuota = DefaultScenarioIterationQuota;
+
+    [ConfigField("lang.kitopia.flow.phaseTimeout", "lang.kitopia.flow.phaseTimeout.description", 0xF191,
+        ConfigFieldType.整数, null, 86400, 1, 1)]
+    public int scenarioPhaseTimeoutSeconds = DefaultScenarioTimeoutSeconds;
+
     [ConfigFieldCategory("lang.kitopia.search_window", 0xF690)]
     [ConfigField("lang.kitopia.hide_search_window_border", "lang.kitopia.hide_search_window_border_description", 0xF690, ConfigFieldType.布尔)]
     public bool hideSearchWindowBorder = false;

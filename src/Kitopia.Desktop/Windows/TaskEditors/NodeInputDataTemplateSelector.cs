@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -27,7 +29,10 @@ namespace Kitopia.Desktop.Windows.TaskEditors;
 
 public class NodeInputDataTemplateSelector : IDataTemplate
 {
-    // Override the SelectTemplate method
+    public static readonly FuncValueConverter<object?, string?> IntegerText = new(
+        value => (value as BigInteger?)?.ToString(CultureInfo.InvariantCulture),
+        text => BigInteger.TryParse(text, CultureInfo.InvariantCulture, out var number) ? number : null);
+
     [Content] public string TemplateType { get; set; } = String.Empty;
 
     ResourceInclude Templates { get; } =
@@ -161,6 +166,8 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                     Grid.SetColumn(browse, 2);
                     text.Children.Add(browse);
                     return text;
+                case "System.Numerics.BigInteger":
+                    return GetTemplate("BigIntegerTemplate").Build(item);
                 case "System.Int32":
                     return GetTemplate("IntTemplate").Build(item);
                 case "System.Double":

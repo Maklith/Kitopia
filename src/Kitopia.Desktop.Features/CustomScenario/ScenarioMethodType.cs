@@ -63,5 +63,8 @@ public enum ScenarioMethodType
     ListCount,
     StoreValue,
     ReadValue,
-    DeleteValue
+    DeleteValue,
+    Increment,
+    Decrement,
+    IsZero
 }

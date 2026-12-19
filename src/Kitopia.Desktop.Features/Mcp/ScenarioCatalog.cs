@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
@@ -105,6 +107,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
     }
 
     internal static string TypeKey(Type type) => type == typeof(NodeConnectorClass) ? "flow" :
+        type == typeof(BigInteger) ? "bigint" :
         type == typeof(IReadOnlyList<string>) ? "files" : type == typeof(string[]) ? "string[]" :
         type == typeof(ScreenCaptureResult) ? "capture" : type == typeof(nint) ? "window" :
         type == typeof(InputData[]) ? "inputs" : type.IsPrimitive || type == typeof(string) || type == typeof(object)
@@ -142,6 +145,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
     private static object? DefaultValue(ConnectorItem port) => port.InputObject.IsSelf ? port.InputObject.Value switch
     {
         Enum choice => choice.ToString(),
+        BigInteger integer => integer.ToString(CultureInfo.InvariantCulture),
         string or bool or int or double => port.InputObject.Value,
         _ => null
     } : null;
@@ -195,7 +199,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         "For required inputs supply a literal or wire an entry/step output. Ask the user for missing values, never invent paths. " +
         "path.move-many requires a nonblank directory. For per-run selection use interaction.pick-folder, interaction.pick-file, interaction.pick-files or interaction.pick-save-path. " +
         "files is a string list. Check listKinds for paths vs text. " +
-        "Guard cancellation (text.is-blank or list count) before side effects. $$ escapes $. int32 -> double. " +
+        "Guard cancellation (text.is-blank or list count) before side effects. $$ escapes $. int32 -> double or bigint. Use decimal strings for bigint. " +
         "if args:{value:$bool,then:[steps],else:[steps]}; auto join. Export via type,thenResult:$a,elseResult:$b; locals stay inside." +
         $" Max if depth: {ScenarioStep.MaxConditionDepth}." +
         (SupportsNotEmpty
@@ -241,10 +245,10 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 forEach = Items.ContainsKey("builtin:ForEach"), collect = Items.ContainsKey("builtin:Collect"),
                 collections = Items.Keys.Where(k => k is "builtin:ForEach" or "builtin:Collect" ||
                     k.EndsWith(":path.filter-images") || k.EndsWith(":path.move-many")) },
-            variables = new[] { "string", "boolean", "int32", "double", "files", "string[]" }, entries = omitGuide ? null : EntrySignatures(),
+            variables = new[] { "string", "boolean", "int32", "bigint", "double", "files", "string[]" }, entries = omitGuide ? null : EntrySignatures(),
             declarations = "add_variable needs name and type. In the same batch use VariableSet:name (value in), VariableGet:name (result out). Prefix Temp for temporary variables. Query ids with draftId.",
             explorer = ExplorerGuide,
-            conversion = "assignable, int32 -> double, dynamic object checked at runtime", layout = "automatic on new drafts",
+            conversion = "assignable, int32 -> double or bigint, dynamic object checked at runtime", layout = "automatic on new drafts",
             steps = omitGuide ? null : StepSyntax };
     }
 

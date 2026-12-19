@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -26,6 +27,7 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         foreach (var (key, type) in CustomScenarioGlobe._baseType)
             AddConstant(key, type, type == typeof(string) ? "lang.kitopia.nodes.fixed_text" :
                 type == typeof(int) ? "lang.kitopia.nodes.fixed_integer" :
+                type == typeof(BigInteger) ? "lang.kitopia.nodes.fixed_big_integer" :
                 type == typeof(double) ? "lang.kitopia.nodes.fixed_decimal" :
                 type == typeof(bool) ? "lang.kitopia.nodes.fixed_boolean" : CustomScenarioGlobe.GetTypeNameKey(type.FullName!));
 

@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
@@ -833,13 +834,31 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
         var owners = GetIterationOwners() ??
             throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.scope"));
-        return await ExecuteBranchAsync(start, inputs, token, available, owners, null);
+        var config = ConfigManger.Config;
+        var phase = new ExecutionPhase(owners, Math.Max(1, config?.scenarioIterationQuota ?? KitopiaConfig.DefaultScenarioIterationQuota));
+        if (!Nodes.OfType<ScenarioMethodNode>().Any(node => node.ScenarioMethod?.HasBody == true))
+            return await ExecuteBranchAsync(start, inputs, token, available, phase, null);
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(
+            config?.scenarioPhaseTimeoutSeconds ?? KitopiaConfig.DefaultScenarioTimeoutSeconds, 1, 86400)));
+        try
+        {
+            var result = await ExecuteBranchAsync(start, inputs, deadline.Token, available, phase, null);
+            deadline.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new ScenarioLimitException(Lang.Get("lang.kitopia.flow.deadlineExceeded"));
+        }
     }
 
     private async Task<HashSet<ScenarioNodeBase>> ExecuteBranchAsync(ScenarioNodeBase start,
         ObservableDictionary<string, CustomScenarioValue> inputs, CancellationToken token,
-        IReadOnlySet<ScenarioNodeBase>? available, Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners,
+        IReadOnlySet<ScenarioNodeBase>? available, ExecutionPhase phase,
         ScenarioMethodNode? iteration, HashSet<ScenarioNodeBase>? members = null) {
+        var owners = phase.Owners;
         var executed = members ?? new HashSet<ScenarioNodeBase>();
         var pending = new Queue<ScenarioNodeBase>();
         var scheduled = new HashSet<ScenarioNodeBase> { start };
@@ -895,7 +914,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             var node = pending.Dequeue();
             if (executed.Contains(node)) continue;
 
-            var result = await TryInvokeNodeAsync(node, inputs, executed, available, true, token, owners);
+            var result = await TryInvokeNodeAsync(node, inputs, executed, available, true, token, phase);
             if (result is null) {
                 pending.Enqueue(node);
                 if (++deferred >= pending.Count) {
@@ -923,7 +942,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         ObservableDictionary<string, CustomScenarioValue> inputs,
         HashSet<ScenarioNodeBase> executed,
         IReadOnlySet<ScenarioNodeBase>? available, bool allowFlowNode, CancellationToken token,
-        Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners) {
+        ExecutionPhase phase) {
+        var owners = phase.Owners;
         if (executed.Contains(node) || available?.Contains(node) == true)
             return true;
         if (!allowFlowNode && ScenarioGraph.HasFlowInput(node, Connections))
@@ -938,7 +958,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             if (node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.While or ScenarioMethodType.WaitUntil } polling &&
                 Connections.Any(edge => edge.Target == polling.Input[1] && edge.Source.Source == source)) continue;
             if (executed.Contains(source) || available?.Contains(source) == true) continue;
-            var result = await TryInvokeNodeAsync(source, inputs, executed, available, false, token, owners)
+            var result = await TryInvokeNodeAsync(source, inputs, executed, available, false, token, phase)
                 .ConfigureAwait(false);
             if (result is null || result == false) return result;
         }
@@ -986,7 +1006,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         node.Status = NodeStatus.Running;
         try {
             if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } loop) {
-                await ExecuteScopeAsync(loop, inputs, token, executed, available, owners).ConfigureAwait(false);
+                await ExecuteScopeAsync(loop, inputs, token, executed, available, phase).ConfigureAwait(false);
             }
             else if (!await node.InvokeAsync(token, Connections, Values, TempValue, inputs).ConfigureAwait(false)) {
                 node.Status = NodeStatus.Error;

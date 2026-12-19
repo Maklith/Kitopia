@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Collections.ObjectModel;
 using PluginCore.CustomScenario;
 
@@ -10,7 +11,8 @@ internal static class ScenarioGraph
         : target == typeof(System.Collections.IEnumerable)
             ? source == typeof(object) || source == target || source.IsArray || source.GetInterfaces().Append(source)
                 .Any(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
-            : source == typeof(object) || target.IsAssignableFrom(source) || source == typeof(int) && target == typeof(double);
+            : source == typeof(object) || target.IsAssignableFrom(source) ||
+              source == typeof(int) && (target == typeof(double) || target == typeof(BigInteger));
 
     public static bool CanConnect(ConnectorItem source, ConnectorItem target)
     {

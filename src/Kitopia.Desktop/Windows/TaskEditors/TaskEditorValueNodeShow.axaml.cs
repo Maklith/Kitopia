@@ -69,8 +69,9 @@ public partial class TaskEditorValueNodeShow : UserControl
                     return;
                 }
 
-                values1.Add(x.ValueNameToAdd,
-                    new CustomScenarioValue(x.ValueTypeToAdd == null ? typeof(object) : x.ValueTypeToAdd.Type, null!));
+                var type = x.ValueTypeToAdd?.Type ?? typeof(object);
+                var counter = x.ValueType == ValueType.StoredValue && type == typeof(System.Numerics.BigInteger);
+                values1.Add(x.ValueNameToAdd, new CustomScenarioValue(type, counter ? System.Numerics.BigInteger.Zero : null!));
 
                 x.ValueNameToAdd = null!;
             }, () =>

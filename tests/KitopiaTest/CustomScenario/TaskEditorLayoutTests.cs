@@ -814,6 +814,44 @@ public sealed class TaskEditorLayoutTests
     }
 
     [TestMethod]
+    public async Task BigIntegerEditor_StoresExactValuesAndRejectsInvalidInput()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var model = new TaskEditorViewModel();
+            var window = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
+            try
+            {
+                var node = new ScenarioCatalog(null, model.Scenario).Create("constant:BigInteger");
+                node.Location = new Point(320, 50);
+                model.Scenario.Nodes.Add(node);
+                var input = node.Input.Single();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var field = window.FindControl<NodifyEditor>("Editor")!.GetVisualDescendants().OfType<TextBox>()
+                    .Single(t => t.DataContext == input);
+                Assert.AreEqual("0", field.Text);
+                const string literal = "-1234567890123456789012345678901234567890";
+                field.Text = literal;
+                Assert.AreEqual(System.Numerics.BigInteger.Parse(literal), input.RuntimeValue);
+                field.Text = "1.25";
+                Assert.IsTrue(input.IsMissingInput(null, []));
+                field.Text = "12";
+                Assert.AreEqual(new System.Numerics.BigInteger(12), input.RuntimeValue);
+            }
+            finally
+            {
+                model.IsModified = false;
+                window.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                model.Scenario.Dispose();
+            }
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
     public async Task PathPicker_LanguageBinding_FollowsVisualLifetime()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));

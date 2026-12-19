@@ -111,6 +111,16 @@
             </ComboBox>
         </Grid>
     </DataTemplate>
+    <DataTemplate x:Key="BigIntegerTemplate" DataType="{x:Type customScenario1:ConnectorItem}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="10,4" VerticalAlignment="Center">
+            <TextBlock VerticalAlignment="Center" FontSize="12.5" Text="{lang:Lang Value={Binding Title}}"
+                       Foreground="{DynamicResource SemiColorText1}" />
+            <TextBox Grid.Column="1" Classes="field" MinWidth="96" MaxWidth="220" Height="28" CornerRadius="6"
+                     HorizontalAlignment="Right" VerticalContentAlignment="Center"
+                     Text="{Binding InputObject.Value, Mode=TwoWay, Converter={x:Static editor:NodeInputDataTemplateSelector.IntegerText}}"
+                     PlaceholderText="{DynamicResource 'lang.kitopia.types.big_integer'}" />
+        </Grid>
+    </DataTemplate>
     <DataTemplate x:Key="IntTemplate" DataType="{x:Type customScenario1:ConnectorItem}">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="10,4" VerticalAlignment="Center" HorizontalAlignment="Stretch">
             <TextBlock Grid.Column="0"

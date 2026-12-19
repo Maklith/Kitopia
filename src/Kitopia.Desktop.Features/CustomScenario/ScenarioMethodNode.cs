@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -596,6 +597,19 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 }
                 break;
             }
+            case ScenarioMethodType.Increment:
+            case ScenarioMethodType.Decrement:
+            case ScenarioMethodType.IsZero:
+            {
+                if (Input[1].RuntimeValue is not BigInteger value) return false;
+                Output[1].InputObject.Value = ScenarioMethod.Type switch
+                {
+                    ScenarioMethodType.Increment => value + BigInteger.One,
+                    ScenarioMethodType.Decrement => value - BigInteger.One,
+                    _ => value.IsZero
+                };
+                break;
+            }
             case ScenarioMethodType.ReadValue:
             case ScenarioMethodType.StoreValue:
             case ScenarioMethodType.DeleteValue:
@@ -632,8 +646,13 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.VariableSet:
             {
-                if (values.ContainsKey(ScenarioMethod.ValueName))
-                    values[ScenarioMethod.ValueName].Value = Input[1].RuntimeValue!;
+                if (values.TryGetValue(ScenarioMethod.ValueName, out var variable))
+                {
+                    var value = Input[1].RuntimeValue;
+                    // Dynamic outputs can pass graph checks without matching the stored counter type.
+                    if (variable.SerializeType == typeof(BigInteger) && value is not BigInteger) return false;
+                    variable.Value = value!;
+                }
 
                 break;
             }
