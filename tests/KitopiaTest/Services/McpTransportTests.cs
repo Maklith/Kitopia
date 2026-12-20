@@ -8,6 +8,7 @@ using PluginCore.CustomScenario;
 using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 using System.Reflection;
 using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Services;
 using System.Net.Http.Headers;
@@ -27,6 +28,7 @@ using Kitopia.Desktop.Mcp;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Localization;
+using KitopiaTest.CustomScenario;
 
 namespace KitopiaTest.Services;
 
@@ -38,7 +40,7 @@ public sealed class McpTransportTests
     private const string ListTools = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
 
     [TestMethod]
-    public Task ListTools_Authorized_ListsSevenToolsWithoutSession() => WithTransportAsync(async (client, _) =>
+    public Task ListTools_Authorized_ListsSevenToolsWithoutSession() => WithTransportAsync(async (client, clock) =>
     {
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         client.DefaultRequestHeaders.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
@@ -55,6 +57,11 @@ public sealed class McpTransportTests
         var nodes = tools["scenario_nodes"].GetProperty("description").GetString();
         StringAssert.Contains(nodes, "structuredContent ?? res.content");
         StringAssert.Contains(nodes, "skip trigger lookup");
+        var run = tools["scenario_run"];
+        StringAssert.Contains(run.GetProperty("description").GetString(), "inspectResult");
+        var parameters = run.GetProperty("inputSchema").GetProperty("properties");
+        foreach (var parameter in new[] { "breakpoints", "stopId", "frame", "showText", "text", "valueOffset" })
+            Assert.IsTrue(parameters.TryGetProperty(parameter, out _), parameter);
         var manage = tools["scenario_manage"];
         StringAssert.Contains(manage.GetProperty("description").GetString(), "omit waitSeconds");
         Assert.AreEqual(40, manage.GetProperty("inputSchema").GetProperty("properties")
@@ -368,6 +375,319 @@ public sealed class McpTransportTests
         public override long GetTimestamp() => Minute * 60L * TimestampFrequency;
     }
 
+    private static async Task<JsonElement> CallToolAsync(HttpClient client, string name, object arguments, bool denied)
+    {
+        var body = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments } });
+        using var response = await client.PostAsync("/mcp", new StringContent(body, Encoding.UTF8, "application/json"));
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var payload = JsonDocument.Parse(SseParser.Create(stream).Enumerate().Single().Data);
+        var result = payload.RootElement.GetProperty("result");
+        Assert.AreEqual(denied, result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.ToString());
+        var text = result.GetProperty("content")[0].GetProperty("text");
+        if (denied) return text.Clone();
+        var structured = result.GetProperty("structuredContent");
+        var raw = JsonSerializer.Deserialize<JsonElement>(text.GetString()!);
+        Assert.IsTrue(JsonElement.DeepEquals(raw.ValueKind == JsonValueKind.Array ? structured.GetProperty("items") : structured, raw));
+        return structured.Clone();
+    }
+
+    private static async Task<string?> WaitForRunAsync(HttpClient client, string id, string expected)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            var state = await CallToolAsync(client, "scenario_run", new { action = "status", id }, false);
+            Assert.IsFalse(state.TryGetProperty("groups", out _));
+            var status = state.GetProperty("status").GetString();
+            if (status == expected) return state.TryGetProperty("stopId", out var stop) ? stop.GetString() : null;
+            Assert.IsTrue(status is "running" or "paused", state.ToString());
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    [TestMethod]
+    public Task ScenarioRun_WatchPagesOriginalPortAndVariableTextOnlyAtAuthorizedStop() => WithTransportAsync(async (client, clock) =>
+    {
+        var configs = ConfigManger.Configs;
+        var previous = ServiceManager.Services;
+        using var services = ScenarioPersistenceTests.CreateServices();
+        using var graph = ScenarioGraphEditing.Create();
+        var start = (ScenarioMethodNode)graph.Nodes[0];
+        var source = new ScenarioMethod(ScenarioMethodType.VariableGet)
+            { ValueName = "source", ValueDataType = typeof(string) }.GenerateNode();
+        var assign = new ScenarioMethod(ScenarioMethodType.VariableSet)
+            { ValueName = "result", ValueDataType = typeof(string) }.GenerateNode();
+        var original = "{\"s\":\"" + new string('a', 4089) + "\U0001F680中文\"}\r\n";
+        graph.Values.Add("source", new CustomScenarioValue(typeof(string), original));
+        graph.Values.Add("result", new CustomScenarioValue(typeof(string), "previous"));
+        for (var i = 0; i < 62; i++) graph.Values.Add($"number{i}", new CustomScenarioValue(typeof(int), i));
+        graph.Values.Add("empty", new CustomScenarioValue(typeof(string), ""));
+        graph.Nodes.Add(source);
+        graph.Nodes.Add(assign);
+        graph.Connections.Add(new ConnectionItem { Source = start.Output[0], Target = assign.Input[0] });
+        graph.Connections.Add(new ConnectionItem { Source = source.Output[1], Target = assign.Input[1] });
+        var config = TestConfig();
+        config.mcpPermissions["run"] = config.mcpPermissions["result"] = McpPermission.Allow;
+        ServiceManager.Services = services;
+        ConfigManger.Configs = new() { [config.Name] = config };
+        CustomScenarioManger.CustomScenarios.Add(graph);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        Task<JsonElement> Run(object arguments, bool denied = false) => CallToolAsync(client, "scenario_run", arguments, denied);
+        try
+        {
+            var run = await Run(new { action = "debug", id = graph.Uuid, inputs = new { }, breakpoints = new[] { "n3" } });
+            var id = run.GetProperty("runId").GetString()!;
+            var stopId = await WaitForRunAsync(client, id, "paused");
+            Assert.DoesNotContain("textLength", (await Run(new { action = "watch", id, stopId })).ToString());
+            var watch = await Run(new { action = "watch", id, stopId, showText = true });
+            Assert.DoesNotContain(new string('a', 501), watch.ToString());
+            var inputs = watch.GetProperty("groups").EnumerateArray().Single(g =>
+                g.GetProperty("title").GetString() == Lang.Get("lang.kitopia.editor.debug_inputs"));
+            var port = inputs.GetProperty("values")[0];
+            Assert.AreEqual(original.Length, port.GetProperty("textLength").GetInt32());
+            var group = inputs.GetProperty("group").GetInt32();
+            var index = port.GetProperty("index").GetInt32();
+            var request = new { action = "watch", id, stopId, showText = true, text = new { group, index, offset = 0 } };
+            var page = await Run(request);
+            Assert.IsFalse(page.TryGetProperty("groups", out _));
+            Assert.AreEqual(original.Length, page.GetProperty("total").GetInt32());
+            var offset = page.GetProperty("nextOffset").GetInt32();
+            Assert.AreEqual(4095, offset);
+            var next = request with { text = new { group, index, offset } };
+            config.mcpPermissions["result"] = McpPermission.Deny;
+            StringAssert.Contains((await Run(next, true)).GetString(), "ACCESS_DENIED");
+            config.mcpPermissions["result"] = McpPermission.Allow;
+            var tail = await Run(next);
+            Assert.AreEqual(original, page.GetProperty("text").GetString() + tail.GetProperty("text").GetString());
+            Assert.IsFalse(tail.TryGetProperty("nextOffset", out _));
+            StringAssert.Contains((await Run(request with { showText = false }, true)).GetString(), "INVALID_RUN_ARGUMENTS");
+            StringAssert.Contains((await Run(request with { text = new { group, index, offset = 4096 } }, true)).GetString(), "INVALID_TEXT_OFFSET");
+            StringAssert.Contains((await Run(new { action = "watch", id, stopId, showText = true, text = new { group, index, limit = 16385 } }, true)).GetString(), "INVALID_RUN_ARGUMENTS");
+
+            var more = await Run(new { action = "watch", id, stopId, showText = true, valueOffset = 64 });
+            var stored = more.GetProperty("groups").EnumerateArray().Single(g => g.GetProperty("total").GetInt32() == 65);
+            group = stored.GetProperty("group").GetInt32();
+            var empty = stored.GetProperty("values")[0];
+            Assert.AreEqual(64, empty.GetProperty("index").GetInt32());
+            Assert.AreEqual(0, empty.GetProperty("textLength").GetInt32());
+            var blank = await Run(request with { text = new { group, index = 64, offset = 0 } });
+            Assert.AreEqual("", blank.GetProperty("text").GetString());
+            StringAssert.Contains((await Run(request with { text = new { group, index = 63, offset = 0 } }, true)).GetString(), "TEXT_UNAVAILABLE");
+
+            await Run(new { action = "inspectResult", id, stopId });
+            stopId = await WaitForRunAsync(client, id, "paused");
+            StringAssert.Contains((await Run(next, true)).GetString(), "STALE_STOP");
+            var after = await Run(new { action = "watch", id, stopId, showText = true });
+            var written = after.GetProperty("groups").EnumerateArray().Single(g =>
+                g.GetProperty("title").GetString() == Lang.Get("lang.kitopia.editor.debug_written"));
+            group = written.GetProperty("group").GetInt32();
+            var changed = written.GetProperty("values")[1];
+            index = changed.GetProperty("index").GetInt32();
+            Assert.AreEqual(8, changed.GetProperty("beforeTextLength").GetInt32());
+            var old = await Run(new { action = "watch", id, stopId, showText = true, text = new { group, index, before = true, limit = 4 } });
+            Assert.AreEqual("prev", old.GetProperty("text").GetString());
+            await Run(new { action = "continue", id, stopId });
+            await WaitForRunAsync(client, id, "completed");
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(graph);
+            ConfigManger.Configs = configs;
+            ServiceManager.Services = previous;
+        }
+    }, useDispatcher: true);
+
+    [TestMethod]
+    public Task ScenarioRun_DebugUsesIsolatedStopsAndSeparateResultPermission() => WithTransportAsync(async (client, clock) =>
+    {
+        var configs = ConfigManger.Configs;
+        var previous = ServiceManager.Services;
+        using var services = ScenarioPersistenceTests.CreateServices();
+        using var graph = ScenarioGraphEditing.Create();
+        var start = (ScenarioMethodNode)graph.Nodes[0];
+        start.HasBreakpoint = true;
+        var expression = new ScenarioMethod(ScenarioMethodType.Expression).GenerateNode();
+        expression.Input[2].InputObject.Value = 20d;
+        expression.Input[3].InputObject.Value = 22d;
+        var last = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        graph.Nodes.Add(expression);
+        graph.Nodes.Add(last);
+        graph.Connections.Add(new ConnectionItem { Source = start.Output[0], Target = expression.Input[0] });
+        graph.Connections.Add(new ConnectionItem { Source = expression.Output[0], Target = last.Input[0] });
+        var config = TestConfig();
+        config.mcpPermissions["run"] = config.mcpPermissions["result"] = McpPermission.Deny;
+        ServiceManager.Services = services;
+        ConfigManger.Configs = new() { [config.Name] = config };
+        CustomScenarioManger.CustomScenarios.Add(graph);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        Task<JsonElement> Run(object arguments, bool denied = false) => CallToolAsync(client, "scenario_run", arguments, denied);
+        static IEnumerable<string?> Summaries(JsonElement watch) => watch.GetProperty("groups").EnumerateArray()
+            .SelectMany(g => g.GetProperty("values").EnumerateArray()).Select(v => v.GetProperty("summary").GetString());
+        try
+        {
+            var debug = new { action = "debug", id = graph.Uuid, inputs = new { }, breakpoints = new[] { "n2" } };
+            StringAssert.Contains((await Run(debug, true)).GetString(), "ACCESS_DENIED");
+            config.mcpPermissions["run"] = McpPermission.Allow;
+            StringAssert.Contains((await Run(debug with { breakpoints = ["n99"] }, true)).GetString(), "UNKNOWN_BREAKPOINT");
+            Assert.IsFalse(graph.IsRunning);
+            var id = (await Run(debug)).GetProperty("runId").GetString()!;
+            var stopId = await WaitForRunAsync(client, id, "paused");
+            var watch = new { action = "watch", id, stopId };
+            StringAssert.Contains((await Run(watch, true)).GetString(), "ACCESS_DENIED");
+            config.mcpPermissions["result"] = McpPermission.Allow;
+            var before = await Run(watch);
+            Assert.AreEqual("n2", before.GetProperty("nodeId").GetString());
+            Assert.IsFalse(before.GetProperty("isResult").GetBoolean());
+            Assert.Contains("••••", Summaries(before));
+            Assert.DoesNotContain("x + y", Summaries(before));
+            var revealed = await Run(new { action = "watch", id, stopId, showText = true });
+            Assert.Contains("x + y", Summaries(revealed));
+            Assert.DoesNotContain("x + y", Summaries(await Run(watch)));
+            StringAssert.Contains((await Run(new { action = "watch", id, stopId, frame = 1 }, true)).GetString(), "INVALID_FRAME");
+            config.mcpPermissions["run"] = McpPermission.Deny;
+            StringAssert.Contains((await Run(new { action = "step", id, stopId }, true)).GetString(), "ACCESS_DENIED");
+            config.mcpPermissions["run"] = McpPermission.Allow;
+            await Run(new { action = "inspectResult", id, stopId });
+            var resultStop = await WaitForRunAsync(client, id, "paused");
+            Assert.AreNotEqual(stopId, resultStop);
+            StringAssert.Contains((await Run(new { action = "continue", id, stopId }, true)).GetString(), "STALE_STOP");
+            var after = await Run(watch with { stopId = resultStop });
+            Assert.IsTrue(after.GetProperty("isResult").GetBoolean());
+            Assert.Contains("42", Summaries(after));
+            StringAssert.Contains((await Run(new { action = "inspectResult", id, stopId = resultStop }, true)).GetString(), "ALREADY_AT_RESULT");
+            await Run(new { action = "step", id, stopId = resultStop });
+            stopId = await WaitForRunAsync(client, id, "paused");
+            Assert.AreEqual("n3", (await Run(watch with { stopId = stopId })).GetProperty("nodeId").GetString());
+            await Run(new { action = "continue", id, stopId });
+            await WaitForRunAsync(client, id, "completed");
+            Assert.AreEqual("completed", (await Run(new { action = "result", id })).GetProperty("status").GetString());
+
+            id = (await Run(debug with { breakpoints = [] })).GetProperty("runId").GetString()!;
+            stopId = await WaitForRunAsync(client, id, "paused");
+            Assert.AreEqual("start", (await Run(watch with { id = id, stopId = stopId })).GetProperty("nodeId").GetString());
+            await Run(new { action = "breakpoints", id, stopId, breakpoints = new[] { "n3" } });
+            await Run(new { action = "continue", id, stopId });
+            stopId = await WaitForRunAsync(client, id, "paused");
+            Assert.AreEqual("n3", (await Run(watch with { id = id, stopId = stopId })).GetProperty("nodeId").GetString());
+            await Run(new { action = "stop", id });
+            await WaitForRunAsync(client, id, "cancelled");
+            Assert.IsFalse(graph.IsRemoteDebugging);
+            Assert.IsTrue(start.HasBreakpoint);
+            Assert.IsFalse(expression.HasBreakpoint || last.HasBreakpoint);
+            id = (await Run(new { action = "start", id = graph.Uuid, inputs = new { } })).GetProperty("runId").GetString()!;
+            await WaitForRunAsync(client, id, "completed");
+            StringAssert.Contains((await Run(new { action = "pause", id }, true)).GetString(), "NO_ACTIVE_DEBUG_RUN");
+
+            // A protected argument returned unchanged has a new, otherwise unprotected output port.
+            var source = new ScenarioMethod(ScenarioMethodType.VariableGet)
+                { ValueName = "secret", ValueDataType = typeof(string) }.GenerateNode();
+            graph.Values.Add("secret", new CustomScenarioValue(typeof(string), "never-display"));
+            source.Output[1].HidePreview = true;
+            var call = new ScenarioMethod(ScenarioMethodType.Call).GenerateNode();
+            var function = new ScenarioMethod(ScenarioMethodType.Function).GenerateNode();
+            var ret = new ScenarioMethod(ScenarioMethodType.FunctionReturn).GenerateNode();
+            graph.Nodes.Add(source);
+            graph.Nodes.Add(call);
+            graph.Nodes.Add(function);
+            graph.Nodes.Add(ret);
+            Assert.IsTrue(TaskEditorViewModel.TryConnect(graph, last.Output[0], call.Input[0], null));
+            Assert.IsTrue(TaskEditorViewModel.TryConnect(graph, source.Output[1], call.Input[2], null));
+            Assert.IsTrue(TaskEditorViewModel.TryConnect(graph, function.Output[1], ret.Input[1], null));
+            id = (await Run(debug with { breakpoints = ["n7"] })).GetProperty("runId").GetString()!;
+            stopId = await WaitForRunAsync(client, id, "paused");
+            var nested = await Run(new { action = "watch", id, stopId, showText = true });
+            Assert.AreEqual(2, nested.GetProperty("frames").GetArrayLength());
+            Assert.DoesNotContain("never-display", nested.ToString());
+            var caller = await Run(new { action = "watch", id, stopId, frame = 1, showText = true });
+            Assert.AreEqual("n5", caller.GetProperty("nodeId").GetString());
+            Assert.DoesNotContain("never-display", caller.ToString());
+            var stored = caller.GetProperty("groups").EnumerateArray().Single(g =>
+                g.GetProperty("title").GetString() == Lang.Get("lang.kitopia.editor.stored"));
+            var secret = stored.GetProperty("values")[0];
+            Assert.IsFalse(secret.TryGetProperty("textLength", out _));
+            var text = new { group = stored.GetProperty("group").GetInt32(), index = secret.GetProperty("index").GetInt32() };
+            var denied = await Run(new { action = "watch", id, stopId, frame = 1, showText = true, text }, true);
+            StringAssert.Contains(denied.GetString(), "TEXT_UNAVAILABLE");
+            await Run(new { action = "continue", id, stopId });
+            await WaitForRunAsync(client, id, "completed");
+            Assert.IsFalse(graph.IsRemoteDebugging);
+            Assert.AreEqual("never-display", call.Output[1].RuntimeValue);
+            var result = await Run(new { action = "result", id });
+            Assert.AreEqual("••••", result.GetProperty("nodes")[5].GetProperty("outputs")[1].GetString());
+            Assert.DoesNotContain("never-display", result.ToString());
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(graph);
+            ConfigManger.Configs = configs;
+            ServiceManager.Services = previous;
+        }
+    }, useDispatcher: true);
+
+    [TestMethod]
+    public async Task ScenarioRun_ManualDebugPausesOnRequestAndServerShutdownCancelsStop()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(async () =>
+        {
+            var configs = ConfigManger.Configs;
+            var previous = ServiceManager.Services;
+            using var services = ScenarioPersistenceTests.CreateServices();
+            var registry = services.GetRequiredService<ActionRegistry>();
+            using var provider = new ServiceCollection().AddSingleton(registry)
+                .AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>().BuildServiceProvider();
+            using var graph = ScenarioGraphEditing.Create();
+            graph.TickIntervalSecond = 0.1;
+            var tick = (ScenarioMethodNode)graph.Nodes[1];
+            var node = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+            graph.Nodes.Add(node);
+            graph.Connections.Add(new ConnectionItem { Source = tick.Output[0], Target = node.Input[0] });
+            using var registration = registry.Register(graph);
+            var config = TestConfig();
+            config.mcpPermissions["run"] = McpPermission.Allow;
+            ConfigManger.Configs = new() { [config.Name] = config };
+            ServiceManager.Services = services;
+            CustomScenarioManger.CustomScenarios.Add(graph);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                using (var tools = new ScenarioTools(provider))
+                {
+                    var run = await tools.Run("debug", graph.Uuid, timeout.Token);
+                    var id = run.StructuredContent!.Value.GetProperty("runId").GetString()!;
+                    async Task<string> StopId()
+                    {
+                        while (true)
+                        {
+                            var state = (await tools.Run("status", id, timeout.Token)).StructuredContent!.Value;
+                            if (state.TryGetProperty("stopId", out var stop)) return stop.GetString()!;
+                            Assert.AreEqual("running", state.GetProperty("status").GetString());
+                            await Task.Delay(10, timeout.Token);
+                        }
+                    }
+                    var first = await StopId();
+                    Assert.IsTrue(graph.IsRemoteDebugging);
+                    // No TaskEditor is registered: even queued opens must stop before resolving a window.
+                    provider.GetRequiredService<ITaskEditorOpenService>().Open(graph);
+                    Dispatcher.UIThread.RunJobs();
+                    await tools.Run("continue", id, timeout.Token, stopId: first);
+                    await tools.Run("pause", id, timeout.Token);
+                    Assert.AreNotEqual(first, await StopId());
+                    Assert.IsTrue(graph.IsRunning);
+                }
+                while (graph.IsRunning || graph.IsRemoteDebugging) await Task.Delay(10, timeout.Token);
+            }
+            finally
+            {
+                CustomScenarioManger.CustomScenarios.Remove(graph);
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
     [TestMethod]
     public Task ToolCalls_StatelessRequestsShareDraft_StaleEditAndUnapprovedSaveFail() => WithTransportAsync(async (client, clock) =>
     {
@@ -377,22 +697,8 @@ public sealed class McpTransportTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         try
         {
-            async Task<JsonElement> Call(string name, object arguments, bool denied = false)
-            {
-                var body = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments } });
-                using var response = await client.PostAsync("/mcp", new StringContent(body, Encoding.UTF8, "application/json"));
-                response.EnsureSuccessStatusCode();
-                await using var stream = await response.Content.ReadAsStreamAsync();
-                using var payload = JsonDocument.Parse(SseParser.Create(stream).Enumerate().Single().Data);
-                var result = payload.RootElement.GetProperty("result");
-                Assert.AreEqual(denied, result.TryGetProperty("isError", out var error) && error.GetBoolean(), result.ToString());
-                var text = result.GetProperty("content")[0].GetProperty("text");
-                if (denied) return text.Clone();
-                var structured = result.GetProperty("structuredContent");
-                var raw = JsonSerializer.Deserialize<JsonElement>(text.GetString()!);
-                Assert.IsTrue(JsonElement.DeepEquals(raw.ValueKind == JsonValueKind.Array ? structured.GetProperty("items") : structured, raw));
-                return structured.Clone();
-            }
+            Task<JsonElement> Call(string name, object arguments, bool denied = false) =>
+                CallToolAsync(client, name, arguments, denied);
             var capabilities = await Call("scenario_nodes", new { mode = "capabilities" });
             Assert.AreEqual(8, capabilities.GetProperty("graph").GetProperty("maxConditionDepth").GetInt32());
             Assert.AreEqual(10, capabilities.GetProperty("graph").GetProperty("fixedBranchMax").GetInt32());

@@ -68,6 +68,8 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
     {
         Dispatcher.UIThread.Post(() =>
         {
+            // A queued open can outlive the permission prompt and target the live debug graph.
+            if (scenario.IsRemoteDebugging) return;
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
                 desktop.Windows.OfType<TaskEditor>().FirstOrDefault(window =>
                     window.DataContext is TaskEditorViewModel editor && !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid) is { } existing)

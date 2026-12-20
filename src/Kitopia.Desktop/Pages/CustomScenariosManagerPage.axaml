@@ -103,6 +103,7 @@
                                     <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
                                         <WrapPanel Grid.Column="0" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
                                             <Button Content="{DynamicResource 'lang.kitopia.edit'}" IsVisible="{Binding !!Nodes.Count}"
+                                                    IsEnabled="{Binding !IsRemoteDebugging}"
                                                     Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
                                                     Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).ToTaskEditPageCommand}"
                                                     CommandParameter="{Binding }" />

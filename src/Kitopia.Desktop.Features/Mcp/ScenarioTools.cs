@@ -127,7 +127,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
 
     private void EnsureCurrent(Scenario saved, string version)
     {
-        if (!ReferenceEquals(saved, Saved(saved.Uuid)) || saved.IsRunning || Editor.IsEditing(saved) ||
+        if (!ReferenceEquals(saved, Saved(saved.Uuid)) || saved.IsRunning || saved.IsRemoteDebugging || Editor.IsEditing(saved) ||
             version != ScenarioDraft.Version(saved))
             throw new McpException("REVISION_CONFLICT: close the editor, stop the run and reload the scenario");
     }
@@ -421,16 +421,27 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         }
     });
 
-    [McpServerTool(Name = "scenario_run"), Description("start: saved id, optional inputs. status, stop, result: run id. Separate result approval.")]
-    public Task<CallToolResult> Run(string action, string id, CancellationToken ct, JsonElement? inputs = null) => OnUi(ct, async () =>
+    public sealed record WatchText(int Group = -1, int Index = -1, bool Before = false, int Offset = 0, int Limit = 4096);
+
+    [McpServerTool(Name = "scenario_run"), Description("start or debug: saved id, optional inputs. Real execution. debug: breakpoints = saved scenario_get node ids, empty/omitted pauses at first node. Then id = runId for status, stop, result or pause (next node). Poll status; when paused pass its stopId for watch (frame 0=current, showText=false), breakpoints (replace list, [] clears), step, inspectResult (execute then pause after success) or continue. Separate result approval for each watch and result. Watch lists 64 values per group from valueOffset. With showText=true, find textLength or beforeTextLength, then repeat watch with same frame, showText=true and text={group,index,before?,offset?,limit?} from that group and value. Returns original string page; follow nextOffset (UTF-16, limit 2-16384, default 4096).")]
+    public Task<CallToolResult> Run(string action, string id, CancellationToken ct, JsonElement? inputs = null,
+        string[]? breakpoints = null, string? stopId = null, int frame = 0, bool showText = false,
+        WatchText? text = null, int valueOffset = 0) => OnUi(ct, async () =>
     {
-        if (action == "start")
+        if (inputs != null && action is not ("start" or "debug") ||
+            breakpoints != null && action is not ("debug" or "breakpoints") || action == "breakpoints" && breakpoints == null ||
+            stopId != null && action is not ("watch" or "breakpoints" or "step" or "inspectResult" or "continue") ||
+            frame < 0 || valueOffset < 0 || (frame != 0 || showText || valueOffset != 0) && action != "watch" ||
+            text != null && (!showText || valueOffset != 0 || text.Group < 0 || text.Index < 0 ||
+                text.Offset < 0 || text.Limit is < 2 or > 16384))
+            throw new McpException("INVALID_RUN_ARGUMENTS");
+        if (action is "start" or "debug")
         {
             var scenario = Saved(id);
             if (inputs != null && !scenario.Definition.Surfaces.HasFlag(ActionSurface.Scenario))
                 throw new McpException("EXPLICIT_INPUTS_REQUIRE_SCENARIO_ENTRY");
             var version = ScenarioDraft.Version(scenario);
-            await Authorize("run", Summary(scenario) + "\n" + inputs, ct);
+            await Authorize("run", $"{action}: {Summary(scenario)}\n{inputs}", ct);
             EnsureCurrent(scenario, version);
             if (_runs.Count >= 16)
             {
@@ -439,10 +450,11 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
                 _runs.Remove(finished.Key);
                 finished.Value.Dispose();
             }
-            var run = new ScenarioRun(scenario, services, inputs, () => EnsureCurrent(scenario, version));
+            var run = new ScenarioRun(scenario, services, inputs, () => EnsureCurrent(scenario, version),
+                action == "debug" ? breakpoints ?? [] : null);
             var runId = Guid.NewGuid().ToString("N");
             _runs.Add(runId, run);
-            return new { runId, run.Status };
+            return run.State(runId);
         }
         if (!_runs.TryGetValue(id, out var current)) throw new McpException("RUN_NOT_FOUND");
         switch (action)
@@ -450,14 +462,20 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
             case "status": break;
             case "stop":
                 await Authorize("run", "stop: " + current.Name, ct);
-                current.Stop();
+                if (!current.Finished) current.Stop();
                 break;
+            case "pause" or "breakpoints" or "step" or "inspectResult" or "continue" or "watch":
+                current.CheckDebugState(action, stopId);
+                var detail = action != "watch" ? action : text == null ? $"watch (frame={frame}, showText={showText}, valueOffset={valueOffset})" :
+                    $"watch text (frame={frame}, group={text.Group}, index={text.Index}, before={text.Before}, offset={text.Offset}, limit={text.Limit})";
+                await Authorize(action == "watch" ? "result" : "run", $"{detail}: {current.Name}", ct);
+                return current.Debug(action, stopId, breakpoints, frame, showText, text, valueOffset);
             case "result":
                 await Authorize("result", current.Name, ct);
                 return current.Result();
             default: throw new McpException("Unknown run action");
         }
-        return new { current.Status };
+        return current.State();
     });
 
     public void Dispose()

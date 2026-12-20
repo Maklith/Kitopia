@@ -52,6 +52,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     [JsonIgnore] [ObservableProperty] private bool _isRunning;
 
+    [JsonIgnore]
+    public bool IsRemoteDebugging { get; internal set => SetProperty(ref field, value); }
+
     [JsonIgnore] [ObservableProperty] private DateTime _lastRun;
 
     [JsonIgnore] [ObservableProperty] private string _name = "情景";
@@ -470,7 +473,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         if (e.PropertyName is nameof(ScenarioNodeBase.BreakpointDisabled) or nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
             nameof(ScenarioMethodNode.HasAdvanced) or nameof(ConnectorItem.Anchor) or
             nameof(ScenarioNodeBase.Status) or nameof(ScenarioNodeBase.RunError) or nameof(ConnectorItem.IsNotUsed) or
-            nameof(IsRunning) or nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
+            nameof(IsRunning) or nameof(IsRemoteDebugging) or nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
             nameof(InputValue) or nameof(IsHaveInputValue) or nameof(CanRunManually)) return;
         if (s is CustomScenario) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg

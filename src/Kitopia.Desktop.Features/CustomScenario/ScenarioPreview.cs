@@ -12,6 +12,8 @@ public sealed record ScenarioPreview(string Summary, byte[]? Thumbnail = null)
     public string Detail { get; init; } = Summary;
     public string? Caption { get; init; }
     public string? CopyText { get; init; }
+    // CopyText can also be a formatted collection or a plugin's description, not original text.
+    internal bool IsText { get; init; }
     public Avalonia.Media.Color? Swatch { get; init; }
     public string Display => Caption != null && (Detail.Contains('\n') || HasImage) ? Caption : Summary;
     public bool CanCopy => CopyText != null;
@@ -65,7 +67,7 @@ public sealed record ScenarioPreview(string Summary, byte[]? Thumbnail = null)
             }
             var color = text.Length is 7 or 9 && text[0] == '#' && Avalonia.Media.Color.TryParse(text, out var parsed)
                 ? parsed : (Avalonia.Media.Color?)null;
-            return new(summary) { CopyText = text, Swatch = color, Caption = caption, Detail = color is { } c
+            return new(summary) { IsText = true, CopyText = text, Swatch = color, Caption = caption, Detail = color is { } c
                 ? $"{text} · ARGB({c.A}, {c.R}, {c.G}, {c.B})" : detail };
         }
         if (value is Avalonia.Media.Color swatch)

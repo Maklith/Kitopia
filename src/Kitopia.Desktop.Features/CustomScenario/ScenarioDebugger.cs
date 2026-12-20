@@ -67,6 +67,8 @@ internal sealed class ScenarioDebugger(Func<Task>? onPauseCanceled = null)
     private volatile Stop? _current;
     private long _completed;
 
+    // An explicit set belongs to this run; null uses the editor's live breakpoint flags.
+    internal IReadOnlySet<ScenarioNodeBase>? Breakpoints { get; set; }
     internal event Action<ScenarioNodeBase>? Paused;
     internal bool IsPaused => _current is { Resume.Task.IsCompleted: false };
     internal bool IsResult => _current is { Completed: true };
@@ -98,6 +100,14 @@ internal sealed class ScenarioDebugger(Func<Task>? onPauseCanceled = null)
             }
         }
     }
+    // A function return or variable can forward a protected value to an ordinary output.
+    internal string? ResultSummary(ConnectorItem port)
+    {
+        if (port.Preview is not { } preview) return null;
+        if (port.HidePreview || port.RuntimeValue is { } value && _protected.TryGetValue(value, out _)) return "••••";
+        return preview.Summary;
+    }
+
     internal void Resume(ScenarioDebugAction action) => _current?.Resume.TrySetResult(action);
 
     // Keep the request with this invocation, even through recursion and parallel breakpoints.
@@ -112,7 +122,8 @@ internal sealed class ScenarioDebugger(Func<Task>? onPauseCanceled = null)
             if (!completed)
             {
                 _visits[canvasNode] = _visits.GetValueOrDefault(canvasNode) + 1;
-                if (!_pauseRequested && (!canvasNode.HasBreakpoint || canvasNode.BreakpointDisabled)) return false;
+                if (!_pauseRequested && !(Breakpoints?.Contains(canvasNode) ??
+                    (canvasNode.HasBreakpoint && !canvasNode.BreakpointDisabled))) return false;
             }
             _pauseRequested = false;
             var stop = new Stop(scenario, node, completed, inputs, previous);
