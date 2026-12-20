@@ -60,7 +60,8 @@
                 <Border Grid.Column="2" Padding="6">
                     <AutoCompleteBox Name="SearchBox"
                                      MaxWidth="500"
-                                     PlaceholderText="Search">
+                                     PlaceholderText="{DynamicResource lang.kitopia.search}"
+                                     AutomationProperties.Name="{DynamicResource lang.kitopia.search}">
                         <!--wnd:AppWindow.AllowInteractionInTitleBar="True"-->
                         <AutoCompleteBox.ItemTemplate>
 
@@ -373,8 +374,9 @@
             </Border>
 
             <!-- 2. Right Main Content Area -->
-            <Border Grid.Row="1" Grid.Column="1" Padding="2"
-                    CornerRadius="{DynamicResource RadiusCardCornerRadius}"
+            <Border Grid.Row="1" Grid.Column="1" Padding="1"
+                    CornerRadius="12" BorderThickness="1"
+                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
                     Background="{DynamicResource KSemiColorBackground4}"
                     ClipToBounds="True">
                 <Panel>

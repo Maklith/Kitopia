@@ -1,52 +1,45 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-
              xmlns:customScenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels;assembly=Kitopia.Desktop.Features"
-             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:DataType="customScenario:CustomScenariosManagerPageViewModel"
              x:Class="Kitopia.Desktop.Pages.CustomScenariosManagerPage">
-    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-        <!-- 1. Header: Automation & Workflows + Title + Subtitle + New Button -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.automation_and_workflows'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.custom_scenarios'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.create_and_run_automated_workflows'}"
-                           Theme="{DynamicResource KitopiaPageSubtitleText}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
-            <Button Content="{DynamicResource 'lang.kitopia.my_uploads'}" Command="{Binding OpenMyScenariosCommand}" Height="32" CornerRadius="6" />
-            <Button Classes="Primary"
-                    Command="{Binding NewCustomScenariosCommand}"
-                    Content="{DynamicResource 'lang.kitopia.new_scenario'}" Height="32" Padding="14,0" CornerRadius="6"
-                    VerticalAlignment="Bottom" />
+    <UserControl.Styles>
+        <Style Selector="StackPanel.toolbar">
+            <Setter Property="Grid.Column" Value="1" />
+        </Style>
+        <ContainerQuery Name="ScenarioHeader" Query="max-width: 510">
+            <Style Selector="StackPanel.toolbar">
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="Margin" Value="0,8,0,0" />
+            </Style>
+        </ContainerQuery>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="16">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Container.Name="ScenarioHeader" Container.Sizing="Width">
+            <TextBlock Text="{DynamicResource lang.kitopia.custom_scenarios}" Theme="{DynamicResource KitopiaPageTitleText}" />
+            <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="8">
+                <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.my_uploads}"
+                        Command="{Binding OpenMyScenariosCommand}" />
+                <Button Classes="Primary" Content="{DynamicResource lang.kitopia.new_scenario}"
+                        Command="{Binding NewCustomScenariosCommand}" MinHeight="32" CornerRadius="6" />
             </StackPanel>
         </Grid>
-
-        <ScrollViewer Grid.Row="1">
-            <ItemsControl ItemsSource="{Binding CustomScenarios}" Margin="4,0,0,0">
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding CustomScenarios}" Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
                 <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
+                    <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Width="320" MinHeight="216"
-                                Theme="{DynamicResource KitopiaPluginCard}" Margin="6">
-                            <Grid RowDefinitions="*,Auto,Auto,Auto">
-                                    <!-- Top: Icon + Info -->
-                                    <Grid Grid.Row="0" ColumnDefinitions="56,*" ColumnSpacing="12">
-                                        <Border Grid.Column="0" Width="52" Height="52"
-                                                CornerRadius="12" ClipToBounds="True"
-                                                Background="{DynamicResource KitopiaAvatarBackground}"
-                                                VerticalAlignment="Top">
-                                            <Image Width="44" Height="44"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center">
+                        <Border Theme="{DynamicResource KitopiaSection}">
+                            <Grid RowDefinitions="Auto,*,Auto">
+                                <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                    <Grid ColumnDefinitions="36,*" ColumnSpacing="10">
+                                        <Border Height="36" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource KitopiaPopoverCardBrush}">
+                                            <Image Width="32" Height="32" Stretch="Uniform">
                                                 <Image.Source>
                                                     <MultiBinding Converter="{StaticResource PathToImageConverter}">
                                                         <Binding Path="Icon" />
@@ -55,77 +48,58 @@
                                                 </Image.Source>
                                             </Image>
                                         </Border>
-
-                                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Top">
-                                            <TextBlock Text="{Binding Path=Name}"
-                                                       FontWeight="SemiBold" FontSize="16"
-                                                       Foreground="{DynamicResource SemiColorText0}"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Description}"
-                                                       TextWrapping="Wrap" MaxLines="2"
-                                                       Foreground="{DynamicResource SemiColorText1}"
-                                                       FontSize="13" LineHeight="18"
-                                                       Height="36" />
-                                            <ItemsControl ItemsSource="{Binding Tags}">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="x:String">
-                                                        <Border Margin="0,0,5,3" Padding="6,2" CornerRadius="4"
-                                                                Background="{DynamicResource KitopiaBadgeTagBackground}">
-                                                            <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11"
-                                                                       Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
-                                                        </Border>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <TextBlock Text="{lang:Lang &apos;lang.kitopia.last_run_value&apos;, Value={Binding LastRun}}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource SemiColorText2}" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                            <TextBlock Text="{lang:Lang 'lang.kitopia.last_run_value', Value={Binding LastRun}}"
+                                                       FontSize="12" FontWeight="Normal" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText1}" />
                                         </StackPanel>
                                     </Grid>
-
-                                    <Border Grid.Row="1" IsVisible="{Binding !HasInit}" Margin="0,8,0,0" Padding="10,7"
-                                            CornerRadius="6" Background="{DynamicResource KitopiaBadgeDangerBackground}">
-                                        <TextBlock Text="{Binding InitError}" TextWrapping="Wrap" MaxLines="2"
-                                                   TextTrimming="CharacterEllipsis" FontSize="12" LineHeight="17"
-                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
-                                                   ToolTip.Tip="{Binding InitError}" />
+                                </Border>
+                                <StackPanel Grid.Row="1" Margin="14,10" Spacing="8">
+                                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                                               FontSize="13" FontWeight="Normal" Foreground="{DynamicResource SemiColorText1}"
+                                               ToolTip.Tip="{Binding Description}" IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <ItemsControl ItemsSource="{Binding Tags}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4" /></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <Border Padding="6,2" CornerRadius="4" Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                    <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Border IsVisible="{Binding !HasInit}" Padding="10,8" CornerRadius="6" Background="{DynamicResource KitopiaBadgeDangerBackground}">
+                                        <ScrollViewer MaxHeight="90" HorizontalScrollBarVisibility="Disabled">
+                                            <SelectableTextBlock Text="{Binding InitError}" ToolTip.Tip="{Binding InitError}"
+                                                                 TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                        </ScrollViewer>
                                     </Border>
-
-                                    <!-- Divider -->
-                                    <Border Grid.Row="2" Height="1"
-                                            Background="{DynamicResource SemiColorBorder}"
-                                            Margin="0,10,0,8" />
-
-                                    <!-- Bottom Actions -->
-                                    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
-                                        <WrapPanel Grid.Column="0" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
-                                            <Button Content="{DynamicResource 'lang.kitopia.edit'}" IsVisible="{Binding !!Nodes.Count}"
+                                </StackPanel>
+                                <Border Grid.Row="2" Theme="{DynamicResource KitopiaCardFooter}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <WrapPanel ItemSpacing="6" LineSpacing="6" VerticalAlignment="Center">
+                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.edit}" IsVisible="{Binding !!Nodes.Count}"
                                                     IsEnabled="{Binding !IsRemoteDebugging}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).ToTaskEditPageCommand}"
-                                                    CommandParameter="{Binding }" />
-                                            <Button Content="{DynamicResource 'lang.kitopia.retry'}" IsVisible="{Binding !HasInit}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RetryScenarioCommand}"
-                                                    CommandParameter="{Binding }" />
-                                            <Button Content="{DynamicResource 'lang.kitopia.open_file'}" IsVisible="{Binding !HasInit}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).OpenScenarioFileCommand}"
-                                                    CommandParameter="{Binding }" />
-                                            <Button Classes="Danger" Content="{DynamicResource 'lang.kitopia.stop'}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    IsVisible="{Binding IsRunning}"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).StopCustomScenarioCommand}"
-                                                    CommandParameter="{Binding }" />
-                                            <Button Classes="Primary" Content="{DynamicResource 'lang.kitopia.run'}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    IsEnabled="{Binding CanRunManually}"
-                                                    ToolTip.ShowOnDisabled="True"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RunCustomScenarioCommand}"
-                                                    CommandParameter="{Binding }">
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).ToTaskEditPageCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.retry}" IsVisible="{Binding !HasInit}"
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RetryScenarioCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.open_file}" IsVisible="{Binding !HasInit}"
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).OpenScenarioFileCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Classes="kitopia-action Danger" Content="{DynamicResource lang.kitopia.stop}" IsVisible="{Binding IsRunning}"
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).StopCustomScenarioCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Classes="kitopia-action Primary" Content="{DynamicResource lang.kitopia.run}"
+                                                    IsEnabled="{Binding CanRunManually}" ToolTip.ShowOnDisabled="True"
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RunCustomScenarioCommand}"
+                                                    CommandParameter="{Binding}">
                                                 <Button.IsVisible>
                                                     <MultiBinding Converter="{x:Static BoolConverters.And}">
                                                         <Binding Path="HasInit" />
@@ -134,22 +108,21 @@
                                                 </Button.IsVisible>
                                                 <Button.Styles>
                                                     <Style Selector="Button:disabled">
-                                                        <Setter Property="ToolTip.Tip" Value="{DynamicResource 'lang.kitopia.scenario_manual_run_requires_entry'}" />
+                                                        <Setter Property="ToolTip.Tip" Value="{DynamicResource lang.kitopia.scenario_manual_run_requires_entry}" />
                                                     </Style>
                                                 </Button.Styles>
                                             </Button>
-                                            <Button Content="{DynamicResource 'lang.kitopia.upload'}" ToolTip.Tip="{DynamicResource 'lang.kitopia.upload_to_marketplace'}"
-                                                    Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                    IsVisible="{Binding HasInit}"
-                                                    Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).UploadScenarioCommand}"
-                                                    CommandParameter="{Binding }" />
+                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.upload}" IsVisible="{Binding HasInit}"
+                                                    ToolTip.Tip="{DynamicResource lang.kitopia.upload_to_marketplace}"
+                                                    Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).UploadScenarioCommand}"
+                                                    CommandParameter="{Binding}" />
                                         </WrapPanel>
-
-                                        <Button Grid.Column="1" Content="{DynamicResource 'lang.kitopia.delete'}"
+                                        <Button Grid.Column="1" Content="{DynamicResource lang.kitopia.delete}" VerticalAlignment="Center"
                                                 Theme="{DynamicResource KitopiaDangerSubtleButton}"
-                                                Command="{Binding Path=$parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RemoveCustomScenarioCommand}"
-                                                CommandParameter="{Binding }" />
+                                                Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RemoveCustomScenarioCommand}"
+                                                CommandParameter="{Binding}" />
                                     </Grid>
+                                </Border>
                             </Grid>
                         </Border>
                     </DataTemplate>

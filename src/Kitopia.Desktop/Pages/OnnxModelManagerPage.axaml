@@ -3,7 +3,6 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:onnx="clr-namespace:PluginCore.Onnx;assembly=PluginCore"
              xmlns:onnxModelManagerPage="clr-namespace:Kitopia.Desktop.Converter.OnnxModelManagerPage"
@@ -13,38 +12,17 @@
              x:Class="Kitopia.Desktop.Pages.OnnxModelManagerPage">
 
     <UserControl.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="OnnxCardBorderBrush" Color="#0F000000" />
-                    <SolidColorBrush x:Key="OnnxControlBorderBrush" Color="#D1D5DB" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="OnnxCardBorderBrush" Color="#14FFFFFF" />
-                    <SolidColorBrush x:Key="OnnxControlBorderBrush" Color="#29FFFFFF" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
         <onnxModelManagerPage:OnnxModelInfoWrapperToModelSizeCtr x:Key="OnnxModelInfoWrapperToModelSizeCtr" />
-            <ControlTheme x:Key="RuntimeDetailsFlyout" TargetType="FlyoutPresenter"
-                          BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
-                <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource OnnxCardBorderBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="20" />
-            </ControlTheme>
-        </ResourceDictionary>
+        <ControlTheme x:Key="RuntimeDetailsFlyout" TargetType="FlyoutPresenter"
+                      BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="14" />
+        </ControlTheme>
     </UserControl.Resources>
     <UserControl.Styles>
-        <Style Selector="Button">
-            <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OnnxControlBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="FontWeight" Value="Medium" />
-        </Style>
         <Style Selector="Border.runtimeBadge">
             <Setter Property="Background" Value="{DynamicResource KitopiaBadgeNeutralBackground}" />
             <Setter Property="CornerRadius" Value="4" />
@@ -95,23 +73,13 @@
     <Panel Background="Transparent">
         <ContentPresenter ZIndex="1" x:Name="DialogOvercover" />
         <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid RowDefinitions="Auto,Auto,Auto" Margin="24" RowSpacing="24">
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.ai_engine'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.onnx_inference_and_models'}" Theme="{DynamicResource KitopiaPageTitleText}"
-                               FontSize="24" TextWrapping="Wrap" />
-                </StackPanel>
-            </Grid>
-
-            <StackPanel Grid.Row="1" Spacing="12">
-                <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel>
-                        <TextBlock Text="{DynamicResource 'lang.kitopia.onnx.environment'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                        <TextBlock Text="{DynamicResource 'lang.kitopia.inference_backend'}" FontSize="20" FontWeight="SemiBold" />
-                    </StackPanel>
-                    <Button x:Name="RecheckRuntimesButton" Grid.Column="1" Width="34" Height="34" Padding="6" VerticalAlignment="Center"
-                            Command="{Binding RefreshCommand}"
+            <StackPanel Margin="{DynamicResource KitopiaPageMargin}" Spacing="12">
+                <TextBlock Text="{DynamicResource 'lang.kitopia.onnx_inference_and_models'}" Theme="{DynamicResource KitopiaPageTitleText}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock Text="{DynamicResource 'lang.kitopia.inference_backend'}" Theme="{DynamicResource SectionHeaderText}"
+                               VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Button x:Name="RecheckRuntimesButton" Grid.Column="1" Width="32" Padding="0" VerticalAlignment="Center"
+                            Theme="{DynamicResource KitopiaStandardButton}" Command="{Binding RefreshCommand}"
                             ToolTip.Tip="{DynamicResource 'lang.kitopia.onnx.recheck'}"
                             AutomationProperties.Name="{DynamicResource 'lang.kitopia.onnx.recheck'}">
                         <Button.CommandParameter>
@@ -128,74 +96,68 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="pages:OnnxRuntimeStatus">
-                            <Border Classes="runtimeCard" Theme="{DynamicResource KitopiaCard}" Padding="24"
-                                    Width="{Binding $parent[ItemsControl].Bounds.Width}" MaxWidth="272" Height="136"
-                                    BorderBrush="{DynamicResource OnnxCardBorderBrush}">
-                                <Grid RowDefinitions="Auto,*" RowSpacing="12">
-                                    <TextBlock Text="{Binding Device}" FontSize="16" FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Device}" />
-                                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12"
-                                          MinHeight="34" VerticalAlignment="Bottom">
-                                        <Border Classes="runtimeBadge" Classes.available="{Binding IsVerified}"
-                                                Classes.unavailable="{Binding IsUnavailable}" Classes.checking="{Binding IsChecking}"
-                                                HorizontalAlignment="Left" VerticalAlignment="Center">
-                                            <TextBlock Text="{lang:Lang Value={Binding StatusKey}}" TextWrapping="Wrap" />
-                                        </Border>
-                                        <Button Grid.Column="1" Classes="runtimeDetails"
-                                                Content="{DynamicResource 'lang.kitopia.view_details'}"
-                                                Theme="{DynamicResource BorderlessButton}" Background="Transparent"
-                                                BorderThickness="0" Padding="8,4"
-                                                IsVisible="{Binding !IsVerified}" IsEnabled="{Binding !IsChecking}">
-                                            <Button.Flyout>
-                                                <Flyout FlyoutPresenterTheme="{StaticResource RuntimeDetailsFlyout}">
-                                                    <ScrollViewer Width="300" MaxHeight="420"
-                                                                  HorizontalScrollBarVisibility="Disabled"
-                                                                  VerticalScrollBarVisibility="Auto">
-                                                        <StackPanel Spacing="12">
-                                                            <TextBlock Text="{Binding Device}" FontSize="16" FontWeight="SemiBold"
-                                                                       TextWrapping="Wrap" />
-                                                            <TextBlock Text="{lang:Lang Value={Binding RequirementsKey}}" TextWrapping="Wrap"
-                                                                       Foreground="{DynamicResource SemiColorText2}" FontSize="14" />
-                                                            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
-                                                                <Button Content="{DynamicResource 'lang.kitopia.onnx.official_guide'}" Padding="12,4"
-                                                                        Command="{Binding $parent[UserControl].((pages:OnnxModelManagerPageViewModel)DataContext).OpenDocumentationCommand}"
-                                                                        CommandParameter="{Binding}" />
-                                                                <Button Content="{DynamicResource 'lang.kitopia.onnx.drivers'}" Padding="12,4"
-                                                                        IsVisible="{Binding HasDriverUrl}"
-                                                                        Command="{Binding $parent[UserControl].((pages:OnnxModelManagerPageViewModel)DataContext).OpenDriversCommand}"
-                                                                        CommandParameter="{Binding}" />
-                                                            </WrapPanel>
-                                                            <StackPanel Spacing="8" IsVisible="{Binding HasError}">
-                                                                <TextBlock Text="{DynamicResource 'lang.kitopia.onnx.error_details'}" FontWeight="SemiBold" />
-                                                                <SelectableTextBlock Text="{lang:Lang Value={Binding Error}}" TextWrapping="Wrap"
-                                                                                     Foreground="{DynamicResource KitopiaBadgeDangerForeground}" FontSize="12" />
+                            <Border Classes="runtimeCard" Theme="{DynamicResource KitopiaSection}"
+                                    Width="{Binding $parent[ItemsControl].Bounds.Width}" MaxWidth="272" Height="96">
+                                <Grid RowDefinitions="Auto,*">
+                                    <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="24">
+                                            <TextBlock Text="{Binding Device}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Device}" />
+                                            <Button Grid.Column="1" Classes="runtimeDetails" Content="{DynamicResource 'lang.kitopia.view_details'}"
+                                                    Theme="{DynamicResource BorderlessButton}" MinHeight="24" Padding="6,2" FontSize="12"
+                                                    IsVisible="{Binding !IsVerified}" IsEnabled="{Binding !IsChecking}">
+                                                <Button.Flyout>
+                                                    <Flyout FlyoutPresenterTheme="{StaticResource RuntimeDetailsFlyout}">
+                                                        <ScrollViewer Width="300" MaxHeight="420" HorizontalScrollBarVisibility="Disabled"
+                                                                      VerticalScrollBarVisibility="Auto">
+                                                            <StackPanel Spacing="10">
+                                                                <TextBlock Text="{Binding Device}" Theme="{DynamicResource SectionHeaderText}" TextWrapping="Wrap" />
+                                                                <TextBlock Text="{lang:Lang Value={Binding RequirementsKey}}" TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource SemiColorText1}" FontSize="13" />
+                                                                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                                                    <Button Content="{DynamicResource 'lang.kitopia.onnx.official_guide'}"
+                                                                            Theme="{DynamicResource KitopiaStandardButton}"
+                                                                            Command="{Binding $parent[UserControl].((pages:OnnxModelManagerPageViewModel)DataContext).OpenDocumentationCommand}"
+                                                                            CommandParameter="{Binding}" />
+                                                                    <Button Content="{DynamicResource 'lang.kitopia.onnx.drivers'}" IsVisible="{Binding HasDriverUrl}"
+                                                                            Theme="{DynamicResource KitopiaStandardButton}"
+                                                                            Command="{Binding $parent[UserControl].((pages:OnnxModelManagerPageViewModel)DataContext).OpenDriversCommand}"
+                                                                            CommandParameter="{Binding}" />
+                                                                </WrapPanel>
+                                                                <StackPanel Spacing="4" IsVisible="{Binding HasError}">
+                                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.onnx.error_details'}" FontWeight="SemiBold" />
+                                                                    <SelectableTextBlock Text="{lang:Lang Value={Binding Error}}" TextWrapping="Wrap"
+                                                                                         Foreground="{DynamicResource KitopiaBadgeDangerForeground}" FontSize="12" />
+                                                                </StackPanel>
                                                             </StackPanel>
-                                                        </StackPanel>
-                                                    </ScrollViewer>
-                                                </Flyout>
-                                            </Button.Flyout>
-                                        </Button>
-                                    </Grid>
+                                                        </ScrollViewer>
+                                                    </Flyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                    <Border Grid.Row="1" Classes="runtimeBadge" Classes.available="{Binding IsVerified}"
+                                            Classes.unavailable="{Binding IsUnavailable}" Classes.checking="{Binding IsChecking}"
+                                            Margin="14,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock Text="{lang:Lang Value={Binding StatusKey}}" TextWrapping="Wrap" />
+                                    </Border>
                                 </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </StackPanel>
-            <StackPanel Grid.Row="2" Spacing="12">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.onnx.local_models'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.models'}" FontSize="20" FontWeight="SemiBold" />
-                </StackPanel>
-                <Border Theme="{DynamicResource KitopiaCard}" Padding="0" ClipToBounds="True"
-                        BorderBrush="{DynamicResource OnnxCardBorderBrush}">
-                    <DataGrid x:Name="ModelsGrid" ItemsSource="{Binding Models}" MinHeight="200" BorderThickness="0"
-                              Background="Transparent" RowBackground="Transparent"
-                              CanUserReorderColumns="True" CanUserResizeColumns="True" CanUserSortColumns="True"
-                              HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-                              HorizontalGridLinesBrush="{DynamicResource OnnxCardBorderBrush}"
-                              HorizontalScrollBarVisibility="Auto" RowHeight="80" ColumnHeaderHeight="40"
-                              IsReadOnly="True">
+                <Border Theme="{DynamicResource KitopiaSection}" ClipToBounds="True">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Theme="{DynamicResource KitopiaCardHeader}">
+                            <TextBlock Text="{DynamicResource 'lang.kitopia.models'}" Theme="{DynamicResource SectionHeaderText}" TextWrapping="Wrap" />
+                        </Border>
+                        <DataGrid x:Name="ModelsGrid" ItemsSource="{Binding Models}" BorderThickness="0"
+                                  Background="Transparent" RowBackground="Transparent"
+                                  CanUserReorderColumns="True" CanUserResizeColumns="True" CanUserSortColumns="True"
+                                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                  HorizontalGridLinesBrush="{DynamicResource KitopiaCardBorderBrush}"
+                                  HorizontalScrollBarVisibility="Auto" RowHeight="68" ColumnHeaderHeight="36"
+                                  IsReadOnly="True">
                         <DataGrid.Resources>
                             <onnxModelManagerPage:PluginStrToPluginName x:Key="PluginStrToPluginName" />
                         </DataGrid.Resources>
@@ -205,7 +167,7 @@
                             </Style>
                         </DataGrid.Styles>
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.model_name'}" Width="*" MinWidth="220"
+                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.model_name'}" Width="*" MinWidth="160"
                                                     SortMemberPath="ModelInfo.Model.Name">
                                 <DataTemplate x:DataType="pages:OnnxModelRuntimeSelection">
                                     <TextBlock Text="{lang:Lang Value={Binding ModelInfo.Model.Name}}"
@@ -214,18 +176,18 @@
                                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" />
                                 </DataTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.model_description'}" Width="1.6*" MinWidth="240"
+                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.model_description'}" Width="1.6*" MinWidth="180"
                                                     SortMemberPath="ModelInfo.Model.Description">
                                 <DataTemplate x:DataType="pages:OnnxModelRuntimeSelection">
                                     <TextBlock Text="{lang:Lang Value={Binding ModelInfo.Model.Description}}"
                                                ToolTip.Tip="{lang:Lang Value={Binding ModelInfo.Model.Description}}"
-                                               Margin="12,8" VerticalAlignment="Center" FontSize="13"
-                                               Foreground="{DynamicResource SemiColorText2}"
+                                               Margin="12,4" VerticalAlignment="Center" FontSize="13"
+                                               Foreground="{DynamicResource SemiColorText1}"
                                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="3" />
                                 </DataTemplate>
                             </DataGridTemplateColumn>
                             <DataGridTemplateColumn x:DataType="pages:OnnxModelRuntimeSelection"
-                                                    Header="{DynamicResource 'lang.kitopia.model_source'}" Width="180" MinWidth="160">
+                                                    Header="{DynamicResource 'lang.kitopia.model_source'}" Width="132" MinWidth="116">
                                 <DataTemplate x:DataType="pages:OnnxModelRuntimeSelection">
                                     <TextBlock Text="{Binding ModelInfo.PluginStr,Converter={StaticResource PluginStrToPluginName},Mode=OneWay}"
                                                ToolTip.Tip="{Binding ModelInfo.PluginStr,Converter={StaticResource PluginStrToPluginName},Mode=OneWay}"
@@ -233,16 +195,16 @@
                                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                 </DataTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.inference_backend'}" Width="200" MinWidth="200"
+                            <DataGridTemplateColumn Header="{DynamicResource 'lang.kitopia.inference_backend'}" Width="184" MinWidth="180"
                                                     SortMemberPath="CurrentDevice">
                                 <DataTemplate x:DataType="pages:OnnxModelRuntimeSelection">
                                     <ComboBox ItemsSource="{Binding Runtimes}"
                                               SelectedItem="{Binding SelectedRuntime, Mode=TwoWay}"
                                               IsEnabled="{Binding !ModelInfo.Model.NeedDownload}"
                                               AutomationProperties.Name="{DynamicResource 'lang.kitopia.inference_backend'}"
-                                              Margin="12,0" Height="34" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              Margin="8,0" MinHeight="32" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                                               CornerRadius="6" Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                                              BorderBrush="{DynamicResource OnnxControlBorderBrush}" BorderThickness="1">
+                                              BorderBrush="{DynamicResource KitopiaControlBorderBrush}" BorderThickness="1">
                                         <ComboBox.ItemContainerTheme>
                                             <ControlTheme TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"
                                                           x:DataType="pages:OnnxRuntimeStatus">
@@ -266,9 +228,9 @@
                                            Content="{Binding ModelInfo, Converter={StaticResource OnnxModelInfoWrapperToModelSizeCtr} }" />
                                 </DataTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn x:DataType="pages:OnnxModelRuntimeSelection" Header="{DynamicResource 'lang.kitopia.download_model'}" Width="160" MinWidth="160">
+                            <DataGridTemplateColumn x:DataType="pages:OnnxModelRuntimeSelection" Header="{DynamicResource 'lang.kitopia.download_model'}" Width="192" MinWidth="160">
                                 <DataTemplate x:DataType="pages:OnnxModelRuntimeSelection">
-                                    <Panel Margin="12,8" VerticalAlignment="Center">
+                                    <Panel Margin="8,4" VerticalAlignment="Center">
                                         <Panel IsVisible="{Binding ModelInfo.Model.IsBundled}">
                                             <Panel IsVisible="{Binding !ModelInfo.Model.NeedDownload}">
                                                 <TextBlock Text="{DynamicResource 'lang.kitopia.bundled'}" IsVisible="{Binding IsAppBundled}"
@@ -294,12 +256,10 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
-                    </DataGrid>
+                        </DataGrid>
+                    </DockPanel>
                 </Border>
             </StackPanel>
-
-        </Grid>
         </ScrollViewer>
     </Panel>
-
 </UserControl>

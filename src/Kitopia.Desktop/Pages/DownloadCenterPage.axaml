@@ -4,44 +4,48 @@
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              x:DataType="pages:DownloadCenterPageViewModel"
              x:Class="Kitopia.Desktop.Pages.DownloadCenterPage">
-    <Grid RowDefinitions="Auto,Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="12">
-        <StackPanel>
+    <Grid RowDefinitions="Auto,Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <TextBlock Text="{DynamicResource lang.kitopia.download_center}" Theme="{DynamicResource KitopiaPageTitleText}" />
-            <TextBlock Text="{DynamicResource lang.kitopia.download_center_description}" TextWrapping="Wrap"
-                       Theme="{DynamicResource KitopiaPageSubtitleText}" />
-        </StackPanel>
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Text="{lang:Lang 'lang.kitopia.download_center_count', Value={Binding Tasks.Count}}"
-                       VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
-            <Button Name="PauseAllButton" Grid.Column="1" Content="{DynamicResource lang.kitopia.download_pause_all}"
-                    Command="{Binding PauseAllCommand}" />
-            <Button Name="ResumeAllButton" Grid.Column="2" Content="{DynamicResource lang.kitopia.download_resume_all}"
-                    Command="{Binding ResumeAllCommand}" />
+            <TextBlock Grid.Column="1" Text="{lang:Lang 'lang.kitopia.download_center_count', Value={Binding Tasks.Count}}"
+                       VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
         </Grid>
+        <WrapPanel Grid.Row="1" ItemSpacing="8" LineSpacing="6">
+            <Button Name="PauseAllButton" Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.download_pause_all}"
+                    Command="{Binding PauseAllCommand}" />
+            <Button Name="ResumeAllButton" Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.download_resume_all}"
+                    Command="{Binding ResumeAllCommand}" />
+        </WrapPanel>
         <Grid Grid.Row="2" IsVisible="{Binding !Tasks.Count}">
             <SelectableTextBlock Text="{lang:Lang 'lang.kitopia.messages.download_failed_value', Value={Binding InitializationError}}"
                                  IsVisible="{Binding InitializationError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                  TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorDanger}" />
-            <TextBlock Name="EmptyStateText" Text="{DynamicResource lang.kitopia.download_center_empty}"
-                       IsVisible="{Binding InitializationError, Converter={x:Static StringConverters.IsNullOrEmpty}}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
-                       TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}" />
+            <StackPanel Spacing="6" VerticalAlignment="Center" MaxWidth="420"
+                        IsVisible="{Binding InitializationError, Converter={x:Static StringConverters.IsNullOrEmpty}}">
+                <TextBlock Name="EmptyStateText" Text="{DynamicResource lang.kitopia.download_center_empty}"
+                           Theme="{DynamicResource SectionHeaderText}" TextAlignment="Center" />
+                <TextBlock Text="{DynamicResource lang.kitopia.download_center_description}"
+                           Theme="{DynamicResource KitopiaPageSubtitleText}" TextAlignment="Center" />
+            </StackPanel>
         </Grid>
         <ScrollViewer Grid.Row="2" IsVisible="{Binding !!Tasks.Count}" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl Name="DownloadTasks" ItemsSource="{Binding Tasks}" Margin="2,2,10,16">
+            <ItemsControl Name="DownloadTasks" ItemsSource="{Binding Tasks}" VerticalAlignment="Top">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="pages:DownloadTaskViewModel">
-                        <Border Theme="{DynamicResource KitopiaCard}" Margin="0,0,0,10">
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="14,12" Margin="0,0,0,10">
                             <StackPanel Spacing="8">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <TextBlock Text="{Binding FileName}" ToolTip.Tip="{Binding FileName}"
-                                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Grid.Column="1" Text="{lang:Lang Value={Binding KindKey}}"
-                                               FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                               FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <Border Grid.Column="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Top"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                        <TextBlock Text="{lang:Lang Value={Binding KindKey}}" FontSize="12"
+                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                    </Border>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock Text="{lang:Lang Value={Binding StatusKey}}" Classes.verified="{Binding IsCompleted}"
-                                               VerticalAlignment="Center" TextWrapping="Wrap">
+                                               VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13" FontWeight="Medium">
                                         <TextBlock.Styles>
                                             <Style Selector="TextBlock.verified">
                                                 <Setter Property="Foreground" Value="{DynamicResource SemiColorSuccess}" />
@@ -50,9 +54,9 @@
                                     </TextBlock>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                                         <Button Content="{DynamicResource lang.kitopia.download_pause}" Command="{Binding PauseCommand}"
-                                                IsVisible="{Binding CanPause}" Padding="10,4" />
+                                                IsVisible="{Binding CanPause}" Classes="kitopia-action" Theme="{DynamicResource KitopiaStandardButton}" />
                                         <Button Content="{DynamicResource lang.kitopia.download_resume}" Command="{Binding ResumeCommand}"
-                                                IsVisible="{Binding CanResume}" Padding="10,4" />
+                                                IsVisible="{Binding CanResume}" Classes="kitopia-action" Theme="{DynamicResource KitopiaStandardButton}" />
                                         <Button Content="{DynamicResource lang.kitopia.cancel}" Command="{Binding CancelCommand}"
                                                 IsVisible="{Binding CanCancel}" Theme="{DynamicResource KitopiaDangerSubtleButton}" />
                                     </StackPanel>
@@ -66,9 +70,11 @@
                                     <TextBlock Grid.Column="1" Text="{lang:Lang 'lang.kitopia.download_speed', Value={Binding Speed}}"
                                                IsVisible="{Binding CanPause}" FontSize="12" Foreground="{DynamicResource SemiColorText1}" />
                                 </Grid>
-                                <SelectableTextBlock Text="{Binding Error}" TextWrapping="Wrap"
-                                                     IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                                     Foreground="{DynamicResource SemiColorDanger}" />
+                                <Border Background="{DynamicResource KitopiaBadgeDangerBackground}" Padding="10,8" CornerRadius="6"
+                                        IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                    <SelectableTextBlock Text="{Binding Error}" TextWrapping="Wrap" FontSize="13"
+                                                         Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                </Border>
                             </StackPanel>
                         </Border>
                     </DataTemplate>

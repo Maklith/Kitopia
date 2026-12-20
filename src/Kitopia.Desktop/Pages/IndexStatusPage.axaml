@@ -5,138 +5,146 @@
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:dependency="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
-             mc:Ignorable="d"
-             d:DesignWidth="900"
-             d:DesignHeight="620"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="620"
              x:DataType="pages:IndexStatusPageViewModel"
              x:Class="Kitopia.Desktop.Pages.IndexStatusPage">
-    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-        <!-- 1. Header: Local search & models + Title + Subtitle -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.local_search_and_models'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.file_indexing'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.monitor_file_indexing_text_embeddings_and_image_processing'}"
-                           Theme="{DynamicResource KitopiaPageSubtitleText}" />
+    <UserControl.Styles>
+        <Style Selector="UniformGrid.statistics">
+            <Setter Property="Columns" Value="2" />
+        </Style>
+        <ContainerQuery Name="IndexArea" Query="min-width: 440">
+            <Style Selector="UniformGrid.statistics">
+                <Setter Property="Columns" Value="3" />
+            </Style>
+        </ContainerQuery>
+        <ContainerQuery Name="IndexArea" Query="min-width: 840">
+            <Style Selector="UniformGrid.statistics">
+                <Setter Property="Columns" Value="6" />
+            </Style>
+        </ContainerQuery>
+        <Style Selector="UniformGrid.statistics TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.count">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="Grid.details > TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="{DynamicResource KitopiaPageMargin}" Spacing="12"
+                    Container.Name="IndexArea" Container.Sizing="Width">
+            <StackPanel Spacing="4">
+                <TextBlock Text="{DynamicResource lang.kitopia.file_indexing}" Theme="{DynamicResource KitopiaPageTitleText}" />
+                <TextBlock Text="{DynamicResource lang.kitopia.monitor_file_indexing_text_embeddings_and_image_processing}"
+                           Theme="{DynamicResource KitopiaPageSubtitleText}" TextWrapping="Wrap" />
             </StackPanel>
-        </Grid>
 
-        <!-- 2. Progress Card -->
-        <Border Grid.Row="1" Theme="{DynamicResource KitopiaCard}" Padding="18">
-            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.file_indexing_progress'}" FontSize="15" FontWeight="SemiBold"
-                               Foreground="{DynamicResource SemiColorText0}" />
-                    <TextBlock Grid.Column="1" Text="{Binding FileProgressText}"
-                               FontSize="13"
-                               Foreground="{DynamicResource SemiColorText1}" />
-                </Grid>
-                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <ProgressBar Height="8"
-                                 CornerRadius="4"
-                                 Foreground="{DynamicResource KitopiaPrimaryBrush}"
-                                 Minimum="0"
-                                 Maximum="{Binding ProgressMaximum}"
-                                 Value="{Binding ProgressValue}"
-                                 IsIndeterminate="{Binding IsProgressIndeterminate}" />
-                    <Button Grid.Column="1"
-                            Width="32" Height="32"
-                            Padding="0" CornerRadius="6"
-                            Command="{Binding ToggleIndexingCommand}"
-                            ToolTip.Tip="{Binding IndexControlToolTip}">
-                        <controls:FontIcon Glyph="{Binding IndexControlGlyph}" FontSize="16" />
-                    </Button>
-                </Grid>
-                <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="16">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.current_stage'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Grid.Column="1" Text="{Binding ActiveOperationText}" FontSize="13"
-                               Foreground="{DynamicResource SemiColorText1}" TextWrapping="Wrap" />
-                </Grid>
-                <Grid Grid.Row="3" ColumnDefinitions="Auto,*" ColumnSpacing="16">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.current_file'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding CurrentItemText}"
-                               FontSize="13"
-                               Foreground="{DynamicResource SemiColorText1}"
-                               TextWrapping="Wrap"
-                               ToolTip.Tip="{Binding CurrentItemText}" />
-                </Grid>
-                <StackPanel Grid.Row="4" IsVisible="{Binding SemanticModelMissing}" Spacing="6">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.semantic_model_missing'}" TextWrapping="Wrap" />
-                    <dependency:PluginDependencyView DataContext="{Binding SemanticDependency}" />
+            <Border Theme="{DynamicResource KitopiaSection}">
+                <StackPanel>
+                    <Border Theme="{DynamicResource KitopiaCardHeader}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Text="{DynamicResource lang.kitopia.file_indexing_progress}"
+                                       Theme="{DynamicResource SectionHeaderText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Theme="{DynamicResource KitopiaStandardButton}" Width="32" Padding="0"
+                                    Command="{Binding ToggleIndexingCommand}" ToolTip.Tip="{Binding IndexControlToolTip}"
+                                    AutomationProperties.Name="{Binding IndexControlToolTip}">
+                                <controls:FontIcon Glyph="{Binding IndexControlGlyph}" FontSize="16" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                    <StackPanel Margin="14,10" Spacing="8">
+                        <TextBlock Text="{Binding FileProgressText}" FontSize="13" TextWrapping="Wrap" />
+                        <ProgressBar Theme="{DynamicResource KitopiaPluginDownloadProgress}" Minimum="0"
+                                     Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                        <Grid Classes="details" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="6">
+                            <TextBlock Classes="label" Text="{DynamicResource lang.kitopia.current_stage}" />
+                            <TextBlock Grid.Column="1" Text="{Binding ActiveOperationText}" />
+                            <TextBlock Grid.Row="1" Classes="label" Text="{DynamicResource lang.kitopia.current_file}" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CurrentItemText}" ToolTip.Tip="{Binding CurrentItemText}" />
+                        </Grid>
+                    </StackPanel>
+                    <Border Theme="{DynamicResource KitopiaCardFooter}">
+                        <UniformGrid Classes="statistics" ColumnSpacing="12" RowSpacing="8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.total_items}" />
+                                <TextBlock Classes="count" Text="{Binding Status.TotalEntries}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.apps_and_plugins}" />
+                                <TextBlock Classes="count" Text="{Binding Status.ApplicationEntries}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.documents}" />
+                                <TextBlock Classes="count" Text="{Binding Status.DocumentEntries}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.images}" />
+                                <TextBlock Classes="count" Text="{Binding Status.ImageEntries}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.text_embeddings}" />
+                                <TextBlock Classes="count" Text="{Binding Status.TextVectorEntries}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.image_embeddings}" />
+                                <TextBlock Classes="count" Text="{Binding Status.ImageVectorEntries}" />
+                            </StackPanel>
+                        </UniformGrid>
+                    </Border>
                 </StackPanel>
-            </Grid>
-        </Border>
+            </Border>
 
-        <!-- 3. Stat Cards -->
-        <WrapPanel Grid.Row="2">
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.total_items'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.TotalEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.apps_and_plugins'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.ApplicationEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.documents'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.DocumentEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.images'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.ImageEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.text_embeddings'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.TextVectorEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <Border Theme="{DynamicResource KitopiaStatCard}" Width="156" Height="80" Margin="4">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.image_embeddings'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                    <TextBlock Text="{Binding Status.ImageVectorEntries}" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource SemiColorText0}" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-        </WrapPanel>
+            <StackPanel IsVisible="{Binding SemanticModelMissing}" Spacing="4">
+                <TextBlock Text="{DynamicResource lang.kitopia.semantic_model_missing}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                <dependency:PluginDependencyView DataContext="{Binding SemanticDependency}" />
+            </StackPanel>
 
-        <!-- 4. Model & Control Details -->
-        <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="16" Margin="0,4,0,0">
-                <Border Theme="{DynamicResource KitopiaCard}" Padding="16">
-                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="10">
-                        <TextBlock Grid.Row="0" Text="{DynamicResource 'lang.kitopia.text_model'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Status.TextModel}" FontSize="13" Foreground="{DynamicResource SemiColorText0}" />
-                        <TextBlock Grid.Row="1" Text="{DynamicResource 'lang.kitopia.image_model'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Status.ImageModel}" FontSize="13" Foreground="{DynamicResource SemiColorText0}" />
-                        <TextBlock Grid.Row="2" Text="{DynamicResource 'lang.kitopia.failed_images'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Status.FailedImages}" FontSize="13" Foreground="{DynamicResource SemiColorText0}" />
-                        <TextBlock Grid.Row="3" Text="{DynamicResource 'lang.kitopia.last_error'}" FontSize="13" Foreground="{DynamicResource SemiColorText2}" />
-                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LatestErrorText}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+            <Border Theme="{DynamicResource KitopiaSection}">
+                <StackPanel>
+                    <Border Theme="{DynamicResource KitopiaCardHeader}">
+                        <TextBlock Text="{DynamicResource lang.kitopia.local_search_and_models}"
+                                   Theme="{DynamicResource SectionHeaderText}" TextWrapping="Wrap" />
+                    </Border>
+                    <Grid Classes="details" Margin="14,10" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto"
+                          ColumnSpacing="16" RowSpacing="6">
+                        <TextBlock Classes="label" Text="{DynamicResource lang.kitopia.text_model}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Status.TextModel}" />
+                        <TextBlock Grid.Row="1" Classes="label" Text="{DynamicResource lang.kitopia.image_model}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Status.ImageModel}" />
+                        <TextBlock Grid.Row="2" Classes="label" Text="{DynamicResource lang.kitopia.failed_images}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Status.FailedImages}" />
+                        <TextBlock Grid.Row="3" Classes="label" Text="{DynamicResource lang.kitopia.last_error}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LatestErrorText}"
+                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
                     </Grid>
-                </Border>
-
-                <WrapPanel>
-                    <Button Margin="4" Content="{DynamicResource 'lang.kitopia.indexed_folders_and_files'}" CornerRadius="6" Height="32" Padding="14,0" Command="{Binding OpenManagedIndexSettingsCommand}" />
-                    <Button Margin="4" Content="{DynamicResource 'lang.kitopia.everything_settings'}" CornerRadius="6" Height="32" Padding="14,0" Command="{Binding OpenEverythingSettingsCommand}" />
-                    <Button Margin="4" Command="{Binding CancelIndexingCommand}" CornerRadius="6" Height="32" Padding="14,0" Content="{DynamicResource 'lang.kitopia.cancel_indexing'}" />
-                    <Button Margin="4" Command="{Binding ConfirmResetAndRebuildCommand}" CornerRadius="6" Height="32" Padding="14,0" Content="{DynamicResource 'lang.kitopia.reset_and_rebuild_file_index'}" />
-                </WrapPanel>
-            </StackPanel>
-        </ScrollViewer>
-    </Grid>
+                    <Border Theme="{DynamicResource KitopiaCardFooter}">
+                        <WrapPanel ItemSpacing="8" LineSpacing="8">
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.indexed_folders_and_files}"
+                                    Command="{Binding OpenManagedIndexSettingsCommand}" />
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.everything_settings}"
+                                    Command="{Binding OpenEverythingSettingsCommand}" />
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.cancel_indexing}"
+                                    Command="{Binding CancelIndexingCommand}" />
+                            <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Content="{DynamicResource lang.kitopia.reset_and_rebuild_file_index}"
+                                    Command="{Binding ConfirmResetAndRebuildCommand}" />
+                        </WrapPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

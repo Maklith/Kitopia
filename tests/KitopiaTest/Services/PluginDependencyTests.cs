@@ -128,8 +128,10 @@ public sealed class PluginDependencyTests
                     Assert.IsFalse(flyout.IsOpen);
                     Assert.IsFalse(page.GetVisualDescendants().OfType<PluginDependencyView>().Any(control => control.IsEffectivelyVisible));
                     Control layout = page is PluginManagerPage
-                        ? badge.GetVisualAncestors().OfType<Border>().First(border => border.Width == 390) : page;
+                        ? badge.GetVisualAncestors().OfType<Border>().Single(border => border.Name == "PluginCard") : page;
                     var originalBounds = layout.Bounds;
+                    if (page is PluginManagerPage)
+                        Assert.IsTrue(originalBounds.Height < page.Bounds.Height / 2, "A single compact plugin must not stretch to fill the viewport.");
                     AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                     using (var collapsedFrame = window.CaptureRenderedFrame())
                     {

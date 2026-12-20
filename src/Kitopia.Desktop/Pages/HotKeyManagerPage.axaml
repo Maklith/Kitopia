@@ -2,13 +2,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:localization="clr-namespace:Kitopia.Feature.Localization;assembly=Kitopia.Feature"
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
-             xmlns:controls1="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
              xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
-             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:DataType="pages:HotKeyManagerPageViewModel"
              x:Class="Kitopia.Desktop.Pages.HotKeyManagerPage">
     <UserControl.Resources>
@@ -16,54 +13,31 @@
         <converter:HotKeySignNameToIconConverter x:Key="HotKeySignNameToIconConverter" />
         <converter:HotKeySignNameToDescriptionCtr x:Key="HotKeySignNameToDescriptionCtr" />
     </UserControl.Resources>
-    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-        <!-- 1. Header: Global interactions + Title + Subtitle + Count -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.global_controls'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_manager'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.manage_registered_global_hotkeys'}"
-                           Theme="{DynamicResource KitopiaPageSubtitleText}" />
-            </StackPanel>
-            <TextBlock Grid.Column="1"
-                       Text="{lang:Lang &apos;lang.kitopia.value_hotkeys&apos;, Value={Binding KeyModels.Count}}"
-                       FontSize="13"
-                       Foreground="{DynamicResource SemiColorText2}"
-                       VerticalAlignment="Bottom" />
+    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="16">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{DynamicResource lang.kitopia.hotkey_manager}" Theme="{DynamicResource KitopiaPageTitleText}" />
+            <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SemiColorText1}"
+                       Text="{lang:Lang 'lang.kitopia.value_hotkeys', Value={Binding KeyModels.Count}}" />
         </Grid>
-
-        <ScrollViewer Grid.Row="1">
-            <ItemsControl ItemsSource="{Binding KeyModels}" Margin="2,0,0,0">
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding KeyModels}" Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
                 <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
+                    <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="pluginCore:HotKeyModel">
-                        <Border Width="340" Height="124" Margin="0,0,14,14"
-                                Theme="{DynamicResource KitopiaPluginCard}"
-                                Padding="18,14">
-                            <Grid RowDefinitions="Auto,*" RowSpacing="14">
-                                <!-- 1. Top Header: Icon + Title/Subtitle + Status Badge -->
-                                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-                                    <!-- Soft Icon Container with Contextual Glyph -->
-                                    <Border Grid.Column="0" Width="36" Height="36"
-                                            CornerRadius="8"
-                                            Background="{DynamicResource KitopiaAvatarBackground}"
-                                            VerticalAlignment="Center">
-                                        <controls1:FontIcon FontSize="20"
+                        <Border Theme="{DynamicResource KitopiaSection}">
+                            <Grid RowDefinitions="*,Auto">
+                                <Grid ColumnDefinitions="36,*,Auto" Margin="14,12" ColumnSpacing="10">
+                                    <Border Height="36" CornerRadius="8" VerticalAlignment="Top"
+                                            Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                        <controls:FontIcon FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            Glyph="{Binding SignName, Converter={StaticResource HotKeySignNameToIconConverter}}"
-                                                           Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center" />
+                                                           Foreground="{DynamicResource KitopiaAvatarForeground}" />
                                     </Border>
-
-                                    <!-- Middle: Title + Feature Description -->
-                                    <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
-                                        <TextBlock FontWeight="SemiBold" FontSize="14.5"
-                                                   Foreground="{DynamicResource SemiColorText0}"
-                                                   TextTrimming="CharacterEllipsis">
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText0}">
                                             <TextBlock.Text>
                                                 <MultiBinding Converter="{StaticResource HotKeySignNameToStringCtr}">
                                                     <Binding Path="SignName" />
@@ -71,10 +45,7 @@
                                                 </MultiBinding>
                                             </TextBlock.Text>
                                         </TextBlock>
-                                        <TextBlock FontSize="12"
-                                                   Foreground="{DynamicResource SemiColorText2}"
-                                                   Margin="0,2,0,0"
-                                                   TextTrimming="CharacterEllipsis">
+                                        <TextBlock FontSize="12" FontWeight="Normal" Foreground="{DynamicResource SemiColorText1}" TextWrapping="Wrap">
                                             <TextBlock.Text>
                                                 <MultiBinding Converter="{StaticResource HotKeySignNameToDescriptionCtr}">
                                                     <Binding Path="SignName" />
@@ -83,29 +54,20 @@
                                             </TextBlock.Text>
                                         </TextBlock>
                                     </StackPanel>
-
-                                    <!-- Right: Dynamic Status Badge (Enabled vs Disabled) -->
-                                    <Panel Grid.Column="2" VerticalAlignment="Center">
-                                        <Border CornerRadius="4" Padding="8,3"
-                                                Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                                IsVisible="{Binding IsEnabled}">
-                                            <TextBlock Text="{DynamicResource 'lang.kitopia.enabled'}" FontSize="11.5" FontWeight="Medium"
-                                                       Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
-                                        </Border>
-                                        <Border CornerRadius="4" Padding="8,3"
-                                                Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                                IsVisible="{Binding !IsEnabled}">
-                                            <TextBlock Text="{DynamicResource 'lang.kitopia.deactivated'}" FontSize="11.5" FontWeight="Medium"
-                                                       Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
-                                        </Border>
-                                    </Panel>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeSuccessBackground}" IsVisible="{Binding IsEnabled}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.enabled}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                    </Border>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}" IsVisible="{Binding !IsEnabled}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.deactivated}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                    </Border>
                                 </Grid>
-
-                                <!-- 2. Bottom: Keycaps + Scope Tag (Left) + Actions (Right) -->
-                                <controls1:HotKeyShow Grid.Row="1"
-                                                       VerticalAlignment="Center"
-                                                       HorizontalAlignment="Stretch"
-                                                       HotKeyModel="{Binding}" />
+                                <Border Grid.Row="1" Theme="{DynamicResource KitopiaCardFooter}">
+                                    <controls:HotKeyShow Classes="management" HotKeyModel="{Binding}" />
+                                </Border>
                             </Grid>
                         </Border>
                     </DataTemplate>

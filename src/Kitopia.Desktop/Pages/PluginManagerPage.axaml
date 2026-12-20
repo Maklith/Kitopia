@@ -6,329 +6,206 @@
              xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages.plugin;assembly=Kitopia.Desktop.Features"
              xmlns:pluginHelper="clr-namespace:Kitopia.Desktop.Features.Services.Plugin;assembly=Kitopia.Desktop.Features"
              xmlns:dependency="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
-             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="600"
              x:DataType="plugin:PluginManagerPageViewModel"
              x:Class="Kitopia.Desktop.Pages.PluginManagerPage">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.meta">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="Button.plugin-name">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="Button.plugin-name:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.switch">
+            <Setter Property="Content" Value="{DynamicResource lang.kitopia.enable}" />
+        </Style>
+        <Style Selector="Button.switch.enabled">
+            <Setter Property="Content" Value="{DynamicResource lang.kitopia.disable}" />
+        </Style>
+        <Style Selector="Border.load-failed Grid.normal, Border.unload-failed Grid.normal, Border.unload-failed Grid.load-error, Border#PluginCard:not(.load-failed) Grid.load-error">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Border.load-failed Grid.identity Button, Border.unload-failed Grid.identity Button, Border.load-failed Grid.details :is(Button), Border.unload-failed Grid.details :is(Button)">
+            <Setter Property="IsEnabled" Value="False" />
+        </Style>
+    </UserControl.Styles>
 
     <Panel>
         <ContentPresenter ZIndex="1" x:Name="DialogOvercover" />
-        <Grid RowDefinitions="Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-            <!-- 1. Header: Local extensions + Title + Subtitle + Count -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.local_extensions'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.installed_plugins'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.configure_update_and_enable_installed_extensions'}"
-                               Theme="{DynamicResource KitopiaPageSubtitleText}" />
-                </StackPanel>
-                <TextBlock Grid.Column="1"
-                           Text="{lang:Lang &apos;lang.kitopia.value_plugins&apos;, Value={Binding Items.Count}}"
-                           FontSize="13"
-                           Foreground="{DynamicResource SemiColorText2}"
-                           VerticalAlignment="Bottom" />
+        <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource lang.kitopia.installed_plugins}" Theme="{DynamicResource KitopiaPageTitleText}" />
+                <TextBlock Grid.Column="1" Classes="meta"
+                           Text="{lang:Lang 'lang.kitopia.value_plugins', Value={Binding Items.Count}}" />
             </Grid>
 
-            <ScrollViewer Grid.Row="1">
-                <ItemsControl ItemsSource="{Binding Items}" Margin="4,0,0,0">
+            <ScrollViewer Grid.Row="1" Margin="-4,0,-4,-4" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Items}" Margin="4,4,4,8" VerticalAlignment="Top"
+                              Container.Name="CardArea" Container.Sizing="Width">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <WrapPanel />
+                            <UniformGrid Classes="kitopia-cards" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="pluginHelper:PluginInfoUiHelper">
-                            <Border Width="390" MinHeight="214"
-                                    Theme="{DynamicResource KitopiaPluginCard}" Margin="6">
-                                <Panel>
-                                    <Grid RowDefinitions="Auto,*,Auto,Auto,Auto,Auto"
-                                          IsEnabled="{Binding !PluginLocalInfo.UnloadFailed, FallbackValue=True}">
-                                        <!-- 1. Header: Icon/Initial + Name/NameSign + Status Tag + Details Link -->
-                                        <Grid Grid.Row="0" ColumnDefinitions="40,*,Auto" VerticalAlignment="Top">
-                                            <!-- Plugin Icon / Stamp (Web-aligned 40x40 rounded rectangle) -->
-                                            <Border Grid.Column="0" Width="40" Height="40"
-                                                    CornerRadius="8" ClipToBounds="True"
-                                                    Background="{DynamicResource KitopiaAvatarBackground}"
-                                                    VerticalAlignment="Center">
+                            <Border x:Name="PluginCard" Theme="{DynamicResource KitopiaPluginCard}" Padding="0"
+                                    Classes.load-failed="{Binding PluginLocalInfo.LoadFailed, FallbackValue=False, TargetNullValue=False}"
+                                    Classes.unload-failed="{Binding PluginLocalInfo.UnloadFailed, FallbackValue=False, TargetNullValue=False}">
+                                <Grid RowDefinitions="Auto,*,Auto">
+                                    <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                        <Grid Classes="identity" ColumnDefinitions="36,*,Auto" ColumnSpacing="10">
+                                            <Border CornerRadius="8" ClipToBounds="True" Width="36" Height="36"
+                                                    Background="{DynamicResource KitopiaPopoverCardBrush}">
                                                 <Panel>
-                                                    <TextBlock Text="{Binding PluginInitial}"
+                                                    <TextBlock Text="{Binding PluginInitial}" FontWeight="SemiBold" FontSize="17"
                                                                Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                               FontWeight="Bold"
-                                                               FontSize="16"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center" />
-                                                    <Image Source="{Binding Icon}"
-                                                           Width="40" Height="40"
-                                                           Stretch="UniformToFill"
-                                                           IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image Source="{Binding Icon}" Stretch="UniformToFill" />
                                                 </Panel>
                                             </Border>
-
-                                            <!-- Name & NameSign -->
-                                            <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
-                                                <Button Padding="0" MinHeight="0"
-                                                        Theme="{DynamicResource BorderlessButton}"
-                                                        HorizontalAlignment="Left"
-                                                        Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginDetailCommand}"
-                                                        CommandParameter="{Binding }">
-                                                    <Button.Styles>
-                                                        <Style Selector="Button:pointerover TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
-                                                        </Style>
-                                                    </Button.Styles>
-                                                    <TextBlock Text="{Binding PluginBaseInfo.Name}"
-                                                               FontWeight="SemiBold" FontSize="14"
-                                                               Foreground="{DynamicResource SemiColorText0}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="240" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <Button Classes="plugin-name" Theme="{DynamicResource BorderlessButton}"
+                                                        Padding="0" MinHeight="0" HorizontalAlignment="Left"
+                                                        ToolTip.Tip="{Binding PluginBaseInfo.Name}"
+                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginDetailCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <TextBlock Text="{Binding PluginBaseInfo.Name}" FontSize="14"
+                                                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 </Button>
-
-                                                <TextBlock Text="{Binding PluginBaseInfo.NameSign}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           Margin="0,2,0,0"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           MaxWidth="240" />
+                                                <TextBlock Classes="meta" Text="{Binding PluginBaseInfo.NameSign}"
+                                                           ToolTip.Tip="{Binding PluginBaseInfo.NameSign}" />
                                             </StackPanel>
-
-                                            <!-- Top-Right: Status Badge (Enabled / Disabled) -->
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
-                                                <dependency:PluginOptionalDependenciesButton />
-                                                <Panel>
-                                                    <Border CornerRadius="4" Padding="6,2"
-                                                            Background="{DynamicResource KitopiaBadgeTagBackground}"
-                                                            IsVisible="{Binding IsDownloading}">
-                                                        <TextBlock Text="{Binding Download.StatusText}" FontSize="11" FontWeight="Medium"
-                                                                   Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
-                                                    </Border>
-                                                    <Panel IsVisible="{Binding !IsDownloading}">
-                                                        <Border CornerRadius="4" Padding="6,2"
-                                                                Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                                                IsVisible="{Binding PluginLocalInfo.IsEnabled}">
-                                                            <TextBlock Text="{DynamicResource 'lang.kitopia.enabled'}" FontSize="11" FontWeight="Medium"
-                                                                       Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
-                                                        </Border>
-                                                        <Border CornerRadius="4" Padding="6,2"
-                                                                Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                                                IsVisible="{Binding !PluginLocalInfo.IsEnabled}">
-                                                            <TextBlock Text="{DynamicResource 'lang.kitopia.disabled'}" FontSize="11" FontWeight="Medium"
-                                                                       Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
-                                                        </Border>
-                                                    </Panel>
+                                            <Grid Grid.Column="2" Classes="normal" VerticalAlignment="Center">
+                                                <Panel IsVisible="{Binding !IsDownloading}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6"
+                                                                IsVisible="{Binding PluginLocalInfo.IsEnabled, FallbackValue=False}">
+                                                        <Ellipse Width="7" Height="7" Fill="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.enabled}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6"
+                                                                IsVisible="{Binding !PluginLocalInfo.IsEnabled, FallbackValue=False}">
+                                                        <Ellipse Width="7" Height="7" StrokeThickness="1.5" Stroke="{DynamicResource SemiColorText2}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.disabled}" />
+                                                    </StackPanel>
                                                 </Panel>
-                                            </StackPanel>
+                                            </Grid>
                                         </Grid>
+                                    </Border>
 
-                                        <!-- 2. Middle: Description & Badges & Rating -->
-                                        <StackPanel Grid.Row="1" Margin="0,8,0,0" VerticalAlignment="Top">
-                                            <TextBlock Text="{Binding DescriptionShort}"
-                                                       TextWrapping="Wrap" MaxLines="2"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource SemiColorText1}"
-                                                       FontSize="12"
-                                                       LineHeight="17" />
-                                            <ItemsControl ItemsSource="{Binding Badges}" Margin="0,6,0,0">
+                                    <Grid Grid.Row="1" Classes="details" Margin="14,10" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                                        <TextBlock Text="{Binding DescriptionShort}" ToolTip.Tip="{Binding DescriptionShort}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                   FontSize="13" FontWeight="Normal" Foreground="{DynamicResource SemiColorText0}" />
+                                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" VerticalAlignment="Top">
+                                            <ItemsControl ItemsSource="{Binding Badges}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
-                                                        <WrapPanel Orientation="Horizontal" />
+                                                        <WrapPanel ItemSpacing="6" LineSpacing="4" />
                                                     </ItemsPanelTemplate>
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="pluginHelper:PluginBadgeItem">
-                                                        <Panel Margin="0,0,5,3">
-                                                            <!-- Platform Badge (Neutral) -->
-                                                            <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                                                    CornerRadius="4" Padding="6,1.5" Height="19"
-                                                                    IsVisible="{Binding !IsTag}">
-                                                                <TextBlock Text="{Binding Text}"
-                                                                           FontSize="11"
-                                                                           Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-
-                                                            <!-- Category / Tag Badge -->
-                                                            <Border Background="{DynamicResource KitopiaBadgeTagBackground}"
-                                                                    CornerRadius="4" Padding="6,1.5" Height="19"
-                                                                    IsVisible="{Binding IsTag}">
-                                                                <TextBlock Text="{Binding Text}"
-                                                                           FontSize="11" FontWeight="Medium"
-                                                                           Foreground="{DynamicResource KitopiaBadgeTagForeground}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-                                                        </Panel>
+                                                        <Border CornerRadius="4" Background="{DynamicResource KitopiaBadgeNeutralBackground}" Padding="6,2">
+                                                            <TextBlock Classes="meta" Text="{Binding Text}" FontSize="11"
+                                                                       Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                        </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
-
-                                            <!-- Rating Row -->
-                                            <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,6,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="★"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorWarning}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding HasRatings}" />
-                                                <TextBlock Text="☆"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorText3}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding !HasRatings}" />
-
-                                                <StackPanel Orientation="Horizontal" Spacing="4"
-                                                            VerticalAlignment="Center"
-                                                            IsVisible="{Binding HasRatings}">
-                                                    <TextBlock Text="{Binding RatingScoreText}"
-                                                               FontSize="11" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SemiColorText0}"
-                                                               VerticalAlignment="Center" />
-                                                    <TextBlock Text="{lang:Lang &apos;lang.kitopia.ratings_count_suffix&apos;, Value={Binding RatingCount}}"
-                                                               FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-
-                                                <TextBlock Text="{DynamicResource 'lang.kitopia.no_ratings'}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding !HasRatings}" />
-                                            </StackPanel>
-                                        </StackPanel>
-
-                                        <!-- 3. Divider -->
-                                        <Border Grid.Row="2" Height="1"
-                                                Background="{DynamicResource SemiColorBorder}"
-                                                Margin="0,8,0,8" />
-
-                                        <!-- 4. Footer: Author on left, Version on right -->
-                                        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-                                            <!-- Author -->
-                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                <Border Width="22" Height="22"
-                                                        CornerRadius="11" ClipToBounds="True"
-                                                        Background="{DynamicResource KitopiaAvatarBackground}">
-                                                    <Panel>
-                                                        <TextBlock Text="{Binding AuthorInitial}"
-                                                                   Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                                   FontSize="10" FontWeight="SemiBold"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center" />
-                                                        <Image Source="{Binding AuthorAvatar}"
-                                                               Width="22" Height="22"
-                                                               Stretch="UniformToFill"
-                                                               IsVisible="{Binding AuthorAvatar, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                                    </Panel>
-                                                </Border>
-                                                <TextBlock Text="{Binding AuthorName}"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorText1}"
-                                                           VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           MaxWidth="130" />
-                                            </StackPanel>
-
-                                            <!-- Version + CanUpdate badge -->
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Version, StringFormat='v{0}'}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           VerticalAlignment="Center" />
-                                                <StackPanel Orientation="Horizontal" Spacing="2"
-                                                            IsVisible="{Binding CanUpdate}"
-                                                            VerticalAlignment="Center">
-                                                    <TextBlock Text="›" Foreground="{DynamicResource SemiColorWarning}" FontSize="12" />
-                                                    <Button Content="{Binding CanUpdateVersion, StringFormat='v{0}'}"
-                                                            Padding="0" MinHeight="0"
-                                                            Theme="{DynamicResource BorderlessButton}"
-                                                            Foreground="{DynamicResource SemiColorWarning}"
-                                                            FontSize="11"
-                                                            Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginVersionInfoCommand}"
-                                                            CommandParameter="{Binding $self}" />
-                                                </StackPanel>
-                                            </StackPanel>
+                                            <dependency:PluginOptionalDependenciesButton Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Top" />
                                         </Grid>
-
-                                        <!-- 5. Actions row: Config, Update, Toggle on left | Delete on right -->
-                                        <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Margin="0,8,0,0" VerticalAlignment="Center"
-                                              IsVisible="{Binding !IsDownloading}">
-                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                <Button Content="{DynamicResource 'lang.kitopia.configure'}"
-                                                        Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                        IsVisible="{Binding PluginLocalInfo.IsEnabled}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ToPluginSettingPageCommand}"
-                                                        CommandParameter="{Binding }" />
-                                                <Button Classes="Primary" Content="{DynamicResource 'lang.kitopia.update'}"
-                                                        Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                        IsVisible="{Binding CanUpdate}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).UpdateCommand}"
-                                                        CommandParameter="{Binding }" />
-                                                <ToggleButton Classes.Success="{Binding !PluginLocalInfo.IsEnabled}"
-                                                              Classes.Danger="{Binding PluginLocalInfo.IsEnabled}"
-                                                              Padding="10,2" MinHeight="24" Height="24" FontSize="11" CornerRadius="6"
-                                                              IsVisible="{Binding CanSwitch}"
-                                                              IsChecked="{Binding PluginLocalInfo.IsEnabled, Mode=OneWay}"
-                                                              Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).SwitchCommand}"
-                                                              CommandParameter="{Binding}">
-                                                    <ToggleButton.Styles>
-                                                        <Style Selector="ToggleButton[IsChecked=True]">
-                                                            <Setter Property="Content" Value="{DynamicResource 'lang.kitopia.disable'}" />
-                                                        </Style>
-                                                        <Style Selector="ToggleButton[IsChecked=False]">
-                                                            <Setter Property="Content" Value="{DynamicResource 'lang.kitopia.enable'}" />
-                                                        </Style>
-                                                        <Style Selector="ToggleButton[IsChecked=False].Danger">
-                                                            <Setter Property="Content" Value="{DynamicResource 'lang.kitopia.uninstalling'}" />
-                                                        </Style>
-                                                    </ToggleButton.Styles>
-                                                </ToggleButton>
-                                            </StackPanel>
-
-                                            <!-- Subtle Danger Button on Right (like Image 1) -->
-                                            <Button Grid.Column="1" Content="{DynamicResource 'lang.kitopia.delete'}"
-                                                    Theme="{DynamicResource KitopiaDangerSubtleButton}"
-                                                    IsVisible="{Binding CanRemove}"
-                                                    Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).DeleteCommand}"
-                                                    CommandParameter="{Binding }" />
+                                        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                            <Border Width="18" Height="18" CornerRadius="9" ClipToBounds="True"
+                                                    Background="{DynamicResource KitopiaAvatarBackground}">
+                                                <Panel>
+                                                    <TextBlock Text="{Binding AuthorInitial}" FontSize="10"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image Source="{Binding AuthorAvatar}" Stretch="UniformToFill" />
+                                                </Panel>
+                                            </Border>
+                                            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="12" HorizontalAlignment="Left">
+                                                <TextBlock Classes="meta" Text="{Binding AuthorName}" ToolTip.Tip="{Binding AuthorName}" />
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasRatings}"
+                                                            ToolTip.Tip="{lang:Lang 'lang.kitopia.ratings_count_suffix', Value={Binding RatingCount}}">
+                                                    <TextBlock Classes="meta" Text="★" Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                                    <TextBlock Classes="meta" Text="{Binding RatingScoreText}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <WrapPanel Grid.Column="2" ItemSpacing="4" MaxWidth="180" VerticalAlignment="Center">
+                                                <TextBlock Classes="meta" MaxWidth="180" ToolTip.Tip="{Binding Version}" Text="{Binding Version, StringFormat='v{0}'}"
+                                                           IsVisible="{Binding Version, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                <Button Theme="{DynamicResource KitopiaLinkButton}" IsVisible="{Binding CanUpdate}" MaxWidth="180"
+                                                        ToolTip.Tip="{Binding CanUpdateVersion}"
+                                                        Content="{Binding CanUpdateVersion, StringFormat='→ v{0}'}"
+                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginVersionInfoCommand}"
+                                                        CommandParameter="{Binding $self}" />
+                                            </WrapPanel>
                                         </Grid>
-                                        <StackPanel Grid.Row="5" Spacing="4" Margin="0,8,0,0"
-                                                    IsVisible="{Binding IsDownloading}">
-                                            <TextBlock Text="{Binding Download.StatusText}" FontSize="12"
-                                                       Foreground="{DynamicResource SemiColorText1}" />
-                                            <ProgressBar Minimum="0" Maximum="100"
-                                                         Theme="{DynamicResource KitopiaPluginDownloadProgress}"
-                                                         Value="{Binding Download.Percentage}"
-                                                         IsIndeterminate="{Binding Download.IsIndeterminate}" />
-                                        </StackPanel>
                                     </Grid>
 
-                                    <Border VerticalAlignment="Stretch" HorizontalAlignment="Stretch" ZIndex="2"
-                                            IsVisible="{Binding PluginLocalInfo.UnloadFailed, FallbackValue=False, TargetNullValue=False}"
-                                            CornerRadius="12">
-                                        <Border.Background>
-                                            <SolidColorBrush Color="{DynamicResource SemiBackground0Color}" Opacity="0.85" />
-                                        </Border.Background>
-                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                                            <TextBlock Text="{DynamicResource 'lang.kitopia.restart_to_finish_removing_or_updating_this_plugin'}" />
-                                            <Button Classes="Primary" Content="{DynamicResource 'lang.kitopia.restart'}"
-                                                    Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).RestartAppCommand}" />
-                                        </StackPanel>
+                                    <Border Grid.Row="2" Theme="{DynamicResource KitopiaCardFooter}" MinHeight="52">
+                                        <Panel VerticalAlignment="Center">
+                                            <Grid Classes="normal">
+                                                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsDownloading}">
+                                                    <WrapPanel ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
+                                                        <Button Classes="kitopia-action" Theme="{DynamicResource KitopiaStandardButton}"
+                                                                Content="{DynamicResource lang.kitopia.configure}"
+                                                                IsVisible="{Binding PluginLocalInfo.IsEnabled, FallbackValue=False}"
+                                                                Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ToPluginSettingPageCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="kitopia-action switch" Classes.enabled="{Binding PluginLocalInfo.IsEnabled, FallbackValue=False}"
+                                                                Theme="{DynamicResource KitopiaStandardButton}" IsVisible="{Binding CanSwitch}"
+                                                                Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).SwitchCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="kitopia-action Primary" Theme="{DynamicResource SolidButton}"
+                                                                Content="{DynamicResource lang.kitopia.update}" IsVisible="{Binding CanUpdate}"
+                                                                Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).UpdateCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </WrapPanel>
+                                                    <Button Grid.Column="1" Theme="{DynamicResource KitopiaDangerSubtleButton}"
+                                                            Content="{DynamicResource lang.kitopia.delete}" IsVisible="{Binding CanRemove}"
+                                                            Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).DeleteCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                </Grid>
+                                                <StackPanel IsVisible="{Binding IsDownloading}" Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock Classes="meta" Text="{Binding Download.StatusText}" />
+                                                    <ProgressBar Theme="{DynamicResource KitopiaPluginDownloadProgress}" Minimum="0" Maximum="100"
+                                                                 Value="{Binding Download.Percentage}" IsIndeterminate="{Binding Download.IsIndeterminate}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                                                  IsVisible="{Binding PluginLocalInfo.UnloadFailed, FallbackValue=False, TargetNullValue=False}">
+                                                <TextBlock Text="{DynamicResource lang.kitopia.restart_to_finish_removing_or_updating_this_plugin}"
+                                                           Foreground="{DynamicResource KitopiaBadgeWarningForeground}" FontSize="12"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Classes="kitopia-action Primary" Theme="{DynamicResource SolidButton}"
+                                                        Content="{DynamicResource lang.kitopia.restart}"
+                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).RestartAppCommand}" />
+                                            </Grid>
+                                            <Grid Classes="load-error" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.plugin_failed_to_load}" FontSize="12"
+                                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                    <SelectableTextBlock Text="{Binding PluginLocalInfo.LoadFailedReason}" FontSize="12"
+                                                                         FontWeight="Normal" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Theme="{DynamicResource KitopiaDangerOutlineButton}"
+                                                        Content="{DynamicResource lang.kitopia.delete}" IsVisible="{Binding CanRemove}"
+                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).DeleteCommand}"
+                                                        CommandParameter="{Binding}" />
+                                            </Grid>
+                                        </Panel>
                                     </Border>
-                                    <Border VerticalAlignment="Stretch" HorizontalAlignment="Stretch" ZIndex="1"
-                                            IsVisible="{Binding PluginLocalInfo.LoadFailed, FallbackValue=False, TargetNullValue=False}"
-                                            CornerRadius="12">
-                                        <Border.Background>
-                                            <SolidColorBrush Color="{DynamicResource SemiBackground0Color}" Opacity="0.85" />
-                                        </Border.Background>
-                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6">
-                                            <TextBlock Text="{DynamicResource 'lang.kitopia.plugin_failed_to_load'}" HorizontalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorDanger}" />
-                                            <TextBlock Text="{Binding PluginLocalInfo.LoadFailedReason}"
-                                                       TextWrapping="Wrap" MaxWidth="280"
-                                                       FontSize="{DynamicResource SemiFontSizeSmall}" />
-                                            <Button Classes="Danger" Content="{DynamicResource 'lang.kitopia.delete'}" HorizontalAlignment="Center"
-                                                    IsVisible="{Binding CanRemove}"
-                                                    Command="{Binding Path=$parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).DeleteCommand}"
-                                                    CommandParameter="{Binding }" />
-                                        </StackPanel>
-                                    </Border>
-                                </Panel>
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

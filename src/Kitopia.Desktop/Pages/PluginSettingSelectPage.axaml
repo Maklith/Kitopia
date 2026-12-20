@@ -1,109 +1,44 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages.plugin;assembly=Kitopia.Desktop.Features"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
-             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:DataType="plugin:PluginSettingViewModel"
              x:Class="Kitopia.Desktop.Pages.PluginSettingSelectPage">
-    <UserControl.Resources>
-
-    </UserControl.Resources>
-    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-        <!-- 1. Header: Plugin options + Title + Subtitle -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.plugin_options'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                <TextBlock Text="{Binding PluginName}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.choose_a_plugin_or_extension_to_configure'}"
-                           Theme="{DynamicResource KitopiaPageSubtitleText}" />
-            </StackPanel>
-        </Grid>
-
-        <ListBox Grid.Row="1"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 MaxHeight="460"
-                 ItemsSource="{Binding SettingItems}"
-                 Background="Transparent">
-            <ListBox.ItemContainerTheme>
-                <ControlTheme TargetType="ListBoxItem">
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="Margin" Value="0,4" />
-                    <Setter Property="Template">
-                        <ControlTemplate>
-                            <ContentPresenter Name="PART_ContentPresenter"
-                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              Background="Transparent"
-                                              BorderBrush="Transparent"
-                                              BorderThickness="0"
-                                              Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              CornerRadius="12" />
-                        </ControlTemplate>
-                    </Setter>
-                </ControlTheme>
-            </ListBox.ItemContainerTheme>
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <Border Name="SettingCardBorder"
-                            CornerRadius="12"
-                            Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                            BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
-                            RenderTransform="none"
-                            Padding="20,16">
-                        <Border.Transitions>
-                            <Transitions>
-                                <BrushTransition Property="Background" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                                <BrushTransition Property="BorderBrush" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                            </Transitions>
-                        </Border.Transitions>
-                        <Border.Styles>
-                            <Style Selector="Border#SettingCardBorder:pointerover">
-                                <Setter Property="Background" Value="{DynamicResource KitopiaCardHoverBackgroundBrush}" />
-                                <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
-                                <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
-                                <Setter Property="RenderTransform" Value="translateY(-1px)" />
-                            </Style>
-                            <Style Selector="Border#SettingCardBorder controls|FontIcon.nav-chevron">
-                                <Setter Property="RenderTransform" Value="none" />
-                                <Setter Property="Transitions">
-                                    <Transitions>
-                                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                                        <BrushTransition Property="Foreground" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                                    </Transitions>
-                                </Setter>
-                            </Style>
-                            <Style Selector="Border#SettingCardBorder:pointerover controls|FontIcon.nav-chevron">
-                                <Setter Property="RenderTransform" Value="translateX(3px)" />
-                                <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
-                            </Style>
-                        </Border.Styles>
-                        <Button HorizontalAlignment="Stretch" x:Name="Button"
-                                Command="{Binding Path=$parent[ListBox].((plugin:PluginSettingViewModel)DataContext).NavigateCommand}"
-                                CommandParameter="{Binding Key}"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="0">
-                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-                                <TextBlock Grid.Column="0" Text="{lang:Lang Value={Binding Title}}"
-                                           FontSize="16" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource SemiColorText0}"
+    <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="16">
+        <StackPanel>
+            <TextBlock Text="{Binding PluginName}" Theme="{DynamicResource KitopiaPageTitleText}" />
+            <TextBlock Text="{DynamicResource lang.kitopia.choose_a_plugin_or_extension_to_configure}"
+                       Theme="{DynamicResource KitopiaPageSubtitleText}" />
+        </StackPanel>
+        <Border Grid.Row="1" Theme="{DynamicResource KitopiaSection}" Padding="4" VerticalAlignment="Top">
+            <ListBox ItemsSource="{Binding SettingItems}" Background="Transparent" Padding="0" BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="CornerRadius" Value="6" />
+                    </Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Button Theme="{DynamicResource BorderlessButton}" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" Padding="12,10" MinHeight="44" CornerRadius="6"
+                                AutomationProperties.Name="{lang:Lang Value={Binding Title}}"
+                                Command="{Binding $parent[ListBox].((plugin:PluginSettingViewModel)DataContext).NavigateCommand}"
+                                CommandParameter="{Binding Key}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="{lang:Lang Value={Binding Title}}" TextWrapping="Wrap"
+                                           FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}"
                                            VerticalAlignment="Center" />
-                                <controls:FontIcon Grid.Column="1" Classes="nav-chevron" Glyph="&#xf2b2;" FontSize="18"
-                                                   Foreground="{DynamicResource SemiColorText2}"
-                                                   VerticalAlignment="Center" />
+                                <controls:FontIcon Grid.Column="1" Glyph="&#xf2b2;" FontSize="16"
+                                                   Foreground="{DynamicResource SemiColorText1}" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
-                    </Border>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
     </Grid>
 </UserControl>

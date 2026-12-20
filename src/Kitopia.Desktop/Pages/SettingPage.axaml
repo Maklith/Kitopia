@@ -7,78 +7,73 @@
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="600"
              x:DataType="pages:SettingPageViewModel"
              x:Class="Kitopia.Desktop.Pages.SettingPage">
-    <UserControl.Resources>
-    </UserControl.Resources>
     <UserControl.Styles>
+        <Style Selector="TextBox#SearchBox">
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="Width" Value="240" />
+            <Setter Property="Margin" Value="12,0,0,0" />
+        </Style>
+        <ContainerQuery Name="SettingsPage" Query="max-width: 440">
+            <Style Selector="TextBox#SearchBox">
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="Grid.ColumnSpan" Value="2" />
+                <Setter Property="Width" Value="NaN" />
+                <Setter Property="Margin" Value="0,8,0,0" />
+            </Style>
+        </ContainerQuery>
         <Style Selector="StackPanel#CategoryTabsPanel Button">
-            <Setter Property="RenderTransform" Value="none" />
-            <Setter Property="Transitions">
-                <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-                </Transitions>
-            </Setter>
+            <Setter Property="Theme" Value="{DynamicResource BorderlessButton}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="12,4" />
+            <Setter Property="FontSize" Value="13" />
         </Style>
-        <Style Selector="StackPanel#CategoryTabsPanel Button:pressed">
-            <Setter Property="RenderTransform" Value="scale(0.96)" />
+        <Style Selector="Grid.directory-picker">
+            <Setter Property="Width" Value="320" />
         </Style>
+        <ContainerQuery Name="SettingsPage" Query="max-width: 390">
+            <Style Selector="Grid.directory-picker">
+                <Setter Property="Width" Value="NaN" />
+            </Style>
+        </ContainerQuery>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="12">
-        <!-- 1. Header: Preferences & Configuration + Title + Subtitle + Search Filter -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.preferences'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                <TextBlock Name="TextBlock" Text="{DynamicResource 'lang.kitopia.settings'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                <TextBlock Text="{DynamicResource 'lang.kitopia.configure_behavior_appearance_hotkeys_and_plugins'}"
-                           Theme="{DynamicResource KitopiaPageSubtitleText}" />
-            </StackPanel>
-
-            <TextBox Grid.Column="1" Name="SearchBox"
-                     Classes="clear-button"
-                     Width="240" Height="34"
-                     CornerRadius="6"
-                     VerticalAlignment="Bottom"
-                     PlaceholderText="{DynamicResource 'lang.kitopia.search_settings'}">
+    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="{DynamicResource KitopiaPageMargin}"
+          Container.Name="SettingsPage" Container.Sizing="Width">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,12">
+            <TextBlock Name="TextBlock" Text="{DynamicResource lang.kitopia.settings}"
+                       Theme="{DynamicResource KitopiaPageTitleText}" VerticalAlignment="Center" />
+            <TextBox Name="SearchBox" Classes="clear-button" MinHeight="32" CornerRadius="6"
+                     VerticalAlignment="Center" VerticalContentAlignment="Center"
+                     AutomationProperties.Name="{DynamicResource lang.kitopia.search_settings}"
+                     PlaceholderText="{DynamicResource lang.kitopia.search_settings}">
                 <TextBox.InnerLeftContent>
-                    <controls:FontIcon Glyph="&#xe721;"
-                                       FontSize="14"
-                                       Margin="10,0,4,0"
-                                       Foreground="{DynamicResource SemiColorText2}"
-                                       VerticalAlignment="Center" />
+                    <controls:FontIcon Glyph="&#xe721;" FontSize="14" Margin="10,0,4,0"
+                                       Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Center" />
                 </TextBox.InnerLeftContent>
             </TextBox>
         </Grid>
 
-        <!-- 2. Account Profile & Login Card -->
-        <controls:AccountCardControl Grid.Row="1" />
+        <controls:AccountCardControl Grid.Row="1" Margin="0,0,0,12" />
 
-        <!-- 3. Category Filter Navigation (Tab / Pill bar) -->
-        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <StackPanel Name="CategoryTabsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,0,12" />
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                      IsVisible="{Binding #CategoryTabsPanel.IsVisible}">
+            <StackPanel Name="CategoryTabsPanel" Orientation="Horizontal" Spacing="4" Margin="0,0,0,12" />
         </ScrollViewer>
 
-        <!-- 4. Settings Content List -->
-        <ScrollViewer Grid.Row="3" Name="SettingsScrollViewer">
+        <ScrollViewer Grid.Row="3" Name="SettingsScrollViewer" HorizontalScrollBarVisibility="Disabled">
             <Panel>
-                <StackPanel VerticalAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                            Name="StackPanel" Spacing="16" />
-
-                <!-- Empty Search Result State -->
-                <StackPanel Name="EmptyResultPanel" IsVisible="False"
-                            Classes="kitopia-enter-fade"
-                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                            Margin="0,48,0,0" Spacing="12">
-                    <controls:FontIcon Glyph="&#xe721;" FontSize="36"
-                                       Foreground="{DynamicResource SemiColorText3}"
+                <StackPanel Name="StackPanel" Spacing="12" />
+                <StackPanel Name="EmptyResultPanel" IsVisible="False" Classes="kitopia-enter-fade"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="0,24">
+                    <controls:FontIcon Glyph="&#xe721;" FontSize="28" Foreground="{DynamicResource SemiColorText2}"
                                        HorizontalAlignment="Center" />
-                    <TextBlock Name="EmptyResultText"
-                               Text="{DynamicResource 'lang.kitopia.no_matching_settings'}"
-                               Foreground="{DynamicResource SemiColorText2}"
-                               FontSize="14" HorizontalAlignment="Center" />
-                    <Button Name="ClearSearchButton"
-                            Content="{DynamicResource 'lang.kitopia.clear_search'}"
-                            Theme="{DynamicResource KitopiaLinkButton}"
-                            HorizontalAlignment="Center" />
+                    <TextBlock Name="EmptyResultText" Text="{DynamicResource lang.kitopia.no_matching_settings}"
+                               Foreground="{DynamicResource SemiColorText1}" FontSize="14"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                    <Button Name="ClearSearchButton" Content="{DynamicResource lang.kitopia.clear_search}"
+                            Theme="{DynamicResource KitopiaLinkButton}" HorizontalAlignment="Center" />
                 </StackPanel>
             </Panel>
         </ScrollViewer>

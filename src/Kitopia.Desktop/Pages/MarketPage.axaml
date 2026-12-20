@@ -3,537 +3,362 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             xmlns:u="https://irihi.tech/ursa"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:plugin="clr-namespace:Kitopia.Desktop.Features.Services.Plugin;assembly=Kitopia.Desktop.Features"
              xmlns:scenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Services;assembly=Kitopia.Desktop.Features"
-             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="600"
              x:DataType="pages:MarketPageViewModel"
              x:Class="Kitopia.Desktop.Pages.MarketPage">
+    <UserControl.Styles>
+        <Style Selector="Grid.market-search">
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="Margin" Value="16,0,0,0" />
+        </Style>
+        <Style Selector="Panel.market-filter">
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+        </Style>
+        <ContainerQuery Name="MarketTools" Query="max-width: 880">
+            <Style Selector="Grid.market-search">
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="Grid.ColumnSpan" Value="2" />
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Margin" Value="0,8,0,0" />
+            </Style>
+        </ContainerQuery>
+        <ContainerQuery Name="MarketTools" Query="max-width: 520">
+            <Style Selector="Panel.market-filter">
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Margin" Value="0,8,0,0" />
+            </Style>
+        </ContainerQuery>
+        <Style Selector="ItemsControl.tags:empty">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="TextBlock.meta">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="Button.identity">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="Button.identity:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.download">
+            <Setter Property="Content" Value="{DynamicResource lang.kitopia.download}" />
+        </Style>
+        <Style Selector="Button.download[IsEnabled=False]">
+            <Setter Property="Content" Value="{DynamicResource lang.kitopia.installed}" />
+        </Style>
+    </UserControl.Styles>
+
     <Panel>
         <ContentPresenter ZIndex="1" x:Name="DialogOvercover" />
-
-        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="{DynamicResource SemiThicknessExtraLoose}" RowSpacing="16">
-            <!-- 1. Header: Community directory + Title + Subtitle + Plugin Count -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.community'}" Theme="{DynamicResource KitopiaPageKickerText}" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.marketplace'}" Theme="{DynamicResource KitopiaPageTitleText}" />
-                </StackPanel>
-                <TextBlock Grid.Column="1"
-                           Text="{Binding ItemCountText}"
-                           FontSize="13"
-                           Foreground="{DynamicResource SemiColorText2}"
-                           VerticalAlignment="Bottom" />
+        <Grid Margin="{DynamicResource KitopiaPageMargin}" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource lang.kitopia.marketplace}" Theme="{DynamicResource KitopiaPageTitleText}" />
+                <TextBlock Grid.Column="1" Classes="meta" Text="{Binding ItemCountText}" />
             </Grid>
 
-            <TabStrip Grid.Row="1" ItemsSource="{Binding MarketTabs}"
-                      SelectedIndex="{Binding SelectedMarketTab, Mode=TwoWay}" />
-
-            <!-- 2. Search & Filter Bar -->
-            <Border Grid.Row="2"
-                    Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                    BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="10,8"
-                    BoxShadow="{DynamicResource KitopiaCardBoxShadow}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <TextBox Grid.Column="0"
-                             Text="{Binding Keyword, Mode=TwoWay}"
-                             PlaceholderText="{DynamicResource 'lang.kitopia.search_name_id_or_description'}"
-                             Classes="ClearButton"
-                             CornerRadius="6"
+            <Grid Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
+                  Container.Name="MarketTools" Container.Sizing="Width">
+                <TabStrip ItemsSource="{Binding MarketTabs}" SelectedIndex="{Binding SelectedMarketTab, Mode=TwoWay}"
+                          VerticalAlignment="Center" />
+                <Grid Classes="market-search" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                    <TextBox Text="{Binding Keyword, Mode=TwoWay}" Classes="ClearButton" CornerRadius="6"
+                             PlaceholderText="{DynamicResource lang.kitopia.search_name_id_or_description}"
+                             AutomationProperties.Name="{DynamicResource lang.kitopia.search_name_id_or_description}"
                              VerticalContentAlignment="Center">
-                        <TextBox.InnerLeftContent>
-                            <TextBlock Text="⌕" Margin="10,0,0,0"
-                                       FontSize="16"
-                                       Foreground="{DynamicResource SemiColorText2}"
-                                       VerticalAlignment="Center" />
-                        </TextBox.InnerLeftContent>
                         <TextBox.KeyBindings>
                             <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
                         </TextBox.KeyBindings>
                     </TextBox>
-
-                    <ComboBox Grid.Column="1"
-                              IsVisible="{Binding IsPluginMarket}"
-                              MinWidth="200"
-                              CornerRadius="6"
-                              ItemsSource="{Binding PlatformOptions}"
-                              SelectedItem="{Binding SelectedPlatform, Mode=TwoWay}">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="pages:PlatformOption">
-                                <TextBlock Text="{Binding Label}" />
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                </Grid>
-            </Border>
-
-            <!-- 3. Plugin Cards List / Empty State / Loading -->
-            <Panel Grid.Row="3" IsVisible="{Binding IsPluginMarket}" Classes="kitopia-enter-up">
-                <!-- Loading State -->
-                <ProgressBar IsIndeterminate="True"
-                             HorizontalAlignment="Center"
-                             VerticalAlignment="Center"
-                             IsVisible="{Binding IsLoading}" />
-
-                <!-- Empty State -->
-                <Border IsVisible="{Binding HasNoPlugins}"
-                        Classes="kitopia-enter-fade"
-                        Background="{DynamicResource KitopiaCardBackgroundBrush}"
-                        BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-                        BorderThickness="1"
-                        BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
-                        CornerRadius="12"
-                        Padding="48"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Center">
-                    <StackPanel Spacing="8" HorizontalAlignment="Center">
-                        <TextBlock Text="{DynamicResource 'lang.kitopia.no_matching_plugins'}"
-                                   FontSize="16" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SemiColorText0}"
-                                   HorizontalAlignment="Center" />
-                        <TextBlock Text="{DynamicResource 'lang.kitopia.try_another_search_term_or_platform_filter'}"
-                                   FontSize="13"
-                                   Foreground="{DynamicResource SemiColorText2}"
-                                   HorizontalAlignment="Center" />
-                    </StackPanel>
-                </Border>
-
-                <!-- Cards ScrollViewer -->
-                <ScrollViewer IsVisible="{Binding !HasNoPlugins}">
-                    <ItemsControl x:Name="PluginCards" ItemsSource="{Binding Plugins}" Margin="4,0,0,16">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="plugin:PluginInfoUiHelper">
-                                <Border Width="390" MinHeight="198"
-                                        Classes="interactive"
-                                        Theme="{DynamicResource KitopiaPluginCard}" Margin="6"
-                                        Cursor="Hand" PointerPressed="PluginCard_OnPointerPressed">
-                                    <Grid RowDefinitions="Auto,*,Auto,Auto">
-                                        <!-- 1. Header: Icon/Initial + Name/NameSign + Status Badge + Details Link -->
-                                        <Grid Grid.Row="0" ColumnDefinitions="40,*,Auto" VerticalAlignment="Top">
-                                            <!-- Plugin Icon / Stamp (Web-aligned 40x40 rounded rectangle) -->
-                                            <Border Grid.Column="0" Width="40" Height="40"
-                                                    CornerRadius="8" ClipToBounds="True"
-                                                    Background="{DynamicResource KitopiaAvatarBackground}"
-                                                    VerticalAlignment="Center">
-                                                <Panel>
-                                                    <TextBlock Text="{Binding PluginInitial}"
-                                                               Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                               FontWeight="Bold"
-                                                               FontSize="16"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center" />
-                                                    <Image Source="{Binding Icon}"
-                                                           Width="40" Height="40"
-                                                           Stretch="UniformToFill"
-                                                           IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                                </Panel>
-                                            </Border>
-
-                                            <!-- Name & NameSign -->
-                                            <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
-                                                <Button Padding="0" MinHeight="0"
-                                                        Theme="{DynamicResource BorderlessButton}"
-                                                        HorizontalAlignment="Left"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).ShowPluginDetailCommand}"
-                                                        CommandParameter="{Binding }">
-                                                    <Button.Styles>
-                                                        <Style Selector="Button:pointerover TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
-                                                        </Style>
-                                                    </Button.Styles>
-                                                    <TextBlock Text="{Binding PluginBaseInfo.Name}"
-                                                               FontWeight="SemiBold" FontSize="14"
-                                                               Foreground="{DynamicResource SemiColorText0}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="240" />
-                                                </Button>
-
-                                                <TextBlock Text="{Binding PluginBaseInfo.NameSign}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           Margin="0,2,0,0"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           MaxWidth="240" />
-                                            </StackPanel>
-
-                                            <!-- Top-Right: Status Badge ("公开") -->
-                                            <Border Grid.Column="2"
-                                                    CornerRadius="4" Padding="6,2"
-                                                    Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                                    VerticalAlignment="Top">
-                                                <TextBlock Text="{Binding PublicationStatusText}"
-                                                           FontSize="11" FontWeight="Medium"
-                                                           Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
-                                            </Border>
-                                        </Grid>
-
-                                        <!-- 2. Middle: Description & Badges & Rating -->
-                                        <StackPanel Grid.Row="1" Margin="0,8,0,0" VerticalAlignment="Top">
-                                            <TextBlock Text="{Binding DescriptionShort}"
-                                                       TextWrapping="Wrap" MaxLines="2"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource SemiColorText1}"
-                                                       FontSize="12"
-                                                       LineHeight="17" />
-                                            <ItemsControl ItemsSource="{Binding Badges}" Margin="0,6,0,0">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <WrapPanel Orientation="Horizontal" />
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="plugin:PluginBadgeItem">
-                                                        <Panel Margin="0,0,5,3">
-                                                            <!-- Platform Badge (Neutral) -->
-                                                            <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                                                    CornerRadius="4" Padding="6,1.5" Height="19"
-                                                                    IsVisible="{Binding !IsTag}">
-                                                                <TextBlock Text="{Binding Text}"
-                                                                           FontSize="11"
-                                                                           Foreground="{DynamicResource KitopiaBadgeNeutralForeground}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Border>
-
-                                                            <!-- Category / Tag Badge (Clickable in Market) -->
-                                                            <Button Theme="{DynamicResource KitopiaBadgeTagButton}"
-                                                                    Command="{Binding Path=$parent[UserControl].((pages:MarketPageViewModel)DataContext).SearchTagCommand}"
-                                                                    CommandParameter="{Binding TagName}"
-                                                                    ToolTip.Tip="{lang:Lang &apos;lang.kitopia.filter_marketplace_by_value&apos;, Value={Binding TagName}}"
-                                                                    IsVisible="{Binding IsTag}">
-                                                                <TextBlock Text="{Binding Text}"
-                                                                           FontSize="11" FontWeight="Medium"
-                                                                           Foreground="{DynamicResource KitopiaBadgeTagForeground}"
-                                                                           VerticalAlignment="Center" />
-                                                            </Button>
-                                                        </Panel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-
-                                            <!-- Rating Row -->
-                                            <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,6,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="★"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorWarning}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding HasRatings}" />
-                                                <TextBlock Text="☆"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorText3}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding !HasRatings}" />
-
-                                                <StackPanel Orientation="Horizontal" Spacing="4"
-                                                            VerticalAlignment="Center"
-                                                            IsVisible="{Binding HasRatings}">
-                                                    <TextBlock Text="{Binding RatingScoreText}"
-                                                               FontSize="11" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SemiColorText0}"
-                                                               VerticalAlignment="Center" />
-                                                    <TextBlock Text="{lang:Lang &apos;lang.kitopia.ratings_count_suffix&apos;, Value={Binding RatingCount}}"
-                                                               FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-
-                                                <TextBlock Text="{DynamicResource 'lang.kitopia.no_ratings'}"
-                                                           FontSize="11"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           VerticalAlignment="Center"
-                                                           IsVisible="{Binding !HasRatings}" />
-                                            </StackPanel>
-                                        </StackPanel>
-
-                                        <!-- 3. Divider -->
-                                        <Border Grid.Row="2" Height="1"
-                                                Background="{DynamicResource SemiColorBorder}"
-                                                Margin="0,8,0,8" />
-
-                                        <!-- 4. Footer: Metadata above, author and action below -->
-                                        <Grid Grid.Row="3" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
-                                              RowSpacing="8" ColumnSpacing="12" VerticalAlignment="Center">
-                                            <Grid Grid.Row="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                                <TextBlock Grid.Column="0" Text="{Binding VersionAndDateText}"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorText2}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1" Text="{Binding DownloadCountText}"
-                                                           FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorText2}" />
-                                            </Grid>
-                                            <!-- Author (Clickable to search author) -->
-                                            <Button Grid.Row="1" Grid.Column="0"
-                                                    Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).SearchAuthorCommand}"
-                                                    CommandParameter="{Binding }"
-                                                    Padding="0" MinHeight="0"
-                                                    Theme="{DynamicResource BorderlessButton}"
-                                                    Cursor="Hand"
-                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                    VerticalAlignment="Center">
-                                                <Button.Styles>
-                                                    <Style Selector="Button:pointerover TextBlock.AuthorText">
-                                                        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
-                                                    </Style>
-                                                </Button.Styles>
-                                                <Grid ColumnDefinitions="22,*" ColumnSpacing="7" VerticalAlignment="Center">
-                                                    <Border Grid.Column="0" Width="22" Height="22"
-                                                            CornerRadius="11" ClipToBounds="True"
-                                                            Background="{DynamicResource KitopiaAvatarBackground}">
-                                                        <Panel>
-                                                            <TextBlock Text="{Binding AuthorInitial}"
-                                                                       Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                                       FontSize="10" FontWeight="SemiBold"
-                                                                       HorizontalAlignment="Center"
-                                                                       VerticalAlignment="Center" />
-                                                            <Image Source="{Binding AuthorAvatar}"
-                                                                   Width="22" Height="22"
-                                                                   Stretch="UniformToFill"
-                                                                   IsVisible="{Binding AuthorAvatar, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                                        </Panel>
-                                                    </Border>
-                                                    <TextBlock Grid.Column="1" Classes="AuthorText"
-                                                               Text="{Binding AuthorName}"
-                                                               FontSize="12"
-                                                               Foreground="{DynamicResource SemiColorText1}"
-                                                               HorizontalAlignment="Left"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               MaxWidth="130" />
-                                                </Grid>
-                                            </Button>
-
-                                            <Grid Grid.Row="1" Grid.Column="1" Width="128" Height="28">
-                                                <Button Classes="Primary"
-                                                        HorizontalAlignment="Right"
-                                                        IsVisible="{Binding !IsDownloading}"
-                                                        IsEnabled="{Binding !InLocal}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).DownloadPluginCommand}"
-                                                        CommandParameter="{Binding OnlinePluginInfo}"
-                                                        Padding="12,0" MinHeight="28" Height="28"
-                                                        FontSize="12" CornerRadius="6">
-                                                    <Button.Styles>
-                                                        <Style Selector="Button[IsEnabled=True]">
-                                                            <Setter Property="Content" Value="{DynamicResource 'lang.kitopia.download'}" />
-                                                        </Style>
-                                                        <Style Selector="Button[IsEnabled=False]">
-                                                            <Setter Property="Content" Value="{DynamicResource 'lang.kitopia.installed'}" />
-                                                        </Style>
-                                                    </Button.Styles>
-                                                </Button>
-                                                <Grid RowDefinitions="*,4" RowSpacing="4" IsVisible="{Binding IsDownloading}">
-                                                    <TextBlock Grid.Row="0" Text="{Binding Download.StatusText}" FontSize="12"
-                                                               Foreground="{DynamicResource SemiColorText1}"
-                                                               TextAlignment="Right" TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center"
-                                                               ToolTip.Tip="{Binding Download.StatusText}" />
-                                                    <ProgressBar Grid.Row="1" Minimum="0" Maximum="100"
-                                                                 Theme="{DynamicResource KitopiaPluginDownloadProgress}"
-                                                                 Value="{Binding Download.Percentage}"
-                                                                 IsIndeterminate="{Binding Download.IsIndeterminate}" />
-                                                </Grid>
-                                            </Grid>
-                                        </Grid>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </Panel>
-
-            <Grid Grid.Row="3" RowDefinitions="Auto,*" RowSpacing="12" IsVisible="{Binding IsScenarioMarket}" Classes="kitopia-enter-up">
-                <StackPanel Orientation="Horizontal" Spacing="12">
-                    <Button Content="{DynamicResource 'lang.kitopia.manage_my_scenarios'}" Command="{Binding ManageScenariosCommand}" CornerRadius="6" />
-                    <TextBlock Text="{Binding LoadError}" Foreground="{DynamicResource SemiColorDanger}"
-                               TextWrapping="Wrap" MaxWidth="400" VerticalAlignment="Center" />
-                </StackPanel>
-                <Panel Grid.Row="1">
-                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}"
-                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.no_scenarios'}" IsVisible="{Binding HasNoScenarios}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <ScrollViewer IsVisible="{Binding !IsLoading}">
-                        <ItemsControl ItemsSource="{Binding Scenarios}">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="scenario:ScenarioMarketItem">
-                                    <Border Width="390" MinHeight="230" Classes="interactive" Theme="{DynamicResource KitopiaPluginCard}" Margin="6"
-                                            Cursor="Hand" PointerPressed="ScenarioCard_OnPointerPressed">
-                                        <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
-                                            <Grid Grid.Row="0" ColumnDefinitions="40,*,Auto" VerticalAlignment="Top">
-                                                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="8" ClipToBounds="True"
-                                                        Background="{DynamicResource KitopiaAvatarBackground}" VerticalAlignment="Center">
-                                                    <controls:FontIcon Glyph="&#xf67f;" FontSize="18"
-                                                                       Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14"
-                                                               Foreground="{DynamicResource SemiColorText0}"
-                                                               TextTrimming="CharacterEllipsis" MaxWidth="250" />
-                                                </StackPanel>
-                                                <Border Grid.Column="2" CornerRadius="4" Padding="6,2"
-                                                        Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                                        IsVisible="{Binding IsPublic}" VerticalAlignment="Top">
-                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.public'}" FontSize="11" FontWeight="Medium"
-                                                               Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
-                                                </Border>
-                                                <Border Grid.Column="2" CornerRadius="4" Padding="6,2"
-                                                        Background="{DynamicResource KitopiaBadgeCurrentBackground}"
-                                                        IsVisible="{Binding IsPendingPublication}" VerticalAlignment="Top">
-                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.pending_review'}" FontSize="11" FontWeight="Medium"
-                                                               Foreground="{DynamicResource KitopiaBadgeCurrentForeground}" />
-                                                </Border>
-                                                <Border Grid.Column="2" CornerRadius="4" Padding="6,2"
-                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                                        IsVisible="{Binding IsPrivate}" VerticalAlignment="Top">
-                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.private'}" FontSize="11" FontWeight="Medium"
-                                                               Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
-                                                </Border>
-                                            </Grid>
-
-                                            <StackPanel Grid.Row="1" Margin="0,8,0,0" VerticalAlignment="Top">
-                                                <TextBlock Text="{Binding DescriptionDisplay}" TextWrapping="Wrap" MaxLines="2"
-                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SemiColorText1}"
-                                                           FontSize="12" LineHeight="17" />
-                                                <ItemsControl ItemsSource="{Binding Tags}" Margin="0,6,0,0">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate x:DataType="x:String">
-                                                            <Button Theme="{DynamicResource KitopiaBadgeTagButton}"
-                                                                    Command="{Binding Path=$parent[UserControl].((pages:MarketPageViewModel)DataContext).SearchTagCommand}"
-                                                                    CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource 'lang.kitopia.filter_by_tag'}">
-                                                                <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11" FontWeight="Medium"
-                                                                           Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
-                                                            </Button>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                                <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,6,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="★" FontSize="12" Foreground="{DynamicResource SemiColorWarning}"
-                                                               IsVisible="{Binding HasRatings}" />
-                                                    <TextBlock Text="☆" FontSize="12" Foreground="{DynamicResource SemiColorText3}"
-                                                               IsVisible="{Binding !HasRatings}" />
-                                                    <TextBlock Text="{Binding RatingScoreText}" FontSize="11" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource SemiColorText0}" IsVisible="{Binding HasRatings}" />
-                                                    <TextBlock Text="{lang:Lang &apos;lang.kitopia.ratings_count_suffix&apos;, Value={Binding RatingCount}}" FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}" IsVisible="{Binding HasRatings}" />
-                                                    <TextBlock Text="{DynamicResource 'lang.kitopia.no_ratings'}" FontSize="11" Foreground="{DynamicResource SemiColorText2}"
-                                                               IsVisible="{Binding !HasRatings}" />
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding DependencyStatus}" FontSize="11" Margin="0,4,0,0"
-                                                           Foreground="{DynamicResource SemiColorText1}" TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding DependencySummary.Details}" />
-                                                <TextBlock Text="{Binding ReviewText}" TextWrapping="Wrap" MaxLines="2" Margin="0,5,0,0"
-                                                           FontSize="11" Foreground="{DynamicResource SemiColorText2}" />
-                                            </StackPanel>
-
-                                            <Border Grid.Row="2" Height="1" Background="{DynamicResource SemiColorBorder}" Margin="0,8,0,8" />
-                                            <Grid Grid.Row="3" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                    <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource KitopiaAvatarBackground}">
-                                                        <TextBlock Text="{Binding AuthorInitial}" FontSize="10" FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    </Border>
-                                                    <TextBlock Text="{Binding Author}" FontSize="12" Foreground="{DynamicResource SemiColorText1}"
-                                                               TextTrimming="CharacterEllipsis" MaxWidth="140" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                    <TextBlock Text="{Binding VersionAndDateText}" FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" />
-                                                    <TextBlock Text="{Binding DownloadCountText}" FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" Margin="0,2,0,0" />
-                                                    <TextBlock Text="{Binding LatestReleaseText}" FontSize="11"
-                                                               Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" Margin="0,2,0,0" />
-                                                </StackPanel>
-                                            </Grid>
-
-                                            <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6" Margin="0,8,0,0">
-                                                <Button Content="{DynamicResource 'lang.kitopia.publish_version'}" CornerRadius="6"
-                                                        IsVisible="{Binding CanManage}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).UploadScenarioVersionCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Content="{DynamicResource 'lang.kitopia.edit_information'}" CornerRadius="6"
-                                                        IsVisible="{Binding CanManage}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).EditScenarioInformationCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Content="{Binding ReviewActionText}" CornerRadius="6"
-                                                        IsVisible="{Binding CanCancelReview}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).CancelScenarioReviewCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Content="{DynamicResource 'lang.kitopia.withdraw'}" CornerRadius="6"
-                                                        IsVisible="{Binding CanWithdraw}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).WithdrawScenarioReleaseCommand}"
-                                                        CommandParameter="{Binding}" />
-                                                <Button Content="{DynamicResource 'lang.kitopia.delete'}" Theme="{DynamicResource KitopiaDangerSubtleButton}" CornerRadius="6"
-                                                        IsVisible="{Binding CanManage}"
-                                                        Command="{Binding Path=$parent[ItemsControl].((pages:MarketPageViewModel)DataContext).DeleteScenarioCommand}"
-                                                        CommandParameter="{Binding}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
+                    <Panel Classes="market-filter">
+                        <ComboBox IsVisible="{Binding IsPluginMarket}" MinWidth="200" HorizontalAlignment="Stretch"
+                                  CornerRadius="6" ItemsSource="{Binding PlatformOptions}"
+                                  SelectedItem="{Binding SelectedPlatform, Mode=TwoWay}"
+                                  AutomationProperties.Name="{DynamicResource lang.kitopia.all_platforms}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="pages:PlatformOption">
+                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}" />
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Panel>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" IsVisible="{Binding IsScenarioMarket, FallbackValue=False}"
+                                Content="{DynamicResource lang.kitopia.manage_my_scenarios}" Command="{Binding ManageScenariosCommand}" />
+                    </Panel>
+                </Grid>
             </Grid>
 
-            <!-- 4. Web-Styled Pagination Footer -->
-            <StackPanel Grid.Row="4"
-                        Orientation="Horizontal"
-                        HorizontalAlignment="Center"
-                        Spacing="12"
-                        Margin="0,8,0,0"
-                        IsVisible="{Binding HasMultiplePages}">
-                <Button Content="{DynamicResource 'lang.kitopia.previous_page'}"
-                        Command="{Binding PreviousPageCommand}"
-                        IsEnabled="{Binding CanPreviousPage}"
-                        Height="32" Padding="14,0"
-                        CornerRadius="6" />
+            <DockPanel Grid.Row="2">
+                <TextBlock DockPanel.Dock="Top" Text="{Binding LoadError}" TextWrapping="Wrap" Margin="0,0,0,8"
+                           Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                           IsVisible="{Binding LoadError, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
+                <Panel>
+                    <ProgressBar ZIndex="1" IsIndeterminate="True" VerticalAlignment="Top" IsVisible="{Binding IsLoading, FallbackValue=False}" />
+                    <Panel IsVisible="{Binding IsPluginMarket, FallbackValue=True}">
+                        <StackPanel IsVisible="{Binding HasNoPlugins, FallbackValue=False}" Classes="kitopia-enter-fade"
+                                    VerticalAlignment="Center" Spacing="6">
+                            <TextBlock Text="{DynamicResource lang.kitopia.no_matching_plugins}" FontWeight="SemiBold"
+                                       TextAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock Text="{DynamicResource lang.kitopia.try_another_search_term_or_platform_filter}"
+                                       FontSize="13" Foreground="{DynamicResource SemiColorText1}" TextAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ScrollViewer IsVisible="{Binding !HasNoPlugins, FallbackValue=True}" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="PluginCards" ItemsSource="{Binding Plugins}" Margin="4,4,4,8"
+                                          Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="plugin:PluginInfoUiHelper">
+                                        <Border x:Name="MarketPluginCard" Theme="{DynamicResource KitopiaPluginCard}" Padding="0"
+                                                Classes="interactive" Cursor="Hand" PointerPressed="PluginCard_OnPointerPressed">
+                                            <Grid RowDefinitions="Auto,*,Auto">
+                                                <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                                    <Grid ColumnDefinitions="36,*,Auto" ColumnSpacing="10">
+                                                        <Border Width="36" Height="36" CornerRadius="8" ClipToBounds="True"
+                                                                Background="{DynamicResource KitopiaPopoverCardBrush}">
+                                                            <Panel>
+                                                                <TextBlock Text="{Binding PluginInitial}" FontWeight="SemiBold" FontSize="17"
+                                                                           Foreground="{DynamicResource KitopiaAvatarForeground}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                <Image Source="{Binding Icon}" Stretch="UniformToFill"
+                                                                       IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                                            </Panel>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <Button Classes="identity" Theme="{DynamicResource BorderlessButton}"
+                                                                    ToolTip.Tip="{Binding PluginBaseInfo.Name}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).ShowPluginDetailCommand}"
+                                                                    CommandParameter="{Binding}">
+                                                                <TextBlock Text="{Binding PluginBaseInfo.Name}" FontWeight="SemiBold" FontSize="14"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </Button>
+                                                            <TextBlock Classes="meta" Text="{Binding PluginBaseInfo.NameSign}"
+                                                                       ToolTip.Tip="{Binding PluginBaseInfo.NameSign}" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="2" Classes="meta" Text="{Binding PublicationStatusText}" />
+                                                    </Grid>
+                                                </Border>
 
-                <TextBlock Text="{Binding PageDisplayText}"
-                           FontSize="13"
-                           Foreground="{DynamicResource SemiColorText1}"
-                           VerticalAlignment="Center"
-                           Margin="4,0" />
+                                                <Grid Grid.Row="1" Margin="14,10" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                                                    <TextBlock Text="{Binding DescriptionShort}" ToolTip.Tip="{Binding DescriptionShort}"
+                                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" FontSize="13" />
+                                                    <ItemsControl Grid.Row="1" ItemsSource="{Binding Badges}" VerticalAlignment="Top">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4" /></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="plugin:PluginBadgeItem">
+                                                                <Panel>
+                                                                    <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}"
+                                                                            CornerRadius="4" Padding="6,2" IsVisible="{Binding !IsTag}">
+                                                                        <TextBlock Text="{Binding Text}" FontSize="11"
+                                                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                                    </Border>
+                                                                    <Button Theme="{DynamicResource KitopiaBadgeTagButton}" IsVisible="{Binding IsTag}"
+                                                                            Command="{Binding $parent[UserControl].((pages:MarketPageViewModel)DataContext).SearchTagCommand}"
+                                                                            CommandParameter="{Binding TagName}"
+                                                                            ToolTip.Tip="{lang:Lang 'lang.kitopia.filter_marketplace_by_value', Value={Binding TagName}}">
+                                                                        <TextBlock Text="{Binding Text}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                                                    </Button>
+                                                                </Panel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <TextBlock Classes="meta" Text="{Binding VersionAndDateText}" ToolTip.Tip="{Binding VersionAndDateText}" />
+                                                        <TextBlock Grid.Column="1" Classes="meta" Text="{Binding DownloadCountText}" />
+                                                    </Grid>
+                                                </Grid>
 
-                <Button Content="{DynamicResource 'lang.kitopia.next_page'}"
-                        Command="{Binding NextPageCommand}"
-                        IsEnabled="{Binding CanNextPage}"
-                        Height="32" Padding="14,0"
-                        CornerRadius="6" />
+                                                <Border Grid.Row="2" Theme="{DynamicResource KitopiaCardFooter}">
+                                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                                            <Button Classes="identity" Theme="{DynamicResource BorderlessButton}"
+                                                                    HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding AuthorName}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).SearchAuthorCommand}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Grid ColumnDefinitions="18,*" ColumnSpacing="6">
+                                                                    <Border Width="18" Height="18" CornerRadius="9" ClipToBounds="True"
+                                                                            Background="{DynamicResource KitopiaAvatarBackground}">
+                                                                        <Panel>
+                                                                            <TextBlock Text="{Binding AuthorInitial}" FontSize="10"
+                                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                            <Image Source="{Binding AuthorAvatar}" Stretch="UniformToFill"
+                                                                                   IsVisible="{Binding AuthorAvatar, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                                                        </Panel>
+                                                                    </Border>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding AuthorName}" FontSize="12"
+                                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                </Grid>
+                                                            </Button>
+                                                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4">
+                                                                <TextBlock Classes="meta" Text="★" IsVisible="{Binding HasRatings}"
+                                                                           Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                                                <TextBlock Classes="meta" Text="☆" IsVisible="{Binding !HasRatings}" />
+                                                                <TextBlock Grid.Column="1" Classes="meta" Text="{Binding RatingScoreText}" IsVisible="{Binding HasRatings}" />
+                                                                <TextBlock Grid.Column="2" Classes="meta" IsVisible="{Binding HasRatings}"
+                                                                           Text="{lang:Lang 'lang.kitopia.ratings_count_suffix', Value={Binding RatingCount}}" />
+                                                                <TextBlock Grid.Column="2" Classes="meta" Text="{DynamicResource lang.kitopia.no_ratings}" IsVisible="{Binding !HasRatings}" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Classes="kitopia-action download Primary" Theme="{DynamicResource SolidButton}"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                IsVisible="{Binding !IsDownloading}" IsEnabled="{Binding !InLocal}"
+                                                                Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).DownloadPluginCommand}"
+                                                                CommandParameter="{Binding OnlinePluginInfo}" />
+                                                        <StackPanel Grid.Column="1" Spacing="4" IsVisible="{Binding IsDownloading}" VerticalAlignment="Center">
+                                                            <TextBlock Classes="meta" Text="{Binding Download.StatusText}" TextAlignment="Right"
+                                                                       ToolTip.Tip="{Binding Download.StatusText}" />
+                                                            <ProgressBar Theme="{DynamicResource KitopiaPluginDownloadProgress}" Minimum="0" Maximum="100"
+                                                                         Value="{Binding Download.Percentage}" IsIndeterminate="{Binding Download.IsIndeterminate}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
 
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
-                    <TextBox Width="76" Height="32"
-                             Text="{Binding TargetPageText, Mode=TwoWay}"
-                             PlaceholderText="{lang:Lang &apos;lang.kitopia.page_value&apos;, Value={Binding CurrentPage}}"
-                             TextAlignment="Center"
-                             CornerRadius="6"
-                             VerticalContentAlignment="Center">
+                    <Panel IsVisible="{Binding IsScenarioMarket, FallbackValue=False}">
+                        <TextBlock Text="{DynamicResource lang.kitopia.no_scenarios}" IsVisible="{Binding HasNoScenarios}"
+                                   TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <ScrollViewer IsVisible="{Binding !IsLoading}" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding Scenarios}" Margin="4,4,4,8"
+                                          Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="scenario:ScenarioMarketItem">
+                                        <Border x:Name="MarketScenarioCard" Theme="{DynamicResource KitopiaPluginCard}" Padding="0"
+                                                Classes="interactive" Cursor="Hand" PointerPressed="ScenarioCard_OnPointerPressed">
+                                            <Grid RowDefinitions="Auto,*,Auto">
+                                                <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                                    <Grid ColumnDefinitions="36,*,Auto" ColumnSpacing="10">
+                                                        <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource KitopiaPopoverCardBrush}">
+                                                            <controls:FontIcon Glyph="&#xf67f;" FontSize="18" Foreground="{DynamicResource KitopiaAvatarForeground}"
+                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <Button Grid.Column="1" Classes="identity" Theme="{DynamicResource BorderlessButton}"
+                                                                ToolTip.Tip="{Binding Name}" VerticalAlignment="Center"
+                                                                Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).ShowScenarioDetailCommand}"
+                                                                CommandParameter="{Binding}">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+                                                        </Button>
+                                                        <TextBlock Grid.Column="2" Classes="meta" Text="{DynamicResource lang.kitopia.public}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" IsVisible="{Binding IsPublic}" />
+                                                        <TextBlock Grid.Column="2" Classes="meta" Text="{DynamicResource lang.kitopia.pending_review}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeWarningForeground}" IsVisible="{Binding IsPendingPublication}" />
+                                                        <TextBlock Grid.Column="2" Classes="meta" Text="{DynamicResource lang.kitopia.private}" IsVisible="{Binding IsPrivate}" />
+                                                    </Grid>
+                                                </Border>
+
+                                                <Grid Grid.Row="1" Margin="14,10" RowDefinitions="*,Auto" RowSpacing="8">
+                                                    <StackPanel Spacing="6">
+                                                        <TextBlock Text="{Binding DescriptionDisplay}" ToolTip.Tip="{Binding DescriptionDisplay}"
+                                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" FontSize="13" />
+                                                        <ItemsControl Classes="tags" ItemsSource="{Binding Tags}">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4" /></ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="x:String">
+                                                                    <Button Theme="{DynamicResource KitopiaBadgeTagButton}"
+                                                                            Command="{Binding $parent[UserControl].((pages:MarketPageViewModel)DataContext).SearchTagCommand}"
+                                                                            CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource lang.kitopia.filter_by_tag}">
+                                                                        <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                                                    </Button>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock Classes="meta" Text="{Binding DependencyStatus}" ToolTip.Tip="{Binding DependencySummary.Details}" />
+                                                        <TextBlock Classes="meta" Text="{Binding LatestReleaseText}" ToolTip.Tip="{Binding LatestReleaseText}"
+                                                                   IsVisible="{Binding LatestReleaseText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                        <TextBlock Classes="meta" Text="{Binding ReviewText}" ToolTip.Tip="{Binding ReviewText}" TextWrapping="Wrap" MaxLines="2"
+                                                                   IsVisible="{Binding ReviewText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                    </StackPanel>
+                                                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <TextBlock Classes="meta" Text="{Binding VersionAndDateText}" ToolTip.Tip="{Binding VersionAndDateText}" />
+                                                        <TextBlock Grid.Column="1" Classes="meta" Text="{Binding DownloadCountText}" />
+                                                    </Grid>
+                                                </Grid>
+
+                                                <Border Grid.Row="2" Theme="{DynamicResource KitopiaCardFooter}">
+                                                    <StackPanel Spacing="8">
+                                                        <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="6">
+                                                            <Border Width="18" Height="18" CornerRadius="9" Background="{DynamicResource KitopiaAvatarBackground}">
+                                                                <TextBlock Text="{Binding AuthorInitial}" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock Grid.Column="1" Classes="meta" Text="{Binding Author}" ToolTip.Tip="{Binding Author}" />
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                                                                <TextBlock Classes="meta" Text="★" IsVisible="{Binding HasRatings}" Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                                                <TextBlock Classes="meta" Text="☆" IsVisible="{Binding !HasRatings}" />
+                                                                <TextBlock Classes="meta" Text="{Binding RatingScoreText}" IsVisible="{Binding HasRatings}" />
+                                                                <TextBlock Classes="meta" Text="{lang:Lang 'lang.kitopia.ratings_count_suffix', Value={Binding RatingCount}}" IsVisible="{Binding HasRatings}" />
+                                                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.no_ratings}" IsVisible="{Binding !HasRatings}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                        <WrapPanel IsVisible="{Binding CanManage}" ItemSpacing="6" LineSpacing="6">
+                                                            <Button Classes="kitopia-action Primary" Theme="{DynamicResource SolidButton}" Content="{DynamicResource lang.kitopia.publish_version}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).UploadScenarioVersionCommand}" CommandParameter="{Binding}" />
+                                                            <Button Classes="kitopia-action" Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.edit_information}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).EditScenarioInformationCommand}" CommandParameter="{Binding}" />
+                                                            <Button Classes="kitopia-action" Theme="{DynamicResource KitopiaStandardButton}" Content="{Binding ReviewActionText}" IsVisible="{Binding CanCancelReview}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).CancelScenarioReviewCommand}" CommandParameter="{Binding}" />
+                                                            <Button Classes="kitopia-action" Theme="{DynamicResource KitopiaDangerSubtleButton}" Content="{DynamicResource lang.kitopia.withdraw}" IsVisible="{Binding CanWithdraw}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).WithdrawScenarioReleaseCommand}" CommandParameter="{Binding}" />
+                                                            <Button Classes="kitopia-action" Theme="{DynamicResource KitopiaDangerSubtleButton}" Content="{DynamicResource lang.kitopia.delete}"
+                                                                    Command="{Binding $parent[ItemsControl].((pages:MarketPageViewModel)DataContext).DeleteScenarioCommand}" CommandParameter="{Binding}" />
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
+                </Panel>
+            </DockPanel>
+
+            <WrapPanel Grid.Row="3" HorizontalAlignment="Center" ItemSpacing="16" LineSpacing="8"
+                       IsVisible="{Binding HasMultiplePages, FallbackValue=False}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="{DynamicResource lang.kitopia.previous_page}" Theme="{DynamicResource KitopiaStandardButton}"
+                            Command="{Binding PreviousPageCommand}" IsEnabled="{Binding CanPreviousPage}" />
+                    <TextBlock Classes="meta" Text="{Binding PageDisplayText}" TextAlignment="Center" MinWidth="48" />
+                    <Button Content="{DynamicResource lang.kitopia.next_page}" Theme="{DynamicResource KitopiaStandardButton}"
+                            Command="{Binding NextPageCommand}" IsEnabled="{Binding CanNextPage}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBox Width="84" Text="{Binding TargetPageText, Mode=TwoWay}" TextAlignment="Center"
+                             PlaceholderText="{lang:Lang 'lang.kitopia.page_value', Value={Binding CurrentPage}}"
+                             AutomationProperties.Name="{lang:Lang 'lang.kitopia.page_value', Value={Binding CurrentPage}}"
+                             CornerRadius="6" VerticalContentAlignment="Center">
                         <TextBox.KeyBindings>
                             <KeyBinding Gesture="Enter" Command="{Binding JumpToPageCommand}" />
                         </TextBox.KeyBindings>
                     </TextBox>
-                    <Button Content="{DynamicResource 'lang.kitopia.go'}"
-                            Command="{Binding JumpToPageCommand}"
-                            Height="32" Padding="12,0"
-                            CornerRadius="6" />
+                    <Button Content="{DynamicResource lang.kitopia.go}" Theme="{DynamicResource KitopiaStandardButton}"
+                            Command="{Binding JumpToPageCommand}" />
                 </StackPanel>
-            </StackPanel>
+            </WrapPanel>
         </Grid>
     </Panel>
 </UserControl>

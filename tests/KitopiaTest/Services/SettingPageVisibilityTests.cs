@@ -70,12 +70,11 @@ public sealed class SettingPageVisibilityTests
                 var scrollBar = categoryScroll.GetVisualDescendants().OfType<ScrollBar>()
                     .Single(bar => bar.Orientation == Avalonia.Layout.Orientation.Horizontal);
                 var card = page.GetLogicalDescendants().OfType<Border>().First(border =>
-                    border.Child is StackPanel stack && stack.Children.Count == 3 &&
-                    stack.Children[1] is Avalonia.Controls.Shapes.Rectangle);
-                var header = card.GetLogicalDescendants().OfType<TextBlock>().First();
-                var icon = card.GetLogicalDescendants().OfType<FontIcon>().First();
-                var iconBorder = (Border)icon.Parent!;
-                var divider = card.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().First();
+                    border.Child is StackPanel stack && stack.Children.Count == 2 &&
+                    stack.Children[0] is Border { Child: Grid } && stack.Children[1] is StackPanel);
+                var headerBand = (Border)((StackPanel)card.Child!).Children[0];
+                var header = headerBand.GetLogicalDescendants().OfType<TextBlock>().First();
+                var icon = headerBand.GetLogicalDescendants().OfType<FontIcon>().Single();
                 var account = page.GetLogicalDescendants().OfType<AccountCardControl>().Single();
                 var vm = provider.GetRequiredService<AccountCardViewModel>();
 
@@ -85,12 +84,12 @@ public sealed class SettingPageVisibilityTests
                     Dispatcher.UIThread.RunJobs();
                     foreach (var (key, actual) in new[]
                              {
-                                 ("KSemiColorBackground4", card.Background),
+                                 ("KitopiaCardBackgroundBrush", card.Background),
                                  ("KitopiaCardBorderBrush", card.BorderBrush),
                                  ("SemiColorText0", header.Foreground),
                                  ("KitopiaPrimaryBrush", icon.Foreground),
-                                 ("KitopiaAvatarBackground", iconBorder.Background),
-                                 ("SemiColorBorder", divider.Fill),
+                                 ("KitopiaPrimaryLightBrush", headerBand.Background),
+                                 ("KitopiaCardBorderBrush", headerBand.BorderBrush),
                                  ("KitopiaPrimaryLightBrush", tabs[0].Background),
                                  ("KitopiaPrimaryBrush", tabs[0].Foreground),
                                  ("SemiColorText0", tabs[1].Foreground)
@@ -100,7 +99,8 @@ public sealed class SettingPageVisibilityTests
                         Assert.AreEqual(expected.Color, ((ISolidColorBrush)actual!).Color, key);
                         Assert.AreEqual(expected.Opacity, actual.Opacity, key);
                     }
-                    Assert.AreEqual(page.FindResource(window.ActualThemeVariant, "KitopiaCardBoxShadow"), card.BoxShadow);
+                    Assert.AreEqual(0, card.BoxShadow.Count);
+                    Assert.AreEqual(new Thickness(0, 0, 0, 1), headerBand.BorderThickness);
                     Assert.AreEqual(0.35, card.Background!.Opacity);
                     var rowBackgrounds = card.GetVisualDescendants().OfType<Border>()
                         .Where(border =>
@@ -108,7 +108,7 @@ public sealed class SettingPageVisibilityTests
                             border.Name == "ExpanderContent" && border.TemplatedParent is Expander { Name: "Expander" }).ToArray();
                     Assert.IsNotEmpty(rowBackgrounds);
                     foreach (var rowBackground in rowBackgrounds)
-                        Assert.AreEqual(0.35, rowBackground.Background!.Opacity);
+                        Assert.AreEqual(0, ((ISolidColorBrush)rowBackground.Background!).Color.A);
                     tabs[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.AreEqual(((ISolidColorBrush)page.FindResource(window.ActualThemeVariant, "SemiColorFill0")!).Color,
                         ((ISolidColorBrush)tabs[0].Background!).Color);
@@ -139,7 +139,7 @@ public sealed class SettingPageVisibilityTests
                         Assert.IsLessThanOrEqualTo(64.0, account.Bounds.Height,
                             $"Account strip must stay compact: {width}/{state}.");
                         var accountBorder = (Border)account.Content!;
-                        Assert.AreEqual(((ISolidColorBrush)page.FindResource(window.ActualThemeVariant, "KSemiColorBackground4")!).Color,
+                        Assert.AreEqual(((ISolidColorBrush)page.FindResource(window.ActualThemeVariant, "KitopiaCardBackgroundBrush")!).Color,
                             ((ISolidColorBrush)accountBorder.Background!).Color);
                         Assert.AreEqual(0.35, accountBorder.Background!.Opacity);
                         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -212,7 +212,7 @@ public sealed class SettingPageVisibilityTests
                 port.Text = "37001";
                 Assert.IsTrue(model.HasPendingPort);
                 Assert.AreEqual("37001", model.Port);
-                Assert.AreEqual("http://127.0.0.1:30513/mcp", view.GetLogicalDescendants().OfType<SelectableTextBlock>().Single().Text);
+                Assert.AreEqual("http://127.0.0.1:30513/mcp", view.GetLogicalDescendants().OfType<SelectableTextBlock>().Single(t => t.IsEffectivelyVisible).Text);
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                 using var frame = window.CaptureRenderedFrame();
                 Assert.IsNotNull(frame);

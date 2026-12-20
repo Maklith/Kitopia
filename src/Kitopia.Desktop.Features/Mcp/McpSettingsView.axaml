@@ -6,6 +6,7 @@
              x:DataType="mcp:McpSettingsViewModel">
     <UserControl.Styles>
         <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -90,8 +91,10 @@
                 </ItemsControl>
             </StackPanel>
         </Expander>
-        <TextBlock Text="{Binding Error}" Foreground="{DynamicResource SemiColorDanger}" TextWrapping="Wrap"
-                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <Border Background="{DynamicResource KitopiaBadgeDangerBackground}" CornerRadius="6" Padding="10,8"
+                IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <SelectableTextBlock Text="{Binding Error}" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" TextWrapping="Wrap" />
+        </Border>
         <TextBlock Text="{lang:Lang Value={Binding FeedbackKey}}" TextWrapping="Wrap"
                    IsVisible="{Binding FeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
@@ -100,11 +103,24 @@
             <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.mcp.agent_title}" />
             <TextBlock Classes="hint" Text="{DynamicResource lang.kitopia.mcp.agent_hint}" />
         </StackPanel>
-        <ItemsControl ItemsSource="{Binding Agents}" IsEnabled="{Binding !RefreshCommand.IsRunning}">
+        <ItemsControl ItemsSource="{Binding Agents}" IsEnabled="{Binding !RefreshCommand.IsRunning}"
+                      Container.Name="AgentArea" Container.Sizing="Width" VerticalAlignment="Top">
             <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate>
+                <ItemsPanelTemplate><UniformGrid Classes="agents" ColumnSpacing="8" RowSpacing="8" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.Styles>
+                <Style Selector="UniformGrid.agents">
+                    <Setter Property="Columns" Value="1" />
+                </Style>
+                <ContainerQuery Name="AgentArea" Query="min-width: 312">
+                    <Style Selector="UniformGrid.agents"><Setter Property="Columns" Value="2" /></Style>
+                </ContainerQuery>
+                <ContainerQuery Name="AgentArea" Query="min-width: 480">
+                    <Style Selector="UniformGrid.agents"><Setter Property="Columns" Value="3" /></Style>
+                </ContainerQuery>
+                <ContainerQuery Name="AgentArea" Query="min-width: 660">
+                    <Style Selector="UniformGrid.agents"><Setter Property="Columns" Value="4" /></Style>
+                </ContainerQuery>
                 <Style Selector="Button.agent">
                     <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
                 </Style>
@@ -128,7 +144,8 @@
             </ItemsControl.Styles>
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="mcp:McpAgent">
-                    <Button Classes="agent" Classes.configured="{Binding IsConfigured}" Width="150" Height="60" Padding="10,6"
+                    <Button Classes="agent" Classes.configured="{Binding IsConfigured}" MinHeight="56" Padding="10,6"
+                            Theme="{DynamicResource KitopiaStandardButton}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             Classes.issue="{Binding IssueKey, Converter={x:Static ObjectConverters.IsNotNull}}"
                             CornerRadius="8" HorizontalContentAlignment="Stretch" Cursor="Hand"
                             ToolTip.Tip="{Binding ConfigPath}" AutomationProperties.Name="{Binding Name}"
@@ -137,7 +154,7 @@
                         <Grid ColumnDefinitions="24,*" ColumnSpacing="10">
                             <PathIcon Width="22" Height="22" Data="{Binding Name, Converter={x:Static mcp:McpSettingsView.AgentIcon}}" />
                             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" />
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
                                 <TextBlock Classes="hint action" />
                             </StackPanel>
                         </Grid>
@@ -167,7 +184,7 @@
                     <TextBlock Text="{DynamicResource lang.kitopia.mcp.copy_token}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <Button Name="RotateToken" Content="{DynamicResource lang.kitopia.mcp.regenerate}" Click="RotateClicked" />
+            <Button Name="RotateToken" Theme="{DynamicResource KitopiaDangerSubtleButton}" Content="{DynamicResource lang.kitopia.mcp.regenerate}" Click="RotateClicked" />
         </WrapPanel>
         <TextBlock Text="{lang:Lang Value={Binding ManualFeedbackKey}}" TextWrapping="Wrap"
                    IsVisible="{Binding ManualFeedbackKey, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

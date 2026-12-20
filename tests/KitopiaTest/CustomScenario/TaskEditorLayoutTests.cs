@@ -348,7 +348,7 @@ public sealed class TaskEditorLayoutTests
             Assert.IsTrue(TaskEditorViewModel.TryConnect(scenario, start.Output[0], branch.Input[0], null));
             Assert.IsFalse(scenario.VerifyGraph());
             Assert.IsNotNull(scenario.InitError);
-            var placeholder = new Scenario { HasInit = false, InitError = "无法加载原始文件" };
+            var placeholder = new Scenario { Name = "文件归类", HasInit = false, InitError = "无法加载原始文件" };
             CustomScenarioManger.CustomScenarios.Add(scenario);
             CustomScenarioManger.CustomScenarios.Add(placeholder);
             var page = new CustomScenariosManagerPage { DataContext = new CustomScenariosManagerPageViewModel() };
@@ -368,8 +368,15 @@ public sealed class TaskEditorLayoutTests
                     .Single(text => text.Text == scenario.InitError);
                 Assert.IsTrue(error.IsEffectivelyVisible);
                 Assert.AreEqual(scenario.InitError, ToolTip.GetTip(error));
-                Assert.AreEqual(2, error.MaxLines);
-                Assert.AreEqual(TextTrimming.CharacterEllipsis, error.TextTrimming);
+                Assert.IsInstanceOfType<SelectableTextBlock>(error);
+                Assert.AreEqual(TextWrapping.Wrap, error.TextWrapping);
+                Assert.AreEqual(0, error.MaxLines);
+                Assert.AreEqual(TextTrimming.None, error.TextTrimming);
+                var errorScroll = error.GetVisualAncestors().OfType<ScrollViewer>().First();
+                Assert.IsTrue(errorScroll.MaxHeight <= 90 && errorScroll.Bounds.Height > 0);
+                var toolbar = page.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Classes.Contains("toolbar"));
+                Assert.AreEqual(1, Grid.GetRow(toolbar));
+                Assert.AreEqual(0, Grid.GetColumn(toolbar));
                 var description = window.GetVisualDescendants().OfType<TextBlock>()
                     .Single(text => text.Text == scenario.Description);
                 Assert.IsTrue(description.IsEffectivelyVisible);
@@ -386,6 +393,12 @@ public sealed class TaskEditorLayoutTests
                     Assert.IsFalse(ActionFor(item, "run").IsEffectivelyVisible);
                     Assert.IsFalse(ActionFor(item, "upload").IsEffectivelyVisible);
                 }
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                using var frame = window.CaptureRenderedFrame();
+                Assert.IsNotNull(frame);
+                var screenshot = Path.Combine(TestContext.TestRunResultsDirectory!, "scenario-manager.png");
+                frame.Save(screenshot);
+                TestContext.AddResultFile(screenshot);
                 var point = editButton.TranslatePoint(new Point(editButton.Bounds.Width / 2, editButton.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);

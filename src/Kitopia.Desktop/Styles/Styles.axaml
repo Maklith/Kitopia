@@ -6,6 +6,35 @@
             <!-- Add Controls for Previewer Here -->
         </Border>
     </Design.PreviewWith>
+    <!-- Only opt-in page grids respond to their own content width, not the window. -->
+    <Style Selector="UniformGrid.kitopia-cards">
+        <Setter Property="Columns" Value="1" />
+        <Setter Property="ColumnSpacing" Value="12" />
+        <Setter Property="RowSpacing" Value="12" />
+    </Style>
+    <ContainerQuery Name="CardArea" Query="min-width: 700">
+        <Style Selector="UniformGrid.kitopia-cards">
+            <Setter Property="Columns" Value="2" />
+        </Style>
+    </ContainerQuery>
+    <ContainerQuery Name="CardArea" Query="min-width: 1060">
+        <Style Selector="UniformGrid.kitopia-cards">
+            <Setter Property="Columns" Value="3" />
+        </Style>
+    </ContainerQuery>
+    <ContainerQuery Name="CardArea" Query="min-width: 1420">
+        <Style Selector="UniformGrid.kitopia-cards">
+            <Setter Property="Columns" Value="4" />
+        </Style>
+    </ContainerQuery>
+
+    <Style Selector="Button.kitopia-action">
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="10,2" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+
     <Style Selector=":is(Window).acrylic">
         <Setter Property="TransparencyLevelHint" Value="{DynamicResource KitopiaWindowTransparencyLevels}" />
         <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource KitopiaWindowOpaqueBackground}" />

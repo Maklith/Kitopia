@@ -8,11 +8,31 @@
     <FontWeight x:Key="TextBlockTitleFontWeight">600</FontWeight>
     <Thickness x:Key="ButtonDefaultPadding">12 6</Thickness>
 
-    <ControlTheme x:Key="KitopiaCard" TargetType="Border">
+    <Thickness x:Key="KitopiaPageMargin">20,20,20,16</Thickness>
+
+    <ControlTheme x:Key="KitopiaSection" TargetType="Border">
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaCardHeader" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="CornerRadius" Value="11,11,0,0" />
+        <Setter Property="Padding" Value="14,10" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaCardFooter" TargetType="Border">
+        <Setter Property="CornerRadius" Value="0,0,11,11" />
+        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="KitopiaCard" TargetType="Border" BasedOn="{StaticResource KitopiaSection}">
         <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardBoxShadow}" />
         <Setter Property="Padding" Value="16" />
         <Setter Property="Transitions">
@@ -44,11 +64,7 @@
         </Style>
     </ControlTheme>
 
-    <ControlTheme x:Key="KitopiaPluginCard" TargetType="Border">
-        <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
+    <ControlTheme x:Key="KitopiaPluginCard" TargetType="Border" BasedOn="{StaticResource KitopiaSection}">
         <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardBoxShadow}" />
         <Setter Property="Padding" Value="16,14" />
         <Setter Property="RenderTransform" Value="none" />
@@ -84,11 +100,7 @@
         </Style>
     </ControlTheme>
 
-    <ControlTheme x:Key="KitopiaStatCard" TargetType="Border">
-        <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
+    <ControlTheme x:Key="KitopiaStatCard" TargetType="Border" BasedOn="{StaticResource KitopiaSection}">
         <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardBoxShadow}" />
         <Setter Property="Padding" Value="14,12" />
         <Setter Property="Transitions">
@@ -108,8 +120,9 @@
 
 
     <ControlTheme x:Key="SectionHeaderText" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="{DynamicResource SemiFontSizeHeader6}" />
-        <Setter Property="FontWeight" Value="{DynamicResource SemiFontWeightBold}" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
     </ControlTheme>
 
@@ -122,14 +135,17 @@
 
     <ControlTheme x:Key="KitopiaPageTitleText" TargetType="TextBlock">
         <Setter Property="FontSize" Value="22" />
-        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
         <Setter Property="Margin" Value="0,0,0,2" />
     </ControlTheme>
 
     <ControlTheme x:Key="KitopiaPageSubtitleText" TargetType="TextBlock">
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
     </ControlTheme>
 
     <ControlTheme x:Key="KitopiaDangerSubtleButton" TargetType="Button" BasedOn="{StaticResource BorderlessButton}">

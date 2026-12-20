@@ -23,40 +23,33 @@
         </Border>
     </Design.PreviewWith>
 
-    <Thickness x:Key="SettingsExpanderPadding">16</Thickness>
-    <x:Double x:Key="SettingsExpanderMinHeight">68</x:Double>
-    <Thickness x:Key="SettingsExpanderExpandCollapseChevronMargin">8 0 16 0</Thickness>
+    <Thickness x:Key="SettingsExpanderPadding">14,10</Thickness>
+    <x:Double x:Key="SettingsExpanderMinHeight">52</x:Double>
+    <Thickness x:Key="SettingsExpanderExpandCollapseChevronMargin">8,0,14,0</Thickness>
 
     <!-- ToggleButton for the Expander -->
     <ControlTheme x:Key="SettingsExpanderToggleButtonStyle" TargetType="ToggleButton">
-        <Setter Property="Margin" Value="0,2" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="BackgroundSizing" Value="InnerBorderEdge" />
         <Setter Property="Template">
             <ControlTemplate>
                 <Border Name="Root"
-                        Background="{DynamicResource KSemiColorBackground4}"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
-                        BorderThickness="1"
+                        Background="Transparent"
                         CornerRadius="{TemplateBinding CornerRadius}"
                         Padding="{TemplateBinding Padding}"
-                        BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
                         BackgroundSizing="{TemplateBinding BackgroundSizing}">
                     <Border.Transitions>
                         <Transitions>
                             <BrushTransition Duration="00:00:00.15" Easing="CubicEaseOut"
                                              Property="Background" />
-                            <BrushTransition Duration="00:00:00.15" Easing="CubicEaseOut"
-                                             Property="BorderBrush" />
-                            <BoxShadowsTransition Duration="00:00:00.15" Easing="CubicEaseOut"
-                                                  Property="BoxShadow" />
                         </Transitions>
                     </Border.Transitions>
                     <Grid ColumnDefinitions="*,Auto">
-                        <ContentPresenter Content="{TemplateBinding Content}" />
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
 
                         <controls:FontIcon Name="ExpandCollapseChevron"
                                            FontSize="14"
@@ -79,29 +72,21 @@
 
         <Style Selector="^:allowClick">
             <Style Selector="^:pointerover /template/ Border#Root">
-                <Setter Property="Background" Value="{DynamicResource KitopiaCardHoverBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
-                <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
+                <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
             </Style>
             <Style Selector="^:pressed /template/ Border#Root">
-                <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+                <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
                 <Setter Property="TextElement.Foreground" Value="{DynamicResource SemiColorText0}" />
             </Style>
         </Style>
 
         <Style Selector="^:disabled /template/ Border#Root">
             <Setter Property="Background" Value="{DynamicResource SemiColorDisabledBackground}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorDisabledBorder}" />
             <Setter Property="TextElement.Foreground" Value="{DynamicResource SemiColorDisabledText}" />
         </Style>
 
-        <Style Selector="^:checked">
-            <Setter Property="CornerRadius" Value="8,8,0,0" />
-            <Setter Property="Margin" Value="0,2,0,0" />
-            <Style Selector="^ /template/ controls|FontIcon#ExpandCollapseChevron">
-                <Setter Property="RenderTransform" Value="rotate(180deg)" />
-            </Style>
+        <Style Selector="^:checked /template/ controls|FontIcon#ExpandCollapseChevron">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
         </Style>
 
         <Style Selector="^:not(:empty) /template/ controls|FontIcon#ExpandCollapseChevron">
@@ -127,13 +112,8 @@
                                       Theme="{StaticResource SettingsExpanderToggleButtonStyle}" />
 
                         <Border Name="ExpanderContent"
-                                Margin="0,0,0,2"
-                                Background="{DynamicResource KSemiColorBackground4}"
-                                BorderBrush="{DynamicResource SemiColorBorder}"
-                                BorderThickness="1,0,1,1"
-                                CornerRadius="0,0,8,8"
-                                IsVisible="False"
-                                BackgroundSizing="InnerBorderEdge">
+                                Background="Transparent"
+                                IsVisible="False">
                             <ContentPresenter Name="PART_ContentPresenter"
                                               Margin="{TemplateBinding Padding}"
                                               IsVisible="{TemplateBinding IsExpanded}"
@@ -168,10 +148,9 @@
     <ControlTheme x:Key="{x:Type settingsExpander:SettingsExpander}" TargetType="settingsExpander:SettingsExpander">
         <Setter Property="Background" Value="Transparent" />
 
-        <Setter Property="Margin" Value="3,0,3,0" />
         <Setter Property="Padding" Value="{DynamicResource SettingsExpanderPadding}" />
         <Setter Property="MinHeight" Value="{DynamicResource SettingsExpanderMinHeight}" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="6" />
         <Setter Property="ItemsPanel">
             <ItemsPanelTemplate>
                 <StackPanel Spacing="1" />
@@ -191,7 +170,7 @@
                                                                ActionIconSource="{TemplateBinding ActionIconSource}"
                                                                Footer="{TemplateBinding Footer}"
                                                                FooterTemplate="{TemplateBinding FooterTemplate}"
-                                                               Padding="{DynamicResource SettingsExpanderPadding}"
+                                                               Padding="{TemplateBinding Padding}"
                                                                Background="Transparent"
                                                                CornerRadius="{TemplateBinding CornerRadius}"
                                                                Name="ContentHost" />

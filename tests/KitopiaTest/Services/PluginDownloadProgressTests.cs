@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -12,6 +15,7 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.UI.UiControls.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
 using Kitopia.Desktop.Pages;
+using Kitopia.Feature.Localization;
 using PluginCore;
 using Rect = Avalonia.Rect;
 
@@ -24,17 +28,19 @@ public sealed class PluginDownloadProgressTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    [DataRow(480, false)]
-    [DataRow(900, false)]
-    [DataRow(480, true)]
-    [DataRow(900, true)]
-    public async Task MarketPluginCard_DownloadProgress_StaysInsideCardAndSeparatesStatusText(int width, bool dark)
+    [DataRow(480, 1, false)]
+    [DataRow(900, 2, false)]
+    [DataRow(480, 1, true)]
+    [DataRow(900, 2, true)]
+    [DataRow(1200, 3, false)]
+    [DataRow(1500, 4, true)]
+    public async Task MarketPluginCard_DownloadProgress_StaysInsideCardAndSeparatesStatusText(int width, int columns, bool dark)
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
         await session.Dispatch(() =>
         {
             var items = new List<PluginInfoUiHelper>();
-            for (var index = 0; index < 2; index++)
+            for (var index = 0; index < Math.Max(2, columns); index++)
             {
                 var online = new OnlinePluginInfo
                 {
@@ -55,14 +61,22 @@ public sealed class PluginDownloadProgressTests
             }
             var progress = new PluginDownloadProgress(items[0].PluginBaseInfo, "1.0.0", 55, 100);
             PluginManager.ReportDownloadProgress(progress);
-            var templateSource = new MarketPage().FindControl<ItemsControl>("PluginCards")!;
-            var cards = new ItemsControl { ItemsSource = items, ItemTemplate = templateSource.ItemTemplate, ItemsPanel = templateSource.ItemsPanel };
+            var page = new MarketPage();
+            // Populate the toolbar without creating the market VM, which starts a network request.
+            var tabs = page.GetLogicalDescendants().OfType<TabStrip>().Single();
+            tabs.ItemsSource = new[] { Lang.Get("lang.kitopia.plugins"), Lang.Get("lang.kitopia.scenarios"), Lang.Get("lang.kitopia.my_scenarios") };
+            tabs.SelectedIndex = 0;
+            var platform = page.GetLogicalDescendants().OfType<ComboBox>().Single();
+            platform.ItemsSource = new[] { new Kitopia.Desktop.Features.ViewModel.Pages.PlatformOption(Lang.Get("lang.kitopia.all_platforms"), "") };
+            platform.SelectedIndex = 0;
+            var cards = page.FindControl<ItemsControl>("PluginCards")!;
+            cards.ItemsSource = items;
             var window = new Window
             {
-                Width = width, Height = width < 800 ? 540 : 300,
+                Width = width, Height = columns == 1 ? 760 : 500,
                 RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light,
                 Background = new SolidColorBrush(Color.Parse(dark ? "#181818" : "#F5F6F8")),
-                Content = new Border { Padding = new Thickness(20), Child = cards }
+                Content = page
             };
             try
             {
@@ -75,12 +89,29 @@ public sealed class PluginDownloadProgressTests
                 frame.Save(screenshot);
                 TestContext.AddResultFile(screenshot);
 
+                var search = page.GetLogicalDescendants().OfType<TextBox>().Single(t => t.IsEffectivelyVisible);
+                var tabBounds = new Rect(tabs.TranslatePoint(default, page)!.Value, tabs.Bounds.Size);
+                var searchBounds = new Rect(search.TranslatePoint(default, page)!.Value, search.Bounds.Size);
+                var filterBounds = new Rect(platform.TranslatePoint(default, page)!.Value, platform.Bounds.Size);
+                Assert.IsTrue(searchBounds.Width > 160 && filterBounds.Width >= 200);
+                Assert.IsFalse(tabBounds.Intersects(searchBounds) || tabBounds.Intersects(filterBounds) || searchBounds.Intersects(filterBounds));
+                var pluginCards = cards.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "MarketPluginCard").ToArray();
+                Assert.AreEqual(items.Count, pluginCards.Length);
+                Assert.AreEqual(columns, pluginCards.Select(b => b.TranslatePoint(default, cards)!.Value.X).Distinct().Count());
+                foreach (var pluginCard in pluginCards)
+                {
+                    var bounds = new Rect(pluginCard.TranslatePoint(default, page)!.Value, pluginCard.Bounds.Size);
+                    Assert.IsTrue(new Rect(page.Bounds.Size).Contains(bounds), $"Card {bounds} exceeds page {page.Bounds.Size}.");
+                    Assert.AreEqual((cards.Bounds.Width - (columns - 1) * 12) / columns, bounds.Width, 1d);
+                }
+
                 var bar = cards.GetVisualDescendants().OfType<ProgressBar>().Single(control => control.IsEffectivelyVisible);
-                var card = bar.GetVisualAncestors().OfType<Border>().First(control => control.Width == 390);
+                var card = bar.GetVisualAncestors().OfType<Border>().Single(control => control.Name == "MarketPluginCard");
+                Assert.AreSame(items[0], card.DataContext);
                 Assert.AreEqual(0.35, card.Background!.Opacity);
                 var barBounds = new Rect(bar.TranslatePoint(default, card)!.Value, bar.Bounds.Size);
                 Assert.IsTrue(new Rect(card.Bounds.Size).Contains(barBounds), $"Progress bounds {barBounds} exceed card bounds {card.Bounds.Size}; MinWidth={bar.MinWidth}.");
-                Assert.IsTrue(bar.Bounds.Height <= 4);
+                Assert.IsTrue(bar.Bounds.Width > 0 && bar.Bounds.Height is > 0 and <= 4);
                 var status = card.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Text == "下载中 55%");
                 var statusBounds = new Rect(status.TranslatePoint(default, card)!.Value, status.Bounds.Size);
                 Assert.IsFalse(statusBounds.Intersects(barBounds), "Status text must not overlay the progress track.");
@@ -92,6 +123,9 @@ public sealed class PluginDownloadProgressTests
                 var version = card.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Text == items[0].VersionAndDateText);
                 var versionBounds = new Rect(version.TranslatePoint(default, card)!.Value, version.Bounds.Size);
                 Assert.AreEqual(versionBounds.Top, countBounds.Top);
+                Assert.IsTrue(versionBounds.Right <= countBounds.Left);
+                Assert.IsTrue(new Rect(card.Bounds.Size).Contains(versionBounds));
+                Assert.IsTrue(new Rect(card.Bounds.Size).Contains(authorBounds));
                 Assert.IsTrue(countBounds.Bottom <= Math.Min(authorBounds.Top, statusBounds.Top));
                 Assert.IsTrue(new Rect(card.Bounds.Size).Contains(countBounds));
                 Assert.IsTrue(new Rect(card.Bounds.Size).Contains(statusBounds));
@@ -107,7 +141,10 @@ public sealed class PluginDownloadProgressTests
                     PluginManager.ReportDownloadProgress(next);
                     Dispatcher.UIThread.RunJobs();
                     Assert.AreEqual(barBounds, new Rect(bar.TranslatePoint(default, card)!.Value, bar.Bounds.Size));
-                    Assert.IsTrue(new Rect(card.Bounds.Size).Contains(new Rect(status.TranslatePoint(default, card)!.Value, status.Bounds.Size)));
+                    var nextStatusBounds = new Rect(status.TranslatePoint(default, card)!.Value, status.Bounds.Size);
+                    Assert.IsTrue(new Rect(card.Bounds.Size).Contains(nextStatusBounds));
+                    Assert.IsFalse(nextStatusBounds.Intersects(barBounds));
+                    Assert.IsFalse(nextStatusBounds.Intersects(authorBounds));
                 }
             }
             finally
@@ -183,6 +220,92 @@ public sealed class PluginDownloadProgressTests
     }
 
     [TestMethod]
+    [DataRow(400, 1, false)]
+    [DataRow(900, 2, false)]
+    [DataRow(900, 2, true)]
+    [DataRow(1200, 3, false)]
+    [DataRow(1500, 4, true)]
+    public async Task PluginManagerPage_ResizesCardsAndKeepsDownloadAndFailureActionsSeparate(int width, int columns, bool dark)
+    {
+        var screenshot = Path.Combine(TestContext.TestRunResultsDirectory!, $"plugin-manager-{width}-{dark}.png");
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(() =>
+        {
+            var installed = new[]
+            {
+                new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "capture", Name = "Capture Tools",
+                    Version = "1.4.0", Description = "截图标注、长截图与录屏工具。",
+                    OptionalDependencies = new() { ["kitopiaffmpeg"] = "[1.0.0,2.0.0)" } } },
+                new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "index", Name = "文档索引与全文搜索",
+                    Version = "2.0.1", Description = "检索本地文档内容，在搜索窗口中快速定位匹配项。" } },
+                new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "translate", Name = "Translate",
+                    Version = "1.2.3", Description = "翻译选中的文本。" }, LoadFailed = true, LoadFailedReason = "缺少语言资源。" }
+            };
+            var progress = new PluginDownloadProgress(new PluginBaseInfo { NameSign = "media", Name = "Media Tools",
+                Version = "1.1.0", Description = "视频转换、音频提取与文件压缩。" }, "1.1.0", 62, 100);
+            var field = typeof(PluginManager).GetField("AllPluginInfos", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            var previous = field.GetValue(null);
+            var window = new Window { Width = width, Height = columns == 1 ? 1000 : 560,
+                RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light,
+                Background = new SolidColorBrush(Color.Parse(dark ? "#181818" : "#F5F6F8")) };
+            PluginManagerPageViewModel? manager = null;
+            try
+            {
+                field.SetValue(null, installed);
+                PluginManager.ReportDownloadProgress(progress);
+                manager = new PluginManagerPageViewModel();
+                foreach (var item in manager.Items)
+                {
+                    item.OnlinePluginInfo = new OnlinePluginInfo
+                    {
+                        AvailablePlatforms = ["win-x64", "win-arm64"], AverageRating = 4.8,
+                        RatingCount = item.PluginBaseInfo.NameSign == "capture" ? 27 : 0
+                    };
+                    item.AuthorName = "Kitopia";
+                    item.Icon = new WriteableBitmap(new PixelSize(1, 1), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    item.AuthorAvatar = new WriteableBitmap(new PixelSize(1, 1), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    item.CanUpdate = item.PluginBaseInfo.NameSign == "capture";
+                    item.CanUpdateVersion = "1.5.0";
+                }
+                var page = new PluginManagerPage { DataContext = manager };
+                window.Content = page;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                using var frame = window.CaptureRenderedFrame();
+                Assert.IsNotNull(frame);
+                frame.Save(screenshot, PngBitmapEncoderOptions.Default);
+
+                var cards = page.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "PluginCard").ToArray();
+                Assert.AreEqual(4, cards.Length);
+                Assert.AreEqual(columns, cards.Select(card => card.TranslatePoint(default, page)!.Value.X).Distinct().Count());
+                foreach (var card in cards)
+                {
+                    Assert.IsTrue(new Rect(page.Bounds.Size).Contains(new Rect(card.TranslatePoint(default, page)!.Value, card.Bounds.Size)));
+                    var item = (PluginInfoUiHelper)card.DataContext!;
+                    var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                    Assert.AreEqual(item.CanRemove, buttons.Any(b => b.Command == manager.DeleteCommand));
+                    Assert.AreEqual(item.CanUpdate == true, buttons.Any(b => b.Command == manager.UpdateCommand));
+                    Assert.AreEqual(item.CanSwitch && item.PluginLocalInfo?.LoadFailed != true, buttons.Any(b => b.Command == manager.SwitchCommand));
+                    Assert.AreEqual(item.IsDownloading, card.GetVisualDescendants().OfType<ProgressBar>().Any(b => b.IsEffectivelyVisible));
+                }
+            }
+            finally
+            {
+                window.Close();
+                if (manager is not null)
+                {
+                    WeakReferenceMessenger.Default.UnregisterAll(manager);
+                    foreach (var item in manager.Items) item.Dispose();
+                }
+                field.SetValue(null, previous);
+                PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
+            }
+        }, CancellationToken.None);
+        TestContext.AddResultFile(screenshot);
+    }
+
+    [TestMethod]
     public async Task PluginManagerPage_UninstalledDownload_ShowsProgressAndUpdatesUnknownSize()
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
@@ -241,10 +364,15 @@ public sealed class PluginDownloadProgressTests
                 Assert.IsTrue(unloadFailure.IsEffectivelyVisible);
                 Assert.IsFalse(loadFailure.IsEffectivelyVisible);
                 localInfo.UnloadFailed = false;
+                localInfo.LoadFailedReason = "Cannot load plugin\nMissing dependency\nRequired version: 2.0\nInstalled version: 1.0";
                 localInfo.LoadFailed = true;
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(unloadFailure.IsEffectivelyVisible);
                 Assert.IsTrue(loadFailure.IsEffectivelyVisible);
+                var reason = installedPage.GetVisualDescendants().OfType<SelectableTextBlock>()
+                    .Single(text => text.Text == localInfo.LoadFailedReason);
+                Assert.IsTrue(reason.IsEffectivelyVisible && reason.IsEffectivelyEnabled);
+                Assert.IsTrue(reason.TextLayout.TextLines.Count >= 4);
                 item.PluginLocalInfo = null;
 
                 item.Description = "Download test";
@@ -282,6 +410,93 @@ public sealed class PluginDownloadProgressTests
                 WeakReferenceMessenger.Default.UnregisterAll(viewModel);
                 foreach (var existing in viewModel.Items) existing.Dispose();
             }
+        }, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task PluginDetail_OverlaySizeFollowsHostNotLoadedContent()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
+        await session.Dispatch(async () =>
+        {
+            var host = new Ursa.Controls.OverlayDialogHost { HostId = "PluginDetailTest", IsAnimationDisabled = true };
+            var window = new Window { Width = 1280, Height = 840, Content = host };
+            using var item = new PluginInfoUiHelper
+            {
+                PluginBaseInfo = new PluginBaseInfo { Name = "Capture Tools", NameSign = "capture", Version = "1.0.0" },
+                Description = "截图和标注工具。", AuthorName = "Kitopia", IsLocal = false, VersionDetails = [],
+                AuthorAvatar = new WriteableBitmap(new PixelSize(1, 1), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul)
+            };
+            var model = new PluginDetailViewModel(item);
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var completion = Ursa.Controls.OverlayDialog.ShowCustomModal<PluginDetail, PluginDetailViewModel, object>(
+                    model, host.HostId, new Ursa.Controls.OverlayDialogOptions
+                    {
+                        CanLightDismiss = true, CanDragMove = false, IsCloseButtonVisible = false
+                    });
+                Dispatcher.UIThread.RunJobs();
+                var detail = host.GetVisualDescendants().OfType<PluginDetail>().Single();
+                var body = detail.GetVisualDescendants().OfType<ScrollViewer>().First();
+                Rect DialogBounds() => new(detail.TranslatePoint(default, host)!.Value, detail.Bounds.Size);
+                void Capture(string state)
+                {
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    using var frame = window.CaptureRenderedFrame();
+                    Assert.IsNotNull(frame);
+                    var path = Path.Combine(TestContext.TestRunResultsDirectory!, $"plugin-detail-{state}.png");
+                    frame.Save(path);
+                    TestContext.AddResultFile(path);
+                }
+
+                Capture("short");
+                var original = DialogBounds();
+                Assert.AreEqual(new Size(800, 600), original.Size);
+                Assert.AreEqual(host.Bounds.Size.Width / 2, original.Center.X, 1);
+                Assert.AreEqual(host.Bounds.Size.Height / 2, original.Center.Y, 1);
+
+                item.VersionDetails = Enumerable.Range(1, 12).Select(i => new VersionDetail
+                {
+                    Id = i, Version = $"1.0.{i}", Detail = "更新截图功能并改善兼容性。",
+                    AvailablePlatforms = [PluginNetworkService.GetCurrentRuntimeIdentifier()], CanDownload = true
+                }).ToList();
+                Dispatcher.UIThread.RunJobs();
+                Capture("versions");
+                Assert.AreEqual(original, DialogBounds());
+                Assert.IsTrue(body.Extent.Height > body.Viewport.Height);
+
+                window.Width = 480;
+                window.Height = 420;
+                Dispatcher.UIThread.RunJobs();
+                var compact = DialogBounds();
+                Assert.AreEqual(new Rect(host.Bounds.Size).Deflate(20), compact);
+                body.ScrollToEnd();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(body.Offset.Y > 0);
+                Assert.AreEqual(compact, DialogBounds());
+                Capture("compact");
+                window.Width = 1280;
+                window.Height = 840;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(original, DialogBounds());
+                window.Width = 480;
+                window.Height = 420;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(compact, DialogBounds());
+                var close = detail.FindControl<Button>("CloseButton")!;
+                var point = close.TranslatePoint(new Rect(close.Bounds.Size).Center, window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                await completion.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            finally
+            {
+                window.Close();
+            }
+            return true;
         }, CancellationToken.None);
     }
 

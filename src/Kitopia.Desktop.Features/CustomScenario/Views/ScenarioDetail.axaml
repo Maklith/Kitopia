@@ -3,306 +3,245 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:scenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels"
              xmlns:model="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Services"
-             xmlns:u="https://irihi.tech/ursa"
              x:Class="Kitopia.Desktop.Features.CustomScenario.Views.ScenarioDetail"
              x:DataType="scenario:ScenarioDetailViewModel"
-             Width="950" Height="720">
-    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground1}" ClipToBounds="True">
-        <Grid RowDefinitions="Auto,*">
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="24,14,20,10">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_details'}" FontSize="16" FontWeight="SemiBold"
-                           Foreground="{DynamicResource SemiColorText0}" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Theme="{DynamicResource BorderlessButton}"
-                        Command="{Binding CloseCommand}" Width="28" Height="28" Padding="0"
-                        CornerRadius="6" FontSize="14" Foreground="{DynamicResource SemiColorText2}"
-                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                        Cursor="Hand" ToolTip.Tip="{DynamicResource 'lang.kitopia.close'}" Content="✕">
-                    <Button.Styles>
-                        <Style Selector="Button /template/ ContentPresenter">
-                            <Setter Property="Transitions">
-                                <Transitions>
-                                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                                </Transitions>
-                            </Setter>
-                        </Style>
-                        <Style Selector="Button:pointerover /template/ ContentPresenter">
-                            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
-                        </Style>
-                        <Style Selector="Button:pressed /template/ ContentPresenter">
-                            <Setter Property="Background" Value="{DynamicResource SemiColorFill2}" />
-                        </Style>
-                    </Button.Styles>
-                </Button>
-            </Grid>
+             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+             MaxWidth="950" MaxHeight="720">
+    <UserControl.Styles>
+        <Style Selector="ItemsControl.tags:empty">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="TextBlock.meta">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
 
+    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground1}" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+            <Border Theme="{DynamicResource KitopiaCardHeader}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.scenario_details}" />
+                    <Button Grid.Column="1" Theme="{DynamicResource BorderlessButton}" Command="{Binding CloseCommand}"
+                            Width="28" Height="28" MinHeight="0" Padding="0" CornerRadius="6" Content="✕"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="{DynamicResource lang.kitopia.close}" ToolTip.Tip="{DynamicResource lang.kitopia.close}" />
+                </Grid>
+            </Border>
             <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="16" Margin="24,4,24,20" Classes="kitopia-enter-up">
-                    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground0}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
-                            Padding="24">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="20">
-                            <Border Grid.Column="0" Width="72" Height="72" CornerRadius="12"
-                                    Background="{DynamicResource KitopiaAvatarBackground}" VerticalAlignment="Top">
-                                <TextBlock Text="S" FontSize="30" FontWeight="Bold"
-                                           Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <StackPanel Margin="{DynamicResource KitopiaPageMargin}" Spacing="12" Classes="kitopia-enter-up">
+                    <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
+                        <Border Width="72" Height="72" CornerRadius="12" Background="{DynamicResource KitopiaAvatarBackground}" VerticalAlignment="Top">
+                            <TextBlock Text="S" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource KitopiaAvatarForeground}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                            <WrapPanel ItemSpacing="10" LineSpacing="4">
+                                <TextBlock Classes="heading" FontSize="18" Text="{Binding Scenario.Name}" />
+                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.public_scenario}" IsVisible="{Binding Scenario.IsPublic}"
+                                           Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.pending_review}" IsVisible="{Binding Scenario.IsPendingPublication}"
+                                           Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.private_scenario}" IsVisible="{Binding Scenario.IsPrivate}" />
+                            </WrapPanel>
+                            <TextBlock Classes="meta" Text="{Binding Scenario.SourceUuid}" />
+                            <Grid ColumnDefinitions="22,Auto,*" ColumnSpacing="6">
+                                <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource KitopiaAvatarBackground}">
+                                    <TextBlock Text="{Binding Scenario.AuthorInitial}" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Grid.Column="1" Classes="meta" Text="{DynamicResource lang.kitopia.author}" />
+                                <TextBlock Grid.Column="2" Text="{Binding Scenario.Author}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="{Binding Scenario.DescriptionDisplay}" TextWrapping="Wrap" FontSize="13" />
+                    <WrapPanel ItemSpacing="20" LineSpacing="6">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.latest_version}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Scenario.LastVersion, FallbackValue=—, TargetNullValue=—}" FontSize="13" TextWrapping="Wrap" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.downloads}" />
+                            <TextBlock Text="{Binding Scenario.DownloadCounts}" FontSize="13" />
+                        </StackPanel>
+                        <WrapPanel ItemSpacing="4" LineSpacing="2">
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.rating}" />
+                            <TextBlock Classes="meta" Text="★" Foreground="{DynamicResource KitopiaBadgeWarningForeground}" IsVisible="{Binding Scenario.HasRatings}" />
+                            <TextBlock Classes="meta" Text="☆" IsVisible="{Binding !Scenario.HasRatings}" />
+                            <TextBlock Text="{Binding Scenario.RatingScoreText, FallbackValue=—}" FontSize="13" IsVisible="{Binding Scenario.HasRatings}" />
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.no_ratings}" IsVisible="{Binding !Scenario.HasRatings}" />
+                            <TextBlock Classes="meta" Text="{lang:Lang 'lang.kitopia.value_ratings', Value={Binding Scenario.RatingCount}}"
+                                       IsVisible="{Binding Scenario.HasRatings}" />
+                        </WrapPanel>
+                    </WrapPanel>
+                    <ItemsControl Classes="tags" ItemsSource="{Binding Scenario.Tags}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="4" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Classes="meta" Text="{Binding StringFormat='#{0}'}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <WrapPanel IsVisible="{Binding CanManage}" ItemSpacing="8" LineSpacing="6">
+                        <Button Content="{DynamicResource lang.kitopia.publish_version}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                Command="{Binding UploadVersionCommand}" />
+                        <Button Content="{DynamicResource lang.kitopia.edit_information}" Theme="{DynamicResource KitopiaStandardButton}"
+                                Command="{Binding EditInformationCommand}" />
+                        <Button Content="{Binding Scenario.ReviewActionText}" IsVisible="{Binding HasPendingInformationReview}"
+                                Theme="{DynamicResource KitopiaStandardButton}" Command="{Binding CancelInformationReviewCommand}" />
+                    </WrapPanel>
+
+                    <Border Theme="{DynamicResource KitopiaSection}" IsVisible="{Binding HasCompatibility}">
+                        <StackPanel>
+                            <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                <WrapPanel ItemSpacing="10" LineSpacing="4">
+                                    <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.scenario_compatibility}" />
+                                    <TextBlock Classes="meta" Text="{Binding CompatibilityRelease.DisplayVersion}" />
+                                    <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenario_compatibility_compatible}"
+                                               Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" IsVisible="{Binding Compatibility.IsCompatible}" />
+                                    <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenario_compatibility_incompatible}"
+                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" IsVisible="{Binding !Compatibility.IsCompatible}" />
+                                </WrapPanel>
                             </Border>
-                            <StackPanel Grid.Column="1" Spacing="9" VerticalAlignment="Top">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <TextBlock Text="{Binding Scenario.Name}" FontSize="22" FontWeight="Bold"
-                                               Foreground="{DynamicResource SemiColorText0}" TextWrapping="Wrap" />
-                                    <Border CornerRadius="999" Padding="10,3" Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                            IsVisible="{Binding Scenario.IsPublic}">
-                                        <TextBlock Text="{DynamicResource 'lang.kitopia.public_scenario'}" FontSize="12" Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
-                                    </Border>
-                                    <Border CornerRadius="999" Padding="10,3" Background="{DynamicResource KitopiaBadgeCurrentBackground}"
-                                            IsVisible="{Binding Scenario.IsPendingPublication}">
-                                        <TextBlock Text="{DynamicResource 'lang.kitopia.pending_review'}" FontSize="12" Foreground="{DynamicResource KitopiaBadgeCurrentForeground}" />
-                                    </Border>
-                                    <Border CornerRadius="999" Padding="10,3" Background="{DynamicResource KitopiaBadgeNeutralBackground}"
-                                            IsVisible="{Binding Scenario.IsPrivate}">
-                                        <TextBlock Text="{DynamicResource 'lang.kitopia.private_scenario'}" FontSize="12" Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
-                                    </Border>
+                            <StackPanel Margin="14,10" Spacing="8">
+                                <TextBlock Text="{Binding Compatibility.Message}" FontSize="13" TextWrapping="Wrap" />
+                                <StackPanel IsVisible="{Binding HasCompatibilityDependencies}" Spacing="4">
+                                    <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenario_compatibility_requirements}" FontWeight="SemiBold" />
+                                    <ItemsControl ItemsSource="{Binding Compatibility.Dependencies}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                                    <TextBlock Classes="meta" Text="{Binding Key}" />
+                                                    <TextBlock Grid.Column="1" Classes="meta" Text="{Binding Value}" TextAlignment="Right" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
-                                <TextBlock Text="{Binding Scenario.SourceUuid}" FontSize="12"
-                                           Foreground="{DynamicResource SemiColorText2}" TextTrimming="CharacterEllipsis" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource KitopiaAvatarBackground}">
-                                        <TextBlock Text="{Binding Scenario.AuthorInitial}" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource KitopiaAvatarForeground}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Scenario.Author}" FontSize="13" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource SemiColorText0}" />
-                                        <TextBlock Text="{DynamicResource 'lang.kitopia.author'}" FontSize="11" Foreground="{DynamicResource SemiColorText2}" />
-                                    </StackPanel>
-                                </StackPanel>
-                                <TextBlock Text="{Binding Scenario.DescriptionDisplay}" TextWrapping="Wrap"
-                                           FontSize="13" LineHeight="20" Foreground="{DynamicResource SemiColorText1}" />
-                                <ItemsControl ItemsSource="{Binding Scenario.Tags}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
+                                <WrapPanel ItemSpacing="8" LineSpacing="6" HorizontalAlignment="Right">
+                                    <Button Content="{DynamicResource lang.kitopia.cancel}" Theme="{DynamicResource KitopiaStandardButton}"
+                                            Command="{Binding ClearCompatibilityCommand}" IsEnabled="{Binding !IsCompatibilityBusy}" />
+                                    <Button Content="{DynamicResource lang.kitopia.scenario_compatibility_repair}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                            Command="{Binding RepairCompatibilityCommand}" IsVisible="{Binding CanRepairCompatibility}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Theme="{DynamicResource KitopiaSection}">
+                        <StackPanel>
+                            <Border Theme="{DynamicResource KitopiaCardHeader}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.all_versions_and_review_history}" />
+                                    <TextBlock Grid.Column="1" Classes="meta" Text="{lang:Lang 'lang.kitopia.value_versions', Value={Binding Releases.Count}}" />
+                                </Grid>
+                            </Border>
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.loading}" IsVisible="{Binding IsLoading}" Margin="14,10" />
+                            <StackPanel IsVisible="{Binding !IsLoading}">
+                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.no_version_history}" IsVisible="{Binding !HasReleases}" Margin="14,10" />
+                                <ItemsControl ItemsSource="{Binding Releases}">
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="x:String">
-                                            <Border Background="{DynamicResource KitopiaBadgeTagBackground}" CornerRadius="4" Padding="7,2">
-                                                <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeTagForeground}" />
+                                        <DataTemplate x:DataType="model:ScenarioRelease">
+                                            <Border Padding="14,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource KitopiaCardBorderBrush}">
+                                                <StackPanel Spacing="6">
+                                                    <WrapPanel ItemSpacing="8" LineSpacing="4">
+                                                        <TextBlock Classes="heading" Text="{Binding DisplayVersion}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.draft}" IsVisible="{Binding IsDraft}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.published}" IsVisible="{Binding IsPublished}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.withdrawn}" IsVisible="{Binding IsWithdrawn}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.pending_review}" IsVisible="{Binding IsPendingReview}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.rejected}" IsVisible="{Binding IsRejected}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                        <TextBlock Classes="meta" FontWeight="SemiBold" Text="{DynamicResource lang.kitopia.current_version}" IsVisible="{Binding IsCurrent}" />
+                                                        <TextBlock Classes="meta" FontWeight="SemiBold" Text="{DynamicResource lang.kitopia.scenarios.recommended}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" IsVisible="{Binding IsRecommended}" />
+                                                        <TextBlock Classes="meta" Text="{Binding CreateTimeText}" />
+                                                    </WrapPanel>
+                                                    <StackPanel Spacing="4" IsVisible="{Binding HasCandidateDetail}">
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.published_release_notes}" />
+                                                        <TextBlock Text="{lang:Lang Value={Binding Detail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="13" />
+                                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.candidate_release_notes_pending_review}"
+                                                                   Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                                        <TextBlock Text="{lang:Lang Value={Binding CandidateDetail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="13" />
+                                                    </StackPanel>
+                                                    <TextBlock Text="{lang:Lang Value={Binding Detail}, FallbackKey='lang.kitopia.no_release_notes'}"
+                                                               TextWrapping="Wrap" FontSize="13" IsVisible="{Binding !HasCandidateDetail}" />
+                                                    <TextBlock Classes="meta" Text="{Binding DependencyStatus}" IsVisible="{Binding !HasRequirements}" />
+                                                    <Expander Header="{Binding DependencyStatus}" IsVisible="{Binding HasRequirements}" HorizontalAlignment="Stretch">
+                                                        <TextBlock Classes="meta" Text="{Binding DependencySummary.Details}" />
+                                                    </Expander>
+                                                    <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                                        <Button Content="{DynamicResource lang.kitopia.import_into_kitopia}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                                                IsVisible="{Binding CanDownload}" CommandParameter="{Binding}"
+                                                                Command="{Binding $parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).ImportReleaseCommand}" />
+                                                        <Button Content="{DynamicResource lang.kitopia.edit_version_details}" Theme="{DynamicResource KitopiaStandardButton}"
+                                                                IsVisible="{Binding CanEdit}" CommandParameter="{Binding}"
+                                                                Command="{Binding $parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).EditReleaseDetailCommand}" />
+                                                        <Button Content="{DynamicResource lang.kitopia.cancel_review}" Theme="{DynamicResource KitopiaStandardButton}"
+                                                                IsVisible="{Binding CanCancelReview}" CommandParameter="{Binding}"
+                                                                Command="{Binding $parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).CancelReleaseReviewCommand}" />
+                                                        <Button Content="{DynamicResource lang.kitopia.withdraw_this_version}" Theme="{DynamicResource KitopiaDangerOutlineButton}"
+                                                                IsVisible="{Binding CanWithdraw}" CommandParameter="{Binding}"
+                                                                Command="{Binding $parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).WithdrawReleaseCommand}" />
+                                                    </WrapPanel>
+                                                    <Expander Header="{Binding ReviewHistoryText}" IsVisible="{Binding HasReviewHistory}" HorizontalAlignment="Stretch">
+                                                        <ItemsControl ItemsSource="{Binding Reviews}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="model:ScenarioReleaseReview">
+                                                                    <StackPanel Spacing="4" Margin="0,4">
+                                                                        <WrapPanel ItemSpacing="8" LineSpacing="4">
+                                                                            <TextBlock Classes="meta" Text="{Binding StatusText}" FontWeight="SemiBold" />
+                                                                            <TextBlock Classes="meta" Text="{Binding CreateTimeText}" />
+                                                                        </WrapPanel>
+                                                                        <TextBlock Classes="meta" Text="{Binding Detail}"
+                                                                                   IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                                        <TextBlock Classes="meta" Text="{lang:Lang 'lang.kitopia.review_comment_value', Value={Binding ReviewComment}}"
+                                                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                                                                                   IsVisible="{Binding ReviewComment, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                                    </StackPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Expander>
+                                                </StackPanel>
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0" IsVisible="{Binding CanManage}">
-                                    <Button Content="{DynamicResource 'lang.kitopia.publish_version'}" Classes="Primary" CornerRadius="6" Command="{Binding UploadVersionCommand}" />
-                                    <Button Content="{DynamicResource 'lang.kitopia.edit_information'}" CornerRadius="6" Command="{Binding EditInformationCommand}" />
-                                    <Button Content="{Binding Scenario.ReviewActionText}" CornerRadius="6"
-                                            IsVisible="{Binding HasPendingInformationReview}"
-                                            Command="{Binding CancelInformationReviewCommand}" />
-                                </StackPanel>
                             </StackPanel>
-                            <StackPanel Grid.Column="2" Spacing="14" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,0,0,0">
-                                <StackPanel HorizontalAlignment="Right">
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.latest_version'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" />
-                                    <TextBlock Text="{Binding Scenario.LastVersion, FallbackValue=—}" FontSize="16" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" HorizontalAlignment="Right" Margin="0,2,0,0" />
-                                </StackPanel>
-                                <StackPanel HorizontalAlignment="Right">
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.downloads'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" />
-                                    <TextBlock Text="{Binding Scenario.DownloadCounts}" FontSize="16" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" HorizontalAlignment="Right" Margin="0,2,0,0" />
-                                </StackPanel>
-                                <StackPanel HorizontalAlignment="Right">
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.rating'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" />
-                                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" Margin="0,2,0,0">
-                                        <TextBlock Text="★" FontSize="13" Foreground="{DynamicResource SemiColorWarning}" IsVisible="{Binding Scenario.HasRatings}" />
-                                        <TextBlock Text="☆" FontSize="13" Foreground="{DynamicResource SemiColorText3}" IsVisible="{Binding !Scenario.HasRatings}" />
-                                        <TextBlock Text="{Binding Scenario.RatingScoreText, FallbackValue=—}" FontSize="16" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource SemiColorText0}" IsVisible="{Binding Scenario.HasRatings}" />
-                                        <TextBlock Text="—" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText2}"
-                                                   IsVisible="{Binding !Scenario.HasRatings}" />
-                                    </StackPanel>
-                                    <TextBlock Text="{lang:Lang &apos;lang.kitopia.value_ratings&apos;, Value={Binding Scenario.RatingCount}}" FontSize="11"
-                                               Foreground="{DynamicResource SemiColorText2}" HorizontalAlignment="Right" Margin="0,2,0,0" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorDanger}"
-                               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <Border IsVisible="{Binding HasCompatibility}" CornerRadius="12"
-                            Background="{DynamicResource SemiColorBackground0}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="16">
-                        <StackPanel Spacing="8">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_compatibility'}"
-                                               FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" />
-                                    <TextBlock Text="{Binding CompatibilityRelease.DisplayVersion}" FontSize="12"
-                                               Foreground="{DynamicResource SemiColorText2}" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{DynamicResource 'lang.kitopia.scenario_compatibility_compatible'}"
-                                           Foreground="{DynamicResource SemiColorSuccess}" FontWeight="SemiBold"
-                                           IsVisible="{Binding Compatibility.IsCompatible}" />
-                                <TextBlock Grid.Column="1" Text="{DynamicResource 'lang.kitopia.scenario_compatibility_incompatible'}"
-                                           Foreground="{DynamicResource SemiColorDanger}" FontWeight="SemiBold"
-                                           IsVisible="{Binding Compatibility.IsCompatible, Converter={x:Static BoolConverters.Not}}" />
-                            </Grid>
-                            <TextBlock Text="{Binding Compatibility.Message}" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource SemiColorText1}" />
-                            <StackPanel IsVisible="{Binding HasCompatibilityDependencies}" Spacing="4">
-                                <TextBlock Text="{DynamicResource 'lang.kitopia.scenario_compatibility_requirements'}"
-                                           FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText2}" />
-                                <ItemsControl ItemsSource="{Binding Compatibility.Dependencies}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                                <TextBlock Text="{Binding Key}" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText1}" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"
-                                                           Foreground="{DynamicResource SemiColorText0}" HorizontalAlignment="Right" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                <Button Content="{DynamicResource 'lang.kitopia.cancel'}" Command="{Binding ClearCompatibilityCommand}"
-                                        IsEnabled="{Binding !IsCompatibilityBusy}" />
-                                <Button Content="{DynamicResource 'lang.kitopia.scenario_compatibility_repair'}"
-                                        Classes="Primary" Command="{Binding RepairCompatibilityCommand}"
-                                        IsVisible="{Binding CanRepairCompatibility}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground0}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="24">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="{DynamicResource 'lang.kitopia.about_this_scenario'}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SemiColorText2}" />
-                            <TextBlock Text="{DynamicResource 'lang.kitopia.details'}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SemiColorText0}" />
-                            <TextBlock Text="{Binding Scenario.DescriptionDisplay}" TextWrapping="Wrap" LineHeight="22"
-                                       Foreground="{DynamicResource SemiColorText1}" Margin="0,6,0,0" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border IsVisible="{Binding HasEditingRelease}" CornerRadius="12"
-                            Classes="kitopia-enter-up"
-                            Background="{DynamicResource SemiColorBackground0}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="16">
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="{Binding EditingReleaseHeader}" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" />
-                            <TextBox Text="{Binding EditingDetail}" AcceptsReturn="True" TextWrapping="Wrap"
-                                     MinHeight="92" MaxHeight="180" MaxLength="2000" IsEnabled="{Binding !IsSaving}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                <Button Content="{DynamicResource 'lang.kitopia.cancel'}" Command="{Binding CancelEditReleaseDetailCommand}" IsEnabled="{Binding !IsSaving}" />
-                                <Button Content="{DynamicResource 'lang.kitopia.save_notes'}" Classes="Primary" Command="{Binding SaveReleaseDetailCommand}" IsEnabled="{Binding !IsSaving}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground0}"
-                            BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
-                            BoxShadow="{DynamicResource KitopiaCardBoxShadow}" Padding="24">
-                        <StackPanel Spacing="16">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel>
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.version_history'}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SemiColorText2}" />
-                                    <TextBlock Text="{DynamicResource 'lang.kitopia.all_versions_and_review_history'}" FontSize="18" FontWeight="Bold"
-                                               Foreground="{DynamicResource SemiColorText0}" Margin="0,2,0,0" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{lang:Lang &apos;lang.kitopia.value_versions&apos;, Value={Binding Releases.Count}}"
-                                           FontSize="13" Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Bottom" />
-                            </Grid>
-                            <TextBlock Text="{DynamicResource 'lang.kitopia.loading'}" IsVisible="{Binding IsLoading}" Foreground="{DynamicResource SemiColorText2}" />
-                            <ItemsControl ItemsSource="{Binding Releases}" IsVisible="{Binding !IsLoading}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="model:ScenarioRelease">
-                                        <Grid ColumnDefinitions="24,*" Margin="0,0,0,20">
-                                            <Panel Grid.Column="0">
-                                                <Border Width="2" Background="{DynamicResource SemiColorBorder}"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0,14,0,0" />
-                                                <Border Width="12" Height="12" CornerRadius="6" BorderBrush="{DynamicResource SemiColorBackground0}" BorderThickness="2"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                                                        Background="{DynamicResource SemiColorText2}" IsVisible="{Binding IsDraft}" />
-                                                <Border Width="12" Height="12" CornerRadius="6" BorderBrush="{DynamicResource SemiColorBackground0}" BorderThickness="2"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                                                        Background="{DynamicResource SemiColorText2}" IsVisible="{Binding IsWithdrawn}" />
-                                                <Border Width="12" Height="12" CornerRadius="6" BorderBrush="{DynamicResource SemiColorBackground0}" BorderThickness="2"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                                                        Background="{DynamicResource SemiColorSuccess}" IsVisible="{Binding IsPublished}" />
-                                                <Border Width="12" Height="12" CornerRadius="6" BorderBrush="{DynamicResource SemiColorBackground0}" BorderThickness="2"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                                                        Background="{DynamicResource SemiColorWarning}" IsVisible="{Binding IsPendingReview}" />
-                                                <Border Width="12" Height="12" CornerRadius="6" BorderBrush="{DynamicResource SemiColorBackground0}" BorderThickness="2"
-                                                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,4,0,0"
-                                                        Background="{DynamicResource SemiColorDanger}" IsVisible="{Binding IsRejected}" />
-                                            </Panel>
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="6">
-                                                <Grid ColumnDefinitions="*,Auto">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <TextBlock Text="{Binding DisplayVersion}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" />
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeSuccessBackground}" IsVisible="{Binding IsPublished}"><TextBlock Text="{DynamicResource 'lang.kitopia.published'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" /></Border>
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeCurrentBackground}" IsVisible="{Binding IsPendingReview}"><TextBlock Text="{DynamicResource 'lang.kitopia.pending_review'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeCurrentForeground}" /></Border>
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeNeutralBackground}" IsVisible="{Binding IsDraft}"><TextBlock Text="{DynamicResource 'lang.kitopia.draft'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" /></Border>
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeDangerBackground}" IsVisible="{Binding IsRejected}"><TextBlock Text="{DynamicResource 'lang.kitopia.rejected'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" /></Border>
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeNeutralBackground}" IsVisible="{Binding IsWithdrawn}"><TextBlock Text="{DynamicResource 'lang.kitopia.withdrawn'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" /></Border>
-                                                        <Border CornerRadius="999" Padding="8,2" Background="{DynamicResource KitopiaBadgeTagBackground}" IsVisible="{Binding IsCurrent}"><TextBlock Text="{DynamicResource 'lang.kitopia.current_version'}" FontSize="11" Foreground="{DynamicResource KitopiaBadgeTagForeground}" /></Border>
-                                                    </StackPanel>
-                                                    <TextBlock Grid.Column="1" Text="{Binding CreateTimeText}" FontSize="11" Foreground="{DynamicResource SemiColorText2}" VerticalAlignment="Center" />
-                                                </Grid>
-                                                <Grid IsVisible="{Binding HasCandidateDetail}" ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,4,0,0">
-                                                    <Border Grid.Column="0" BorderBrush="{DynamicResource SemiColorBorder}" BorderThickness="1" CornerRadius="6" Padding="10"><StackPanel><TextBlock Text="{DynamicResource 'lang.kitopia.published_release_notes'}" FontSize="11" Foreground="{DynamicResource SemiColorText2}" /><TextBlock Text="{lang:Lang Value={Binding Detail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SemiColorText1}" Margin="0,4,0,0" /></StackPanel></Border>
-                                                    <Border Grid.Column="1" BorderBrush="{DynamicResource KitopiaBadgeTagForeground}" BorderThickness="1" CornerRadius="6" Padding="10" Background="{DynamicResource KitopiaBadgeTagBackground}"><StackPanel><TextBlock Text="{DynamicResource 'lang.kitopia.candidate_release_notes_pending_review'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource KitopiaBadgeTagForeground}" /><TextBlock Text="{lang:Lang Value={Binding CandidateDetail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SemiColorText1}" Margin="0,4,0,0" /></StackPanel></Border>
-                                                </Grid>
-                                                <TextBlock Text="{lang:Lang Value={Binding Detail}, FallbackKey='lang.kitopia.no_release_notes'}" TextWrapping="Wrap" FontSize="13" LineHeight="20"
-                                                           Foreground="{DynamicResource SemiColorText1}" Margin="0,4,0,6" IsVisible="{Binding !HasCandidateDetail}" />
-                                                <TextBlock IsVisible="{Binding IsRecommended}" FontWeight="SemiBold" FontSize="12"
-                                                           Foreground="{DynamicResource SemiColorSuccess}" Text="{DynamicResource 'lang.kitopia.scenarios.recommended'}" />
-                                                <TextBlock Text="{Binding DependencyStatus}" IsVisible="{Binding !HasRequirements}"
-                                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-                                                <Expander Header="{Binding DependencyStatus}" IsVisible="{Binding HasRequirements}" HorizontalAlignment="Stretch">
-                                                    <TextBlock Text="{Binding DependencySummary.Details}" TextWrapping="Wrap" FontSize="12"
-                                                               Foreground="{DynamicResource SemiColorText1}" />
-                                                </Expander>
-                                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                                                    <Button Content="{DynamicResource 'lang.kitopia.import_into_kitopia'}" Classes="Primary" CornerRadius="6" IsVisible="{Binding CanDownload}"
-                                                            Command="{Binding Path=$parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).ImportReleaseCommand}" CommandParameter="{Binding .}" />
-                                                    <Button Content="{DynamicResource 'lang.kitopia.edit_version_details'}" CornerRadius="6" IsVisible="{Binding CanEdit}"
-                                                            Command="{Binding Path=$parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).EditReleaseDetailCommand}" CommandParameter="{Binding .}" />
-                                                    <Button Content="{DynamicResource 'lang.kitopia.cancel_review'}" CornerRadius="6" IsVisible="{Binding CanCancelReview}"
-                                                            Command="{Binding Path=$parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).CancelReleaseReviewCommand}" CommandParameter="{Binding .}" />
-                                                    <Button Content="{DynamicResource 'lang.kitopia.withdraw_this_version'}" Theme="{DynamicResource KitopiaDangerOutlineButton}" IsVisible="{Binding CanWithdraw}"
-                                                            Command="{Binding Path=$parent[UserControl].((scenario:ScenarioDetailViewModel)DataContext).WithdrawReleaseCommand}" CommandParameter="{Binding .}" />
-                                                </StackPanel>
-                                                <Expander Header="{Binding ReviewHistoryText}" IsVisible="{Binding HasReviewHistory}" Margin="0,3,0,0">
-                                                    <ItemsControl ItemsSource="{Binding Reviews}" Margin="0,5,0,0">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="model:ScenarioReleaseReview">
-                                                                <Border BorderBrush="{DynamicResource SemiColorBorder}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,3,0,0">
-                                                                    <StackPanel Spacing="3">
-                                                                        <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText1}" /><TextBlock Text="{Binding CreateTimeText}" FontSize="11" Foreground="{DynamicResource SemiColorText2}" /></StackPanel>
-                                                                        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SemiColorText1}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                                                        <TextBlock Text="{lang:Lang &apos;lang.kitopia.review_comment_value&apos;, Value={Binding ReviewComment}}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SemiColorDanger}" IsVisible="{Binding ReviewComment, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                                                    </StackPanel>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </Expander>
-                                            </StackPanel>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock Text="{DynamicResource 'lang.kitopia.no_version_history'}" IsVisible="{Binding HasReleases, Converter={x:Static BoolConverters.Not}}"
-                                       Foreground="{DynamicResource SemiColorText2}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
+            <ScrollViewer Grid.Row="2" MaxHeight="88" HorizontalScrollBarVisibility="Disabled"
+                          IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Margin="20,8" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+            </ScrollViewer>
+            <Border Grid.Row="3" Theme="{DynamicResource KitopiaCardFooter}" IsVisible="{Binding HasEditingRelease}">
+                <StackPanel Spacing="8">
+                    <TextBlock Classes="heading" Text="{Binding EditingReleaseHeader}" />
+                    <TextBox Text="{Binding EditingDetail}" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="{Binding EditingReleaseHeader}"
+                             MinHeight="92" MaxHeight="180" MaxLength="2000" IsEnabled="{Binding !IsSaving}" />
+                    <WrapPanel ItemSpacing="8" LineSpacing="6" HorizontalAlignment="Right">
+                        <Button Content="{DynamicResource lang.kitopia.cancel}" Theme="{DynamicResource KitopiaStandardButton}"
+                                Command="{Binding CancelEditReleaseDetailCommand}" IsEnabled="{Binding !IsSaving}" />
+                        <Button Content="{DynamicResource lang.kitopia.save_notes}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                Command="{Binding SaveReleaseDetailCommand}" IsEnabled="{Binding !IsSaving}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </UserControl>

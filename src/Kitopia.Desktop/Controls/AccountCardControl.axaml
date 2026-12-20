@@ -7,173 +7,92 @@
              mc:Ignorable="d" d:DesignWidth="700" d:DesignHeight="60"
              x:DataType="vm:AccountCardViewModel"
              x:Class="Kitopia.Desktop.Controls.AccountCardControl">
-
-    <Border Name="AccountCardBorder"
-            Background="{DynamicResource KSemiColorBackground4}"
-            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
-            BorderThickness="1"
-            BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
-            CornerRadius="12"
-            Padding="14,10">
-        <Border.Transitions>
-            <Transitions>
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
-            </Transitions>
-        </Border.Transitions>
-        <Border.Styles>
-            <Style Selector="Border#AccountCardBorder:pointerover">
-                <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
-                <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
+    <UserControl.Styles>
+        <Style Selector="Panel.account-actions">
+            <Setter Property="Grid.Column" Value="2" />
+            <Setter Property="Margin" Value="12,0,0,0" />
+        </Style>
+        <ContainerQuery Name="AccountStrip" Query="max-width: 540">
+            <Style Selector="Panel.account-actions">
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="Grid.ColumnSpan" Value="3" />
+                <Setter Property="Margin" Value="0,8,0,0" />
             </Style>
-        </Border.Styles>
-        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-            <!-- Left: Avatar -->
-            <Border Grid.Column="0"
-                    Width="32" Height="32"
-                    CornerRadius="16"
-                    ClipToBounds="True"
-                    BorderBrush="{DynamicResource SemiColorBorder}"
-                    BorderThickness="1"
+        </ContainerQuery>
+    </UserControl.Styles>
+
+    <Border Name="AccountCardBorder" Theme="{DynamicResource KitopiaSection}" Padding="14,8"
+            Container.Name="AccountStrip" Container.Sizing="Width">
+        <Grid ColumnDefinitions="32,*,Auto" RowDefinitions="Auto,Auto">
+            <Border Width="32" Height="32" VerticalAlignment="Center" CornerRadius="16" ClipToBounds="True"
                     Background="{DynamicResource KitopiaAvatarBackground}">
                 <Panel>
-                    <!-- Not Logged In Default Icon -->
-                    <controls:FontIcon Glyph="&#xf5be;"
-                                       FontSize="18"
-                                       Foreground="{DynamicResource SemiColorText2}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       IsVisible="{Binding !IsLoggedIn}" />
-
-                    <!-- Logged In Initial Placeholder -->
-                    <TextBlock Text="{Binding AvatarInitial}"
-                               FontSize="14"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource KitopiaAvatarForeground}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               IsVisible="{Binding IsLoggedIn}" />
-
-                    <!-- Logged In Image Avatar -->
-                    <Image Source="{Binding AvatarBitmap}"
-                           Width="32" Height="32"
-                           Stretch="UniformToFill"
+                    <controls:FontIcon Glyph="&#xf5be;" FontSize="18" Foreground="{DynamicResource SemiColorText1}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !IsLoggedIn}" />
+                    <TextBlock Text="{Binding AvatarInitial}" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource KitopiaAvatarForeground}" HorizontalAlignment="Center"
+                               VerticalAlignment="Center" IsVisible="{Binding IsLoggedIn}" />
+                    <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill"
                            IsVisible="{Binding AvatarBitmap, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 </Panel>
             </Border>
 
-            <!-- Center: Info Column -->
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <!-- Not Logged In State -->
-                <TextBlock IsVisible="{Binding !IsLoggedIn}"
-                               Text="{DynamicResource 'lang.kitopia.not_signed_in_to_kitopia'}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{DynamicResource 'lang.kitopia.sign_in_through_your_browser_to_sync_your_profile_and_manage_plugins'}"
-                               Foreground="{DynamicResource SemiColorText0}" />
-
-                <!-- Logged In State -->
+            <Panel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                <TextBlock IsVisible="{Binding !IsLoggedIn}" Text="{DynamicResource lang.kitopia.not_signed_in_to_kitopia}"
+                           ToolTip.Tip="{DynamicResource lang.kitopia.sign_in_through_your_browser_to_sync_your_profile_and_manage_plugins}"
+                           FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" TextWrapping="Wrap" />
                 <StackPanel Spacing="2" IsVisible="{Binding IsLoggedIn}">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding DisplayName}"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource SemiColorText0}"
-                                   VerticalAlignment="Center" />
-
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" HorizontalAlignment="Left">
+                        <TextBlock Text="{Binding DisplayName}" ToolTip.Tip="{Binding DisplayName}"
+                                   FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource SemiColorText0}" VerticalAlignment="Center" />
                         <Border Grid.Column="1" Background="{DynamicResource KitopiaBadgeSuccessBackground}"
-                                CornerRadius="4"
-                                Padding="6,1.5"
-                                VerticalAlignment="Center">
-                            <TextBlock Text="{Binding PrimaryRole}"
-                                       Foreground="{DynamicResource KitopiaBadgeSuccessForeground}"
-                                       FontSize="11"
-                                       FontWeight="Medium" />
+                                CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                IsVisible="{Binding PrimaryRole, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Text="{Binding PrimaryRole}" ToolTip.Tip="{Binding PrimaryRole}" MaxWidth="108"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource KitopiaBadgeSuccessForeground}"
+                                       FontSize="12" FontWeight="Medium" />
                         </Border>
                     </Grid>
-
-                    <TextBlock FontSize="11" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource SemiColorText2}">
+                    <TextBlock FontSize="12" FontWeight="Normal" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource SemiColorText1}" ToolTip.Tip="{Binding Email}">
                         <Run Text="@" /><Run Text="{Binding UserName}" /><Run Text="  ·  " /><Run Text="{Binding Email}" />
                     </TextBlock>
                 </StackPanel>
-            </StackPanel>
+            </Panel>
 
-            <!-- Right: Action Buttons -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <!-- Not Logged In Actions -->
+            <Panel Classes="account-actions" VerticalAlignment="Center">
                 <Panel IsVisible="{Binding !IsLoggedIn}">
-                    <!-- Normal Login Trigger -->
-                    <Button Theme="{DynamicResource SolidButton}" Classes="Primary"
-                            IsVisible="{Binding !IsLoggingIn}"
-                            Command="{Binding LoginCommand}"
-                            Height="30"
-                            CornerRadius="6"
-                            Padding="12,0"
-                            VerticalContentAlignment="Center"
-                            Cursor="Hand">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <controls:FontIcon Glyph="&#xf45a;" FontSize="15"
+                    <Button Theme="{DynamicResource SolidButton}" Classes="Primary" IsVisible="{Binding !IsLoggingIn}"
+                            Command="{Binding LoginCommand}" CornerRadius="6" MinHeight="32" Padding="12,4"
+                            HorizontalAlignment="Left" VerticalContentAlignment="Center">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <controls:FontIcon Glyph="&#xf45a;" FontSize="16" VerticalAlignment="Center"
                                                Foreground="{Binding $parent[Button].Foreground}" />
-                            <TextBlock Text="{DynamicResource 'lang.kitopia.sign_in_with_browser'}" FontSize="13" FontWeight="SemiBold" />
-                        </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{DynamicResource lang.kitopia.sign_in_with_browser}"
+                                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </Grid>
                     </Button>
-
-                    <!-- Waiting in Browser State -->
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsLoggingIn}">
-                        <TextBlock Text="{DynamicResource 'lang.kitopia.waiting_for_browser_authorization'}"
-                                   FontSize="12"
-                                   MaxWidth="180" TextWrapping="Wrap"
-                                   Foreground="{DynamicResource SemiColorText2}"
-                                   VerticalAlignment="Center" />
-                        <Button Content="{DynamicResource 'lang.kitopia.reopen'}"
-                                Command="{Binding LoginCommand}"
-                                Height="30"
-                                CornerRadius="6"
-                                Padding="10,0"
-                                FontSize="12"
-                                Cursor="Hand" />
-                        <Button Content="{DynamicResource 'lang.kitopia.cancel'}"
-                                Command="{Binding CancelLoginCommand}"
-                                Height="30"
-                                CornerRadius="6"
-                                Padding="10,0"
-                                FontSize="12"
-                                Cursor="Hand" />
-                    </StackPanel>
+                    <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding IsLoggingIn}">
+                        <TextBlock Text="{DynamicResource lang.kitopia.waiting_for_browser_authorization}"
+                                   FontSize="12" FontWeight="Normal" MaxWidth="180" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource SemiColorText1}" VerticalAlignment="Center" />
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.reopen}"
+                                Command="{Binding LoginCommand}" />
+                        <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.cancel}"
+                                Command="{Binding CancelLoginCommand}" />
+                    </WrapPanel>
                 </Panel>
-
-                <!-- Logged In Actions -->
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsLoggedIn}">
-                    <Button Content="{DynamicResource 'lang.kitopia.manage_web_account'}"
-                            Command="{Binding OpenWebAccountCommand}"
-                            Height="32"
-                            CornerRadius="6"
-                            Padding="12,0"
-                            FontSize="12"
-                            FontWeight="Medium"
-                            Cursor="Hand" />
-                    <Button Content="{DynamicResource 'lang.kitopia.refresh'}"
-                            Command="{Binding RefreshCommand}"
-                            Height="32"
-                            CornerRadius="6"
-                            Padding="12,0"
-                            FontSize="12"
-                            FontWeight="Medium"
-                            Cursor="Hand" />
-                    <Button Content="{DynamicResource 'lang.kitopia.sign_out'}"
-                            Command="{Binding LogoutCommand}"
-                            Height="32"
-                            CornerRadius="6"
-                            Padding="12,0"
-                            FontSize="12"
-                            FontWeight="Medium"
-                            Theme="{DynamicResource KitopiaDangerSubtleButton}"
-                            Cursor="Hand" />
-                </StackPanel>
-            </StackPanel>
+                <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding IsLoggedIn}">
+                    <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.manage_web_account}"
+                            Command="{Binding OpenWebAccountCommand}" />
+                    <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.refresh}"
+                            Command="{Binding RefreshCommand}" />
+                    <Button Theme="{DynamicResource KitopiaDangerSubtleButton}" Content="{DynamicResource lang.kitopia.sign_out}"
+                            Command="{Binding LogoutCommand}" MinHeight="32" />
+                </WrapPanel>
+            </Panel>
         </Grid>
     </Border>
 </UserControl>

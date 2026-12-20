@@ -20,6 +20,18 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <UserControl.Styles>
+        <Style Selector="ComboBox#ChatTransportSelector">
+            <Setter Property="Grid.Column" Value="2" />
+            <Setter Property="Width" Value="165" />
+        </Style>
+        <ContainerQuery Name="ConversationHeader" Query="max-width: 360">
+            <Style Selector="ComboBox#ChatTransportSelector">
+                <Setter Property="Grid.Row" Value="1" />
+                <Setter Property="Grid.Column" Value="0" />
+                <Setter Property="Grid.ColumnSpan" Value="3" />
+                <Setter Property="Margin" Value="0,8,0,0" />
+            </Style>
+        </ContainerQuery>
         <Style Selector="Border#FileDropOverlay[IsVisible=True]">
             <Style.Animations>
                 <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
@@ -62,7 +74,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Margin="{DynamicResource SemiThicknessBase}">
+    <Grid Margin="{DynamicResource KitopiaPageMargin}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="{Binding ListColumnWidth}" />
             <ColumnDefinition Width="Auto" />
@@ -71,7 +83,8 @@
         <Border Grid.Column="0" Theme="{DynamicResource KitopiaDevicePanelCard}" IsVisible="{Binding IsListVisible}">
             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="{DynamicResource 'lang.kitopia.device_chat'}" Classes="H5" Theme="{DynamicResource TitleTextBlock}" />
+                    <TextBlock Text="{DynamicResource 'lang.kitopia.device_chat'}" FontSize="22" FontWeight="SemiBold"
+                               Foreground="{DynamicResource SemiColorText0}" TextWrapping="Wrap" />
                     <Border Theme="{DynamicResource KitopiaDeviceSubtleCard}">
                         <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8" RowSpacing="4">
                             <TextBlock Text="{DynamicResource lang.kitopia.bluetooth_nearby_discovery}"
@@ -328,10 +341,10 @@
                       Width="4"
                       Background="{DynamicResource SemiColorBorder}"
                       CornerRadius="2"
-                      Margin="0,8" />
+                      Margin="4,8" />
 
         <Border Grid.Column="2"
-                Theme="{DynamicResource KitopiaCard}"
+                Theme="{DynamicResource KitopiaDevicePanelCard}" Padding="0"
                 IsVisible="{Binding IsChatVisible}"
                 DragDrop.AllowDrop="True"
                 DragDrop.DragOver="OnFileDragOver"
@@ -339,7 +352,8 @@
                 DragDrop.Drop="OnFileDrop">
             <Grid RowDefinitions="*,Auto" RowSpacing="0">
                 <Grid RowDefinitions="Auto,*">
-                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,12">
+                    <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="14,12"
+                          Container.Name="ConversationHeader" Container.Sizing="Width">
                         <Button MinWidth="0" MinHeight="0" Padding="8,4"
                                 Classes="Tertiary"
                                 IsVisible="{Binding ShowBackButton}"
@@ -347,7 +361,7 @@
                                 VerticalAlignment="Top" Margin="0,0,8,0">
                             <TextBlock Text="‹" FontSize="20" VerticalAlignment="Center" />
                         </Button>
-                        <StackPanel Grid.Column="1" Spacing="4">
+                        <StackPanel Grid.Column="1" Spacing="2" Margin="0,0,6,0">
                             <TextBlock Text="{Binding CurrentConversationTitle}"
                                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding CurrentConversationTitle}"
                                        FontSize="16" FontWeight="SemiBold" />
@@ -356,7 +370,7 @@
                                        Foreground="{DynamicResource SemiColorText1}"
                                        FontSize="{DynamicResource SemiFontSizeSmall}" />
                         </StackPanel>
-                        <ComboBox x:Name="ChatTransportSelector" Grid.Column="2" Width="165" MaxWidth="165"
+                        <ComboBox x:Name="ChatTransportSelector"
                                   IsVisible="{Binding CanChooseChatTransport}"
                                   IsEnabled="{Binding !IsSending}"
                                   SelectedIndex="{Binding ChatTransportPreferenceIndex, Mode=TwoWay}"
@@ -371,7 +385,7 @@
                     </Grid>
 
                     <Border Grid.Row="1" Background="{DynamicResource SemiColorFill0}"
-                            CornerRadius="8" Padding="12">
+                            BorderThickness="0,1" BorderBrush="{DynamicResource KitopiaDevicePanelBorder}" Padding="12">
                         <Grid>
                             <ScrollViewer x:Name="ConversationScrollViewer"
                                           VerticalScrollBarVisibility="Auto">
@@ -386,6 +400,7 @@
                             </ScrollViewer>
 
                             <TextBlock Text="{DynamicResource 'lang.kitopia.select_an_online_device_to_start_chatting'}"
+                                       TextAlignment="Center" TextWrapping="Wrap"
                                        IsVisible="{Binding ShowConversationPlaceholder}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
@@ -394,14 +409,13 @@
                     </Border>
                 </Grid>
 
-                <Border Grid.Row="1" Background="{DynamicResource SemiColorFill0}"
-                        CornerRadius="8" Padding="10" Margin="0,8,0,0">
+                <Border Grid.Row="1" Padding="12,10">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                         <TextBox Text="{Binding MessageText}"
                                  PlaceholderText="{DynamicResource 'lang.kitopia.type_a_message'}"
                                  AcceptsReturn="False"
                                  TextWrapping="Wrap"
-                                 MinHeight="36"
+                                 MinHeight="36" MaxHeight="108"
                                  VerticalAlignment="Stretch"
                                  IsEnabled="{Binding HasConversationSelected}">
                             <TextBox.KeyBindings>
@@ -422,12 +436,16 @@
                         </TextBox>
                         <Button Grid.Column="1" MinWidth="36" MinHeight="36"
                                 Classes="Tertiary"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.send_file}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.send_file}"
                                 Command="{Binding SendFileCommand}"
                                 IsEnabled="{Binding HasConversationSelected}">
                             <TextBlock Text="＋" FontSize="18" VerticalAlignment="Center" />
                         </Button>
                         <Button Grid.Column="2" MinWidth="36" MinHeight="36"
                                 Classes="Primary"
+                                ToolTip.Tip="{DynamicResource lang.kitopia.send}"
+                                AutomationProperties.Name="{DynamicResource lang.kitopia.send}"
                                 Command="{Binding SendMessageCommand}"
                                 IsEnabled="{Binding HasConversationSelected}">
                             <TextBlock Text="➤" FontSize="16" VerticalAlignment="Center" />

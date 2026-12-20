@@ -20,6 +20,8 @@ namespace KitopiaTest.Pages;
 [DoNotParallelize]
 public sealed class DownloadCenterPageTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
 
@@ -55,6 +57,7 @@ public sealed class DownloadCenterPageTests
 
                 var first = CreateTask("client");
                 first.SetState(DownloadState.Downloading);
+                first.SetProgress(512, 1024, 256);
                 var second = CreateTask("plugin");
                 second.SetState(DownloadState.Paused);
                 var queued = CreateTask("scenario");
@@ -63,6 +66,17 @@ public sealed class DownloadCenterPageTests
                 Assert.IsFalse(empty.IsEffectivelyVisible);
                 Assert.IsTrue(pause.IsEffectivelyEnabled);
                 Assert.IsTrue(resume.IsEffectivelyEnabled);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                foreach (var button in window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
+                {
+                    var rect = new Avalonia.Rect(button.TranslatePoint(default, window)!.Value, button.Bounds.Size);
+                    Assert.IsTrue(new Avalonia.Rect(window.Bounds.Size).Contains(rect), $"Button {rect} outside narrow window");
+                }
+                using var frame = window.CaptureRenderedFrame();
+                Assert.IsNotNull(frame);
+                var path = Path.Combine(TestContext.TestRunResultsDirectory!, "download-center.png");
+                frame.Save(path);
+                TestContext.AddResultFile(path);
                 pause.Command!.Execute(null);
                 Assert.AreEqual(DownloadState.Paused, first.State);
                 Assert.IsFalse(pause.IsEffectivelyEnabled);

@@ -10,8 +10,8 @@ using System.Reactive.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -132,7 +132,7 @@ public partial class SettingPage : UserControl
         disposables.Add(TextBlock.Bind(TextBlock.TextProperty, new Binding("[lang.kitopia.settings]") { Source = Lang.Current }));
 
         // Main Config
-        var mainStackPanel = new StackPanel { Spacing = 14 };
+        var mainStackPanel = new StackPanel { Spacing = 12 };
         StackPanel.Children.Add(mainStackPanel);
 
         LoadConfig(mainStackPanel, ConfigManger.Config);
@@ -230,34 +230,10 @@ public partial class SettingPage : UserControl
 
     private (Border Card, StackPanel ItemsPanel, TextBlock HeaderBlock, FontIcon Icon) CreateCategoryCard(Panel container, string categoryKey, int symbol = 0, string? fallbackSubtitleKey = null)
     {
-        var card = new Border
-        {
-            Classes = { "kitopia-enter-up" },
-            CornerRadius = new CornerRadius(12),
-            [!Border.BackgroundProperty] = new DynamicResourceExtension("KSemiColorBackground4"),
-            [!Border.BorderBrushProperty] = new DynamicResourceExtension("KitopiaCardBorderBrush"),
-            BorderThickness = new Thickness(1),
-            [!Border.BoxShadowProperty] = new DynamicResourceExtension("KitopiaCardBoxShadow"),
-            Padding = new Thickness(18, 16),
-            Margin = new Thickness(0, 0, 0, 14)
-        };
-
-        var cardStack = new StackPanel { Spacing = 10 };
-
         var headerGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        var iconBorder = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(8),
-            [!Border.BackgroundProperty] = new DynamicResourceExtension("KitopiaAvatarBackground"),
-            Margin = new Thickness(0, 0, 12, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            ColumnDefinitions = new ColumnDefinitions("20,*"),
+            ColumnSpacing = 10
         };
         var fontIcon = new FontIcon
         {
@@ -267,64 +243,42 @@ public partial class SettingPage : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        iconBorder.Child = fontIcon;
-        Grid.SetColumn(iconBorder, 0);
-
         var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var headerBlock = new TextBlock
         {
-            FontSize = 15,
-            FontWeight = FontWeight.SemiBold,
-            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText0")
+            [!ThemeProperty] = new DynamicResourceExtension("SectionHeaderText")
         };
         disposables.Add(headerBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(categoryKey).ProvideValue(null!)));
         textStack.Children.Add(headerBlock);
 
-        var descKey = GetCategoryDescriptionKey(categoryKey);
-        if (!string.IsNullOrEmpty(descKey))
+        var descKey = GetCategoryDescriptionKey(categoryKey) ?? fallbackSubtitleKey;
+        if (!string.IsNullOrEmpty(descKey) && descKey != categoryKey)
         {
             var subtitleBlock = new TextBlock
             {
                 FontSize = 12,
-                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText2"),
+                FontWeight = FontWeight.Normal,
+                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText1"),
                 TextWrapping = TextWrapping.Wrap
             };
             disposables.Add(subtitleBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(descKey).ProvideValue(null!)));
             textStack.Children.Add(subtitleBlock);
         }
-        else if (!string.IsNullOrEmpty(fallbackSubtitleKey) && fallbackSubtitleKey != categoryKey)
-        {
-            var subtitleBlock = new TextBlock
-            {
-                FontSize = 12,
-                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText2"),
-                TextWrapping = TextWrapping.Wrap
-            };
-            disposables.Add(subtitleBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(fallbackSubtitleKey).ProvideValue(null!)));
-            textStack.Children.Add(subtitleBlock);
-        }
         Grid.SetColumn(textStack, 1);
-
-        headerGrid.Children.Add(iconBorder);
+        headerGrid.Children.Add(fontIcon);
         headerGrid.Children.Add(textStack);
 
-        var divider = new Rectangle
+        var header = new Border
         {
-            Height = 1,
-            [!Rectangle.FillProperty] = new DynamicResourceExtension("SemiColorBorder"),
-            Margin = new Thickness(0, 2, 0, 4)
+            [!ThemeProperty] = new DynamicResourceExtension("KitopiaCardHeader"),
+            Child = headerGrid
         };
-
-        var itemsPanel = new StackPanel
+        var itemsPanel = new StackPanel();
+        var card = new Border
         {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Spacing = 4
+            [!ThemeProperty] = new DynamicResourceExtension("KitopiaSection"),
+            Child = new StackPanel { Children = { header, itemsPanel } }
         };
-
-        cardStack.Children.Add(headerGrid);
-        cardStack.Children.Add(divider);
-        cardStack.Children.Add(itemsPanel);
-        card.Child = cardStack;
 
         container.Children.Add(card);
         _categoryCards[categoryKey] = card;
@@ -366,10 +320,6 @@ public partial class SettingPage : UserControl
     {
         var button = new Button
         {
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(14, 5),
-            FontSize = 12,
-            FontWeight = FontWeight.Medium,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Tag = categoryKey
@@ -697,14 +647,11 @@ public partial class SettingPage : UserControl
                                 new Binding(nameof(TextBox.Text)) { Source = pathText }));
                             var folderButton = new Button
                             {
+                                [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
+                                [!AutomationProperties.NameProperty] = new DynamicResourceExtension("lang.kitopia.select_folder"),
                                 Content = new FontIcon { Glyph = "\uF419", FontSize = 16 },
                                 Width = 32,
-                                Height = 32,
-                                Padding = new Thickness(0),
-                                CornerRadius = new CornerRadius(6),
-                                HorizontalContentAlignment = HorizontalAlignment.Center,
-                                VerticalContentAlignment = VerticalAlignment.Center,
-                                VerticalAlignment = VerticalAlignment.Center
+                                Padding = new Thickness(0)
                             };
                             disposables.Add(folderButton.Bind(ToolTip.TipProperty,
                                 new Binding("[lang.kitopia.select_folder]") { Source = Lang.Current }));
@@ -724,8 +671,9 @@ public partial class SettingPage : UserControl
                             disposables.Add(Disposable.Create(() => folderButton.Command = null));
                             var directoryPicker = new Grid
                             {
+                                Classes = { "directory-picker" },
                                 ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                                Width = 320,
+                                MinWidth = 140,
                                 VerticalAlignment = VerticalAlignment.Center
                             };
                             Grid.SetColumn(folderButton, 1);
@@ -1206,13 +1154,9 @@ public partial class SettingPage : UserControl
 
                             var actionButton = new Button
                             {
+                                [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
                                 Command = command,
                                 Content = configField.ActionName,
-                                Height = 32,
-                                Padding = new Thickness(14, 0),
-                                CornerRadius = new CornerRadius(6),
-                                FontSize = 13,
-                                FontWeight = FontWeight.Medium,
                                 VerticalAlignment = VerticalAlignment.Center,
                                 HorizontalAlignment = HorizontalAlignment.Right
                             };
@@ -1241,6 +1185,7 @@ public partial class SettingPage : UserControl
             EnsureCategory(category, 0xE207);
             var settings = new McpSettingsView
             {
+                Margin = new Thickness(14, 12),
                 DataContext = new McpSettingsViewModel(mainConfig, ServiceManager.Services?.GetService<IMcpServer>())
             };
             nowControl.Children.Add(settings);
