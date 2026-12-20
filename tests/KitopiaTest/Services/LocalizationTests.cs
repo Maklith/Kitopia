@@ -34,10 +34,18 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class LocalizationTests
 {
+    private readonly CultureInfo _originalCulture = CultureInfo.CurrentUICulture;
+    private readonly CultureInfo? _originalDefaultCulture = CultureInfo.DefaultThreadCurrentUICulture;
+
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
+    [TestCleanup]
+    public void RestoreCulture()
+    {
+        // Even constructing a separate Lang instance changes both UI culture settings.
+        CultureInfo.DefaultThreadCurrentUICulture = _originalDefaultCulture;
+        CultureInfo.CurrentUICulture = _originalCulture;
+    }
 
     [TestMethod]
     [DataRow("en-GB", "en-US", "Cancel")]
@@ -59,8 +67,6 @@ public sealed class LocalizationTests
     [DataRow("fr-FR", "zh-CN", "取消")]
     public void UseLanguage_SystemDefault_RestoresStartupUserInterfaceLanguage(string systemLanguage, string expected, string cancel)
     {
-        var originalCulture = CultureInfo.CurrentUICulture;
-        var originalDefaultCulture = CultureInfo.DefaultThreadCurrentUICulture;
         // Isolate static initialization to simulate startup with each user's display language.
         var context = new AssemblyLoadContext("localization-system-language", isCollectible: true);
         try
@@ -89,8 +95,6 @@ public sealed class LocalizationTests
         finally
         {
             context.Unload();
-            CultureInfo.DefaultThreadCurrentUICulture = originalDefaultCulture;
-            CultureInfo.CurrentUICulture = originalCulture;
         }
     }
 
@@ -147,8 +151,7 @@ public sealed class LocalizationTests
     [TestMethod]
     public async Task LanguagePicker_ChangeLanguage_RefreshesResourcesSettingsAndPersistsSelection()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(LocalizationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -245,23 +248,28 @@ public sealed class LocalizationTests
             }
             finally
             {
-                application.ResourcesChanged -= onResourcesChanged;
-                window.Close();
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = originalConfigs;
-                ServiceManager.Services = originalServices;
-                Lang.Current.UseLanguage(originalLanguage);
-                File.Delete(path);
-                File.Delete(path + ".bak");
+                try
+                {
+                    application.ResourcesChanged -= onResourcesChanged;
+                    window.Close();
+                }
+                finally
+                {
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = originalConfigs;
+                    ServiceManager.Services = originalServices;
+                    Lang.Current.UseLanguage(originalLanguage);
+                    File.Delete(path);
+                    File.Delete(path + ".bak");
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PluginSettings_LanguageChanges_RefreshesSelectionAndGroupHeaders()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(LocalizationTests));
-        var verified = await session.Dispatch(() =>
+        var verified = await HeadlessTest.RunAsync(() =>
         {
             var previousServices = ServiceManager.Services;
             var previousConfigs = ConfigManger.Configs;
@@ -318,23 +326,28 @@ public sealed class LocalizationTests
             }
             finally
             {
-                selectionWindow.Close();
-                settingsWindow.Close();
-                ConfigManger.Configs = previousConfigs;
-                ServiceManager.Services = previousServices;
-                if (needsRegistration) Lang.Current.UnregisterAssembly(assembly.GetName().Name!);
-                Lang.Current.UseLanguage(previousLanguage);
+                try
+                {
+                    selectionWindow.Close();
+                    settingsWindow.Close();
+                }
+                finally
+                {
+                    ConfigManger.Configs = previousConfigs;
+                    ServiceManager.Services = previousServices;
+                    if (needsRegistration) Lang.Current.UnregisterAssembly(assembly.GetName().Name!);
+                    Lang.Current.UseLanguage(previousLanguage);
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
         Assert.IsTrue(verified);
     }
 
     [TestMethod]
     public async Task HotkeyPage_LanguageChanges_RefreshesTitlesKeysAndScope()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(LocalizationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousServices = ServiceManager.Services;
             var previousLanguage = Lang.Current.Language;
@@ -399,20 +412,22 @@ public sealed class LocalizationTests
             }
             finally
             {
-                window.Close();
-                if (viewModel is not null) WeakReferenceMessenger.Default.UnregisterAll(viewModel);
-                foreach (var model in models) hotkeys.Remove(model.UUID);
-                ServiceManager.Services = previousServices;
-                Lang.Current.UseLanguage(previousLanguage);
+                try { window.Close(); }
+                finally
+                {
+                    if (viewModel is not null) WeakReferenceMessenger.Default.UnregisterAll(viewModel);
+                    foreach (var model in models) hotkeys.Remove(model.UUID);
+                    ServiceManager.Services = previousServices;
+                    Lang.Current.UseLanguage(previousLanguage);
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PluginSdk_DictionariesAndBindings_FollowLanguageAndReleaseOnUnload()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(LocalizationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousLanguage = Lang.Current.Language;
             var context = new AssemblyLoadContext("localization-fixture", isCollectible: true);
@@ -444,7 +459,7 @@ public sealed class LocalizationTests
                 context.Unload();
                 Lang.Current.UseLanguage(previousLanguage);
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

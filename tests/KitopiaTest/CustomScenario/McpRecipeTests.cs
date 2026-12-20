@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -616,8 +615,7 @@ public sealed class McpRecipeTests
     [TestMethod]
     public async Task Preview_Refresh_MeasuresAndFitsWithoutOverlappingNodes()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var model = new TaskEditorViewModel();
             var window = new TaskEditor { DataContext = model, Width = 1200, Height = 700 };
@@ -651,6 +649,6 @@ public sealed class McpRecipeTests
                 draft.Graph.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 }

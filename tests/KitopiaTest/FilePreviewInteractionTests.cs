@@ -31,9 +31,6 @@ public sealed class FilePreviewInteractionTests
 
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestInitialize]
     public void Initialize()
     {
@@ -60,8 +57,7 @@ public sealed class FilePreviewInteractionTests
     [TestMethod]
     public async Task SetFilesAsync_BackgroundFormatChanges_ReplacesNativePreviewWithLatestContent()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FilePreviewInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var model = new MouseQuickWindowViewModel();
             var control = new FilePreviewControl { DataContext = model };
@@ -105,7 +101,7 @@ public sealed class FilePreviewInteractionTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -113,8 +109,7 @@ public sealed class FilePreviewInteractionTests
     [DataRow(".WEBP", 100)]
     public async Task SetFilesAsync_WebpImage_UsesBuiltInImagePreview(string extension, int quality)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FilePreviewInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var path = Path.Combine(_directory, "image" + extension);
             var imageColor = new SKColor(34, 139, 88);
@@ -161,15 +156,14 @@ public sealed class FilePreviewInteractionTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ToSearch_BackgroundInput_ClearsOldPreviewAndAllowsSelectionChangesOnUiThread()
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FilePreviewInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalConfigs = ConfigManger.Configs;
             var originalServices = ServiceManager.Services;
@@ -255,20 +249,26 @@ public sealed class FilePreviewInteractionTests
             }
             finally
             {
-                model.ToSearch(null);
-                Dispatcher.UIThread.RunJobs();
-                control.DataContext = null;
-                model.FilePreview.Dispose();
-                window.Close();
-                ServiceManager.Services = originalServices;
-                ConfigManger.Configs = originalConfigs;
-                PluginOverall.SearchWindowInputDataIdentifies.Clear();
-                PluginOverall.SearchWindowInputDataAnalyzers.Clear();
-                foreach (var pair in identifiers) PluginOverall.SearchWindowInputDataIdentifies[pair.Key] = pair.Value;
-                foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
+                try
+                {
+                    model.ToSearch(null);
+                    Dispatcher.UIThread.RunJobs();
+                    control.DataContext = null;
+                    model.FilePreview.Dispose();
+                    window.Close();
+                }
+                finally
+                {
+                    ServiceManager.Services = originalServices;
+                    ConfigManger.Configs = originalConfigs;
+                    PluginOverall.SearchWindowInputDataIdentifies.Clear();
+                    PluginOverall.SearchWindowInputDataAnalyzers.Clear();
+                    foreach (var pair in identifiers) PluginOverall.SearchWindowInputDataIdentifies[pair.Key] = pair.Value;
+                    foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -278,9 +278,8 @@ public sealed class FilePreviewInteractionTests
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
         var screenshots = new List<string>();
-        await using (var session = HeadlessUnitTestSession.StartNew(typeof(FilePreviewInteractionTests)))
         {
-            await session.Dispatch(async () =>
+            await HeadlessTest.RunAsync(async () =>
             {
                 var originalConfigs = ConfigManger.Configs;
                 var originalServices = ServiceManager.Services;
@@ -386,18 +385,24 @@ public sealed class FilePreviewInteractionTests
                 }
                 finally
                 {
-                    window.DataContext = null;
-                    model.FilePreview.Dispose();
-                    window.Close();
-                    ServiceManager.Services = originalServices;
-                    ConfigManger.Configs = originalConfigs;
-                    PluginOverall.SearchWindowInputDataIdentifies.Clear();
-                    PluginOverall.SearchWindowInputDataAnalyzers.Clear();
-                    foreach (var pair in identifiers) PluginOverall.SearchWindowInputDataIdentifies[pair.Key] = pair.Value;
-                    foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
+                    try
+                    {
+                        window.DataContext = null;
+                        model.FilePreview.Dispose();
+                        window.Close();
+                    }
+                    finally
+                    {
+                        ServiceManager.Services = originalServices;
+                        ConfigManger.Configs = originalConfigs;
+                        PluginOverall.SearchWindowInputDataIdentifies.Clear();
+                        PluginOverall.SearchWindowInputDataAnalyzers.Clear();
+                        foreach (var pair in identifiers) PluginOverall.SearchWindowInputDataIdentifies[pair.Key] = pair.Value;
+                        foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
+                    }
                 }
                 return true;
-            }, CancellationToken.None);
+            });
         }
         foreach (var screenshot in screenshots) TestContext.AddResultFile(screenshot);
     }
@@ -405,8 +410,7 @@ public sealed class FilePreviewInteractionTests
     [TestMethod]
     public async Task FilePreviewControl_FolderAndZipNavigation_OpensSubfolderAndNavigatesUp()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FilePreviewInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             var gb18030 = System.Text.Encoding.GetEncoding("GB18030");
@@ -482,7 +486,7 @@ public sealed class FilePreviewInteractionTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private class PreviewWindowServicesProxy : DispatchProxy

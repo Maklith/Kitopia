@@ -27,17 +27,13 @@ public sealed class DeviceListLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow("zh-CN", false)]
     [DataRow("zh-CN", true)]
     [DataRow("en-US", false)]
     public async Task DeviceList_SelectedAndHoveredCards_HaveSingleCardBoundaryAndFitViewport(string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceListLayoutTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             var originalTheme = Application.Current!.RequestedThemeVariant;
@@ -193,7 +189,7 @@ public sealed class DeviceListLayoutTests
                 Lang.Current.UseLanguage(originalLanguage);
                 Application.Current.RequestedThemeVariant = originalTheme;
             }
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class FakeDiscoveryService : IDeviceDiscoveryService

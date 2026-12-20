@@ -36,8 +36,7 @@ public sealed class PluginDownloadProgressTests
     [DataRow(1500, 4, true)]
     public async Task MarketPluginCard_DownloadProgress_StaysInsideCardAndSeparatesStatusText(int width, int columns, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var items = new List<PluginInfoUiHelper>();
             for (var index = 0; index < Math.Max(2, columns); index++)
@@ -149,18 +148,20 @@ public sealed class PluginDownloadProgressTests
             }
             finally
             {
-                window.Close();
-                PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
-                foreach (var item in items) item.Dispose();
+                try { window.Close(); }
+                finally
+                {
+                    PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
+                    foreach (var item in items) item.Dispose();
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DownloadProgress_RecreatedPages_ObserveActiveDownloadAndRemoveFailedInstallation()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var info = new PluginBaseInfo
             {
@@ -216,7 +217,7 @@ public sealed class PluginDownloadProgressTests
                     foreach (var item in reopenedPage.Items) item.Dispose();
                 }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -228,8 +229,7 @@ public sealed class PluginDownloadProgressTests
     public async Task PluginManagerPage_ResizesCardsAndKeepsDownloadAndFailureActionsSeparate(int width, int columns, bool dark)
     {
         var screenshot = Path.Combine(TestContext.TestRunResultsDirectory!, $"plugin-manager-{width}-{dark}.png");
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var installed = new[]
             {
@@ -292,24 +292,26 @@ public sealed class PluginDownloadProgressTests
             }
             finally
             {
-                window.Close();
-                if (manager is not null)
+                try { window.Close(); }
+                finally
                 {
-                    WeakReferenceMessenger.Default.UnregisterAll(manager);
-                    foreach (var item in manager.Items) item.Dispose();
+                    if (manager is not null)
+                    {
+                        WeakReferenceMessenger.Default.UnregisterAll(manager);
+                        foreach (var item in manager.Items) item.Dispose();
+                    }
+                    field.SetValue(null, previous);
+                    PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
                 }
-                field.SetValue(null, previous);
-                PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
             }
-        }, CancellationToken.None);
+        });
         TestContext.AddResultFile(screenshot);
     }
 
     [TestMethod]
     public async Task PluginManagerPage_UninstalledDownload_ShowsProgressAndUpdatesUnknownSize()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var info = new PluginBaseInfo
             {
@@ -405,19 +407,21 @@ public sealed class PluginDownloadProgressTests
             }
             finally
             {
-                window.Close();
-                PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
-                WeakReferenceMessenger.Default.UnregisterAll(viewModel);
-                foreach (var existing in viewModel.Items) existing.Dispose();
+                try { window.Close(); }
+                finally
+                {
+                    PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
+                    WeakReferenceMessenger.Default.UnregisterAll(viewModel);
+                    foreach (var existing in viewModel.Items) existing.Dispose();
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PluginDetail_OverlaySizeFollowsHostNotLoadedContent()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var host = new Ursa.Controls.OverlayDialogHost { HostId = "PluginDetailTest", IsAnimationDisabled = true };
             var window = new Window { Width = 1280, Height = 840, Content = host };
@@ -497,14 +501,13 @@ public sealed class PluginDownloadProgressTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PluginDetail_IncompatibleRelease_HidesInstallButtonAndBlocksInstall()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var currentRid = PluginNetworkService.GetCurrentRuntimeIdentifier();
             var incompatibleRid = currentRid == "win-arm64" ? "win-x64" : "win-arm64";
@@ -562,6 +565,6 @@ public sealed class PluginDownloadProgressTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

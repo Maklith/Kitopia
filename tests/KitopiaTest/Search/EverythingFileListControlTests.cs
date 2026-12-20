@@ -44,9 +44,6 @@ public sealed class EverythingFileListControlTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public void SearchViewItem_FileSizeAndDateModified_Formatting()
     {
@@ -1069,8 +1066,7 @@ public sealed class EverythingFileListControlTests
         Func<CancellationToken, bool>? availability = null, bool showWindow = true)
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(EverythingFileListControlTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             WeakReferenceMessenger.Default.Reset();
             var originalConfigs = ConfigManger.Configs;
@@ -1141,7 +1137,7 @@ public sealed class EverythingFileListControlTests
                 foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private class SearchServicesProxy : DispatchProxy

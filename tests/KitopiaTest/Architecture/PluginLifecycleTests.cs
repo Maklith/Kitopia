@@ -28,8 +28,7 @@ public sealed class PluginLifecycleTests
     [TestMethod]
     public async Task OptionalConsumer_ThrowingCallback_DoesNotInterruptProviderEnableOrUnload()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var name = "test-optional-" + Guid.NewGuid().ToString("N");
             var directory = Path.Combine(Path.GetTempPath(), name);
@@ -85,14 +84,13 @@ public sealed class PluginLifecycleTests
                 Directory.Delete(directory, true);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task SettingPage_Unloaded_ReleasesConfigWithoutSavingChanges()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previousServices = ServiceManager.Services;
             using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
@@ -117,7 +115,7 @@ public sealed class PluginLifecycleTests
                 ServiceManager.Services = previousServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -157,12 +155,11 @@ public sealed class PluginLifecycleTests
     [DataRow("disable")]
     public async Task Unload_AfterLifecycleStage_CleansRegistrationsAndReportsRetainedContext(string failureStage)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             await ExerciseLifecycleAsync(failureStage);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -170,8 +167,7 @@ public sealed class PluginLifecycleTests
     [DataRow(true)]
     public async Task Unload_RequiresContextCollection_BlocksRetainedInstance(bool retainContext)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var name = "test-unload-" + Guid.NewGuid().ToString("N");
             var previousServices = ServiceManager.Services;
@@ -202,7 +198,7 @@ public sealed class PluginLifecycleTests
                 ServiceManager.Services = previousServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     // Keep strong references out of the caller's stack while it verifies GC completion.

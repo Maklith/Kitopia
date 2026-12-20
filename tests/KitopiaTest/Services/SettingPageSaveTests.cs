@@ -1,9 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -24,14 +22,10 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class SettingPageSaveTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public async Task Settings_InitializationAndRapidEdits_SaveOnceAndFlushOnUnload()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageSaveTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -93,16 +87,19 @@ public sealed class SettingPageSaveTests
             }
             finally
             {
-                window.Close();
-                WeakReferenceMessenger.Default.UnregisterAll(recipient);
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = originalConfigs;
-                ServiceManager.Services = originalServices;
-                File.Delete(path);
-                File.Delete(path + ".bak");
+                try { window.Close(); }
+                finally
+                {
+                    WeakReferenceMessenger.Default.UnregisterAll(recipient);
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = originalConfigs;
+                    ServiceManager.Services = originalServices;
+                    File.Delete(path);
+                    File.Delete(path + ".bak");
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class SettingsServer : IMcpServer
@@ -122,8 +119,7 @@ public sealed class SettingPageSaveTests
     [TestMethod]
     public async Task McpSettings_AutoSave_CoalescesPortEditsAndKeepsPermissionsLive()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageSaveTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var original = ConfigManger.Configs;
             var key = "test-mcp-settings-" + Guid.NewGuid().ToString("N");
@@ -215,14 +211,17 @@ public sealed class SettingPageSaveTests
             }
             finally
             {
-                window.Close();
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = original;
-                File.Delete(path);
-                File.Delete(path + ".bak");
+                try { window.Close(); }
+                finally
+                {
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = original;
+                    File.Delete(path);
+                    File.Delete(path + ".bak");
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     public sealed class SavingConfig : ConfigBase

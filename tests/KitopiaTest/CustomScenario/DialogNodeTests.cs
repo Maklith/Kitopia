@@ -1,8 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -20,9 +18,6 @@ namespace KitopiaTest.CustomScenario;
 public sealed class DialogNodeTests
 {
     private readonly DialogNodes _nodes = new();
-
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
 
     [TestMethod]
     public void DialogNodes_Metadata_ExposeLocalizedPortsAndDefaultToInfiniteWait()
@@ -185,8 +180,7 @@ public sealed class DialogNodeTests
 
     private static async Task<T> RunDialogAsync<T>(Func<Task<T>> show, Action<Window> interact)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
-        return await session.Dispatch(async () =>
+        return await HeadlessTest.RunAsync(async () =>
         {
             var opened = new TaskCompletionSource<Window>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var registration = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => opened.TrySetResult(window));
@@ -206,6 +200,6 @@ public sealed class DialogNodeTests
                     Assert.Fail("The dialog did not close before its task completed.");
                 }
             }
-        }, CancellationToken.None);
+        });
     }
 }

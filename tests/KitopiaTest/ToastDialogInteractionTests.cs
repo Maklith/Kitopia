@@ -20,17 +20,12 @@ namespace KitopiaTest;
 [DoNotParallelize]
 public sealed class ToastDialogInteractionTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-        .UseSkia();
-
     [TestMethod]
     [DataRow("zh-CN")]
     [DataRow("en-US")]
     public async Task UpdateToast_SilentOptInFitsToRightOfCancel(string language)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ToastDialogInteractionTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = Lang.Current.Language;
             var card = new Kitopia.Desktop.Controls.ToastCard();
@@ -62,7 +57,7 @@ public sealed class ToastDialogInteractionTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -70,8 +65,7 @@ public sealed class ToastDialogInteractionTests
     [DataRow(true)]
     public async Task Show_WithDialogOwner_HoverKeepsConfirmationVisibleAndClickable(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ToastDialogInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var window = new Window
             {
@@ -134,6 +128,6 @@ public sealed class ToastDialogInteractionTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

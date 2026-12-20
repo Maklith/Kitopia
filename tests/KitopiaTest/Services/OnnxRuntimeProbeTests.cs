@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using Avalonia.Headless;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Services;
@@ -208,8 +207,7 @@ public sealed class OnnxRuntimeProbeTests
 
     private async Task WithEnabledPluginAsync(Func<OnnxRuntimeProbe, PluginLocalInfo, Task> action)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(OnnxRuntimeAvailabilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var name = "onnx-cache-" + Guid.NewGuid().ToString("N");
             var info = new PluginLocalInfo
@@ -222,7 +220,8 @@ public sealed class OnnxRuntimeProbeTests
                 FullPath = _pluginPath
             };
             var previousServices = ServiceManager.Services;
-            using var provider = new ServiceCollection().BuildServiceProvider();
+            using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
+                .BuildServiceProvider();
             ServiceManager.Services = provider;
             var probe = new OnnxRuntimeProbe(_executablePath, _assemblyPath, _port);
             try
@@ -240,7 +239,7 @@ public sealed class OnnxRuntimeProbeTests
                 finally { ServiceManager.Services = previousServices; }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private async Task<Process> WaitForChildAsync(string device = "block")

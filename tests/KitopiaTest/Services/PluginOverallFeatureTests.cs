@@ -1,9 +1,7 @@
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -44,24 +42,20 @@ public sealed class PluginOverallFeatureTests
         public NavigationResult GoBack() => NavigationResult.Ok();
     }
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public async Task SettingsAction_FromSearch_NavigatesThenOpensMainWindowOnUiThread()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(PluginOverallFeatureTests));
         var navigation = new RecordingNavigationService();
         using var services = new ServiceCollection()
             .AddSingleton<INavigationService>(navigation)
             .BuildServiceProvider();
 
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var action = KitopiaActions.Create(services).Single(item => item.Definition.Id == "kitopia/settings");
             await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Search)));
             return true;
-        }, CancellationToken.None);
+        });
 
         CollectionAssert.AreEqual(new[] { "navigate:settings", "open:window/main" }, navigation.Calls);
         Assert.IsTrue(navigation.CallsOnUiThread.All(onUiThread => onUiThread));
@@ -70,18 +64,17 @@ public sealed class PluginOverallFeatureTests
     [TestMethod]
     public async Task SettingsAction_FromScenario_NavigatesWithoutOpeningMainWindow()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(PluginOverallFeatureTests));
         var navigation = new RecordingNavigationService();
         using var services = new ServiceCollection()
             .AddSingleton<INavigationService>(navigation)
             .BuildServiceProvider();
 
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var action = KitopiaActions.Create(services).Single(item => item.Definition.Id == "kitopia/settings");
             await Task.Run(async () => await action.ExecuteAsync(new ActionContext(ActionOrigin.Scenario)));
             return true;
-        }, CancellationToken.None);
+        });
 
         CollectionAssert.AreEqual(new[] { "navigate:settings" }, navigation.Calls);
         Assert.IsTrue(navigation.CallsOnUiThread.All(onUiThread => onUiThread));
@@ -90,14 +83,13 @@ public sealed class PluginOverallFeatureTests
     [TestMethod]
     public async Task OpenMainWindow_ShowsAndRestoresWindowWithoutWindowTool()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(PluginOverallFeatureTests));
         var originalServices = ServiceManager.Services;
         using var emptyServices = new ServiceCollection().BuildServiceProvider();
 
         try
         {
             ServiceManager.Services = emptyServices;
-            await session.Dispatch(() =>
+            await HeadlessTest.RunAsync(() =>
             {
                 var window = new Window();
                 try
@@ -116,7 +108,7 @@ public sealed class PluginOverallFeatureTests
                 {
                     window.Close();
                 }
-            }, CancellationToken.None);
+            });
         }
         finally
         {

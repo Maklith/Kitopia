@@ -41,16 +41,12 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow("zh-CN", false)]
     [DataRow("en-US", true)]
     public async Task NearbyDiscovery_ToggleAndStatus_AreVisibleWithoutDevices(string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             var originalTheme = Application.Current!.RequestedThemeVariant;
@@ -94,14 +90,13 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ChatTransportSelector_FollowsSelectedConversationAndKeepsItsPreference()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var discovery = new FakeDiscoveryService(
                 new DiscoveredDevice { Id = "lan", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 },
@@ -149,7 +144,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -157,8 +152,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [DataRow("en-US")]
     public async Task ConversationCard_TransportChanges_UpdateBadgesAndNetworkDetails(string language)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
@@ -252,7 +246,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -324,8 +318,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [TestMethod]
     public async Task LegacyCompatibility_UnavailableHost_HidesConfigurationActionsAndKeepsEmptyState()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var discovery = new FakeDiscoveryService(
                 new DiscoveredDevice { Id = "legacy", Name = "Older Windows PC", OperatingSystem = "Windows", DiscoveryProtocolVersion = new Version(0, 1) });
@@ -375,14 +368,13 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task MissingDevicesCompatibilityHint_ShowsWhenNoLegacyPeerIsKnown()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var discovery = new FakeDiscoveryService();
             var settings = new FakeDeviceCommunicationSettings { CanEnableLegacyDeviceCompatibility = true };
@@ -412,7 +404,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -420,8 +412,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [DataRow("en-US", true)]
     public async Task LegacyDeviceWarning_HoverAndEnable_ShowDetailsAndUpdateCompatibility(string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
@@ -553,7 +544,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -882,8 +873,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [TestMethod]
     public async Task DesktopNavigation_ReopeningChatRetainsMessagesAndReceivesTransferUpdatesWhileAway()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previousServices = ServiceManager.Services;
             var previousConfigs = ConfigManger.Configs;
@@ -953,13 +943,16 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             }
             finally
             {
-                window.Close();
-                ConfigManger.Configs = previousConfigs;
-                ServiceManager.Services = previousServices;
-                DeviceCommunicationDiagnostics.Current = previousDiagnostics;
+                try { window.Close(); }
+                finally
+                {
+                    ConfigManger.Configs = previousConfigs;
+                    ServiceManager.Services = previousServices;
+                    DeviceCommunicationDiagnostics.Current = previousDiagnostics;
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -990,8 +983,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [DataRow(true)]
     public async Task UnreadBadge_PageReloadAndWindowActivation_HideCurrentAndPreserveOther(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
             var window = new Kitopia.Desktop.Windows.MainWindow
@@ -1054,7 +1046,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 window.Closing += (_, args) => args.Cancel = false;
                 window.Close();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -1307,8 +1299,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [TestMethod]
     public async Task TextMessage_ContextMenuCopy_CopiesSelectionOrFullMessage()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
             using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
@@ -1420,14 +1411,13 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             {
                 window.Close();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task TextMessage_WithClipboardService_RoutesContextCopyAndCtrlC()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var clipboard = new FakeChatClipboardService();
             using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
@@ -1472,7 +1462,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             {
                 window.Close();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -1481,8 +1471,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [DataRow(1200, "zh-CN", false)]
     public async Task ChatPage_LongTextAndPortraitImage_FitViewportAndPreviewWorks(int width, string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
@@ -1569,7 +1558,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 image.ImagePreview?.Dispose();
                 Lang.Current.UseLanguage(originalLanguage);
             }
-        }, CancellationToken.None);
+        });
     }
 
     private static FileTransferUpdatedEvent FileEvent(Guid transferId, FileTransferStatus status)
@@ -1579,8 +1568,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     [TestMethod]
     public async Task FileCard_DoubleTap_OpensOnlyCompletedFile()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DeviceCommunicationPageViewModelResumeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var path = Path.GetTempFileName();
             using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
@@ -1622,7 +1610,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 window.Close();
                 File.Delete(path);
             }
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class FakeCommunicationRuntime : IMobileCommunicationRuntime

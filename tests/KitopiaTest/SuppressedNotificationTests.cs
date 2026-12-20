@@ -23,9 +23,6 @@ public sealed class SuppressedNotificationTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(0, 0, 1920, 1040, 600, 1060, 1.0, 425, 597, 350, 433)]
     [DataRow(0, 0, 1920, 1000, 504, 1030, 1.5, 242, 335, 525, 650)]
@@ -49,8 +46,7 @@ public sealed class SuppressedNotificationTests
     [DataRow(true)]
     public async Task ClearAll_Clicked_ClearsNotificationsAndCanReceiveNewOnes(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var service = new ToastService();
             try
@@ -120,7 +116,7 @@ public sealed class SuppressedNotificationTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -130,8 +126,7 @@ public sealed class SuppressedNotificationTests
     [DataRow(true, 2)]
     public async Task Suppress_ServiceConstructedOnAnyThread_BlinksTrayAndClearRestoresNormalIcon(bool backgroundThread, int phaseCount)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var service = backgroundThread ? await Task.Run(() => new ToastService()) : new ToastService();
             try
@@ -180,7 +175,7 @@ public sealed class SuppressedNotificationTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -194,8 +189,7 @@ public sealed class SuppressedNotificationTests
             Assert.Inconclusive("Native tray icon validation requires Windows.");
         }
 
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var stream = AssetLoader.Open(new Uri("avares://Kitopia.Desktop/Assets/icon_empty.ico"));
             using var icon = new System.Drawing.Icon(stream, size, size);
@@ -210,14 +204,13 @@ public sealed class SuppressedNotificationTests
             {
                 Assert.AreEqual(0, bitmap.GetPixel(x, y).A, $"Nontransparent pixel at ({x}, {y}).");
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Suppress_CenterOpenAtCapacity_UpdatesListAndUnreadCount()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var service = new ToastService();
             try
@@ -246,7 +239,7 @@ public sealed class SuppressedNotificationTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -257,8 +250,7 @@ public sealed class SuppressedNotificationTests
     public async Task SuppressedCard_NotificationTypeProgressAndActions_MatchNormalToast(
         NotificationType type, bool dark, string language, int width)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
@@ -340,7 +332,7 @@ public sealed class SuppressedNotificationTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -350,8 +342,7 @@ public sealed class SuppressedNotificationTests
     [DataRow("Reject", true)]
     public async Task SuppressedOffer_ActionClick_InvokesOnlyActionAndRespectsCloseSetting(string actionText, bool close)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var service = new ToastService();
             var clicked = 0;
@@ -385,7 +376,7 @@ public sealed class SuppressedNotificationTests
             {
                 service.Unregister();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -393,8 +384,7 @@ public sealed class SuppressedNotificationTests
     [DataRow(true)]
     public async Task SuppressedProgress_UpdatedAndFinished_PreservesLiveStateUntilClosed(bool failed)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var service = new ToastService();
             try
@@ -439,7 +429,7 @@ public sealed class SuppressedNotificationTests
                 service.Unregister();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -447,8 +437,7 @@ public sealed class SuppressedNotificationTests
     [DataRow(true)]
     public async Task OpenLatest_CloseSetting_PreservesOtherNotifications(bool close)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SuppressedNotificationTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var service = new ToastService();
             var clicked = 0;
@@ -469,7 +458,7 @@ public sealed class SuppressedNotificationTests
             {
                 service.Unregister();
             }
-        }, CancellationToken.None);
+        });
     }
 
     private static Task Suppress(ToastService service, ToastRequest request)

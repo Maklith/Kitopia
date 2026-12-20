@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Avalonia.Headless;
 using KitopiaEx.ImageCompression;
 using KitopiaEx.Actions;
 using KitopiaEx.VideoCompression;
@@ -348,8 +347,7 @@ public sealed class VideoCompressionTests
         { Format = VideoCompressionFormat.MOV, Codec = VideoCompressionCodec.HEVC, SkipLarger = false });
         var webm = await _compressor.CompressAsync(_source, new VideoCompressionOptions
         { Format = VideoCompressionFormat.WebM, Codec = VideoCompressionCodec.VP9, SkipLarger = false });
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var viewModel = new VideoCompressionViewModel(new Ffmpeg(FfmpegTestAssets.ToolDirectory))
             {
@@ -371,7 +369,7 @@ public sealed class VideoCompressionTests
                 Assert.AreEqual(160, outputProbe.RootElement.GetProperty("streams")[0].GetProperty("width").GetInt32());
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -516,8 +514,7 @@ public sealed class VideoCompressionTests
     {
         var broken = Path.Combine(_directory, "broken.mp4");
         await File.WriteAllTextAsync(broken, "invalid video");
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var viewModel = new VideoCompressionViewModel(new Ffmpeg(FfmpegTestAssets.ToolDirectory))
             {
@@ -544,7 +541,7 @@ public sealed class VideoCompressionTests
             await viewModel.AddPathsAsync([_source]);
             Assert.IsTrue(viewModel.IsEmpty);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -554,8 +551,7 @@ public sealed class VideoCompressionTests
         var queued = Path.Combine(_directory, "queued.mkv");
         File.Copy(_source, next);
         File.Copy(_source, queued);
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var viewModel = new VideoCompressionViewModel(new Ffmpeg(FfmpegTestAssets.ToolDirectory)) { SkipLarger = false };
             await viewModel.AddPathsAsync([_source, next]);
@@ -569,7 +565,7 @@ public sealed class VideoCompressionTests
             Assert.IsFalse(viewModel.IsBusy);
             Assert.AreEqual(3, Directory.GetFiles(_directory).Length);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

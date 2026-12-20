@@ -131,8 +131,7 @@ public sealed class McpTransportTests
     [TestMethod]
     public async Task Overwrite_PreviewFailureReturnsCommittedRevision_PreservesLegacyEntries()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
@@ -186,14 +185,11 @@ public sealed class McpTransportTests
                 File.Delete(path);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     public sealed class ApprovalApp : Kitopia.Desktop.App
     {
-        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<ApprovalApp>()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
         public override void RegisterServices()
         {
             ApplicationLifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -206,8 +202,7 @@ public sealed class McpTransportTests
     [TestMethod]
     public async Task Save_ResumesOnlyMatchingApprovalAndNeverWritesInBackground()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ApprovalApp));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
             var owner = lifetime.MainWindow = new Window
@@ -288,14 +283,13 @@ public sealed class McpTransportTests
                 File.Delete(path);
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Approval);
     }
 
     [TestMethod]
     public async Task ConfirmAsync_ToastMasksTokenAndDeniesDismissedOrStaleRequests()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ApprovalApp));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
             var owner = lifetime.MainWindow = new Window
@@ -357,7 +351,7 @@ public sealed class McpTransportTests
                 ServiceManager.Services = previous;
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Approval);
     }
 
     private static KitopiaConfig TestConfig()
@@ -628,8 +622,7 @@ public sealed class McpTransportTests
     [TestMethod]
     public async Task ScenarioRun_ManualDebugPausesOnRequestAndServerShutdownCancelsStop()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var configs = ConfigManger.Configs;
             var previous = ServiceManager.Services;
@@ -685,7 +678,7 @@ public sealed class McpTransportTests
                 ServiceManager.Services = previous;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -862,8 +855,7 @@ public sealed class McpTransportTests
     {
         if (useDispatcher)
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-            await session.Dispatch(Serve, CancellationToken.None);
+            await HeadlessTest.RunAsync(Serve);
         }
         else await Serve();
 

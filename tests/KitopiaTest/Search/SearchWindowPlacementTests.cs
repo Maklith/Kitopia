@@ -14,9 +14,6 @@ namespace KitopiaTest.Search;
 [DoNotParallelize]
 public sealed class SearchWindowPlacementTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(0, 0, 1920, 1040, 1d, 180d, 480, 260)]
     [DataRow(0, 0, 1920, 1040, 1d, 768d, 480, 260)]
@@ -46,8 +43,7 @@ public sealed class SearchWindowPlacementTests
     [DataRow(2d)]
     public async Task Show_ScaledWorkingArea_KeepsResizedWindowVisibleAndRestoresHeightOnReopen(double scaling)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowPlacementTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalServices = ServiceManager.Services;
             using var services = new ServiceCollection()
@@ -106,7 +102,7 @@ public sealed class SearchWindowPlacementTests
             }
 
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -117,8 +113,7 @@ public sealed class SearchWindowPlacementTests
     [DataRow(2560, 1560, 2d)]
     public async Task Show_LaptopWorkingArea_LimitsScreenCoverage(int width, int height, double scaling)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowPlacementTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalServices = ServiceManager.Services;
             using var services = new ServiceCollection()
@@ -154,7 +149,7 @@ public sealed class SearchWindowPlacementTests
                 ServiceManager.Services = originalServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -166,8 +161,7 @@ public sealed class SearchWindowPlacementTests
     public async Task ShowDirectorySearch_ExplorerBounds_KeepsPopupInsideWindowAndWorkArea(
         double scaling, int x, int y, int width, int height)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowPlacementTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalServices = ServiceManager.Services;
             using var services = new ServiceCollection()
@@ -215,7 +209,7 @@ public sealed class SearchWindowPlacementTests
                 ServiceManager.Services = originalServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

@@ -1,4 +1,3 @@
-using Avalonia.Headless;
 using PluginCore.CustomScenario;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -199,8 +198,7 @@ public sealed class ActionRegistryTests
     [DoNotParallelize]
     public async Task Execute_HomeScenarioFileInput_UsesExistingFilePicker()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
             scenario.InputValue.Add("selectedFiles", new CustomScenarioValue(typeof(string[]), null!));
@@ -218,15 +216,14 @@ public sealed class ActionRegistryTests
             Assert.AreSame(files, action.Context!.GetValue("selectedFiles"));
             Assert.IsTrue(action.Definition.Inputs.Single().Multiple);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     [DoNotParallelize]
     public async Task Execute_HomeActionWithIndependentImageInputs_CollectsAndDisposesBothImages()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var first = new OpenCvSharp.Mat(4, 4, OpenCvSharp.MatType.CV_8UC4, OpenCvSharp.Scalar.Black);
             using var second = first.Clone();
@@ -253,7 +250,7 @@ public sealed class ActionRegistryTests
             Assert.IsTrue(first.IsDisposed);
             Assert.IsTrue(second.IsDisposed);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

@@ -38,8 +38,7 @@ public sealed class BatchRenameWindowTests
             foreach (var path in paths) File.WriteAllText(path, "preview");
             var screenshot = Path.Combine(TestContext.TestRunDirectory!, $"batch-rename-without-original-name-{language}-{width}-{dark}.png");
             var compressedScreenshot = Path.Combine(TestContext.TestRunDirectory!, $"batch-rename-compression-{language}-{width}-{dark}.png");
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-            var rendered = await session.Dispatch(async () =>
+            var rendered = await HeadlessTest.RunAsync(async () =>
             {
                 var previousLanguage = HostLang.Current.Language;
                 var previousTheme = Application.Current!.RequestedThemeVariant;
@@ -195,7 +194,7 @@ public sealed class BatchRenameWindowTests
                     HostLang.Current.UnregisterAssembly(typeof(BatchRenameWindow).Assembly.GetName().Name!);
                 }
                 return true;
-            }, CancellationToken.None);
+            });
             Assert.IsTrue(rendered);
             TestContext.AddResultFile(screenshot);
             TestContext.AddResultFile(compressedScreenshot);
@@ -222,8 +221,7 @@ public sealed class BatchRenameWindowTests
                 new Dictionary<string, object?> { ["files"] = new[] { first } })).ToArray();
             Assert.AreEqual("kitopiaex/batch-rename", action.Definition.Id);
             Assert.AreEqual(1, suggestions.Length);
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-            var opened = await session.Dispatch(async () =>
+            var opened = await HeadlessTest.RunAsync(async () =>
             {
                 await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestions[0].Values));
                 await BatchRenameWindow.OpenFilesAsync([first, second]);
@@ -238,7 +236,7 @@ public sealed class BatchRenameWindowTests
                 }
                 finally { window.Close(); }
                 return true;
-            }, CancellationToken.None);
+            });
             Assert.IsTrue(opened);
         }
         finally

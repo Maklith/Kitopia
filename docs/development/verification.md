@@ -37,6 +37,8 @@ dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~
 dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~KitopiaTest.Architecture"
 ```
 
+- Headless UI tests use `[DoNotParallelize]` and `await HeadlessTest.RunAsync(...)` from `tests/KitopiaTest/HeadlessTest.cs`. One Avalonia session owns the assembly's UI thread; `PerTest` creates a fresh application and dispatcher for every dispatch. Do not start, dispose or nest sessions inside tests. Use the theme, approval or icon profile only when the test needs its platform overrides. Return or await all asynchronous UI work before leaving the callback.
+- Close windows and release subscriptions, registrations and temporary files inside the callback. The shared runner restores the service provider, configuration dictionary reference and language even if window cleanup fails; it does not roll back mutations inside existing objects. Native window tests using `UsePlatformDetect()` are not headless tests.
 - Single-test runs still build a large dependency graph.
 - Relevant test areas include `Search/`, `Indexing/`, `CustomScenario/`, `DeviceCommunication/`, `src/Mobile/`, `Services/` and `Architecture/`.
 - Run architecture tests when changing project references, feature ownership, shared UI or SDK contracts.

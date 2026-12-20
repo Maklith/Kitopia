@@ -21,9 +21,6 @@ public sealed class FileChatMessageLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(600, "zh-CN", false)]
     [DataRow(280, "en-US", false)]
@@ -31,12 +28,12 @@ public sealed class FileChatMessageLayoutTests
     [DataRow(600, "en-US", true)]
     public async Task FileCards_LongNamesAndTransferStates_FitViewport(int width, string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FileChatMessageLayoutTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
-            Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+            var originalTheme = Application.Current!.RequestedThemeVariant;
+            Application.Current.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
             var items = new[]
             {
                 new FileChatMessageItem("project-archive-with-a-very-long-file-name-for-layout-verification.zip", 10_485_760, false, DateTimeOffset.Now)
@@ -135,17 +132,20 @@ public sealed class FileChatMessageLayoutTests
             }
             finally
             {
-                window.Close();
-                Lang.Current.UseLanguage(originalLanguage);
+                try { window.Close(); }
+                finally
+                {
+                    Application.Current.RequestedThemeVariant = originalTheme;
+                    Lang.Current.UseLanguage(originalLanguage);
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task IncomingCard_WaitingToCompleted_UpdatesStatusProgressAndActions()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FileChatMessageLayoutTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".zip");
             FileChatMessageItem? cancelledItem = null;
@@ -214,6 +214,6 @@ public sealed class FileChatMessageLayoutTests
                 window.Close();
                 File.Delete(path);
             }
-        }, CancellationToken.None);
+        });
     }
 }

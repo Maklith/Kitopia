@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
@@ -140,8 +139,7 @@ public sealed class CronTriggerTests
     [DataRow("recreate")]
     public async Task ExternalTrigger_FileEvents_StartSavedScenario(string operation)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var root = Directory.CreateTempSubdirectory();
             var file = Path.Combine(root.CreateSubdirectory("nested").FullName, "document.txt");
@@ -201,7 +199,7 @@ public sealed class CronTriggerTests
                 }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -335,8 +333,7 @@ public sealed class CronTriggerTests
     [TestMethod]
     public async Task OpenEditor_ConnectedValuesAllowTwoRuns_ButEditingSkipsAndNeverAutosavesFromWorker()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
@@ -396,14 +393,13 @@ public sealed class CronTriggerTests
                 }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task RemoveAsync_WaitingDialog_OnlyUnregistersAfterDeleteSucceedsAndClosesWindow()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DialogNodeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
@@ -461,7 +457,7 @@ public sealed class CronTriggerTests
                 }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private static ScenarioMethodNode PluginNode(MethodInfo method, IServiceProvider services) =>

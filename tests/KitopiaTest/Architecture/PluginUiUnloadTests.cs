@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
@@ -19,8 +18,7 @@ public sealed class PluginUiUnloadTests
     [TestMethod]
     public async Task Unload_UiAndSerializedConfig_ReclaimsContextAndPreservesOtherProperties()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
@@ -65,7 +63,7 @@ public sealed class PluginUiUnloadTests
                 File.Delete(configPath + ".bak");
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -1,4 +1,3 @@
-using Avalonia.Headless;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
@@ -70,8 +69,7 @@ public sealed class ScheduleEditorTests
     [TestMethod]
     public async Task Editor_UnsavedAndFailedChanges_RetainLiveRulesAndRetryDraft()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             using var scenario = editor.Scenario;
@@ -139,6 +137,6 @@ public sealed class ScheduleEditorTests
                 ServiceManager.Services = previous;
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 }

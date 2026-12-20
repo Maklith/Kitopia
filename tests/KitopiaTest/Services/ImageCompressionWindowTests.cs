@@ -19,17 +19,13 @@ namespace KitopiaTest.Services;
 public sealed class ImageCompressionWindowTests
 {
     public TestContext TestContext { get; set; } = null!;
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(1080, 740, "zh-CN", false)]
     [DataRow(900, 600, "en-US", false)]
     [DataRow(1080, 740, "zh-CN", true)]
     public async Task Window_ThemesAndCompactSize_RendersControlsAndRows(int width, int height, string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = HostLang.Current.Language;
             HostLang.Current.RegisterAssembly(typeof(ImageCompressionWindow).Assembly);
@@ -171,7 +167,7 @@ public sealed class ImageCompressionWindowTests
                 HostLang.Current.UnregisterAssembly(typeof(ImageCompressionWindow).Assembly.GetName().Name!);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

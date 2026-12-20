@@ -26,9 +26,6 @@ public sealed class OnnxRuntimeAvailabilityTests
     private const string Source = "onnx-availability-test";
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestCleanup]
     public void Cleanup()
     {
@@ -224,8 +221,7 @@ public sealed class OnnxRuntimeAvailabilityTests
     [DataRow("en-US", 380, true, 1)]
     public async Task ModelManager_DiagnosticsAndBackendSelection_RenderAndUpdate(string language, int width, bool dark, int columns)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(OnnxRuntimeAvailabilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             var path = Path.GetTempFileName();
@@ -375,9 +371,6 @@ public sealed class OnnxRuntimeAvailabilityTests
                     TestContext.AddResultFile(detailsScreenshotPath);
                 }
                 flyout.Hide();
-            }
-            finally
-            {
                 page.FindControl<ScrollViewer>("PageScroll")!.Offset = default;
                 Dispatcher.UIThread.RunJobs();
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -386,12 +379,18 @@ public sealed class OnnxRuntimeAvailabilityTests
                 var screenshotPath = Path.Combine(screenshotDirectory, $"onnx-runtimes-{language}-{width}-{dark}.png");
                 screenshot.Save(screenshotPath);
                 TestContext.AddResultFile(screenshotPath);
-                window.Close();
-                Lang.Current.UseLanguage(originalLanguage);
-                File.Delete(path);
+            }
+            finally
+            {
+                try { window.Close(); }
+                finally
+                {
+                    Lang.Current.UseLanguage(originalLanguage);
+                    File.Delete(path);
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

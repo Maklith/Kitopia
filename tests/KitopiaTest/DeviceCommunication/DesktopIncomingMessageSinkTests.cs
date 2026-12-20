@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Services;
@@ -21,14 +20,10 @@ namespace KitopiaTest.DeviceCommunication;
 [DoNotParallelize]
 public sealed class DesktopIncomingMessageSinkTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public async Task TransferToast_ChatNotOpened_ProgressBurstUpdatesVisibleBarAndCompletes()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DesktopIncomingMessageSinkTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService();
             var buffer = new IncomingMessageBuffer();
@@ -49,8 +44,17 @@ public sealed class DesktopIncomingMessageSinkTests
                     }
                 });
                 Dispatcher.UIThread.RunJobs();
-                var window = (ToastShowWindow)typeof(ToastService).GetField("_toastShowWindow",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(toasts)!;
+                // On a fullscreen desktop, the live transfer card is routed to the notification center.
+                var suppressed = toasts.HasUnreadSuppressedNotifications();
+                if (suppressed)
+                {
+                    Assert.IsTrue(toasts.ShowSuppressedNotificationCenter());
+                    Dispatcher.UIThread.RunJobs();
+                }
+                var window = (Window?)typeof(ToastService).GetField(suppressed ? "_notificationCenterWindow" : "_toastShowWindow",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(toasts);
+                Assert.IsNotNull(window);
+                Assert.IsTrue(window.IsVisible);
                 var progress = window.GetVisualDescendants().OfType<ProgressBar>().Single();
                 Assert.AreEqual(32d, progress.Value);
                 Assert.IsFalse(progress.IsIndeterminate);
@@ -66,14 +70,13 @@ public sealed class DesktopIncomingMessageSinkTests
                 toasts.Unregister();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task TransferToast_ReturnToConversationWithoutProgress_ClosesAndCanReappearInBackground()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DesktopIncomingMessageSinkTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService();
             var messages = new FakeMessageAppService();
@@ -101,14 +104,13 @@ public sealed class DesktopIncomingMessageSinkTests
             await second.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.AreEqual(1, second.CloseCount);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task TransferToasts_ReturnToOneConversation_LeavesOtherConversationVisible()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DesktopIncomingMessageSinkTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService();
             var messages = new FakeMessageAppService();
@@ -125,7 +127,7 @@ public sealed class DesktopIncomingMessageSinkTests
             messages.UpdateDisplayContext(true, true, "peer-2");
             await toasts.Handles[1].Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -137,8 +139,7 @@ public sealed class DesktopIncomingMessageSinkTests
     [DataRow(FileTransferStatus.Timeout)]
     public async Task TransferToast_EventAfterReturningToConversation_ClosesWithoutNewNotification(FileTransferStatus status)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DesktopIncomingMessageSinkTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService();
             var messages = new FakeMessageAppService();
@@ -157,7 +158,7 @@ public sealed class DesktopIncomingMessageSinkTests
             Assert.AreEqual(0, handle.FailCount);
             Assert.HasCount(0, toasts.Requests);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -169,8 +170,7 @@ public sealed class DesktopIncomingMessageSinkTests
     [DataRow(FileTransferStatus.Timeout, FileTransferDirection.Download)]
     public async Task TransferToast_TerminalEventInBackground_EndsProgress(FileTransferStatus status, FileTransferDirection direction)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DesktopIncomingMessageSinkTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var discovery = new FakeDiscoveryService();
             var messages = new FakeMessageAppService();
@@ -188,7 +188,7 @@ public sealed class DesktopIncomingMessageSinkTests
                 handle.FailCount);
             Assert.HasCount(0, toasts.Requests);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private static FileTransferUpdatedEvent TransferEvent(string conversationId, Guid transferId, FileTransferStatus status,

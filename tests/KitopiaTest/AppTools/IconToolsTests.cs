@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.Platform.Windows.AppTools;
@@ -11,9 +10,6 @@ namespace KitopiaTest.AppTools;
 [DoNotParallelize]
 public sealed class IconToolsTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Application>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions()).UseSkia();
-
     [TestMethod]
     public void GetIconFromImageList_ReturnedIcon_RemainsUsableAfterNativeHandleIsReleased()
     {
@@ -47,8 +43,7 @@ public sealed class IconToolsTests
         if (deleteBeforeLoading) Directory.Delete(path);
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(IconToolsTests));
-            await session.Dispatch(async () =>
+            await HeadlessTest.RunAsync(async () =>
             {
                 var service = new AppToolService();
                 var item = new SearchViewItem { ItemDisplayName = folderName, OnlyKey = path, FileType = FileType.文件夹 };
@@ -68,7 +63,7 @@ public sealed class IconToolsTests
                 Assert.AreSame(item.Icon, cachedItem.Icon);
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreSame(item.Icon, cachedItem.Icon);
-            }, CancellationToken.None);
+            }, HeadlessTest.Profile.Icons);
         }
         finally
         {

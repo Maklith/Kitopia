@@ -37,9 +37,6 @@ public sealed class QuickMenuTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public void Config_LayoutAndShortcutRoundTrip_WithoutChangingExplorerPreview()
     {
@@ -151,8 +148,7 @@ public sealed class QuickMenuTests
     [DataRow(true)]
     public async Task Panel_WheelPagesOnlyHoveredSection_AndLeftClickRunsAfterClosing(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(QuickMenuTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var config = new KitopiaConfig();
             var layout = config.quickMenuLayout;
@@ -208,14 +204,13 @@ public sealed class QuickMenuTests
                 if (window.IsVisible) window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Panel_EscapeAndEmptyContext_NeverRunAnAction()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(QuickMenuTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             string? edited = null;
             QuickMenuWindow Open() => new(new QuickMenuLayout(), "notepad", hasSelectedFiles: false,
@@ -237,7 +232,7 @@ public sealed class QuickMenuTests
             Assert.IsFalse(window.IsVisible);
             Assert.AreEqual("notepad", edited);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -275,8 +270,7 @@ public sealed class QuickMenuTests
     [TestMethod]
     public async Task Editor_AddsReplacesReordersAndRemovesActions_AndSavesOnlyOnConfirmation()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(QuickMenuTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var config = new KitopiaConfig();
             var original = config.quickMenuLayout;
@@ -322,7 +316,7 @@ public sealed class QuickMenuTests
                 if (window.IsVisible) window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -429,8 +423,7 @@ public sealed class QuickMenuTests
     [TestMethod]
     public async Task Panel_OutsidePress_ClosesEvenWithoutDeactivation()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(QuickMenuTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var window = new QuickMenuWindow(new QuickMenuLayout(), "explorer", hasSelectedFiles: false,
                 CreateRegistry(), (_, _) => Task.CompletedTask, _ => { });
@@ -448,7 +441,7 @@ public sealed class QuickMenuTests
                 if (window.IsVisible) window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private void SaveFrame(Window window, string name)

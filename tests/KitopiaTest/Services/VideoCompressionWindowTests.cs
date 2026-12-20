@@ -24,8 +24,7 @@ public sealed class VideoCompressionWindowTests
     [DataRow(1080, 740, "zh-CN", true)]
     public async Task Window_ThemesAndCompactSize_RendersAndBindsControls(int width, int height, string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalLanguage = HostLang.Current.Language;
             HostLang.Current.RegisterAssembly(typeof(VideoCompressionWindow).Assembly);
@@ -143,6 +142,6 @@ public sealed class VideoCompressionWindowTests
                 HostLang.Current.UnregisterAssembly(typeof(VideoCompressionWindow).Assembly.GetName().Name!);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

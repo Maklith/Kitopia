@@ -3,7 +3,6 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
-using Avalonia.Headless;
 using Avalonia.Markup.Xaml.Styling;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -229,8 +228,7 @@ public sealed class ScenarioExecutionTests
     [TestMethod]
     public async Task TaskEditor_PluginCategoriesChange_NotifiesUntilWindowCloses()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             var window = new Window();
@@ -250,7 +248,7 @@ public sealed class ScenarioExecutionTests
                 nameof(ScenarioMethodCategoryGroup));
             Assert.AreEqual(1, notifications);
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -417,8 +415,7 @@ public sealed class ScenarioExecutionTests
     [TestMethod]
     public async Task Editor_InputRequirementsChange_UpdatesEntryCompatibility()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             try
@@ -447,7 +444,7 @@ public sealed class ScenarioExecutionTests
                 editor.Scenario.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -457,8 +454,7 @@ public sealed class ScenarioExecutionTests
     [DataRow(ActionSurface.ScreenCapture, true)]
     public async Task Editor_SelectEntry_AddsInputsAndRemovesThemWhenDeselected(ActionSurface surface, bool homeAvailable)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             try
@@ -508,14 +504,13 @@ public sealed class ScenarioExecutionTests
                 editor.Scenario.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Editor_SelectEntryThatWouldDisableExistingEntry_IsRejected()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             try
@@ -544,14 +539,13 @@ public sealed class ScenarioExecutionTests
                 editor.Scenario.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Editor_DeselectingEntryPreservesManualInputs()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             try
@@ -585,7 +579,7 @@ public sealed class ScenarioExecutionTests
                 editor.Scenario.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -593,8 +587,7 @@ public sealed class ScenarioExecutionTests
     [DataRow(ActionSurface.Explorer)]
     public async Task Editor_SelectEntry_ReusesTypedInputsAndAvoidsNameCollisions(ActionSurface surface)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             try
@@ -614,7 +607,7 @@ public sealed class ScenarioExecutionTests
                 editor.Scenario.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -622,8 +615,7 @@ public sealed class ScenarioExecutionTests
     [DataRow(true)]
     public async Task Editor_LoadExistingScenario_UsesDeclaredInputsWithoutInjectingEntryDefaults(bool hasInputs)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             var initial = editor.Scenario;
@@ -645,7 +637,7 @@ public sealed class ScenarioExecutionTests
                 initial.Dispose();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -659,8 +651,7 @@ public sealed class ScenarioExecutionTests
     [DataRow("local", true)]
     public async Task OpenRunLocalProject_TargetChanges_RemovesObsoleteConnections(string change, bool plugin)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var child = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
             using var next = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
@@ -711,14 +702,13 @@ public sealed class ScenarioExecutionTests
                 CustomScenarioManger.CustomScenarios.Remove(next);
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task LocalItem_EditorLoadsPreviouslySelectedPluginTarget_InitializesScenarioInputs()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var child = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
             using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
@@ -749,7 +739,7 @@ public sealed class ScenarioExecutionTests
                 CustomScenarioManger.CustomScenarios.Remove(child);
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -757,8 +747,7 @@ public sealed class ScenarioExecutionTests
     [DataRow(true)]
     public async Task LocalItem_ConnectedTargetReset_PreservesParameterConnectorsAndConnections(bool plugin)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var child = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
             child.InputValue.Add("count", new CustomScenarioValue(typeof(int), null!));
@@ -801,7 +790,7 @@ public sealed class ScenarioExecutionTests
                 CustomScenarioManger.CustomScenarios.Remove(child);
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     private static ConnectionItem Connect(ConnectorItem source, ConnectorItem target) =>

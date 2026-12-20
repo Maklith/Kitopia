@@ -363,8 +363,7 @@ public sealed class ScenarioDebuggerTests
     [TestMethod]
     public async Task Editor_InspectResult_ExpandsValuesAndKeepsTextUntilSessionEnds()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var services = ScenarioPersistenceTests.CreateServices();
             var previous = ServiceManager.Services;
@@ -527,14 +526,13 @@ public sealed class ScenarioDebuggerTests
                 ServiceManager.Services = previous;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Editor_BreakpointsDoNotDirtyOrSerialize_PreviewCannotStartDebugging()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             using var services = ScenarioPersistenceTests.CreateServices();
@@ -580,6 +578,6 @@ public sealed class ScenarioDebuggerTests
                 ServiceManager.Services = previous;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

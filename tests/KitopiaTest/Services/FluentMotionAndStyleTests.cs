@@ -4,7 +4,6 @@ using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
-using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -29,16 +28,12 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class FluentMotionAndStyleTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task FluentThemes_CardsButtonsAndModalShadow_MatchDesignSpecWithTransitions(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var app = Application.Current!;
             var variant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -79,14 +74,13 @@ public sealed class FluentMotionAndStyleTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Controls_SettingsExpanderAndPinButton_HaveSmoothTransformTransitions()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var expander = new SettingsExpanderControl
             {
@@ -124,14 +118,13 @@ public sealed class FluentMotionAndStyleTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Dialogs_DialogWindowAndOvercover_UseFluentModalRadiusAndShadow()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var dialogWindow = new DialogWindow(new DialogContent { Title = "Confirm", Content = "Proceed?", CloseButtonText = "Close" });
             var overcover = new DialogOvercover(new DialogContent { Title = "Overlay", Content = "Details", CloseButtonText = "OK" });
@@ -157,14 +150,13 @@ public sealed class FluentMotionAndStyleTests
                 host.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task MainWindow_PageContentChanges_CancelsPriorEntranceAndSupportsSingletonPages()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var window = new MainWindow();
             try
@@ -193,14 +185,13 @@ public sealed class FluentMotionAndStyleTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DarkMode_PluginDetailAndSelectionTranslation_UseThemeAwareTokens()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var online = new OnlinePluginInfo
             {
@@ -260,14 +251,13 @@ public sealed class FluentMotionAndStyleTests
                 pluginInfo.Dispose();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ScenarioDetail_WithdrawButton_UsesDangerOutlineTheme()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(FluentMotionAndStyleTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var scenario = new ScenarioMarketItem { SourceUuid = "uuid-1", Name = "Sample" };
             var detailVm = new ScenarioDetailViewModel(scenario);
@@ -306,7 +296,7 @@ public sealed class FluentMotionAndStyleTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private static bool HasToolTipAnimation(IEnumerable<IStyle> styles)

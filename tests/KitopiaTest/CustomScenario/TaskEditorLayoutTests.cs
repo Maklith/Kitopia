@@ -44,8 +44,7 @@ public sealed class TaskEditorLayoutTests
     [TestMethod]
     public async Task Canvas_AlignmentLines_AreLocalToEachWindow()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var first = new TaskEditor();
             var second = new TaskEditor();
@@ -61,14 +60,13 @@ public sealed class TaskEditorLayoutTests
                 first.Close();
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Canvas_ChordRecorder_CancelKeepsValueAndSaveUpdatesGesture()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var services = new ServiceCollection().BuildServiceProvider();
             var model = new TaskEditorViewModel();
@@ -111,7 +109,7 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(model);
                 model.Scenario.Dispose();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -183,8 +181,7 @@ public sealed class TaskEditorLayoutTests
     [TestMethod]
     public async Task AutoArrange_LongChain_WrapsInReadingOrderAndRoutesBetweenRows()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = editor };
@@ -279,14 +276,13 @@ public sealed class TaskEditorLayoutTests
                 editor.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ConnectionEdits_RefreshRequiredInputOnCanvasWithoutRunning()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             using var graph = editor.Graph;
@@ -330,14 +326,13 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ScenarioManager_InvalidScenarioCard_KeepsEditAccessibleAndShowsInlineError()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var scenario = ScenarioGraphEditing.Create();
             scenario.Name = "归档剪贴板文件";
@@ -416,26 +411,31 @@ public sealed class TaskEditorLayoutTests
             }
             finally
             {
-                model.IsModified = false;
-                editor.Close();
-                WeakReferenceMessenger.Default.UnregisterAll(model);
-                page.DataContext = null;
-                window.Close();
-                ServiceManager.Services = previousServices;
-                CustomScenarioManger.CustomScenarios.Remove(scenario);
-                CustomScenarioManger.CustomScenarios.Remove(placeholder);
-                placeholder.Dispose();
-                scenario.Dispose();
+                try
+                {
+                    model.IsModified = false;
+                    editor.Close();
+                    page.DataContext = null;
+                    window.Close();
+                }
+                finally
+                {
+                    WeakReferenceMessenger.Default.UnregisterAll(model);
+                    ServiceManager.Services = previousServices;
+                    CustomScenarioManger.CustomScenarios.Remove(scenario);
+                    CustomScenarioManger.CustomScenarios.Remove(placeholder);
+                    placeholder.Dispose();
+                    scenario.Dispose();
+                }
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DynamicOutputCount_ClampsAndResizesOnUiThread()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             using var graph = editor.Graph;
@@ -467,14 +467,13 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Connect_AfterArrange_RoutesNewDataWireWithoutMovingView()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 720, DataContext = editor };
@@ -520,14 +519,13 @@ public sealed class TaskEditorLayoutTests
                 editor.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Preview_ExistingRows_FitsAndRoutesWithoutRearranging()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel { IsPreview = true };
             var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = editor };
@@ -579,14 +577,13 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task AutoArrange_Click_PreservesGraphAndRoutesBranchesInPortOrder()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previous = ServiceManager.Services;
             using var services = new ServiceCollection().BuildServiceProvider();
@@ -657,14 +654,13 @@ public sealed class TaskEditorLayoutTests
                 editor.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task NodePicker_RightArrowThenEnter_ConnectsDisplayedParameter()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previous = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
             var editor = new TaskEditorViewModel();
@@ -718,14 +714,13 @@ public sealed class TaskEditorLayoutTests
                 editor.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task NodePicker_KeyboardAndPointer_ExpandFilterAndInsertAtDropPoint()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             var location = new Point(127, 261);
@@ -769,14 +764,13 @@ public sealed class TaskEditorLayoutTests
                 editor.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task NodeLibrary_LargeCategory_RealizesOnlyViewportWhenExpandedAndScrolled()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var root = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup;
             var group = new ScenarioMethodCategoryGroup { Name = "Large category" };
@@ -823,14 +817,13 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task BigIntegerEditor_StoresExactValuesAndRejectsInvalidInput()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var model = new TaskEditorViewModel();
             var window = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
@@ -861,14 +854,13 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PathPicker_LanguageBinding_FollowsVisualLifetime()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var graph = ScenarioGraphEditing.Create();
             var input = new ScenarioCatalog(null, graph).Create("constant:directory").Input.Single();
@@ -901,15 +893,13 @@ public sealed class TaskEditorLayoutTests
                 window.Close();
                 Lang.Current.UseLanguage(previous);
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Canvas_FixedPaths_BrowseButtonsMatchPortsAndFileListCanBeCleared()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        // Dispatch has Action and Func<Task<T>> overloads. Await the picker checks and window cleanup.
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var services = new ServiceCollection().BuildServiceProvider();
             var model = new TaskEditorViewModel();
@@ -994,14 +984,13 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(model);
                 model.Scenario.Dispose();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Canvas_CompressPictureFormat_ClickSelectsFormatAndOnlyPortStartsConnection()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var services = new ServiceCollection().BuildServiceProvider();
             var model = new TaskEditorViewModel();
@@ -1056,14 +1045,13 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Canvas_TriggerContextFollowsDraftRulesAndKeepsWiredOutputs()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var model = new TaskEditorViewModel();
             var window = new TaskEditor { DataContext = model, Width = 1100, Height = 800 };
@@ -1131,14 +1119,13 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Canvas_ConnectedEditorsRestoreValuesAndAdvancedOutputsStayVisibleWhenWired()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var model = new TaskEditorViewModel();
             var window = new TaskEditor { DataContext = model, Width = 1100, Height = 800 };
@@ -1194,14 +1181,13 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Variables_NarrowSidebar_ShowsFullWidthInputsAndBothVariableActions()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previous = Lang.Current.Language;
             var application = Application.Current!;
@@ -1292,14 +1278,13 @@ public sealed class TaskEditorLayoutTests
                 application.RequestedThemeVariant = previousTheme;
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task TaskEditor_NodeViewsAndCanvas_CollapseEmptyFooterUseShowTemplateInLibraryAndCompactSearchItem()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var model = new TaskEditorViewModel();
             var window = new TaskEditor { WindowState = WindowState.Normal, Width = 1280, Height = 800, DataContext = model };
@@ -1364,6 +1349,6 @@ public sealed class TaskEditorLayoutTests
                 model.Scenario.Dispose();
             }
             return Task.CompletedTask;
-        }, CancellationToken.None);
+        });
     }
 }

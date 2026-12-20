@@ -21,15 +21,11 @@ public sealed class WindowEffectsTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
 #if WINDOWS
     [TestMethod]
     public async Task PowerBroadcast_OffStandardAndHighSavings_UpdatesExistingAndNewWindows()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(WindowEffectsTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var application = (Kitopia.Desktop.App)Application.Current!;
             var callback = typeof(Kitopia.Desktop.App).GetMethod("OnWindowPowerBroadcast", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -82,7 +78,7 @@ public sealed class WindowEffectsTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 #endif
 
@@ -93,8 +89,7 @@ public sealed class WindowEffectsTests
     [DataRow(true, true)]
     public async Task WindowEffects_StartupAndRuntimeChanges_UseOpaqueThemeBackgroundWhenDisabled(bool dark, bool initiallyEnabled)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(WindowEffectsTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var application = (Kitopia.Desktop.App)Application.Current!;
             application.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -157,6 +152,6 @@ public sealed class WindowEffectsTests
                 main.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

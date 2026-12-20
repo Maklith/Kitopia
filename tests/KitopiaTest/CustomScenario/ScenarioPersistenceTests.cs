@@ -4,7 +4,6 @@ using KitopiaEx.CustomScenarioMethods;
 using PluginCore.CustomScenario.Attribute.Scenario;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
-using Avalonia.Headless;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -412,8 +411,7 @@ public sealed class ScenarioPersistenceTests
     [DataRow(true)]
     public async Task Editor_SaveCaptureEntry_HomeCollectsOneCaptureOrCancels(bool cancel)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var editor = new TaskEditorViewModel();
             var scenario = editor.Scenario;
@@ -474,14 +472,13 @@ public sealed class ScenarioPersistenceTests
                 ServiceManager.Services = previousServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Editor_ReopenSavedScenario_DeselectEntryRemovesOnlyItsAutoCreatedInputs()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var editor = new TaskEditorViewModel();
             var reopenedEditor = new TaskEditorViewModel();
@@ -568,7 +565,7 @@ public sealed class ScenarioPersistenceTests
                 WeakReferenceMessenger.Default.UnregisterAll(reopenedEditor);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

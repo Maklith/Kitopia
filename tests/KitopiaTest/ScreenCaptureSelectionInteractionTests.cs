@@ -29,10 +29,6 @@ namespace KitopiaTest;
 [DoNotParallelize]
 public sealed class ScreenCaptureSelectionInteractionTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-        .UseSkia();
-
     [TestMethod]
     public Task CaptureActionTooltips_PluginMetadata_TranslateAndRefreshWithLanguage()
     {
@@ -837,8 +833,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
     [TestMethod]
     public async Task RequestUserSelectScreenBytesAsync_Cancelled_ClosesPickerWindow()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenCaptureSelectionInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previousServices = ServiceManager.Services;
             ConfigManger.Configs.TryGetValue("KitopiaConfig", out var previousConfig);
@@ -868,19 +863,46 @@ public sealed class ScreenCaptureSelectionInteractionTests
             }
             finally
             {
-                window?.Close();
-                ServiceManager.Services = previousServices;
-                if (previousConfig is null) ConfigManger.Configs.Remove("KitopiaConfig");
-                else ConfigManger.Configs["KitopiaConfig"] = previousConfig;
+                try { window?.Close(); }
+                finally
+                {
+                    ServiceManager.Services = previousServices;
+                    if (previousConfig is null) ConfigManger.Configs.Remove("KitopiaConfig");
+                    else ConfigManger.Configs["KitopiaConfig"] = previousConfig;
+                    if (window is not null) WeakReferenceMessenger.Default.UnregisterAll(window);
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
+    }
+
+    [TestMethod]
+    public async Task SelectionWindow_ClosedHandlerThrows_RestoresOriginalConfigEntry()
+    {
+        var configs = ConfigManger.Configs;
+        var original = new KitopiaConfig();
+        var failure = new InvalidOperationException("deliberate selection window cleanup failure");
+        try
+        {
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = original };
+            var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => RunSelectionTestAsync(window =>
+            {
+                Assert.AreNotSame(original, ConfigManger.Config);
+                window.Closed += (_, _) => throw failure;
+                return Task.CompletedTask;
+            }));
+            Assert.AreSame(failure, error);
+            Assert.AreSame(original, ConfigManger.Config);
+        }
+        finally
+        {
+            ConfigManger.Configs = configs;
+        }
     }
 
     private static async Task RunSelectionTestAsync(Func<ScreenCaptureWindow, Task> test)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ScreenCaptureSelectionInteractionTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previousServices = ServiceManager.Services;
             ConfigManger.Configs.TryGetValue("KitopiaConfig", out var previousConfig);
@@ -911,17 +933,17 @@ public sealed class ScreenCaptureSelectionInteractionTests
             }
             finally
             {
-                window?.Close();
-                if (window != null)
-                    WeakReferenceMessenger.Default.UnregisterAll(window);
-                ServiceManager.Services = previousServices;
-                if (previousConfig == null)
-                    ConfigManger.Configs.Remove("KitopiaConfig");
-                else
-                    ConfigManger.Configs["KitopiaConfig"] = previousConfig;
+                try { window?.Close(); }
+                finally
+                {
+                    ServiceManager.Services = previousServices;
+                    if (previousConfig is null) ConfigManger.Configs.Remove("KitopiaConfig");
+                    else ConfigManger.Configs["KitopiaConfig"] = previousConfig;
+                    if (window is not null) WeakReferenceMessenger.Default.UnregisterAll(window);
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]

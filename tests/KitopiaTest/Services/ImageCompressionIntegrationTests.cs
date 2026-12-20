@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Reflection;
 using Window = Avalonia.Controls.Window;
-using Avalonia.Headless;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -85,8 +84,7 @@ public sealed class ImageCompressionIntegrationTests
         Assert.AreEqual(1, suggestions.Length);
         Assert.AreEqual("kitopiaex/image-compression", action.Definition.Id);
 
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             await action.ExecuteAsync(new ActionContext(ActionOrigin.Search, suggestions[0].Values));
             await ImageCompressionWindow.OpenFilesAsync([]);
@@ -104,14 +102,13 @@ public sealed class ImageCompressionIntegrationTests
             }
             finally { window.Close(); }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task AnalyzeInputData_ClipboardImage_SnapshotsPixelsAndCleansSourceWithoutDeletingOutput()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var image = new Mat(48, 64, MatType.CV_8UC4, new Scalar(30, 80, 180, 255));
             var action = new ImageCompressionAction();
@@ -155,14 +152,13 @@ public sealed class ImageCompressionIntegrationTests
             Assert.IsFalse(File.Exists(source));
             Assert.IsTrue(File.Exists(output));
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task AddPathsAsync_OverlappingImportsAndRunningCompression_DoesNotLoseInputs()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var viewModel = new ImageCompressionViewModel(new Ffmpeg(FfmpegTestAssets.ToolDirectory));
             var first = CreateImage("first.png");
@@ -181,14 +177,13 @@ public sealed class ImageCompressionIntegrationTests
             await viewModel.AddPathsAsync([CreateImage("after close.png")]);
             Assert.AreEqual(3, viewModel.Items.Count);
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task PluginLifecycle_ActionIdMenus_RouteBatchesAndDisappearOnHostUnload()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var assemblyPath = typeof(ImageCompressionAction).Assembly.Location;
             var info = new PluginLocalInfo
@@ -280,7 +275,7 @@ public sealed class ImageCompressionIntegrationTests
                 File.Delete(configPath + ".bak");
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private string CreateImage(string name)

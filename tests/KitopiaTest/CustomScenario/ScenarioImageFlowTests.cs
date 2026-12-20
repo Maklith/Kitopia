@@ -1,4 +1,3 @@
-using Avalonia.Headless;
 using System.Text.Json;
 using Kitopia.Desktop.Features.Services.Config;
 using Avalonia.Controls;
@@ -24,8 +23,7 @@ public sealed class ScenarioImageFlowTests
     [TestMethod]
     public async Task Entry_ToOcr_UsesOneImageWithoutClipboardOrSecondCapture()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previous = ServiceManager.Services;
             var ocr = new TestOcr();
@@ -97,7 +95,7 @@ public sealed class ScenarioImageFlowTests
                 ServiceManager.Services = previous;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class TestOcr : PluginCore.IOcrService, IOcrResultWindow

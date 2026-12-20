@@ -25,9 +25,6 @@ public sealed class SemanticSearchStatusTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow("complete")]
     [DataRow("fail")]
@@ -447,8 +444,7 @@ public sealed class SemanticSearchStatusTests
     private static async Task RunSearchTestAsync(Func<SearchWindowViewModel, SearchServiceProxy, SearchWindow, Task> test)
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SemanticSearchStatusTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalConfigs = ConfigManger.Configs;
             var originalServices = ServiceManager.Services;
@@ -494,7 +490,7 @@ public sealed class SemanticSearchStatusTests
                 foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private class SearchServiceProxy : DispatchProxy

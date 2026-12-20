@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.Utilities;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.HotKey;
@@ -15,7 +16,7 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Controls;
 
-public class HotKeyShow : TemplatedControl
+public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChangedEventArgs>
 {
     public enum KeyTypeE
     {
@@ -90,12 +91,12 @@ public class HotKeyShow : TemplatedControl
         {
             if (args.OldValue is HotKeyModel oldModel)
             {
-                oldModel.PropertyChanged -= control.OnHotKeyModelPropertyChanged;
+                WeakEvents.ThreadSafePropertyChanged.Unsubscribe(oldModel, control);
             }
 
             if (args.NewValue is HotKeyModel newModel)
             {
-                newModel.PropertyChanged += control.OnHotKeyModelPropertyChanged;
+                WeakEvents.ThreadSafePropertyChanged.Subscribe(newModel, control);
             }
             HotKeyModelChanged(args.NewValue as HotKeyModel, control);
         });
@@ -109,43 +110,34 @@ public class HotKeyShow : TemplatedControl
         
     }
 
-    private void OnHotKeyModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IWeakEventSubscriber<PropertyChangedEventArgs>.OnEvent(object? sender, WeakEvent ev, PropertyChangedEventArgs e)
     {
-        if (sender is HotKeyModel hotKeyModel)
+        // A new headless application can reuse the thread but not this control's dispatcher.
+        if (Dispatcher != Dispatcher.UIThread || !CheckAccess()) return;
+        if (sender is Lang)
         {
-            if (Dispatcher.UIThread.CheckAccess())
-                HotKeyModelChanged(hotKeyModel, this);
-            else
-                Dispatcher.UIThread.Post(() => HotKeyModelChanged(HotKeyModel, this));
+            if (e.PropertyName != nameof(Lang.Keys) || !((ILogical)this).IsAttachedToLogicalTree) return;
         }
+        else if (!ReferenceEquals(sender, HotKeyModel)) return;
+
+        HotKeyModelChanged(HotKeyModel, this);
     }
 
     protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
     {
-        Lang.Current.PropertyChanged -= OnLanguageChanged;
-        if (HotKeyModel is not null)
-        {
-            HotKeyModel.PropertyChanged -= OnHotKeyModelPropertyChanged;
-        }
-
+        WeakEvents.ThreadSafePropertyChanged.Unsubscribe(Lang.Current, this);
+        if (HotKeyModel is not null) WeakEvents.ThreadSafePropertyChanged.Unsubscribe(HotKeyModel, this);
         base.OnDetachedFromLogicalTree(e);
     }
 
     protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
     {
         base.OnAttachedToLogicalTree(e);
-        Lang.Current.PropertyChanged += OnLanguageChanged;
+        WeakEvents.ThreadSafePropertyChanged.Subscribe(Lang.Current, this);
         if (HotKeyModel is null) return;
-        HotKeyModel.PropertyChanged -= OnHotKeyModelPropertyChanged;
-        HotKeyModel.PropertyChanged += OnHotKeyModelPropertyChanged;
+        WeakEvents.ThreadSafePropertyChanged.Unsubscribe(HotKeyModel, this);
+        WeakEvents.ThreadSafePropertyChanged.Subscribe(HotKeyModel, this);
         HotKeyModelChanged(HotKeyModel, this);
-    }
-
-    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(Lang.Keys)) return;
-        if (Dispatcher.UIThread.CheckAccess()) HotKeyModelChanged(HotKeyModel, this);
-        else Dispatcher.UIThread.Post(() => HotKeyModelChanged(HotKeyModel, this));
     }
 
 

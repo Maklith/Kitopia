@@ -1,33 +1,24 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Avalonia.Utilities;
 using Kitopia.Feature.Localization;
 
 namespace Kitopia.Feature.Avalonia.Localization;
 
-public sealed class LanguageResources : ResourceDictionary
+public sealed class LanguageResources : ResourceDictionary, IWeakEventSubscriber<PropertyChangedEventArgs>
 {
     public LanguageResources()
     {
-        var dispatcher = Dispatcher.UIThread;
         UpdateResources();
-        // Weak subscription allows application resources from headless sessions to be collected.
-        var reference = new WeakReference<LanguageResources>(this);
-        PropertyChangedEventHandler? handler = null;
-        handler = (_, args) =>
-        {
-            if (!reference.TryGetTarget(out var resources))
-            {
-                Lang.Current.PropertyChanged -= handler;
-                return;
-            }
-            if (args.PropertyName == nameof(Lang.Keys))
-            {
-                if (dispatcher.CheckAccess()) resources.UpdateResources();
-                else dispatcher.Post(resources.UpdateResources);
-            }
-        };
-        Lang.Current.PropertyChanged += handler;
+        WeakEvents.ThreadSafePropertyChanged.Subscribe(Lang.Current, this);
+    }
+
+    void IWeakEventSubscriber<PropertyChangedEventArgs>.OnEvent(object? sender, WeakEvent ev, PropertyChangedEventArgs args)
+    {
+        // A replacement application can run on the same UI thread with a different dispatcher.
+        if (args.PropertyName == nameof(Lang.Keys) && Dispatcher == Dispatcher.UIThread && CheckAccess())
+            UpdateResources();
     }
 
     private void UpdateResources()

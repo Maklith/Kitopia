@@ -23,8 +23,7 @@ public sealed class DesktopPageLayoutTests
     [TestMethod]
     public async Task Home_ResizesActionGroupsWithoutLosingCommands()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var services = new ServiceCollection().BuildServiceProvider();
             var registry = new ActionRegistry(services);
@@ -63,14 +62,13 @@ public sealed class DesktopPageLayoutTests
             {
                 window.Close();
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task IndexStatus_StatisticsReflowAndMaintenanceActionsRemainReachable()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             using var index = new IndexService();
             using var model = new IndexStatusPageViewModel(index, null!, null!, null!)
@@ -126,6 +124,6 @@ public sealed class DesktopPageLayoutTests
             {
                 window.Close();
             }
-        }, CancellationToken.None);
+        });
     }
 }

@@ -35,9 +35,6 @@ namespace KitopiaTest;
 [DoNotParallelize]
 public sealed class MouseHotKeyTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public Task Init_DoesNotOpenHotkeyWindow() => RunAsync(service =>
     {
@@ -146,10 +143,13 @@ public sealed class MouseHotKeyTests
         => RunAsync(service =>
         {
             var model = new KitopiaConfig().selectionTranslationAutoHotKey;
+            // Test drag distance independently of the real foreground window's fullscreen state.
+            model.AllowInFullScreen = true;
             var invoked = 0;
             PixelPoint? triggerPosition = null;
             service.Register(model, hotkey => { invoked++; triggerPosition = hotkey.TriggerPosition; });
             SendMouseEvent(HookMouseButton.Button1, true, 100, 100);
+            Assert.AreEqual(new PixelPoint(100, 100), GetHotkey(model.UUID).PressPosition);
             Assert.IsNull(GetHotkey(model.UUID).Timer);
             SendMouseEvent(HookMouseButton.Button1, false, (short)(100 + deltaX), (short)(100 + deltaY));
             Assert.AreEqual(expected ? 1 : 0, invoked);
@@ -193,9 +193,11 @@ public sealed class MouseHotKeyTests
     public Task MouseReleased_DragMode_RevalidatesRegistrationAndScope(string change) => RunAsync(service =>
     {
         var model = new KitopiaConfig().selectionTranslationAutoHotKey;
+        model.AllowInFullScreen = true;
         var invoked = 0;
         service.Register(model, _ => invoked++);
         SendMouseEvent(HookMouseButton.Button1, true);
+        Assert.IsNotNull(GetHotkey(model.UUID).PressPosition);
         switch (change)
         {
             case "disabled": model.IsEnabled = false; break;
@@ -218,6 +220,7 @@ public sealed class MouseHotKeyTests
     public Task MouseReleased_DragCallbackThrows_DoesNotEscapeDispatcher() => RunAsync(service =>
     {
         var model = new KitopiaConfig().selectionTranslationAutoHotKey;
+        model.AllowInFullScreen = true;
         var invoked = false;
         service.Register(model, _ => { invoked = true; throw new InvalidOperationException("Test callback"); });
         SendMouseEvent(HookMouseButton.Button1, true);
@@ -1320,12 +1323,12 @@ public sealed class MouseHotKeyTests
 
     private static async Task RunAsync(Func<HotKeyImpl, Task> test)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalConfigs = ConfigManger.Configs;
             ConfigManger.Configs = new Dictionary<string, ConfigBase>();
             var service = new HotKeyImpl();
+            var registered = service.GetAllRegistered().Select(model => model.UUID).ToHashSet();
             try
             {
                 await test(service);
@@ -1333,11 +1336,12 @@ public sealed class MouseHotKeyTests
             finally
             {
                 ConfigManger.Configs.Clear();
-                foreach (var model in service.GetAllRegistered()) service.Remove(model.UUID);
+                foreach (var model in service.GetAllRegistered())
+                    if (!registered.Contains(model.UUID)) service.Remove(model.UUID);
                 ConfigManger.Configs = originalConfigs;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class RecordingConfigService : IConfigService

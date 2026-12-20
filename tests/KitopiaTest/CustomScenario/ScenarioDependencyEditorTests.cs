@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
@@ -25,8 +24,7 @@ public sealed class ScenarioDependencyEditorTests
     [TestMethod]
     public async Task Editor_RemoveLastPluginNode_DropsDependencyWithoutChangingSavedDeclarations()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             using var scenario = editor.Scenario;
@@ -65,14 +63,13 @@ public sealed class ScenarioDependencyEditorTests
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task Editor_ReadOnlyList_TracksVariableAndInputTypes()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previous = ServiceManager.Services;
             using var provider = new ServiceCollection().AddSingleton<IPluginManger, FixtureManager>().BuildServiceProvider();
@@ -113,7 +110,7 @@ public sealed class ScenarioDependencyEditorTests
                 ServiceManager.Services = previous;
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class FixtureManager : IPluginManger
@@ -127,8 +124,7 @@ public sealed class ScenarioDependencyEditorTests
     [TestMethod]
     public async Task Editor_SaveFailure_PreservesDeclarationsUntilRetryWithCurrentGraph()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var editor = new TaskEditorViewModel();
             using var scenario = editor.Scenario;
@@ -197,6 +193,6 @@ public sealed class ScenarioDependencyEditorTests
                 ServiceManager.Services = previous;
             }
             return Task.FromResult(true);
-        }, CancellationToken.None);
+        });
     }
 }

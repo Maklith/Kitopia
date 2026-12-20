@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
 using Avalonia.Input.Platform;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.JsonConverter;
@@ -121,8 +120,7 @@ public sealed class ClipboardDebugNodeTests
         Assert.AreEqual("{}", JsonSerializer.Serialize(snapshot));
         Assert.IsFalse(snapshot.ToString().Contains(Secret));
         _clipboard.Files[0] = Path.GetTempPath(); // A later change must not retarget the saved path.
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(McpTransportTests.ApprovalApp));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
             var owner = lifetime.MainWindow = new Avalonia.Controls.Window();
@@ -139,7 +137,7 @@ public sealed class ClipboardDebugNodeTests
             }
             finally { owner.Close(); }
             return true;
-        }, default);
+        }, HeadlessTest.Profile.Approval);
     }
 
     [TestMethod]

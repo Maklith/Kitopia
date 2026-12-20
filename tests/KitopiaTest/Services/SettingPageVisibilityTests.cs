@@ -35,16 +35,12 @@ public sealed class SettingPageVisibilityTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task Settings_ThemeChanges_UpdateExistingCardsAndTabsAndKeepAccountCompact(bool initiallyDark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -158,7 +154,7 @@ public sealed class SettingPageVisibilityTests
                 ServiceManager.Services = originalServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -166,8 +162,7 @@ public sealed class SettingPageVisibilityTests
     [DataRow("en-US", 360, true)]
     public async Task McpSettings_AgentActionsAndTokenConfirmation_ReflectSavedState(string language, int width, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             var originalServices = ServiceManager.Services;
@@ -177,11 +172,11 @@ public sealed class SettingPageVisibilityTests
                 Width = width, Height = 840,
                 RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light
             };
+            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
+                .BuildServiceProvider();
             try
             {
                 Lang.Current.UseLanguage(language);
-                using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
-                    .BuildServiceProvider();
                 ServiceManager.Services = services;
                 await using var server = new McpServerHost(services);
                 var model = new McpSettingsViewModel(new KitopiaConfig(), server);
@@ -251,20 +246,22 @@ public sealed class SettingPageVisibilityTests
             }
             finally
             {
-                window.Close();
-                ServiceManager.Services = originalServices;
-                home.Delete(true);
-                Lang.Current.UseLanguage(originalLanguage);
+                try { window.Close(); }
+                finally
+                {
+                    ServiceManager.Services = originalServices;
+                    home.Delete(true);
+                    Lang.Current.UseLanguage(originalLanguage);
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task ImageSaveDirectory_PickOrCancel_ShowsCurrentPathAndPersistsSelection()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -349,17 +346,20 @@ public sealed class SettingPageVisibilityTests
             }
             finally
             {
-                window.Close();
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = originalConfigs;
-                ServiceManager.Services = originalServices;
-                KitopiaEx.Config.INSTANCE = originalPluginConfig;
-                if (needsRegistration) Lang.Current.UnregisterAssembly(assembly.GetName().Name!);
-                File.Delete(configPath);
-                File.Delete(configPath + ".bak");
+                try { window.Close(); }
+                finally
+                {
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = originalConfigs;
+                    ServiceManager.Services = originalServices;
+                    KitopiaEx.Config.INSTANCE = originalPluginConfig;
+                    if (needsRegistration) Lang.Current.UnregisterAssembly(assembly.GetName().Name!);
+                    File.Delete(configPath);
+                    File.Delete(configPath + ".bak");
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class FolderPicker : IFeatureFilePicker
@@ -383,8 +383,7 @@ public sealed class SettingPageVisibilityTests
     [DataRow(true)]
     public async Task ConditionalSettings_ToggleSaveAndReopen_UpdateRowsAndReleaseOldSubscriptions(bool initiallyEnabled)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -453,15 +452,18 @@ public sealed class SettingPageVisibilityTests
             }
             finally
             {
-                window.Close();
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = originalConfigs;
-                ServiceManager.Services = originalServices;
-                File.Delete(path);
-                File.Delete(path + ".bak");
+                try { window.Close(); }
+                finally
+                {
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = originalConfigs;
+                    ServiceManager.Services = originalServices;
+                    File.Delete(path);
+                    File.Delete(path + ".bak");
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [ConfigName("外观")]
@@ -490,8 +492,7 @@ public sealed class SettingPageVisibilityTests
     [TestMethod]
     public async Task LoadAllConfigs_WithPluginConfigs_CategoryTabShowsPluginSettings()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SettingPageVisibilityTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -556,7 +557,7 @@ public sealed class SettingPageVisibilityTests
                 ServiceManager.Services = originalServices;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [ConfigName("测试插件配置")]

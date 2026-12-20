@@ -22,14 +22,10 @@ public sealed class DownloadCenterPageTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public async Task DownloadsRoute_ResolvesPageAndUpdatesBulkControlsForMixedStates()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DownloadCenterPageTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousServices = ServiceManager.Services;
             using var services = new ServiceCollection().AddDesktopUiAndScenarios().BuildServiceProvider();
@@ -91,14 +87,13 @@ public sealed class DownloadCenterPageTests
                 window.Close();
                 ServiceManager.Services = previousServices;
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DownloadCard_UpdatesProgressAndActionsAndOnlyShowsVerifiedAfterCompletion()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(DownloadCenterPageTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousLanguage = Lang.Current.Language;
             var vm = new DownloadCenterPageViewModel();
@@ -159,7 +154,7 @@ public sealed class DownloadCenterPageTests
                 window.Close();
                 Lang.Current.UseLanguage(previousLanguage);
             }
-        }, CancellationToken.None);
+        });
     }
 
     private static DownloadTask CreateTask(string kind) => new(new ArtifactManifest(

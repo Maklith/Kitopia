@@ -32,9 +32,6 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class SelectionTranslationPlacementTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     public void ResolvePlacementTarget_DragOvershootsToAdjacentScreenWithSelectionBounds_StaysOnSelectionScreen()
     {
@@ -527,8 +524,7 @@ public sealed class SelectionTranslationPlacementTests
     private static async Task RunWindowsAsync(
         Func<HotKeyImpl, SimpleGlobalHook, StubSelectionBackend, SelectionTranslationWindow, SelectionTranslationService, Task> test)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SelectionTranslationPlacementTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalConfigs = ConfigManger.Configs;
             ConfigManger.Configs = new Dictionary<string, ConfigBase>
@@ -561,7 +557,7 @@ public sealed class SelectionTranslationPlacementTests
                 ConfigManger.Configs = originalConfigs;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class StubSelectionBackend : ITextSelectionService, ISelectionTextTranslator

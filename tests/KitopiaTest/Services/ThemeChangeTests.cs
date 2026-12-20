@@ -17,20 +17,18 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class ThemeChangeTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia()
-        .AfterPlatformServicesSetup(_ =>
-        {
-            // Avalonia 12 hides platform registration APIs in its reference assemblies.
-            var locator = typeof(AvaloniaLocator).GetProperty("CurrentMutable")!.GetValue(null)!;
-            var settings = DispatchProxy.Create<IPlatformSettings, TestPlatformSettings>();
-            ((TestPlatformSettings)settings).Platform = (IPlatformSettings)typeof(AvaloniaLocator)
-                .GetMethod("GetService")!.Invoke(locator, [typeof(IPlatformSettings)])!;
-            var registration = typeof(AvaloniaLocator).GetMethod("Bind")!.MakeGenericMethod(typeof(IPlatformSettings))
-                .Invoke(locator, null)!;
-            registration.GetType().GetMethod("ToConstant")!.MakeGenericMethod(typeof(IPlatformSettings))
-                .Invoke(registration, [settings]);
-        });
+    internal static void InstallPlatformSettings()
+    {
+        // Avalonia 12 hides platform registration APIs in its reference assemblies.
+        var locator = typeof(AvaloniaLocator).GetProperty("CurrentMutable")!.GetValue(null)!;
+        var settings = DispatchProxy.Create<IPlatformSettings, TestPlatformSettings>();
+        ((TestPlatformSettings)settings).Platform = (IPlatformSettings)typeof(AvaloniaLocator)
+            .GetMethod("GetService")!.Invoke(locator, [typeof(IPlatformSettings)])!;
+        var registration = typeof(AvaloniaLocator).GetMethod("Bind")!.MakeGenericMethod(typeof(IPlatformSettings))
+            .Invoke(locator, null)!;
+        registration.GetType().GetMethod("ToConstant")!.MakeGenericMethod(typeof(IPlatformSettings))
+            .Invoke(registration, [settings]);
+    }
 
     [TestMethod]
     [DataRow(false, false)]
@@ -39,8 +37,7 @@ public sealed class ThemeChangeTests
     [DataRow(true, true)]
     public async Task FollowSys_ManualThemeSelected_AppliesCurrentSystemThemeAndTracksChanges(bool systemDark, bool backgroundThread)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var application = Application.Current!;
             SetSystemTheme(systemDark);
@@ -73,7 +70,7 @@ public sealed class ThemeChangeTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     [TestMethod]
@@ -81,8 +78,7 @@ public sealed class ThemeChangeTests
     [DataRow(true)]
     public async Task FollowSys_Disabled_RetainsCurrentThemeUntilManualSelection(bool systemDark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var application = Application.Current!;
             var service = new ThemeChange();
@@ -103,7 +99,7 @@ public sealed class ThemeChangeTests
             Assert.AreEqual(systemDark ? ThemeVariant.Light : ThemeVariant.Dark, application.ActualThemeVariant);
             Assert.AreEqual(!systemDark, service.isDark());
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     private static void SetSystemTheme(bool dark)
@@ -128,8 +124,7 @@ public sealed class ThemeChangeTests
     [DataRow(true, true)]
     public async Task SetAccentColor_FollowSystem_AppliesCurrentColorAndTracksChanges(bool dark, bool backgroundThread)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var application = Application.Current!;
             var firstColor = Color.Parse("#107C41");
@@ -196,14 +191,13 @@ public sealed class ThemeChangeTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     [TestMethod]
     public async Task SetAccentColor_CustomColor_PreservesSelectionAcrossSystemChangesAndThemeSwitches()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var application = Application.Current!;
             using var service = new ThemeChange();
@@ -229,7 +223,7 @@ public sealed class ThemeChangeTests
             Dispatcher.UIThread.RunJobs();
             Assert.AreEqual(Color.Parse("#0064FA"), ((ISolidColorBrush)application.FindResource("KitopiaPrimaryBrush")!).Color);
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     [TestMethod]
@@ -237,8 +231,7 @@ public sealed class ThemeChangeTests
     [DataRow(true)]
     public async Task AccentResources_BasePaletteChanged_RefreshesExistingBrushesInExplicitTheme(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var application = Application.Current!;
             using var service = new ThemeChange();
@@ -308,7 +301,7 @@ public sealed class ThemeChangeTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     [TestMethod]
@@ -316,8 +309,7 @@ public sealed class ThemeChangeTests
     [DataRow(true)]
     public async Task ToggleSwitch_CheckedStates_UseAccentColorsAndTrackChanges(bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeChangeTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var application = Application.Current!;
             var firstColor = Color.Parse("#7C3AED");
@@ -399,7 +391,7 @@ public sealed class ThemeChangeTests
                 window.Close();
             }
             return true;
-        }, CancellationToken.None);
+        }, HeadlessTest.Profile.Theme);
     }
 
     private class TestPlatformSettings : DispatchProxy

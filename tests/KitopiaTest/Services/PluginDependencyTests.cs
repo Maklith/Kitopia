@@ -32,8 +32,7 @@ public sealed class PluginDependencyTests
     [TestMethod]
     public async Task OptionalDependency_EnabledFfmpegWithMissingFiles_OffersRepairUntilComplete()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var directory = Path.Combine(Path.GetTempPath(), "kitopia-optional-ffmpeg-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -79,7 +78,7 @@ public sealed class PluginDependencyTests
                 installedField.SetValue(null, previousInstalled);
                 Directory.Delete(directory, recursive: true);
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -87,8 +86,7 @@ public sealed class PluginDependencyTests
     [DataRow("en-US", true)]
     public async Task OptionalDependency_ManagerAndDetail_BadgeOpensPopupWithoutChangingLayout(string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousLanguage = HostLang.Current.Language;
             HostLang.Current.UseLanguage(language);
@@ -179,11 +177,14 @@ public sealed class PluginDependencyTests
             }
             finally
             {
-                window.Close();
-                WeakReferenceMessenger.Default.UnregisterAll(manager);
-                HostLang.Current.UseLanguage(previousLanguage);
+                try { window.Close(); }
+                finally
+                {
+                    WeakReferenceMessenger.Default.UnregisterAll(manager);
+                    HostLang.Current.UseLanguage(previousLanguage);
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
@@ -191,8 +192,7 @@ public sealed class PluginDependencyTests
     [DataRow("en-US", true)]
     public async Task DependencyCard_MissingAndDownloading_ShowsFeaturesAndLiveProgress(string language, bool dark)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(ImageCompressionWindowTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var previousLanguage = HostLang.Current.Language;
             HostLang.Current.UseLanguage(language);
@@ -251,18 +251,20 @@ public sealed class PluginDependencyTests
             }
             finally
             {
-                window.Close();
-                PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
-                HostLang.Current.UseLanguage(previousLanguage);
+                try { window.Close(); }
+                finally
+                {
+                    PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
+                    HostLang.Current.UseLanguage(previousLanguage);
+                }
             }
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DependencyState_LifecycleChanges_DistinguishesDisabledIncompatibleIncompleteAndReady()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var previousServices = ServiceManager.Services;
             using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(new HotKeyImpl())
@@ -312,19 +314,21 @@ public sealed class PluginDependencyTests
             }
             finally
             {
-                await PluginManager.UnloadCoreAsync(installed);
-                installedField.SetValue(null, previousInstalled);
-                ServiceManager.Services = previousServices;
+                try { await PluginManager.UnloadCoreAsync(installed); }
+                finally
+                {
+                    installedField.SetValue(null, previousInstalled);
+                    ServiceManager.Services = previousServices;
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     [TestMethod]
     public async Task DependencyState_IncompatiblePlatform_ReportsIncompatibleAndInstallAction()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch(() =>
+        await HeadlessTest.RunAsync(() =>
         {
             var installed = new PluginLocalInfo
             {
@@ -357,6 +361,6 @@ public sealed class PluginDependencyTests
                 installedField.SetValue(null, previousInstalled);
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 }

@@ -48,9 +48,6 @@ public sealed class SearchWindowKeyboardTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -2138,8 +2135,7 @@ public sealed class SearchWindowKeyboardTests
         bool registerBuiltIns = false, bool registerImageActions = false)
     {
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(SearchWindowKeyboardTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             // Other headless sessions can leave recipients owned by a disposed UI dispatcher.
             WeakReferenceMessenger.Default.Reset();
@@ -2211,7 +2207,7 @@ public sealed class SearchWindowKeyboardTests
                 foreach (var pair in analyzers) PluginOverall.SearchWindowInputDataAnalyzers[pair.Key] = pair.Value;
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private sealed class SearchClipboard : IClipboardService

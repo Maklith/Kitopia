@@ -1,8 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services.Config;
@@ -21,9 +19,6 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class StartupSettingsTests
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Kitopia.Desktop.App>()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia();
-
     [TestMethod]
     [DataRow("success", false)]
     [DataRow("cancelled", false)]
@@ -33,8 +28,7 @@ public sealed class StartupSettingsTests
     [DataRow("exception", true)]
     public async Task StartupToggle_PendingThenCompleted_OnlyPersistsSuccessfulChanges(string outcome, bool reloadWhilePending)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(StartupSettingsTests));
-        await session.Dispatch(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
@@ -104,15 +98,18 @@ public sealed class StartupSettingsTests
             }
             finally
             {
-                window.Close();
-                ConfigManger.RemoveConfig(key);
-                ConfigManger.Configs = originalConfigs;
-                ServiceManager.Services = originalServices;
-                File.Delete(configPath);
-                File.Delete(configPath + ".bak");
+                try { window.Close(); }
+                finally
+                {
+                    ConfigManger.RemoveConfig(key);
+                    ConfigManger.Configs = originalConfigs;
+                    ServiceManager.Services = originalServices;
+                    File.Delete(configPath);
+                    File.Delete(configPath + ".bak");
+                }
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
     private class StartupSettingsProxy : DispatchProxy

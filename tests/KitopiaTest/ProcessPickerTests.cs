@@ -16,8 +16,7 @@ public sealed class ProcessPickerTests
     [TestMethod]
     public async Task Open_SlowSnapshot_RendersBeforeResultsAndVirtualizesRows()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(MouseHotKeyTests));
-        await session.Dispatch<bool>(async () =>
+        await HeadlessTest.RunAsync(async () =>
         {
             using var release = new ManualResetEventSlim();
             var model = new ProcessPickerWindowViewModel(token =>
@@ -67,7 +66,7 @@ public sealed class ProcessPickerTests
                 owner.Close();
             }
             return true;
-        }, CancellationToken.None);
+        });
     }
 
 #if WINDOWS
