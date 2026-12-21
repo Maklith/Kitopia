@@ -25,6 +25,59 @@ public sealed class ExplorerContextMenuIconTests
     }
 
     [TestMethod]
+    public void MenuIconOverride_AppliesToBothMenusAndResetRestoresScenarioDefault()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            const string key = "-action-id:scenario/123 -value:\"{all}\"";
+            var source = Path.Combine(folder.FullName, "input.png");
+            using var bitmap = new SkiaSharp.SKBitmap(32, 32);
+            bitmap.Erase(SkiaSharp.SKColors.Red);
+            using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(source, png.AsSpan());
+            var editor = new Kitopia.Desktop.Features.Services.Config.ExplorerMenuSettings(null!, folder.FullName, () => Assert.Fail());
+            var original = editor.SetIcon(key, source);
+            var custom = editor.SetIcon(key, source);
+            Assert.AreNotEqual(original, custom);
+            Assert.IsFalse(File.Exists(original));
+            File.Delete(source);
+            editor.SetVisible("Hidden", false);
+            var command = new KitopiaClassicContextMenu();
+            command.GetIcon(null, out var fallback);
+            ContextMenuConfig ReadMenu()
+            {
+                var json = File.ReadAllText(Path.Combine(folder.FullName, "ContextMenuSettings.json"));
+                var settings = System.Text.Json.JsonSerializer.Deserialize(json, ContextMenuJsonContext.Default.ContextMenuSettings)!;
+                var config = new ContextMenuConfig { Items = [new() { Title = "Renamed", Arguments = key, Icon = fallback },
+                    new() { Title = "Hidden" }] };
+                settings.Apply(config, folder.FullName);
+                return config;
+            }
+            var menu = ReadMenu();
+            new SubExplorerCommand(menu.Items.Single()).GetIcon(null, out var modernIcon);
+            Assert.AreEqual(custom, modernIcon);
+            typeof(KitopiaExplorerCommand).GetField("_config", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(command, menu);
+            var popup = CreatePopupMenu();
+            try
+            {
+                Assert.IsGreaterThan(0, command.QueryContextMenu(popup, 0, 1, 32767, 0));
+                var icon = ReadMenuItem(ReadMenuItem(popup, 0).hSubMenu, 0).hbmpItem;
+                AssertBitmap(icon);
+                GetObject(icon, Marshal.SizeOf<NativeBitmap>(), out var info);
+                var center = Marshal.ReadInt32(info.Bits, info.WidthBytes * (info.Height / 2) + 4 * (info.Width / 2));
+                Assert.AreEqual(0xff0000, center & 0xffffff);
+            }
+            finally { DestroyMenu(popup); }
+            File.Delete(custom!);
+            Assert.AreEqual(fallback, ReadMenu().Items.Single().Icon);
+            editor.SetIcon(key, null);
+            Assert.AreEqual(fallback, ReadMenu().Items.Single().Icon);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public void QueryContextMenu_TransparentIcon_CompositesBackgroundAndPreservesBlackArtwork()
     {
         var iconPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".ico");

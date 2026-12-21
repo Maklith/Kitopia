@@ -122,7 +122,7 @@ Please visit the [GitHub Releases Page](https://github.com/Maklith/Kitopia/relea
 
 | Platform / Edition | Package Type | Description |
 | :--- | :--- | :--- |
-| **Windows Desktop (Recommended)** | `win-x64` / `win-arm64` Installer (.exe) | Recommended for general users. One-click setup with automatic shortcuts and Explorer integration |
+| **Windows Desktop (Recommended)** | `win-x64` / `win-arm64` Installer (.exe) | Creates shortcuts automatically. For Explorer menus, install Kitopia Companion from Microsoft Store and choose actions in Settings → Context menu |
 | **Windows Portable** | `win-x64` / `win-arm64` Portable (.zip) | Extract and run. Configuration stays with the folder, ideal for USB drives |
 | **Android Mobile** | `android-arm64` / `android-x64` APK | Mobile LAN file sharing companion (Android 6.0+), connects with PC over Wi-Fi |
 | **Linux / iOS** | In Development | Linux desktop support is evolving; iOS mobile host project is in progress |

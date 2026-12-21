@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -19,6 +20,9 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Indexing;
@@ -35,13 +39,14 @@ using PluginCore.CustomScenario.Attribute.ConfigField;
 using Ursa.Controls;
 using FontIcon = Kitopia.Desktop.Controls.FontIcon;
 using SettingsExpander = Kitopia.Desktop.Controls.SettingsExpander.SettingsExpander;
+using SettingsExpanderItem = Kitopia.Desktop.Controls.SettingsExpander.SettingsExpanderItem;
 
 namespace Kitopia.Desktop.Pages;
 
 public partial class SettingPage : UserControl
 {
     private ConfigBase? _configBase;
-    private CompositeDisposable disposables = new();
+    private readonly CompositeDisposable disposables = new();
     private readonly Dictionary<string, Control> _fieldControls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _pendingConfigSaves = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -60,6 +65,7 @@ public partial class SettingPage : UserControl
     private readonly Dictionary<Control, bool> _itemOriginalVisibility = new();
     private readonly List<Button> _pillButtons = new();
     private string? _activeCategory;
+    private bool? _menuExpandedBeforeSearch;
 
     public SettingPage()
     {
@@ -152,12 +158,9 @@ public partial class SettingPage : UserControl
         }
 
         BuildCategoryTabs();
+        if (requestedFieldName == nameof(KitopiaConfig.checkKitopiaCompanion))
+            SelectCategory("lang.kitopia.explorer_menu");
         ScheduleRequestedFieldScroll();
-    }
-
-    ~SettingPage()
-    {
-        disposables.Dispose();
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)
@@ -391,6 +394,25 @@ public partial class SettingPage : UserControl
                 foreach (var item in items)
                 {
                     var matches = !hasQuery || MatchesSearch(item, search!);
+                    if (categoryKey == "lang.kitopia.explorer_menu" && item is SettingsExpander { ItemCount: > 0 } group)
+                    {
+                        var matchGroup = matches;
+                        foreach (var row in group.Items.OfType<SettingsExpanderItem>())
+                        {
+                            row.IsVisible = matchGroup || row.Content is string title && title.Contains(search!, StringComparison.OrdinalIgnoreCase);
+                            matches |= row.IsVisible;
+                        }
+                        if (hasQuery)
+                        {
+                            _menuExpandedBeforeSearch ??= group.IsExpanded;
+                            group.IsExpanded = matches;
+                        }
+                        else if (_menuExpandedBeforeSearch is bool expanded)
+                        {
+                            group.IsExpanded = expanded;
+                            _menuExpandedBeforeSearch = null;
+                        }
+                    }
                     item.IsVisible = matches;
                     if (matches)
                     {
@@ -463,6 +485,7 @@ public partial class SettingPage : UserControl
             "lang.kitopia.file_preview" => "lang.kitopia.category.preview.desc",
             "lang.kitopia.screenshot" => "lang.kitopia.category.screenshot.desc",
             "lang.kitopia.windows_enhancements" => "lang.kitopia.category.windows.desc",
+            "lang.kitopia.explorer_menu" => "lang.kitopia.explorer_menu.description",
             "lang.kitopia.device_sharing" => "lang.kitopia.category.device.desc",
             "lang.kitopia.more" => "lang.kitopia.category.more.desc",
             "lang.kitopia.extensions_and_plugins" => "lang.kitopia.category.plugins.desc",
@@ -1181,6 +1204,7 @@ public partial class SettingPage : UserControl
 
         if (!isPlugin && configBase is KitopiaConfig mainConfig)
         {
+            LoadExplorerMenu();
             const string category = "lang.kitopia.mcp.title";
             EnsureCategory(category, 0xE207);
             var settings = new McpSettingsView
@@ -1192,6 +1216,161 @@ public partial class SettingPage : UserControl
             _categoryItems[category].Add(settings);
             _fieldControls[nameof(KitopiaConfig.mcpEnabled)] = settings;
         }
+    }
+
+    private void LoadExplorerMenu()
+    {
+        const string category = "lang.kitopia.explorer_menu";
+        if (!_categoryPanels.TryGetValue(category, out var panel)) return;
+
+        void AddRow(SettingsExpander row)
+        {
+            panel.Children.Add(row);
+            _categoryItems[category].Add(row);
+        }
+
+        try
+        {
+            var settings = ServiceManager.Services?.GetService<ExplorerMenuSettings>();
+            if (settings is null) return;
+            if (!settings.IsInstalled)
+            {
+                var install = new Button
+                {
+                    [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
+                    [!ContentControl.ContentProperty] = new DynamicResourceExtension("lang.kitopia.install_companion"),
+                    Command = new RelayCommand(settings.InstallCompanion)
+                };
+                AddRow(new SettingsExpander
+                {
+                    Footer = install,
+                    [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.install_kitopia_companion_to_use_explorer_context_menus")
+                });
+                return;
+            }
+
+            var items = settings.Load();
+            if (items.Count == 0)
+            {
+                AddRow(new SettingsExpander
+                {
+                    [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.empty")
+                });
+                return;
+            }
+            _menuExpandedBeforeSearch = null;
+            var group = new SettingsExpander
+            {
+                [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.items"),
+                [!SettingsExpander.DescriptionProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.icons"),
+                IconSource = new FontIcon { Glyph = "\uE9EA" }
+            };
+            using var stream = AssetLoader.Open(new Uri("avares://Kitopia.Desktop/Assets/icon.ico"));
+            var defaultIcon = new Bitmap(stream);
+            disposables.Add(defaultIcon);
+            var toggles = new Dictionary<string, ToggleSwitch>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                var title = item.Title;
+                var toggle = new ToggleSwitch { IsChecked = item.Visible, OnContent = null, OffContent = null };
+                var row = CreateMenuRow(settings, item, toggle, defaultIcon);
+                group.Items.Add(row);
+                // The companion's existing visibility contract is by title, even for distinct action IDs.
+                if (!toggles.TryAdd(title, toggle))
+                {
+                    disposables.Add(toggle.Bind(ToggleSwitch.IsCheckedProperty, new Binding(nameof(ToggleSwitch.IsChecked))
+                        { Source = toggles[title], Mode = BindingMode.TwoWay }));
+                    continue;
+                }
+                var saved = item.Visible;
+                toggle.IsCheckedChanged += (_, _) =>
+                {
+                    if (toggle.IsChecked is not bool value || value == saved) return;
+                    try
+                    {
+                        settings.SetVisible(title, value);
+                        saved = value;
+                        row.Description = null;
+                    }
+                    catch (Exception exception)
+                    {
+                        toggle.IsChecked = saved;
+                        row.Description = Lang.Format("lang.kitopia.explorer_menu.save_failed", exception.Message);
+                    }
+                };
+            }
+            AddRow(group);
+        }
+        catch (Exception exception)
+        {
+            AddRow(new SettingsExpander { Header = Lang.Format("lang.kitopia.explorer_menu.load_failed", exception.Message) });
+        }
+    }
+
+    private SettingsExpanderItem CreateMenuRow(ExplorerMenuSettings settings, ExplorerMenuSettings.Entry item,
+        ToggleSwitch toggle, Bitmap defaultIcon)
+    {
+        var preview = new Image { Width = 24, Height = 24 };
+        var bitmap = new SerialDisposable();
+        disposables.Add(bitmap);
+        var choose = new Button
+        {
+            [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
+            [!ContentControl.ContentProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.choose_icon")
+        };
+        var reset = new Button
+        {
+            [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
+            [!ContentControl.ContentProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.reset_icon")
+        };
+        var row = new SettingsExpanderItem
+        {
+            Content = item.Title, IconSource = preview,
+            Footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, reset, toggle } }
+        };
+        void ShowIcon(string? custom, string fallback)
+        {
+            reset.IsEnabled = custom is not null;
+            Bitmap? icon = null;
+            foreach (var path in new[] { custom, fallback })
+            {
+                if (!File.Exists(path) || !string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase)) continue;
+                try { icon = new Bitmap(path); break; }
+                catch (Exception) { /* Invalid or removed icon: use the next fallback. */ }
+            }
+            preview.Source = icon ?? defaultIcon;
+            bitmap.Disposable = icon;
+        }
+        ShowIcon(item.CustomIcon, item.DefaultIcon);
+        async void ChangeIcon(object? sender, RoutedEventArgs args)
+        {
+            try
+            {
+                string? source = null;
+                if (sender == choose)
+                {
+                    var files = await TopLevel.GetTopLevel(choose)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                    {
+                        Title = Lang.Get("lang.kitopia.explorer_menu.choose_icon"),
+                        FileTypeFilter = [new FilePickerFileType(Lang.Get("lang.kitopia.image"))
+                            { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.ico", "*.webp"] }]
+                    });
+                    using var file = files.FirstOrDefault();
+                    source = file?.TryGetLocalPath();
+                    if (source is null || bitmap.IsDisposed) return;
+                }
+                var current = settings.Load().FirstOrDefault(entry => entry.Key == item.Key) ?? item;
+                ShowIcon(settings.SetIcon(item.Key, source), current.DefaultIcon);
+                row.Description = null;
+            }
+            catch (Exception exception)
+            {
+                row.Description = Lang.Format("lang.kitopia.explorer_menu.save_failed", exception.Message);
+            }
+        }
+        choose.Click += ChangeIcon;
+        reset.Click += ChangeIcon;
+        return row;
     }
 
     private void BindConfigVisibility(Control control, ConfigBase configBase, ConfigField configField, TextBlock? categoryHeader, Border? card = null)

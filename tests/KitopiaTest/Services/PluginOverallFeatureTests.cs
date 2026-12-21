@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -40,6 +41,23 @@ public sealed class PluginOverallFeatureTests
         }
 
         public NavigationResult GoBack() => NavigationResult.Ok();
+    }
+
+    [TestMethod]
+    public async Task CompanionUrl_OpensContextMenuSettingsOnUiThread_WhileOrdinaryStartupStaysHidden()
+    {
+        var navigation = new RecordingNavigationService();
+        using var services = new ServiceCollection().AddSingleton<INavigationService>(navigation).BuildServiceProvider();
+        await HeadlessTest.RunAsync(async () =>
+        {
+            ServiceManager.Services = services;
+            await MqttManager.ProcessLocalArgs([]);
+            Assert.IsEmpty(navigation.Calls);
+            await Task.Run(() => MqttManager.ProcessLocalArgs(["kitopiaurl://repeatstartup?value=explorer-menu"]));
+            CollectionAssert.AreEqual(new[] { "navigate:settings/field/checkKitopiaCompanion", "open:window/main" }, navigation.Calls);
+            Assert.IsTrue(navigation.CallsOnUiThread.All(onUiThread => onUiThread));
+            return true;
+        });
     }
 
     [TestMethod]

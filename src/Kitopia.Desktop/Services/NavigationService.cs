@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Pages;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using Serilog;
@@ -38,6 +39,9 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
 
         if (string.Equals(CurrentPageRoute, resolvedRoute, StringComparison.Ordinal))
         {
+            // Category and search changes inside Settings do not change the route.
+            if (resolvedRoute.StartsWith("settings/field/", StringComparison.Ordinal))
+                ServiceManager.Services?.GetService<SettingPage>()?.LoadAllConfigs(resolvedRoute["settings/field/".Length..]);
             return NavigationResult.Ok();
         }
 

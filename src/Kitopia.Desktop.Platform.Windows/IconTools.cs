@@ -284,27 +284,7 @@ internal partial class IconTools
             {
                 case FileType.自定义情景:
                 {
-                    var path =
-                        $"{AppDomain.CurrentDomain.BaseDirectory}customScenarios{Path.DirectorySeparatorChar}{t.OnlyKey.Split(":")[1]}.png";
-                    if (File.Exists(path))
-                    {
-                        if (Icons.TryGet(path, out var icon2))
-                            SetIconOnUiThread(t, icon2);
-                        else ResiliencePipeline.ExecuteAsync(async e =>
-                        {
-                            await Task.Run(() =>
-                            {
-                                var iconBase = GetIconBase(path, path);
-                                if (iconBase == null) return;
-
-                                var clone = ResizeToAvaloniaBitmap(iconBase);
-                                Icons.Add(path, clone);
-                                iconBase.Dispose();
-                                t.Icon = clone;
-                            }, e);
-                        });
-                    }
-
+                    LoadScenarioIcon(t.OnlyKey.Split(':')[1], icon => t.Icon = icon);
                     break;
                 }
                 case FileType.命令:
@@ -398,27 +378,45 @@ internal partial class IconTools
         //
     }
 
-    internal static void GetIconByItem(Kitopia.Desktop.Features.CustomScenario.CustomScenario t)
-    {
-        var path = $"{AppDomain.CurrentDomain.BaseDirectory}customScenarios{Path.DirectorySeparatorChar}{t.Uuid}.png";
-        if (File.Exists(path))
-        {
-            if (Icons.TryGet(path, out var icon2))
-                SetIconOnUiThread(t, icon2);
-            else ResiliencePipeline.ExecuteAsync(async e =>
-            {
-                await Task.Run(() =>
-                {
-                    var iconBase = GetIconBase(path, path);
-                    if (iconBase == null) return;
+    internal static void GetIconByItem(Kitopia.Desktop.Features.CustomScenario.CustomScenario t) =>
+        LoadScenarioIcon(t.Uuid, icon => t.Icon = icon);
 
-                    var clone = ResizeToAvaloniaBitmap(iconBase);
-                    Icons.Add(path, clone);
-                    iconBase.Dispose();
-                    t.Icon = clone;
-                }, e);
-            });
+    private static void LoadScenarioIcon(string uuid, Action<Bitmap> apply)
+    {
+        var path = KitopiaPaths.GetCustomScenarioIconPath(uuid);
+        if (!File.Exists(path)) return;
+        var version = File.GetLastWriteTimeUtc(path);
+        var key = $"{path}:{version.Ticks}";
+        // A replacement can finish while the previous result is waiting on the UI thread.
+        void Publish(Bitmap icon)
+        {
+            if (Dispatcher.UIThread.CheckAccess()) ApplyCurrent();
+            else Dispatcher.UIThread.Post(ApplyCurrent);
+
+            void ApplyCurrent()
+            {
+                if (File.GetLastWriteTimeUtc(path) == version) apply(icon);
+            }
         }
+
+        if (Icons.TryGet(key, out var cached)) Publish(cached);
+        else ResiliencePipeline.ExecuteAsync(async token =>
+        {
+            await Task.Run(() =>
+            {
+                using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                Bitmap icon;
+                try { icon = Bitmap.DecodeToWidth(stream, IconSize); }
+                catch (Exception error)
+                {
+                    // Retrying the same invalid image would block all other queued icons.
+                    Logger.Debug(error, "Invalid scenario icon {Path}", path);
+                    return;
+                }
+                Icons.Add(key, icon);
+                Publish(icon);
+            }, token);
+        });
     }
 
     private static void GetIcon(string path, SearchViewItem item)
@@ -493,17 +491,6 @@ internal partial class IconTools
     }
 
     private static void SetIconOnUiThread(SearchViewItem item, Bitmap icon)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            item.Icon = icon;
-            return;
-        }
-
-        Dispatcher.UIThread.Post(() => item.Icon = icon);
-    }
-
-    private static void SetIconOnUiThread(Kitopia.Desktop.Features.CustomScenario.CustomScenario item, Bitmap icon)
     {
         if (Dispatcher.UIThread.CheckAccess())
         {

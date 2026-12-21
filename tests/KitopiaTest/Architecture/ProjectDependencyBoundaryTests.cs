@@ -163,7 +163,7 @@ public sealed class ProjectDependencyBoundaryTests
         Assert.IsTrue(File.Exists(ToAbsolutePath(root,
             "src/Kitopia.Desktop.Platform.Windows/Bluetooth/WindowsBleHostingManager.cs")));
         var companionProject = XDocument.Load(ToAbsolutePath(root,
-            "src/ContextMenu.Avalonia/ContextMenu.Avalonia.csproj"));
+            "src/Kitopia.StoreCompanion/Kitopia.StoreCompanion.csproj"));
         Assert.IsFalse(companionProject.Descendants().Any(element => element.Name.LocalName is "ProjectReference" or "PackageReference" &&
             (element.Attribute("Include")?.Value.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase) == true ||
              element.Attribute("Include")?.Value.Contains("Shiny", StringComparison.OrdinalIgnoreCase) == true)));
@@ -174,7 +174,7 @@ public sealed class ProjectDependencyBoundaryTests
                 element.Attribute("Name")?.Value == "bluetooth"), manifest);
         }
         Assert.IsFalse(Directory.Exists(ToAbsolutePath(root, "src/Kitopia.Bluetooth/Broker")));
-        Assert.IsFalse(Directory.Exists(ToAbsolutePath(root, "src/ContextMenu.Avalonia/Bluetooth")));
+        Assert.IsFalse(Directory.Exists(ToAbsolutePath(root, "src/Kitopia.StoreCompanion/Bluetooth")));
     }
 
     [TestMethod]

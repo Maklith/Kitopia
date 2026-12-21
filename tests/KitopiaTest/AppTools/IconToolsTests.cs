@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Threading;
+using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.Platform.Windows.AppTools;
 using PluginCore;
@@ -23,6 +24,55 @@ public sealed class IconToolsTests
         Assert.IsNotNull(icon);
         using var bitmap = icon.ToBitmap();
         Assert.IsTrue(bitmap.Width > 0 && bitmap.Height > 0);
+    }
+
+    [TestMethod]
+    public async Task ScenarioIcon_LoadsFromUserDataAndRefreshesAfterReplacement()
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
+            var path = KitopiaPaths.GetCustomScenarioIconPath(scenario.Uuid);
+            using var broken = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
+            var brokenPath = KitopiaPaths.GetCustomScenarioIconPath(broken.Uuid);
+            var service = new AppToolService();
+            try
+            {
+                File.WriteAllText(brokenPath, "invalid image");
+                service.LoadIcon(broken);
+                async Task ReplaceAndLoad(int height)
+                {
+                    using var bitmap = new SkiaSharp.SKBitmap(64, height);
+                    bitmap.Erase(SkiaSharp.SKColors.Green);
+                    using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(path, png.AsSpan());
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(height));
+                    scenario.Icon = null;
+                    var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    scenario.PropertyChanged += (_, args) =>
+                    {
+                        if (args.PropertyName == nameof(scenario.Icon) && scenario.Icon != null) loaded.TrySetResult();
+                    };
+                    service.LoadIcon(scenario);
+                    await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.AreEqual(new PixelSize(64, height), scenario.Icon!.PixelSize);
+                }
+                await ReplaceAndLoad(64);
+                Assert.IsNull(broken.Icon);
+                await ReplaceAndLoad(32);
+                var search = new SearchViewItem
+                {
+                    ItemDisplayName = "Scenario", OnlyKey = "scenario:" + scenario.Uuid, FileType = FileType.自定义情景
+                };
+                service.LoadIcon(search);
+                Assert.AreSame(scenario.Icon, search.Icon);
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(brokenPath);
+            }
+        }, HeadlessTest.Profile.Icons);
     }
 
     [TestMethod]

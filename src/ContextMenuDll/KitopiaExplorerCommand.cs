@@ -90,10 +90,9 @@ public partial class KitopiaExplorerCommand : IExplorerCommand, IShellExtInit, I
         {
             // 1. Try to load Settings from Package LocalState
             ContextMenuSettings? settings = null;
-            
-            try 
+            string? localFolder = null;
+            try
             {
-                string localFolder;
                 try
                 {
                     localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
@@ -141,22 +140,12 @@ public partial class KitopiaExplorerCommand : IExplorerCommand, IShellExtInit, I
                 _config = new ContextMenuConfig();
             }
             
-            // 4. Apply Visibility Filter
-            if (settings != null && _config != null && _config.Items.Count > 0)
-            {
-                var filteredItems = new List<ContextMenuItem>();
-                foreach(var item in _config.Items)
-                {
-                    // If key exists and is false, skip. Default true.
-                    if (settings.Visibility.TryGetValue(item.Title, out bool isVisible))
-                    {
-                        if (!isVisible) continue;
-                    }
-                    filteredItems.Add(item);
-                }
-                _config.Items = filteredItems;
-                Log($"Filtered items count: {_config.Items.Count}");
-            }
+            // Both the modern and classic menus consume the same filtered entries and icons.
+            if (localFolder is not null && _config is not null) settings?.Apply(_config, localFolder);
+            if (_config is not null)
+                foreach (var item in _config.Items)
+                    if (item.Icon.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && !File.Exists(item.Icon))
+                        item.Icon = item.Command;
             
             // 5. Default Fallback if no items
             if (_config == null || _config.Items.Count == 0)
@@ -164,24 +153,13 @@ public partial class KitopiaExplorerCommand : IExplorerCommand, IShellExtInit, I
                 Log("No items found. Adding default configuration item.");
                 _config ??= new ContextMenuConfig();
                 
-                // Try to find the manager app relative to this DLL (assuming inside MSIX)
-                // Layout: PackageRoot/ContextMenuDll/ContextMenuDll.dll
-                //         PackageRoot/ContextMenu.Avalonia/ContextMenu.Avalonia.exe
-                var managerPath = System.IO.Path.Combine(_dllDirectory, "..", "ContextMenu.Avalonia", "ContextMenu.Avalonia.exe");
-                managerPath = System.IO.Path.GetFullPath(managerPath);
-                
-                if (!System.IO.File.Exists(managerPath))
+                var launcher = Path.GetFullPath(Path.Combine(_dllDirectory, "..", "Kitopia.StoreCompanion",
+                    "Kitopia.StoreCompanion.exe"));
+                _config.Items.Add(new ContextMenuItem
                 {
-                    // Fallback check for Kitopia.StoreCompanion
-                    var altPath = System.IO.Path.Combine(_dllDirectory, "..", "Kitopia.StoreCompanion", "Kitopia.StoreCompanion.exe");
-                    if (System.IO.File.Exists(altPath)) managerPath = System.IO.Path.GetFullPath(altPath);
-                }
-
-                _config.Items.Add(new ContextMenuItem 
-                {
-                    Title = "通过Kitopia伴侣程序配置",
-                    Command = managerPath,
-                    Icon = managerPath // Use app icon
+                    Title = "在 Kitopia 中配置右键菜单",
+                    Command = launcher,
+                    Icon = launcher
                 });
             }
         }

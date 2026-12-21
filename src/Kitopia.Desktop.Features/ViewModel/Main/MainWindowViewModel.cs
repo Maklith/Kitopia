@@ -201,7 +201,7 @@ public partial class MainWindowViewModel : ObservableRecipient
     private void OnPageNavigated(string route)
     {
         Content = route;
-        SettingPage = route == "settings";
+        SettingPage = route == "settings" || route.StartsWith("settings/field/", StringComparison.Ordinal);
 
         UpdateMenuSelection(MenuItems, route);
 

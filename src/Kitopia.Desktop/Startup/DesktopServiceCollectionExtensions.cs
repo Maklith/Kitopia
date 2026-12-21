@@ -257,6 +257,8 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IImageTool, ImageTool>();
         services.AddTransient<IExplorerContextMenuService, ExplorerContextMenuService>();
         services.AddTransient<IExplorerContextMenuConfiger, ExplorerContextMenuConfiger>();
+        services.AddTransient(provider => new ExplorerMenuSettings(provider.GetRequiredService<IExplorerContextMenuConfiger>(),
+            ExplorerContextMenuService.FindCompanionLocalState(), ExplorerContextMenuService.InstallCompanion));
         services.AddTransient<IFileLockService, FileLocksmithService>();
         services.AddTransient<ILanFileShareWindow, LanFileShareWindow>(_ =>
             Dispatcher.UIThread.Invoke(() => new LanFileShareWindow()));

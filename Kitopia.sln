@@ -52,7 +52,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ContextMenu", "ContextMenu"
 EndProject
 Project("{C7167F0D-BC9F-4E6E-AFE1-012C56B48DB5}") = "Kitopia.StoreCompanionPacking", "src\Kitopia.StoreCompanionPacking\Kitopia.StoreCompanionPacking.wapproj", "{08444300-5B3C-4EAE-975F-AAFCDA302FE0}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ContextMenu.Avalonia", "src\ContextMenu.Avalonia\ContextMenu.Avalonia.csproj", "{3F3C5BB3-B44D-4D16-A9A3-7AC4B27DE76B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kitopia.StoreCompanion", "src\Kitopia.StoreCompanion\Kitopia.StoreCompanion.csproj", "{3F3C5BB3-B44D-4D16-A9A3-7AC4B27DE76B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kitopia.Feature", "src\Kitopia.Feature\Kitopia.Feature.csproj", "{82A0AFF4-BD61-4D4C-9B28-767AA37B29E0}"
 EndProject

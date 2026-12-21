@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -28,6 +29,7 @@ namespace Kitopia.Desktop.Features.Services.MQTT;
 /// </summary>
 public class MqttManager
 {
+    private const string ExplorerMenuTarget = "explorer-menu";
     private static ILogger Logger = LogManager.Logger.ForContext<MqttManager>();
         
     /// <summary>
@@ -183,7 +185,8 @@ public class MqttManager
             return;
         }
 
-        if (result.Action == StartupAction.None || result.Action == StartupAction.RepeatStartup) return;
+        if (result.Action == StartupAction.None ||
+            result.Action == StartupAction.RepeatStartup && result.Value != ExplorerMenuTarget) return;
         await HandleAction(result.Action, BuildActionPayload(result));
     }
 
@@ -207,7 +210,16 @@ public class MqttManager
 
         switch (action)
         {
-            // ... same switch case as before ...
+            case StartupAction.RepeatStartup when value == ExplorerMenuTarget:
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    var navigation = HostServices.GetRequiredService<INavigationService>();
+                    navigation.Navigate("settings/field/" + nameof(KitopiaConfig.checkKitopiaCompanion));
+                    navigation.Open("window/main");
+                });
+                break;
+            }
             case StartupAction.RepeatStartup:
             {
                 Dispatcher.UIThread.InvokeAsync(() =>
@@ -612,6 +624,8 @@ public class MqttManager
             var jToken = jObject["type"];
             var action = jToken != null ? (StartupAction)jToken.ToObject<int>() : StartupAction.None;
 
+            if (action == StartupAction.RepeatStartup && (string?)jObject["value"] == ExplorerMenuTarget)
+                await PluginsReady.Task;
             await HandleAction(action, jObject);
         }
         catch (Exception e)

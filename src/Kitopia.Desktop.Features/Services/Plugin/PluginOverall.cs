@@ -4,6 +4,7 @@ using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
@@ -51,16 +52,19 @@ public static class PluginOverall
         UpdateContextMenu(registry, configer);
     }
 
-    private static void UpdateContextMenu(IActionRegistry registry, IExplorerContextMenuConfiger? configer)
+    internal static void UpdateContextMenu(IActionRegistry registry, IExplorerContextMenuConfiger? configer)
     {
+        configer ??= ServiceManager.Services?.GetService<IExplorerContextMenuConfiger>();
+        if (configer is null) return;
         var executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Kitopia.Desktop.exe");
         var items = registry.GetActions(ActionSurface.Explorer).Select(action => new ContextMenuItem
         {
             Title = Lang.Get(action.Definition.Name),
-            Icon = executable,
+            Icon = action is CustomScenario.CustomScenario scenario
+                ? ExplorerMenuSettings.ScenarioIcon(scenario.Uuid) ?? executable : executable,
             Command = executable,
             Arguments = StartupArgumentManager.GenerateActionCmd(action.Definition.Id, "{all}")
         }).ToList();
-        (configer ?? ServiceManager.Services?.GetService<IExplorerContextMenuConfiger>())?.OverwriteMenuItems(items);
+        if (configer.OverwriteMenuItems(items)) ExplorerMenuSettings.RemoveSupersededScenarioIcons(items);
     }
 }

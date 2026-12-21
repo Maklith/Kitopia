@@ -12,6 +12,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Feature.Localization;
+using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
@@ -1194,17 +1195,27 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 FileTypeFilter = [new FilePickerFileType(Lang.Get("lang.kitopia.image")) { Patterns = ["*.png", "*.jpg", "*.ico"] }]
             });
 
-        if (openFilePickerAsync.Count > 0)
+        if (openFilePickerAsync.Count == 0) return;
+        await using var input = await openFilePickerAsync[0].OpenReadAsync();
+        await SaveIconAsync(input);
+    }
+
+    internal async Task SaveIconAsync(Stream input)
+    {
+        var path = KitopiaPaths.GetCustomScenarioIconPath(Scenario.Uuid);
+        var temporary = path + ".tmp";
+        try
         {
-            var path = KitopiaPaths.GetCustomScenarioIconPath(Scenario.Uuid);
-            var fileStream = File.OpenWrite(path);
-            var openReadAsync = await openFilePickerAsync[0].OpenReadAsync();
-            await openReadAsync.CopyToAsync(fileStream);
-            await fileStream.FlushAsync();
-            fileStream.Close();
-            openReadAsync.Close();
-            Scenario.Icon = null;
+            await using (var output = File.Create(temporary))
+                await input.CopyToAsync(output);
+            File.Move(temporary, path, true);
         }
+        finally { File.Delete(temporary); }
+        // A first selection has no previous Icon to clear, so the converter won't be triggered by setting null.
+        ServiceManager.Services?.GetService<IAppToolService>()?.LoadIcon(Scenario);
+        var registry = ServiceManager.Services?.GetService<IActionRegistry>();
+        if (registry?.Find(Scenario.Definition.Id)?.Definition.Surfaces.HasFlag(ActionSurface.Explorer) == true)
+            PluginOverall.UpdateContextMenu(registry, ServiceManager.Services.GetService<IExplorerContextMenuConfiger>());
     }
 
     public void SplitConnection(ConnectionItem connection, Point location)

@@ -81,9 +81,10 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
     private async Task InitializePluginsAndScenariosAsync(string[] args)
     {
         await PluginManager.InitAsync(services);
-        MqttManager.PluginsReady.TrySetResult();
         logger.Information("插件管理器初始化完成");
         CustomScenarioManger.Init();
+        // Forwarded Explorer requests need both plugin and scenario actions registered.
+        MqttManager.PluginsReady.TrySetResult();
         await MqttManager.ProcessLocalArgs(args, services);
         if (McpAccess.Enabled) await services.GetRequiredService<IMcpServer>().RestartAsync();
         logger.Information("场景管理器初始化完成");

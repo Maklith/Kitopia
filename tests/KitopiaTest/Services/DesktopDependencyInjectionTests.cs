@@ -5,15 +5,27 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Kitopia.Desktop.Features.Utils;
+using SkiaSharp;
+using Kitopia.Desktop.Controls.SettingsExpander;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.PluginHost;
+using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.ViewModel.Account;
 using Kitopia.Desktop.Features.ViewModel.Main;
+using Kitopia.Desktop.Pages;
+using Kitopia.Desktop.Services;
 using Kitopia.Desktop.Startup;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Config;
 
 namespace KitopiaTest.Services;
 
@@ -24,9 +36,11 @@ public sealed class DesktopDependencyInjectionTests
     private sealed class RecordingContextMenuConfiger : IExplorerContextMenuConfiger
     {
         public List<ContextMenuItem> LastItems { get; } = [];
+        public bool FailWrites { get; set; }
 
         public bool OverwriteMenuItems(List<ContextMenuItem> contextMenuItems)
         {
+            if (FailWrites) return false;
             LastItems.Clear();
             LastItems.AddRange(contextMenuItems);
             return true;
@@ -115,6 +129,152 @@ public sealed class DesktopDependencyInjectionTests
         {
             ServiceManager.Services = originalServices;
         }
+    }
+
+    [TestMethod]
+    public void ExplorerMenu_ScenarioUsesVersionedIconAndFallsBackWhenInvalid()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario
+            { Name = "Menu test", ActionSurfaces = ActionSurface.Explorer };
+        var source = KitopiaPaths.GetCustomScenarioIconPath(scenario.Uuid);
+        var registry = new ActionRegistry(services);
+        var menu = new RecordingContextMenuConfiger();
+        using var registration = registry.Register(scenario);
+        try
+        {
+            File.WriteAllText(source, "invalid image");
+            PluginOverall.InitializeContextMenu(registry, menu);
+            var fallback = menu.LastItems.Single().Command;
+            Assert.AreEqual(fallback, menu.LastItems.Single().Icon);
+            WriteImage(source, SKColors.Blue);
+            PluginOverall.UpdateContextMenu(registry, menu);
+            var first = menu.LastItems.Single().Icon;
+            Assert.AreEqual(".ico", Path.GetExtension(first));
+            using var decoded = SKBitmap.Decode(first);
+            Assert.AreEqual(SKColors.Blue, decoded.GetPixel(64, 64));
+            Assert.AreEqual(0, decoded.GetPixel(64, 0).Alpha);
+            WriteImage(source, SKColors.Red);
+            File.SetLastWriteTimeUtc(source, DateTime.UtcNow.AddMinutes(1));
+            menu.FailWrites = true;
+            PluginOverall.UpdateContextMenu(registry, menu);
+            Assert.AreEqual(first, menu.LastItems.Single().Icon);
+            Assert.IsTrue(File.Exists(first), "Failed export must preserve the previously published icon.");
+            menu.FailWrites = false;
+            PluginOverall.UpdateContextMenu(registry, menu);
+            Assert.AreNotEqual(first, menu.LastItems.Single().Icon);
+            Assert.IsFalse(File.Exists(first));
+            using var changed = SKBitmap.Decode(menu.LastItems.Single().Icon);
+            Assert.AreEqual(SKColors.Red, changed.GetPixel(64, 64));
+            File.Delete(source);
+            PluginOverall.UpdateContextMenu(registry, menu);
+            Assert.AreEqual(fallback, menu.LastItems.Single().Icon);
+        }
+        finally
+        {
+            File.Delete(source);
+            var folder = Path.Combine(KitopiaPaths.AppRoot, "ScenarioMenuIcons");
+            if (Directory.Exists(folder))
+                foreach (var file in Directory.GetFiles(folder, scenario.Uuid + ".*.ico")) File.Delete(file);
+        }
+    }
+
+    private static void WriteImage(string path, SKColor color)
+    {
+        using var bitmap = new SKBitmap(40, 20);
+        bitmap.Erase(color);
+        using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(path, png.AsSpan());
+    }
+
+    [TestMethod]
+    public async Task CompanionSettings_ReuseVisibilityAndRestoreCategoryOnRepeatedNavigation()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var directory = Directory.CreateTempSubdirectory();
+            using var cleanup = System.Reactive.Disposables.Disposable.Create(() => directory.Delete(true));
+            var path = Path.Combine(directory.FullName, "ContextMenuSettings.json");
+            File.WriteAllText(path, """{"Visibility":{"Hidden":false,"Disabled plugin":false}}""");
+            var menu = new RecordingContextMenuConfiger();
+            menu.OverwriteMenuItems([new() { Title = "Hidden" }, new() { Title = "New" }, new() { Title = "New" }]);
+            var settings = new ExplorerMenuSettings(menu, directory.FullName, () => Assert.Fail());
+            var source = Path.Combine(directory.FullName, "image.png");
+            WriteImage(source, SKColors.Blue);
+            var custom = settings.SetIcon("Hidden", source);
+            File.WriteAllText(source, "invalid image");
+            Assert.Throws<InvalidDataException>(() => settings.SetIcon("Hidden", source));
+            Assert.AreEqual(custom, settings.Load().Single(item => item.Title == "Hidden").CustomIcon);
+            using var services = new ServiceCollection().AddSingleton<AccountCardViewModel>()
+                .AddSingleton<IAccountService, AccountService>().AddSingleton(settings).AddSingleton<SettingPage>()
+                .BuildServiceProvider();
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new Dictionary<string, ConfigBase>
+            {
+                ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig", checkKitopiaCompanion = false }
+            };
+            var page = services.GetRequiredService<SettingPage>();
+            var window = new Window { Content = page, Width = 1100, Height = 760 };
+            try
+            {
+                var navigation = new NavigationService();
+                const string route = "settings/field/checkKitopiaCompanion";
+                navigation.Navigate(route);
+                page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
+                window.Show();
+                SettingsExpander Group() => page.GetLogicalDescendants().OfType<SettingsExpander>()
+                    .Single(group => group.Items.OfType<SettingsExpanderItem>().Any(row => Equals(row.Content, "Hidden")));
+                SettingsExpanderItem Row(string title) => Group().Items.OfType<SettingsExpanderItem>()
+                    .Single(row => Equals(row.Content, title));
+                ToggleSwitch Toggle(string title) => ((StackPanel)Row(title).Footer!).Children.OfType<ToggleSwitch>().Single();
+                Assert.IsFalse(Group().IsExpanded);
+                Assert.AreEqual(2, Group().ItemCount);
+                Group().IsExpanded = true;
+                window.UpdateLayout();
+                Assert.IsTrue(Row("Hidden").IsEffectivelyVisible);
+                var preview = (Image)Row("Hidden").IconSource;
+                Assert.IsTrue(preview.IsEffectivelyVisible);
+                Assert.AreEqual(128, ((Bitmap)preview.Source!).PixelSize.Width);
+                var reset = (Button)((StackPanel)Row("Hidden").Footer!).Children[1];
+                Assert.IsTrue(reset.IsEnabled);
+                reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsFalse(reset.IsEnabled);
+                Assert.IsFalse(File.Exists(custom));
+                Assert.IsNotNull(preview.Source);
+                var hidden = Toggle("Hidden");
+                Assert.IsFalse(hidden.IsChecked);
+                Assert.IsTrue(Toggle("New").IsChecked);
+                hidden.IsChecked = true;
+                Assert.IsTrue(settings.Load().Single(item => item.Title == "Hidden").Visible);
+                var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+                Assert.IsFalse(saved["Visibility"]!["Disabled plugin"]!.GetValue<bool>());
+                var search = page.FindControl<TextBox>("SearchBox")!;
+                Group().IsExpanded = false;
+                search.Text = "Hidden";
+                Assert.IsTrue(Group().IsExpanded);
+                Assert.IsTrue(Row("Hidden").IsVisible);
+                Assert.IsFalse(Row("New").IsVisible);
+                search.Text = string.Empty;
+                Assert.IsFalse(Group().IsExpanded);
+                search.Text = "unmatched-query";
+                Assert.IsFalse(Row("Hidden").IsVisible);
+                navigation.Navigate(route);
+                Group().IsExpanded = true;
+                window.UpdateLayout();
+                Assert.IsTrue(Row("Hidden").IsEffectivelyVisible);
+                Assert.IsTrue(Toggle("Hidden").IsChecked);
+                File.WriteAllText(path, "invalid json");
+                var retry = Toggle("Hidden");
+                retry.IsChecked = false;
+                Assert.IsTrue(retry.IsChecked);
+                Assert.IsFalse(string.IsNullOrEmpty(Row("Hidden").Description));
+                Assert.AreEqual("invalid json", File.ReadAllText(path));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
     }
 
     [TestMethod]

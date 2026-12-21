@@ -82,11 +82,13 @@ public sealed class MqttStartupTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    public async Task AcquirePortFileAsync_ExistingOwner_ForwardsArgumentsAfterBrokerStarts(bool delayedStartup, bool useActionId)
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(true, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(true, false, true)]
+    public async Task AcquirePortFileAsync_ExistingOwner_ForwardsArgumentsAfterBrokerStarts(bool delayedStartup, bool useActionId, bool companion)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -107,7 +109,8 @@ public sealed class MqttStartupTests
         using var owner = await MqttManager.AcquirePortFileAsync(_portFilePath, []);
         Assert.IsNotNull(owner);
         string[] paths = [@"C:\Downloads\first document.png", @"C:\Downloads\第二个文件.png"];
-        string[] arguments = [useActionId ? "-action-id:kitopiaex/batch-rename" : "-action:BatchRename",
+        string[] arguments = companion ? ["kitopiaurl://repeatstartup?value=explorer-menu"] :
+            [useActionId ? "-action-id:kitopiaex/batch-rename" : "-action:BatchRename",
             "-value:" + paths[0], paths[1]];
         Task<FileStream?>? pending = null;
         if (delayedStartup)
@@ -125,6 +128,12 @@ public sealed class MqttStartupTests
             using var acquired = await pending.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.IsNull(acquired);
             var payload = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (companion)
+            {
+                Assert.AreEqual((int)StartupAction.RepeatStartup, payload["type"]!.Value<int>());
+                Assert.AreEqual("explorer-menu", payload["value"]!.Value<string>());
+                return;
+            }
             Assert.AreEqual((int)(useActionId ? StartupAction.None : StartupAction.BatchRename), payload["type"]!.Value<int>());
             if (useActionId) Assert.AreEqual("kitopiaex/batch-rename", payload["actionId"]!.Value<string>());
             Assert.AreEqual(paths[0], payload["value"]!.Value<string>());

@@ -18,6 +18,9 @@ using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Search;
+using Kitopia.Desktop.Features.Utils;
+using Kitopia.Desktop.Platform.Windows.AppTools;
 using Kitopia.Desktop.Pages;
 using Kitopia.Desktop.Services;
 using Kitopia.Desktop.Windows;
@@ -30,6 +33,7 @@ using NodifyM.Avalonia.Controls;
 using PluginCore;
 using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.Scenario;
+using Image = Avalonia.Controls.Image;
 using Rect = Avalonia.Rect;
 using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
@@ -326,6 +330,67 @@ public sealed class TaskEditorLayoutTests
                 WeakReferenceMessenger.Default.UnregisterAll(editor);
             }
             return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public async Task ScenarioIcon_FirstSelectionAndReplacement_UpdateOpenEditorAndManager()
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var services = new ServiceCollection().AddSingleton<IAppToolService, AppToolService>().BuildServiceProvider();
+            ServiceManager.Services = services;
+            var model = new TaskEditorViewModel();
+            using var scenario = model.Scenario;
+            var path = KitopiaPaths.GetCustomScenarioIconPath(scenario.Uuid);
+            CustomScenarioManger.CustomScenarios.Add(scenario);
+            var manager = new Window
+            {
+                Content = new CustomScenariosManagerPage { DataContext = new CustomScenariosManagerPageViewModel() }
+            };
+            var editor = new TaskEditor { DataContext = model, Width = 1280, Height = 800 };
+            try
+            {
+                manager.Show();
+                editor.Show();
+                Dispatcher.UIThread.RunJobs();
+                var card = manager.GetVisualDescendants().OfType<Image>().Single(image => image.DataContext == scenario);
+                var button = editor.GetVisualDescendants().OfType<Button>().Single(b => b.Command == model.ChangeIconCommand);
+                var preview = (Image)button.Content!;
+                var title = editor.GetVisualDescendants().OfType<Image>().Single(image => image.Width == 16 && image.DataContext == model);
+                Assert.IsNull(scenario.Icon);
+                model.IsModified = false;
+                foreach (var height in new[] { 64, 32 })
+                {
+                    using var bitmap = new SkiaSharp.SKBitmap(64, height);
+                    bitmap.Erase(SkiaSharp.SKColors.Blue);
+                    using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                    using var input = png.AsStream();
+                    var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    scenario.PropertyChanged += (_, args) =>
+                    {
+                        if (args.PropertyName == nameof(scenario.Icon) && scenario.Icon != null) loaded.TrySetResult();
+                    };
+                    await model.SaveIconAsync(input);
+                    await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsNotNull(scenario.Icon);
+                    Assert.AreEqual(new PixelSize(64, height), scenario.Icon.PixelSize);
+                    Assert.AreSame(scenario.Icon, preview.Source);
+                    Assert.AreSame(scenario.Icon, title.Source);
+                    Assert.AreSame(scenario.Icon, card.Source);
+                    Assert.IsFalse(model.IsModified, "The icon is already saved separately from the graph.");
+                }
+            }
+            finally
+            {
+                model.IsModified = false;
+                editor.Close();
+                manager.Close();
+                WeakReferenceMessenger.Default.UnregisterAll(model);
+                CustomScenarioManger.CustomScenarios.Remove(scenario);
+                File.Delete(path);
+            }
         });
     }
 

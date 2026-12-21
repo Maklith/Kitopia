@@ -46,7 +46,7 @@ Initialize missing submodules with `git submodule update --init --recursive`. In
 | `samples/HasDependencyPluginBase/`, `samples/HasDependencyPlugin/` | Plugin dependency examples and verification. |
 | `src/ContextMenuDll/` | Windows Explorer COM extension with Debug COM hosting and Release AOT behavior. |
 | `samples/ContextMenuDllTester/` | Console harness for the Explorer extension. |
-| `src/ContextMenu.Avalonia/`, `src/Kitopia.StoreCompanionPacking/` | Companion application and Desktop Bridge/MSIX packaging. |
+| `src/Kitopia.StoreCompanion/`, `src/Kitopia.StoreCompanionPacking/` | Windowless launcher for desktop context menu settings and Desktop Bridge/MSIX packaging. |
 | `external/NodifyM.Avalonia/` | Node editor library and example application. |
 | `external/PinyinM.NET/` | Pinyin library and its test project. |
 | `tests/KitopiaTest/` | Behavioral, UI, protocol, mobile and architecture tests, plus plugin lifecycle/unload fixtures. |

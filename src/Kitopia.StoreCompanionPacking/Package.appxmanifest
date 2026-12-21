@@ -13,7 +13,7 @@
   <Identity
     Name="Maklith.KitopiaCompanion"
     Publisher="CN=Maklith"
-    Version="1.2.0.0" />
+    Version="1.3.0.0" />
 
   <Properties>
     <DisplayName>Kitopia Companion</DisplayName>
@@ -36,7 +36,7 @@
       EntryPoint="$targetentrypoint$">
       <uap:VisualElements
         DisplayName="Kitopia Companion"
-        Description="Kitopia Companion 是 Kitopia 生产力工具的官方配套应用。它允许用户管理 Windows 11 资源管理器集成，检查核心组件状态，并提供无缝的右键菜单体验。"
+        Description="为 Windows 资源管理器提供 Kitopia 右键菜单。打开伴侣程序即可在 Kitopia 主程序中选择要显示的菜单项。"
         BackgroundColor="transparent"
         Square150x150Logo="Images\Square150x150Logo.png"
         Square44x44Logo="Images\Square44x44Logo.png">
