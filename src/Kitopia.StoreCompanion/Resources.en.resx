@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="MissingClient"><value>Kitopia desktop app not found</value></data>
+  <data name="Instructions"><value>Kitopia Companion requires the Kitopia desktop app. Download and install it first.
+
+If you use the portable version, start Kitopia once before opening the companion.</value></data>
+  <data name="Download"><value>Go to downloads</value></data>
+</root>

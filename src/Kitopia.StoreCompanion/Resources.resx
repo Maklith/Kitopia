@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="MissingClient"><value>未检测到 Kitopia 主程序</value></data>
+  <data name="Instructions"><value>Kitopia 伴侣程序需要配合 Kitopia 主程序使用。请先下载并安装主程序。
+
+如果使用便携版，请先启动一次 Kitopia。</value></data>
+  <data name="Download"><value>前往下载</value></data>
+</root>

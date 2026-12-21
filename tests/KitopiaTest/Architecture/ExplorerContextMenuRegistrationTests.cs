@@ -5,20 +5,35 @@ namespace KitopiaTest.Architecture;
 [TestClass]
 public sealed class ExplorerContextMenuRegistrationTests
 {
+    private static string FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Kitopia.sln")))
+            directory = directory.Parent;
+
+        Assert.IsNotNull(directory, "Repository root not found.");
+        return directory.FullName;
+    }
+
+    [TestMethod]
+    public void CompanionLauncher_EnablesCommonControlsV6ForNativeDownloadPrompt()
+    {
+        var launcher = Path.Combine(FindRepositoryRoot(), "src", "Kitopia.StoreCompanion");
+        var project = XDocument.Load(Path.Combine(launcher, "Kitopia.StoreCompanion.csproj"));
+        var manifest = XDocument.Load(Path.Combine(launcher, project.Descendants("ApplicationManifest").Single().Value));
+        XNamespace asm = "urn:schemas-microsoft-com:asm.v1";
+        Assert.IsTrue(manifest.Descendants(asm + "dependentAssembly").Elements(asm + "assemblyIdentity").Any(identity =>
+            (string?)identity.Attribute("name") == "Microsoft.Windows.Common-Controls" &&
+            (string?)identity.Attribute("version") == "6.0.0.0"));
+    }
+
     [TestMethod]
     [DataRow("src/Kitopia.StoreCompanionPacking/Package.appxmanifest")]
     [DataRow("src/Kitopia.StoreCompanionPacking/Package.debug.appxmanifest")]
     [DataRow("src/ContextMenuDll/SparsePackage.appxmanifest")]
     public void PackageManifest_RegistersModernAndClassicMenusForSameTargets(string manifestPath)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Kitopia.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.IsNotNull(directory, "Repository root not found.");
-        var manifest = XDocument.Load(Path.Combine(directory.FullName, manifestPath));
+        var manifest = XDocument.Load(Path.Combine(FindRepositoryRoot(), manifestPath));
         XNamespace foundation = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
         XNamespace desktop4 = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/4";
         XNamespace desktop5 = "http://schemas.microsoft.com/appx/manifest/desktop/windows10/5";
