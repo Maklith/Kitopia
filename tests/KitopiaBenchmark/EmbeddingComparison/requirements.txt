@@ -8,5 +8,5 @@ psutil==7.2.2
 requests==2.32.3
 torch==2.12.1
 torchvision==0.27.1
-transformers==5.19.0
+transformers==5.25.0
 huggingface-hub==1.33.0
