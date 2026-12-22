@@ -401,6 +401,48 @@ public sealed class SemanticSearchStatusTests
     }
 
     [TestMethod]
+    public async Task ToSearch_PendingSemanticSearch_TracksPendingStateFromLexicalPassThroughCompletion()
+    {
+        await RunSearchTestAsync(async (model, index, _) =>
+        {
+            index.PinyinResults = [];
+            var result = new TaskCompletionSource<IReadOnlyList<SearchIndexResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            index.Search = (_, _) => result.Task;
+            var pendingTransitions = Channel.CreateUnbounded<bool>();
+            model.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(model.IsSemanticSearchPending))
+                    pendingTransitions.Writer.TryWrite(model.IsSemanticSearchPending);
+            };
+
+            model.Search = "unmatched semantic query";
+            try
+            {
+                Assert.IsTrue(await pendingTransitions.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.IsFalse(model.IsSemanticSearching);
+                Dispatcher.UIThread.RunJobs();
+                Assert.HasCount(2, model.Items);
+
+                await index.Started.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsTrue(model.IsSemanticSearchPending);
+                Assert.IsTrue(model.IsSemanticSearching);
+
+                result.SetResult([new(new SearchEntry
+                {
+                    OnlyKey = @"C:\Reports\match.md", DisplayName = "Match", FileType = FileType.文件
+                }, 1, null)]);
+                Assert.IsFalse(await pendingTransitions.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.IsFalse(model.IsSemanticSearchPending);
+                Assert.IsFalse(model.IsSemanticSearching);
+            }
+            finally
+            {
+                result.TrySetCanceled();
+            }
+        });
+    }
+
+    [TestMethod]
     public async Task ToSearch_QueryReplaced_OldCompletionDoesNotHideNewIndicatorOrRestoreClearedResults()
     {
         await RunSearchTestAsync(async (model, index, view) =>

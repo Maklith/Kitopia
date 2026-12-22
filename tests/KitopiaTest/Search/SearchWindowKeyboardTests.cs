@@ -2100,6 +2100,139 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    public async Task SearchWindow_PendingSemanticSearch_HoldsPanelMinHeightUntilCleared()
+    {
+        await RunAsync((window, model, _) =>
+        {
+            var panel = window.FindControl<Panel>("SearchWindowPanel")!;
+            var doc = new SearchViewItem
+            {
+                OnlyKey = @"C:\Reports\doc.pdf",
+                ItemDisplayName = "Doc",
+                FileType = FileType.PDF文档
+            };
+            model.Items.Clear();
+            model.Items.Add(doc);
+            model.SelectedItem = doc;
+            model.IsPreviewMode = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var previewHeight = panel.Bounds.Height;
+            Assert.IsGreaterThan(window.MinHeight, previewHeight,
+                $"visible={window.IsVisible}, preview={model.IsPreviewMode}, classes={string.Join(",", window.Classes)}, panelMinH={panel.MinHeight}, winMaxH={window.MaxHeight}, winH={window.Bounds.Height}");
+            Assert.AreEqual(window.MaxHeight, previewHeight, 1.0,
+                $"visible={window.IsVisible}, preview={model.IsPreviewMode}, classes={string.Join(",", window.Classes)}, panelMinH={panel.MinHeight}, winMaxH={window.MaxHeight}, winH={window.Bounds.Height}");
+
+            model.IsSemanticSearchPending = true;
+            model.Items.Clear();
+            model.Items.Add(new SearchViewItem { OnlyKey = "query", ItemDisplayName = "Note", FileType = FileType.便签 });
+            model.IsPreviewMode = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.AreEqual(Math.Min(window.MaxHeight, Math.Max(window.MinHeight, previewHeight)), panel.MinHeight, 1.0);
+            Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
+
+            model.IsSemanticSearchPending = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.IsLessThan(previewHeight, panel.Bounds.Height);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public async Task SearchWindow_ClearAndOvertype_HoldsPanelHeightDuringGraceWindowAndReleasesWhenSettled()
+    {
+        await RunAsync((window, model, _) =>
+        {
+            var panel = window.FindControl<Panel>("SearchWindowPanel")!;
+            var doc = new SearchViewItem
+            {
+                OnlyKey = @"C:\Reports\doc.pdf",
+                ItemDisplayName = "Doc",
+                FileType = FileType.PDF文档
+            };
+
+            void ShowPreview()
+            {
+                model.Items.Clear();
+                model.Items.Add(doc);
+                model.SelectedItem = doc;
+                model.IsPreviewMode = true;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
+            void PumpFor(TimeSpan duration)
+            {
+                var frame = new DispatcherFrame();
+                using var timer = DispatcherTimer.RunOnce(() => frame.Continue = false, duration);
+                Dispatcher.UIThread.PushFrame(frame);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
+            // Clearing from preview + short 1-char overtype must keep preview height across transient states.
+            model.Search = "initial preview query";
+            Dispatcher.UIThread.RunJobs();
+            ShowPreview();
+            var previewHeight = panel.Bounds.Height;
+            Assert.AreEqual(window.MaxHeight, previewHeight, 1.0);
+
+            model.IsSemanticSearchPending = true;
+            model.Search = string.Empty;
+            model.Items.Clear();
+            model.Items.Add(new SearchViewItem { OnlyKey = "query", ItemDisplayName = "Note", FileType = FileType.便签 });
+            model.IsPreviewMode = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
+
+            // Typing a 1-char non-semantic query keeps the held height instead of collapsing to the intermediate result.
+            model.Search = "a";
+            model.IsSemanticSearchPending = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
+
+            // Cancelling the grace window by entering semantic search holds until semantic settles, then releases immediately.
+            model.IsSemanticSearchPending = true;
+            PumpFor(TimeSpan.FromMilliseconds(450));
+            Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
+            model.IsSemanticSearchPending = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.IsLessThan(previewHeight, panel.Bounds.Height);
+
+            // Clearing and stopping releases cleanly once the grace window elapses.
+            model.Search = "second preview query";
+            Dispatcher.UIThread.RunJobs();
+            ShowPreview();
+            model.Search = string.Empty;
+            model.Items.Clear();
+            model.IsPreviewMode = false;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
+            PumpFor(TimeSpan.FromMilliseconds(450));
+            Assert.IsLessThan(previewHeight, panel.Bounds.Height);
+
+            // Switching to Everything mode releases immediately without waiting for the grace window.
+            model.Search = "third preview query";
+            Dispatcher.UIThread.RunJobs();
+            ShowPreview();
+            model.Search = ">";
+            model.Items.Clear();
+            model.IsPreviewMode = false;
+            model.IsEverythingMode = true;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.IsLessThan(previewHeight, panel.Bounds.Height);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public async Task SearchWindowService_ShowOrHiddenSearchWindow_HidesOpenWindowWhenTriggeredAgain()
     {
         await RunAsync((window, _, itemTool) =>

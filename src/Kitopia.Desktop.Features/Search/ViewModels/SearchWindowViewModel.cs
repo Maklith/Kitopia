@@ -89,6 +89,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     [ObservableProperty] private bool _isPreviewMode;
     [ObservableProperty] private bool _canUsePreview;
     [ObservableProperty] private bool _isSemanticSearching;
+    [ObservableProperty] private bool _isSemanticSearchPending;
     [ObservableProperty] private bool? _previewModeOverride;
     public MouseQuickWindowViewModel FilePreview { get; } = new();
     private SearchViewItem? _lastClickedPreviewItem;
@@ -695,6 +696,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
         if (string.IsNullOrEmpty(value) && !IsDirectorySearch)
         {
+            IsSemanticSearchPending = false;
             Interlocked.Exchange(ref _searchCancellation, null)?.Cancel();
             LoadLast();
             return;
@@ -730,6 +732,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
         if (isEverything)
         {
+            IsSemanticSearchPending = false;
             IsEverythingMode = true;
             var cancellation = new CancellationTokenSource();
             Interlocked.Exchange(ref _searchCancellation, cancellation)?.Cancel();
@@ -814,6 +817,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                         if (Volatile.Read(ref _searchVersion) == version)
                         {
                             IsSemanticSearching = false;
+                            IsSemanticSearchPending = false;
                         }
                     });
                 }
@@ -1002,9 +1006,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 }
             ]);
         }
+        var willSearchSemantically = ConfigManger.Config.enableSemanticSearch
+            && pathItems is null
+            && SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (Volatile.Read(ref _searchVersion) != version || cancellationToken.IsCancellationRequested) return;
+            IsSemanticSearchPending = willSearchSemantically;
             _resultContexts.Clear();
             PreviewModeOverride = null;
             SelectedItem = null;

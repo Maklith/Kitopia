@@ -208,7 +208,7 @@
             <Setter Property="MinHeight" Value="{Binding $parent[Window].MaxHeight}" />
         </Style>
     </Window.Styles>
-    <Panel VerticalAlignment="Stretch">
+    <Panel Name="SearchWindowPanel" VerticalAlignment="Stretch">
         <Panel.Background>
             <DynamicResource ResourceKey="KitopiaWindowBackground" />
         </Panel.Background>

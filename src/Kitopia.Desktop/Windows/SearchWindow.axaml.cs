@@ -28,6 +28,9 @@ public partial class SearchWindow : Window
     private SearchViewItem? _focusedSearchItem;
     private PixelRect? _directorySearchArea;
     private bool _isShellOperationActive;
+    private SearchWindowViewModel? _observedViewModel;
+    private readonly DispatcherTimer _heightReleaseTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private bool _isHoldingPendingSemanticHeight;
 
     public SearchWindow()
     {
@@ -168,6 +171,14 @@ public partial class SearchWindow : Window
         {
             if (IsVisible) PositionWindow();
         };
+        _heightReleaseTimer.Tick += (_, _) =>
+        {
+            _heightReleaseTimer.Stop();
+            if (_observedViewModel is { IsSemanticSearchPending: true, IsEverythingMode: false } && IsVisible) return;
+            ReleasePendingSemanticHeight();
+        };
+        DataContextChanged += (_, _) => ObserveViewModel(DataContext as SearchWindowViewModel);
+        Closed += (_, _) => ObserveViewModel(null);
         this.GetObservable(IsVisibleProperty).Subscribe(visible =>
         {
             if (DataContext is SearchWindowViewModel model)
@@ -180,8 +191,81 @@ public partial class SearchWindow : Window
                     model.ClearPastedInputs();
                 }
             }
-            if (!visible) EverythingStatusIndicator.Flyout?.Hide();
+            if (!visible)
+            {
+                ReleasePendingSemanticHeight();
+                EverythingStatusIndicator.Flyout?.Hide();
+            }
         });
+        ObserveViewModel(DataContext as SearchWindowViewModel);
+    }
+
+    private void ObserveViewModel(SearchWindowViewModel? model)
+    {
+        if (ReferenceEquals(_observedViewModel, model)) return;
+        if (_observedViewModel is not null) _observedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _observedViewModel = model;
+        if (_observedViewModel is not null)
+        {
+            _observedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            if (_observedViewModel.IsSemanticSearchPending && !_observedViewModel.IsEverythingMode)
+                HoldPendingSemanticHeight(restartReleaseTimer: false);
+            else
+                ReleasePendingSemanticHeight();
+        }
+        else
+        {
+            ReleasePendingSemanticHeight();
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is not SearchWindowViewModel model) return;
+        switch (e.PropertyName)
+        {
+            case nameof(SearchWindowViewModel.IsEverythingMode):
+                if (model.IsEverythingMode) ReleasePendingSemanticHeight();
+                break;
+            case nameof(SearchWindowViewModel.Search):
+                if (!model.IsEverythingMode) HoldPendingSemanticHeight(restartReleaseTimer: true);
+                break;
+            case nameof(SearchWindowViewModel.IsSemanticSearchPending):
+                if (model.IsSemanticSearchPending && !model.IsEverythingMode)
+                    HoldPendingSemanticHeight(restartReleaseTimer: false);
+                else if (!_heightReleaseTimer.IsEnabled)
+                    ReleasePendingSemanticHeight();
+                break;
+        }
+    }
+
+    private void HoldPendingSemanticHeight(bool restartReleaseTimer)
+    {
+        if (!IsVisible || SearchWindowPanel.Bounds.Height <= 0) return;
+        var targetHeight = Math.Min(MaxHeight, Math.Max(MinHeight, SearchWindowPanel.Bounds.Height));
+        if (!_isHoldingPendingSemanticHeight || targetHeight > SearchWindowPanel.MinHeight)
+        {
+            _isHoldingPendingSemanticHeight = true;
+            SearchWindowPanel.MinHeight = targetHeight;
+        }
+
+        if (restartReleaseTimer)
+        {
+            _heightReleaseTimer.Stop();
+            _heightReleaseTimer.Start();
+        }
+        else
+        {
+            _heightReleaseTimer.Stop();
+        }
+    }
+
+    private void ReleasePendingSemanticHeight()
+    {
+        _heightReleaseTimer.Stop();
+        if (!_isHoldingPendingSemanticHeight) return;
+        _isHoldingPendingSemanticHeight = false;
+        SearchWindowPanel.ClearValue(MinHeightProperty);
     }
 
     public override void Show()
