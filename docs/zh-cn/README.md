@@ -1,205 +1,199 @@
-# Kitopia - 属于你的新一代桌面全能效率神器
+# Kitopia
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Maklith/Kitopia)
-> [English](../README.md)
+**启动、速览、截图与自动化，一个快捷键直达。**
 
-[![GitHub stars](https://img.shields.io/github/stars/Maklith/Kitopia?style=flat-square&logo=github)](https://github.com/Maklith/Kitopia)
-[![GitHub Release](https://img.shields.io/github/v/release/Maklith/Kitopia?include_prereleases)](https://github.com/Maklith/Kitopia/releases)
-![GitHub License](https://img.shields.io/github/license/Maklith/Kitopia)
+Kitopia 是开源（GPL-3.0）桌面效率工具箱。按 `Alt + Space` 启动应用、查找文件、预览 PDF 或描述画面找图；也可框选截图、本地识字、局域网互传，或把重复步骤连成可复用的「情景」。
 
-> **开源 · 现代 · 插件化 · 节点化**  
-> 集成搜索与启动、本地 AI 语义搜索、文件速览、截图与 OCR、跨设备互传、媒体压缩和可视化工作流的桌面工具。
+<div class="kitopia-actions">
 
----
+[下载 Kitopia](https://github.com/Maklith/Kitopia/releases) [快速开始](#快速开始) [情景编排](#把重复操作连成情景) [AI 与 MCP](#让-ai-起草情景) [English](../en-us/)
 
-## ✨ 功能概览
+</div>
 
-![Kitopia 产品概览](../assets/README/ppt-overview-20261029.png)
+![从「海边」搜到「海边的日落」，首位结果与右侧预览从 IMG_4025.png 切换为 IMG_4026.png](../assets/README/1.8.0/sunset.gif)
 
-[中文演示文稿](../演示文稿1.pptx) · [English presentation](../en-us/演示文稿1.pptx)
+*Kitopia 1.8.0 实录（约 6.4 秒）：搜「海边」时首项是沙滩 `IMG_4025.png`，补上「的日落」后切为海上落日 `IMG_4026.png`。需安装 `KitopiaSemanticSearch` 并建立本地图片索引。*
 
----
+## 快速开始
 
-## ⌨️ 常用快捷键（开箱即用）
+在 [GitHub Releases](https://github.com/Maklith/Kitopia/releases) 打开对应版本，从 **Assets** 中选择适合设备的安装包。
 
-安装后即可直接体验的经典快捷键：
+| 平台 | 下载与说明 |
+| --- | --- |
+| Windows | 按处理器选择 `win-x64` 或 `win-arm64`，运行 `.exe` 安装器或解压 `.zip` 便携包启动。 |
+| Android | 在 Android 6.0+ 安装匹配 APK，使用 Kitopia Mobile 收发局域网消息和文件。 |
+| Linux 与 iOS | Linux 尚未覆盖全部 Windows 功能；当前发布流程不提供 iOS 安装包。 |
 
-| 功能 | 默认快捷键 / 触发方式 | 日常使用场景 |
-| :--- | :--- | :--- |
-| **唤出 / 隐藏搜索框** | `Alt + Space` | 随时打开应用、搜文件、算数学题、查汇率与启动工具 |
-| **全能屏幕截图** | `Ctrl + Alt + Q` | 区域截图、长截图、画笔标注、取色与离线提取文字 |
-| **文件秒速预览** | 资源管理器中选中文件按 `Space` | 空格秒开查看 PDF、图片、代码、Markdown 与压缩包 |
-| **划词翻译** | `Ctrl + Alt + Y` 或 鼠标划选文本后释放 | 浏览外文网页、读文档时即划即翻，无缝阅读 |
-| **窗口固定置顶** | `Ctrl + Alt + T` | 边看参考资料边写代码/文档，窗口始终浮在最上层 |
+### Windows 默认快捷键
 
-> 💡 *所有快捷键均可在设置中自由修改，支持键盘按键、鼠标按键（如侧键）以及按进程设置生效范围。*
+| 快捷键 | 用途 |
+| --- | --- |
+| `Alt + Space` | 呼出或隐藏搜索框，启动应用、查找文件或运行情景。 |
+| `Space` | 在 Windows 资源管理器中预览选中的文件。 |
+| `Ctrl + Alt + Q` | 框选截图并标注，安装 `KitopiaEx` 后支持本地文字识别。 |
+| `Ctrl + Alt + Y` | 翻译选中文字（可在设置中开启划选后自动翻译）。 |
+| `Ctrl + Alt + T` | 切换当前窗口置顶。 |
 
----
+## 核心功能
 
-## 🎯 场景化功能图解
+### 搜索应用、文件与文档内容
 
-### 1. 全能搜索与全局启动中心
+支持列表与分栏预览切换、拼音匹配应用、置顶常用项以及粘贴路径直达目录。全盘检索依赖 Everything；按文档含义或图片描述查找需启用 `KitopiaSemanticSearch` 插件、配置推理后端并完成本地索引。
 
-![全能搜索：列表模式与分栏预览](../assets/README/ppt-search-20261029.png)
+用中文描述也能查找英文文档：搜索「项目依赖与分层边界」，首位命中 `architecture.md`。
 
-`Alt + Space` 唤出搜索框，启动应用、打开文件或文件夹，也可识别剪贴板路径、访问网页和运行 Shell 命令。支持列表模式与分栏预览、拼音匹配、历史收藏与置顶。Everything 提供全盘文件检索；本地 AI 可按文档内容或图片描述查找文件，需要配置模型和推理后端。
+![中文查询命中英文 architecture.md，右侧预览 Architecture boundaries](../assets/README/1.8.0/document.webp)
 
-图片素材：[《某科学的超电磁炮 T》御坂美琴角色页面](https://toaru-project.com/railgun_t/chara/mikoto.html)。
+安装 WebView2 Runtime 后，PDF 预览支持缩放、旋转、翻页与搜索。搜索完整句子 `不止是工具箱，而是可高度自定义的生产力平台`，`Kitopia功能介绍.pdf` 排在首位，右侧第 1 页可见同一句标题。
 
----
+![搜索正文命中 Kitopia功能介绍.pdf，右侧显示第 1 页同一句标题](../assets/README/1.8.0/pdf-body.webp)
 
-### 2. 空格秒速文件预览（Quick Look）
+### 截图、本地 OCR 与录屏
 
-![Quick Look：PDF 阅读与搜索结果预览](../assets/README/ppt-quick-look-20261029.png)
+截图支持 HDR、滚动拼接、标注与取色；`KitopiaEx` 提供截图 OCR、二维码识别、贴图与翻译。Windows 录屏需安装 `KitopiaFfmpeg`，可录制单屏区域、窗口或整屏，输出 MP4、WebM 或无声 GIF。
 
-在 Windows 资源管理器中选中文件后按 `Space`，或在搜索框中切换预览模式，即可查看文件内容。PDF 支持缩放、翻页、旋转与搜索；可全屏查看，底部显示文件大小与修改时间，点击“打开文件”可用默认程序继续操作。也支持图片、文本、代码和压缩包。PDF 预览需要 WebView2 Runtime。
+按 `Ctrl + Alt + Q` 框住 PDF 标题，点击「文字识别」后可在原图上选取并复制文字。
 
----
+![框选第一页标题，工具栏高亮「文字识别」](../assets/README/1.8.0/ocr-select.webp)
 
-### 3. 全能截图、专业标注与离线 OCR
+![OCR 识别结果覆盖 21 个字符：不止是工具箱，而是可高度自定义的生产力平台](../assets/README/1.8.0/ocr-result.webp)
 
-![全能截图标注工具栏](../assets/README/ppt-screenshot-20261029.png)
+> 本次便携版实拍前，需将压缩包内的 OCR 模型补放到 `%LOCALAPPDATA%\Kitopia\Ocr` 并重启客户端。
 
-`Ctrl + Alt + Q` 开始截图，支持 HDR、长截图、标注与取色。OCR 使用本地模型；二维码识别、贴图与截图翻译由 `KitopiaEx` 提供，翻译需要网络服务。
+### 批量重命名与文件工具
 
----
+搭配 `KitopiaEx` 可添加前后缀、替换文本、排序与连续编号，执行前预览新旧名称与冲突状态。开启图片压缩时会生成重命名副本并保留原图；否则按预览结果重命名或移动。
 
-### 4. 悬浮划词翻译与图片 / 视频批量压缩
+取消「保留原始名称」，填入 `摄影选集`，勾选添加序号（起始 `1`、位数 `3`），核对后再执行。
 
-![划词翻译与图片压缩](../assets/README/ppt-translation-compression-20261029.png)
+![批量重命名预览：IMG_4021、IMG_4023、IMG_4025 均为待处理](../assets/README/1.8.0/rename-preview.webp)
 
-划词后按 `Ctrl + Alt + Y`，或开启鼠标划选自动翻译。`KitopiaEx` 支持批量压缩 JPG、PNG、WebP，按画质或目标体积处理，并调整图片尺寸。
+![批量重命名完成：摄影选集_001.png 到 003.png，错误数为零](../assets/README/1.8.0/rename-done.webp)
 
-![视频压缩与格式转换](../assets/README/ppt-video-compression-20261029.png)
+执行后 3 个文件的 SHA-256 均与各自原文件逐字节一致。
 
-视频支持 MP4、WebM、MKV、MOV，以及 H.264、HEVC、VP9、AV1，编码选项随格式变化。可设置目标体积、尺寸比例、最长边、音轨保留和 HDR 转 SDR，也可保持原编码转换文件格式。
+### 局域网消息与文件互传（Windows 与 Android）
 
----
+同一局域网内免登录发现设备，经 TCP/TLS 收发消息与文件。发送请求、等待接收与保存确认分别呈现，不以「设备可见」推断传输成功。
 
-### 5. 批量文件重命名
+以下为两台 Windows 设备（1.8.0 与 1.8.0-rc.3）互传后的完整聊天窗口实拍，含文本消息、`IMG_4026.png`（已完成）、`IMG_4023.png`（已拒绝）和 `IMG_4031.png`（已保存）；两份完成传输的文件均通过原件 SHA-256 校验（未展示 Android 或蓝牙会话）。
 
-![批量重命名：命名规则、排序编号与冲突预览](../assets/README/ppt-batch-rename-20261029.png)
+![完整 Windows 局域网设备聊天窗口，显示在线设备详情与往返文件状态](../assets/README/1.8.0/lan-chat.webp)
 
-`KitopiaEx` 支持添加文件或文件夹，设置基础名称、前后缀、文本替换与连续编号，并按名称、类型、大小或时间排序。执行前可对照原名与新名，检查重名和无效名称；也可从资源管理器右键菜单打开。开启图片压缩时，会生成重命名后的 WebP、JPEG 或 PNG 副本并保留原图；其他文件按预览结果重命名或移动。
+### 插件、本地模型与系统工具
 
----
+在插件中心按需安装扩展并选择本地 ONNX 推理后端（CPU、Windows GPU 或 Intel OpenVINO 取决于插件、硬件与驱动）。开头的语义搜图演示使用 CPU 上的 `KitopiaSemanticSearch` 1.0.1，已完成 40/40 文件索引（总条目 148、文档 20、图片 20、文本向量 150、图片向量 20）。
 
-### 6. 跨设备局域网极速互传（Kitopia Mobile）
-
-![跨设备局域网互传与聊天](../assets/README/ppt-device-chat-20261029.png)
-
-Windows 与 Android 设备可在局域网中自动发现，免登录收发消息和文件。传输采用 TCP/TLS，支持接收确认、进度和速度显示。
-
----
-
-### 7. 节点化情景自动化（像搭积木一样定制工作流）
-
-![节点化情景编辑器](../assets/README/ppt-scenario-20261029.png)
-
-连接截图、OCR、翻译和剪贴板等节点，构建自己的工作流。情景可通过快捷键或配置的触发器运行，也可从情景市场下载导入。编辑情景时，可以在「情景信息 → 可用入口」勾选快速搜索、截图工具栏或资源管理器右键菜单等入口。勾选鼠标快捷菜单后，可在快捷菜单编辑器里为指定应用添加该情景。入口需能提供情景的全部必填输入。
-
----
-
-### 8. Windows 系统深度贴心赋能
-
-![Windows 系统深度功能](../assets/README/ppt-windows-integration-20261029.png)
-
-查看占用文件的进程，按需解锁或结束进程；`Ctrl + Alt + T` 切换窗口置顶。资源管理器右键菜单可进入局域网分享、图片压缩和索引等常用功能。
-
----
-
-### 9. 插件生态与硬件加速
-
-![插件与扩展管理](../assets/README/ppt-plugins-20261029.png)
-
-在插件中心安装、启用和管理扩展。OCR 与语义搜索使用本地 ONNX 模型，可选择 CPU、Windows GPU 或 Intel OpenVINO 后端，具体设备支持取决于插件和运行环境。
-
----
-
-## 📥 下载与安装
-
-请前往 [GitHub Releases 发布页面](https://github.com/Maklith/Kitopia/releases) 下载最新安装包：
-
-| 平台 / 端 | 版本类型 | 说明 |
-| :--- | :--- | :--- |
-| **Windows 桌面端 (推荐)** | `win-x64` / `win-arm64` 安装包 (.exe) | 安装时自动创建快捷方式。要使用资源管理器右键菜单，请从 Microsoft Store 安装 Kitopia 伴侣程序，再到主程序「设置 → 右键菜单」选择操作 |
-| **Windows 便携版** | `win-x64` / `win-arm64` 绿色压缩包 (.zip) | 解压即用，配置随应用走，适合放在 U 盘或移动硬盘随身携带 |
-| **Android 移动端** | `android-arm64` / `android-x64` APK | 手机端极速互传助手，最低支持 Android 6.0，与电脑同 Wi-Fi 即可互通 |
-| **Linux / iOS** | 平台适配中 | Linux 桌面端已具备基础运行能力；iOS 移动端项目在持续推进中 |
-
-> 📌 **使用提示**：
-> 1. **全盘文件搜索**：建议配合已安装并运行的 Everything 使用（可在 Kitopia 设置中开启跟随启动，体验全盘毫秒级响应）。
-> 2. **高级扩展功能**：截图二维码识别、截图翻译、贴图与批量图片 / 视频压缩等特性由官方扩展插件 `KitopiaEx` 提供，可在“已安装插件”中确认启用。
-> 3. **本地 AI 与 OCR**：首次使用本地语义检索和离线 OCR 时，系统会自动准备好轻量模型，无需手动配置复杂的 Python 或 AI 环境。
-
----
-
-## 🔒 隐私与数据安全
-
-在数据与隐私至关重要的今天，Kitopia 坚持**本地优先（Local-First）**原则：
-
-- 🛡️ **数据全本地化**：你的文件索引、搜索记录、OCR 识别文字与 AI 向量数据全部存放在你本地的电脑中（默认位于 `%LOCALAPPDATA%\Kitopia`），绝不上传到任何开发者服务器。
-- 🛡️ **点对点无痕传输**：跨设备局域网互传采用端到端 TLS 加密传输，免登录、不经过任何第三方云中转，断网/离线内网也能照常传输。
-- 🛡️ **开源透明无广告**：代码完全公开，没有任何形式的弹窗广告、全家桶捆绑或后台静默行为。
-
----
-
-## ❓ 常见问题 (FAQ)
+![文件索引状态：总条目 148、文档 20、图片 20、文本向量 150、图片向量 20，模型为 EmbeddingGemma 2 Q4](../assets/README/1.8.0/indexed.webp)
 
 <details>
-<summary><b>Q1: 为什么全盘搜索某些文件搜不到？</b></summary>
+<summary>更多工具：划词翻译、音视频压缩、文件占用与右键菜单</summary>
 
-Kitopia 的全盘文件检索深度依赖 Everything。请确保系统已安装 Everything 并正在运行。在搜索框内输入 `@` 加上关键词（例如 `@报告`）即可调用 Everything 搜索。如果希望不用输 `@` 直接搜索所有文件，可以在 Kitopia 设置的「文件索引」中开启相应选项。
+- **划词翻译**：选中文本按 `Ctrl + Alt + Y` 发送至你配置的翻译服务。
+- **图片与视频批处理**：启用 `KitopiaEx` 与 `KitopiaFfmpeg` 后，可按画质或目标体积将图片压为 JPG/PNG/WebP；视频可缩放分辨率、保留音轨、换封装或 HDR 转 SDR。
+- **文件占用与快捷菜单**：查看占用文件的进程并解锁或结束；按 `Ctrl + Alt + T` 窗口置顶；按应用定制鼠标快捷菜单。
+- **资源管理器右键菜单**：从 Microsoft Store 安装 Kitopia 伴侣程序，在「设置 → 右键菜单」勾选操作。
+
+</details>
+
+## 把重复操作连成情景
+
+无需 AI，即可手动搭出「截图翻译到剪贴板」情景：每次运行框选区域，提取文字、翻译为简体中文并复制到剪贴板。
+
+先启用 `KitopiaEx`，准备好本地 OCR 模型与翻译服务。**翻译服务可能收到识别文字，运行后译文会覆盖剪贴板。** 请先用不含敏感信息的图片测试。
+
+1. 打开 **自定义情景 → 新建情景** 并命名。从「开始」拖线到空白处，选择「运行时选区截图」。
+2. **连接执行顺序**：依次把「完成」连向下一个节点的「执行」：**运行时选区截图 → 识别文字和位置 → 合并文字块 → 翻译文本 → 复制文本到剪贴板**。
+3. **连接数据**：图片 → 识别节点，文字块 → 合并节点，合并后的文本 → 翻译节点原文（目标语言选「简体中文」），译文 → 剪贴板文本输入。
+4. 保存并运行，框选一段文字后粘贴到笔记中检查结果。
+
+以下两张截图来自同一画布，在「合并文字块」处重叠；上方连线决定执行顺序，下方连线传递数据。红色边框表示尚未执行验证前的接线示意。
+
+![开始 → 运行时选区截图 → 识别文字和位置 → 合并文字块](../assets/README/1.8.0/ocr.webp)
+
+![合并文字块 → 翻译文本 → 复制文本到剪贴板](../assets/README/1.8.0/translation.webp)
+
+跑通后可在「情景信息 → 可用入口」选择快捷键、触发器、快速搜索或截图工具栏等入口；如因入参冲突禁用，按提示取消勾选冲突入口即可。
+
+## 让 AI 起草情景
+
+支持 Model Context Protocol（MCP）的助手可以帮你起草情景，由你审查后再决定是否保存和运行。Kitopia 的 MCP 服务**默认关闭**。
+
+### 配置 MCP
+
+1. 打开桌面端 **设置 → 情景 MCP 服务**，开启本机访问。
+2. 在 **Agent 配置** 中选择可信客户端并重启或重载。支持检测 Pi、Codex、Claude Code、OpenCode、Cursor 和 Gemini CLI。自动配置会把地址与**明文令牌**写入客户端用户配置，对所有项目生效。
+3. 请助手「列出 Kitopia 中可用的截图和 OCR 节点」以验证连通性（仅写入配置不能确认连接成功）。
+
+![情景 MCP 服务设置页，默认处于停止状态](../assets/README/1.8.0/mcp-settings.webp)
+
+<details>
+<summary>手动连接与令牌管理</summary>
+
+选择 Streamable HTTP，使用设置页地址（默认 `http://127.0.0.1:30513/mcp`），仅在可信客户端认证配置中填写 `Authorization: Bearer <token>`，切勿写入提示词或提交到仓库。
+
+共享同一令牌的客户端共享权限。修改端口或重新生成令牌后需重新配置；这两项操作、关闭服务或退出 Kitopia 都会丢弃未保存的 MCP 草稿并取消由该服务发起的任务。
+
+</details>
+
+### 试用提示词
+
+> 帮我创建一个 Kitopia 情景草稿。每次运行时让我框选屏幕区域，提取文字，翻译成简体中文，再把译文复制到剪贴板。先检查缺少哪些节点和参数，不要保存或运行。
+
+请助手打开只读预览，对照上文检查节点、连线、目标语言与剪贴板输出。**静态校验只检查结构，不会实际执行情景。**
+
+### 保存、运行与结果读取权限
+
+**实拍示例（`QA2138 Text Export`）：** 这是用于验证权限的独立追加写入测试情景，不是上面的翻译草稿。它把 `kitopia` 和 `vm-2138` 用 `:` 拼接、转为大写并追加到测试文件。
+
+经 MCP 创建并校验草稿后，分别弹出「保存新情景」与「运行情景」两次授权，均选择「仅允许本次」：
+
+![第一次授权请求：保存新情景](../assets/README/1.8.0/mcp-save.webp)
+
+![第二次授权请求：运行同一情景](../assets/README/1.8.0/mcp-run.webp)
+
+> 说明：在这组 1.8.0 实拍中，授权弹窗显示的是步骤链（其中包含「`定时重复`」，尽管测试脚本只声明了拼接、转大写和追加写入 3 步）及情景 UUID，**未直接显示目标文件路径和待写入内容**。
+
+首次通过 MCP 运行（`21:59:18`）写入 `KITOPIA:VM-2138`；关闭 MCP 后在客户端手动再运行一次（`22:00:30`），输出文件内容为 `KITOPIA:VM-2138KITOPIA:VM-2138`。
+
+![手动运行后，上次执行时间更新到 22:00:30](../assets/README/1.8.0/second-run.webp)
+
+创建草稿不会保存或执行情景。保存新情景、覆盖已有情景、配置触发器、运行和读取结果各自独立授权。让助手设置断点单步调试前请先关闭该情景的编辑器。**调试会真实执行节点**，查看变量或最终结果同样需要读取结果权限。
+
+## 隐私与常见问题
+
+Windows 默认数据目录为 `%LOCALAPPDATA%\Kitopia`。文件索引与向量保存在本机；MCP 监听本机回环地址，但 AI 助手可能把内容发送到外部服务。使用在线翻译、AI 助手或设备互传前请核对发送对象与内容。
+
+<details>
+<summary>为什么全盘搜索找不到文件？</summary>
+
+确认 Everything 已安装并运行，试试 `@报告`。想省略 `@`，可在文件索引设置中开启对应选项。
+
 </details>
 
 <details>
-<summary><b>Q2: 本地 AI 语义搜索和 OCR 会占用很高的 CPU/显卡吗？</b></summary>
+<summary>索引与 OCR 会占用多少资源？</summary>
 
-不会。内置的 AI 模型经过极致轻量化量化处理，平时待机占用为 0。仅在建立索引和触发文字识别的瞬间执行计算。此外，你可以在设置中灵活限制索引任务的 CPU 占用上限，或者切换使用 GPU/OpenVINO 加速，工作和游戏完全不受影响。
+开销取决于文件数量、模型和硬件。可在状态页查看进度，调整 CPU 限制或切换加速后端。
+
 </details>
 
 <details>
-<summary><b>Q3: 手机和电脑无法自动发现彼此怎么办？</b></summary>
+<summary>手机和电脑无法互相发现怎么办？</summary>
 
-1. 请确保手机与电脑连接的是**同一个 Wi-Fi 网络**（不要一个连 5G Wi-Fi 访客网络，另一个连内网）。
-2. 检查路由器后台是否开启了“AP 隔离（无线隔离 / Client Isolation）”，如果开启请关闭。
-3. 检查电脑端的 Windows 防火墙，确保已允许 Kitopia 在局域网中通信。
+确认处于同一局域网，排查访客网络、路由器客户端隔离与 Windows 防火墙的专用网络权限。
+
 </details>
 
 <details>
-<summary><b>Q4: 快捷键和游戏/其他软件冲突了怎么办？</b></summary>
+<summary>快捷键与其他应用冲突怎么办？</summary>
 
-点击 Kitopia 主界面左侧导航栏的键盘图标进入「快捷键管理」，即可双击任意操作自定义快捷键。你可以将其改成不常用的组合键、鼠标侧键，或者设置“仅在某些程序中生效/排除特定游戏程序”。
+在快捷键管理中修改按键或鼠标侧键，也可限定生效进程或排除特定应用。
+
 </details>
 
----
+## 开源与社区
 
-## 🤝 开源与社区
+[GitHub](https://github.com/Maklith/Kitopia) · [反馈问题](https://github.com/Maklith/Kitopia/issues) · [插件 SDK](https://github.com/Maklith/PluginCore) · [GPL-3.0](https://github.com/Maklith/Kitopia/blob/HEAD/LICENSE) · [DeepWiki](https://deepwiki.com/Maklith/Kitopia)
 
-Kitopia 是一个自由、开源的项目，遵循 **GPL-3.0** 开源协议。如果你喜欢这个项目，欢迎前往 GitHub 为它点一颗 ⭐️ Star 支持作者！
-
-- 🌐 [项目主页 (GitHub)](https://github.com/Maklith/Kitopia)
-- 🐛 [问题反馈与功能建议 (Issues)](https://github.com/Maklith/Kitopia/issues)
-- 🔌 [插件开发 SDK (PluginCore)](https://github.com/Maklith/PluginCore)
-- 📜 [开源许可证 (GPL-3.0)](https://github.com/Maklith/Kitopia/blob/HEAD/LICENSE)
-
-<details>
-<summary><b>💻 开发者构建指引（极客与贡献者点击展开）</b></summary>
-
-项目核心技术栈采用 **.NET 10 / C#**、**Avalonia UI** 与 **Rust**（安装器）：
-
-```powershell
-# 克隆仓库并拉取子模块
-git clone --recurse-submodules https://github.com/Maklith/Kitopia.git
-cd Kitopia
-
-# 编译桌面端
-dotnet restore "src/Kitopia.Desktop/Kitopia.Desktop.csproj"
-dotnet build "src/Kitopia.Desktop/Kitopia.Desktop.csproj" -c Debug
-
-# 运行单元测试
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj"
-```
-
-更多开发架构规范与依赖边界请参阅[开发架构指南](../development/architecture.md)。
-</details>
+[架构指南](../development/architecture.md) · [构建与测试](../development/verification.md) · [中文演示文稿](https://github.com/Maklith/Kitopia/blob/HEAD/docs/演示文稿1.pptx) · [English slides](https://github.com/Maklith/Kitopia/blob/HEAD/docs/en-us/演示文稿1.pptx)

@@ -1,0 +1,175 @@
+/* Only the three product READMEs contain this action group. */
+body:has(.kitopia-actions) {
+  --canvas: #f5f6f8;
+  --surface: #fff;
+  --ink: #111827;
+  --body: #374151;
+  --muted: #4b5563;
+  --line: #d1d5db;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --shot-border: rgba(0, 0, 0, 0.09);
+  --accent: #0064fa;
+  --hover: #0052d9;
+  --pressed: #0041b2;
+  --on-accent: #fff;
+  --tint: #e8f3ff;
+  --code-bg: rgba(0, 100, 250, 0.07);
+  --theme-color: var(--accent);
+  background: var(--canvas);
+  color: var(--body);
+  font: 1rem/1.65 "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  @media (prefers-color-scheme: dark) {
+    color-scheme: dark;
+    --canvas: #181818;
+    --surface: #242424;
+    --ink: #fafafa;
+    --body: #d4d4d4;
+    --muted: #a3a3a3;
+    --line: #494949;
+    --border-subtle: rgba(255, 255, 255, 0.12);
+    --shot-border: rgba(255, 255, 255, 0.16);
+    --accent: #4cc2ff;
+    --hover: #3aa8e0;
+    --pressed: #288dc2;
+    --on-accent: #101820;
+    --tint: rgba(76, 194, 255, 0.16);
+    --code-bg: rgba(76, 194, 255, 0.14);
+  }
+
+  & :is(.sidebar, .sidebar-toggle) {
+    background: var(--surface);
+    border-color: var(--border-subtle);
+  }
+
+  & .sidebar :is(.app-name-link, li, li a) { color: var(--body); }
+  & .sidebar li.active > a, & .sidebar li a:hover { color: var(--accent); }
+  & :is(a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  & .markdown-section {
+    max-width: 980px;
+    padding: 36px clamp(16px, 4vw, 48px) 64px;
+    overflow-wrap: anywhere;
+
+    & :is(h1, h2, h3, strong, summary, .anchor span) { color: var(--ink); font-weight: 600; }
+    & h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); margin: 0; line-height: 1.25; letter-spacing: -0.02em; }
+    & h1::before {
+      content: "";
+      display: inline-block;
+      width: 1.08em;
+      height: 1.08em;
+      margin-right: 12px;
+      vertical-align: -0.14em;
+      background: url("README/kitopia.svg") center / contain no-repeat;
+    }
+    & h1 + p { font-size: 1.25rem; margin: 10px 0 8px; line-height: 1.4; color: var(--ink); }
+    & h2 { margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); font-size: 1.35rem; }
+    & h3 { margin: 28px 0 8px; font-size: 1.1rem; }
+    & :is(p, ol, ul) { margin: 12px 0; line-height: 1.65; text-wrap: pretty; }
+    & em { color: inherit; }
+    & li + li { margin-top: 6px; }
+    & a { color: var(--accent); font-weight: 500; }
+    & a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    & code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.88em;
+      color: var(--ink);
+      background: var(--code-bg);
+    }
+    & pre {
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      background: var(--surface);
+    }
+    & pre code {
+      padding: 0;
+      background: none;
+      font-size: 0.875rem;
+    }
+    & img {
+      display: block;
+      max-width: 100%;
+      width: auto;
+      height: auto;
+      margin: 14px 0;
+      border-radius: 10px;
+      border: 1px solid var(--shot-border);
+      background: var(--surface);
+    }
+    & blockquote {
+      margin: 16px 0;
+      padding: 12px 16px;
+      border: 0;
+      border-left: 3px solid var(--accent);
+      border-radius: 6px;
+      background: var(--tint);
+    }
+    & blockquote p { margin: 0; color: var(--ink); font-weight: 400; }
+    & table {
+      display: block;
+      width: 100%;
+      overflow-x: auto;
+      margin: 16px 0;
+      border-collapse: collapse;
+      font-size: 0.9375rem;
+    }
+    @media (min-width: 640px) {
+      & table { display: table; }
+    }
+    & tr, & tr:nth-child(2n) { background: none; border: 0; }
+    & :is(th, td) {
+      padding: 9px 10px;
+      border: 0;
+      border-bottom: 1px solid var(--border-subtle);
+      text-align: left;
+      vertical-align: top;
+    }
+    & :is(th, td):first-child { width: 24%; padding-left: 0; }
+    & td:first-child code { white-space: nowrap; }
+    & details { padding: 4px 0; border-bottom: 1px solid var(--border-subtle); }
+    & summary { padding: 10px 8px; cursor: pointer; border-radius: 6px; }
+    & summary:hover, & details[open] > summary { background: var(--tint); }
+
+    & .kitopia-actions p {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 20px 0 8px;
+    }
+    & .kitopia-actions a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 38px;
+      padding: 0 14px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    & .kitopia-actions a:hover { background: var(--tint); border-color: var(--accent); }
+    & .kitopia-actions a:first-child {
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--on-accent);
+    }
+    & .kitopia-actions a:first-child:hover { background: var(--hover); }
+    & .kitopia-actions a:first-child:active { background: var(--pressed); }
+    & .kitopia-actions a:last-child {
+      border-color: transparent;
+      background: transparent;
+      color: var(--accent);
+    }
+    & .kitopia-actions a:last-child:hover { background: var(--tint); }
+    @media (min-width: 640px) {
+      & .kitopia-actions a:last-child { margin-left: auto; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      & :is(.kitopia-actions a, summary) { transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+    }
+  }
+}

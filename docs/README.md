@@ -1,205 +1,199 @@
-# Kitopia - Your Next-Gen All-in-One Desktop Productivity Suite
+# Kitopia
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Maklith/Kitopia)
-> [中文](zh-cn/README.md)
+**Launch, preview, capture, and automate from one shortcut.**
 
-[![GitHub stars](https://img.shields.io/github/stars/Maklith/Kitopia?style=flat-square&logo=github)](https://github.com/Maklith/Kitopia)
-[![GitHub Release](https://img.shields.io/github/v/release/Maklith/Kitopia?include_prereleases)](https://github.com/Maklith/Kitopia/releases)
-![GitHub License](https://img.shields.io/github/license/Maklith/Kitopia)
+Kitopia is an open-source (GPL-3.0) desktop productivity toolbox. Press `Alt + Space` to launch apps, search files, preview PDFs, or describe a photo to find it. Capture regions, extract text locally, transfer files over your LAN, or wire repeatable steps into a visual *scenario*.
 
-> **Open Source · Modern · Extensible · Node-based**\
-> Desktop tools for search and launch, local AI semantic search, file previews, screenshots and OCR, device sharing, media compression, and visual workflows.
+<div class="kitopia-actions">
 
----
+[Download Kitopia](https://github.com/Maklith/Kitopia/releases) [Quick start](#quick-start) [Visual scenarios](#turn-repeated-steps-into-a-scenario) [AI & MCP](#draft-a-scenario-with-ai) [中文](zh-cn/)
 
-## ✨ Overview
+</div>
 
-![Kitopia product overview](assets/README/ppt-overview-en-20261029.png)
+![Semantic photo search in Kitopia 1.8.0: refining 海边 (seaside) to 海边的日落 (sunset by the sea) moves IMG_4026.png ahead of IMG_4025.png](assets/README/1.8.0/sunset.gif)
 
-[English presentation](en-us/演示文稿1.pptx) · [中文演示文稿](演示文稿1.pptx)
+*Kitopia 1.8.0 recording (6.4s, Chinese UI): `IMG_4025.png` matches 海边 (seaside); adding 的日落 (sunset) promotes `IMG_4026.png`. Requires `KitopiaSemanticSearch` and a local image index.*
 
----
+## Quick start
 
-## ⌨️ Essential Shortcuts (Ready Out of the Box)
+Open a release on [GitHub Releases](https://github.com/Maklith/Kitopia/releases) and pick the package under **Assets**.
 
-Hit the ground running with these intuitive default shortcuts:
+| Platform | Package & notes |
+| --- | --- |
+| Windows | Choose `win-x64` or `win-arm64`. Run the `.exe` installer or extract the portable `.zip` and launch Kitopia. |
+| Android | Install the APK on Android 6.0+ for Kitopia Mobile LAN chat and file transfers. |
+| Linux & iOS | Linux supports a subset of desktop features. No iOS package is currently shipped. |
 
-| Action | Default Shortcut / Trigger | Usage Scenario |
-| :--- | :--- | :--- |
-| **Show / Hide Search Launcher** | `Alt + Space` | Launch apps, search files, calculate math, and trigger tools anytime |
-| **Screen Capture & Snip** | `Ctrl + Alt + Q` | Region/window snip, long screenshot, annotation, and offline text extraction |
-| **Quick Look File Preview** | Select file and press `Space` | Instantly peek into PDFs, images, code, Markdown, and ZIP archives |
-| **Selection Translation** | `Ctrl + Alt + Y` or mouse drag-release | Effortlessly translate selected text while reading foreign articles or docs |
-| **Pin Window on Top** | `Ctrl + Alt + T` | Keep reference windows floating on top while working or taking notes |
+### Default Windows shortcuts
 
-> 💡 *All shortcuts are fully customizable in Settings, supporting keyboard shortcuts, mouse buttons (e.g. side buttons), and per-application scopes.*
+| Shortcut | Action |
+| --- | --- |
+| `Alt + Space` | Open or hide search to launch apps, find files, or run scenarios. |
+| `Space` | Preview a selected file in Windows Explorer. |
+| `Ctrl + Alt + Q` | Capture and annotate a screen region, or run OCR with `KitopiaEx`. |
+| `Ctrl + Alt + Y` | Translate selected text (auto-translate on selection is optional). |
+| `Ctrl + Alt + T` | Toggle always-on-top for the active window. |
 
----
+## Core features
 
-## 🎯 Feature Walkthrough
+### Search apps, files, and document content
 
-### 1. All-in-One Search & Launcher
+Switch between list and split preview views, match apps by Pinyin, pin favorites, or paste a path to open it. Full-disk search uses Everything. Searching by document meaning or image description requires the `KitopiaSemanticSearch` plugin, an inference backend, and a local index.
 
-![Search List and Split Preview Modes](assets/README/ppt-search-en-20261029.png)
+Describe a document in another language: searching 项目依赖与分层边界 (project dependencies and layer boundaries) ranks the English `architecture.md` first.
 
-Open search with `Alt + Space` to launch apps, open files and folders, recognize clipboard paths, visit websites, and run shell commands. Switch between list and split preview modes, with Pinyin matching, history, favorites, and pins. Everything provides full-disk file search. Local AI can find files by document content or image descriptions and requires configured models and an inference backend.
+![Chinese search query matching English architecture.md with Architecture boundaries visible in the preview pane](assets/README/1.8.0/document.webp)
 
-Image source: [Misaka Mikoto, A Certain Scientific Railgun T official character page](https://toaru-project.com/railgun_t/chara/mikoto.html).
+With WebView2 Runtime installed, PDF previews support zoom, rotate, page navigation, and search. Searching `不止是工具箱，而是可高度自定义的生产力平台` ranks `Kitopia功能介绍.pdf` first with the matching heading visible on page 1.
 
----
+![Searching text inside Kitopia功能介绍.pdf with the matching heading visible on page 1](assets/README/1.8.0/pdf-body.webp)
 
-### 2. Spacebar File Preview (Quick Look)
+### Screenshots, OCR, and screen recording
 
-![Quick Look PDF Reading and In-Search Preview](assets/README/ppt-quick-look-en-20261029.png)
+Capture HDR screens, stitch scrolling screenshots, annotate, and pick colors. `KitopiaEx` adds local OCR, QR decoding, pinning, and translation. On Windows, `KitopiaFfmpeg` records a region on one display, a window, or an entire display to MP4, WebM, or silent GIF.
 
-Select a file in Windows Explorer and press `Space`, or switch to preview mode in search. PDFs support zoom, page navigation, rotation, and text search. View files full screen, check their size and modification time, or choose "Open file" to continue in the default application. Images, text, code, and archives are also supported. PDF previews require WebView2 Runtime.
+Press `Ctrl + Alt + Q`, select the PDF heading, and click **Text recognition** (`文字识别`) to select and copy text on the image.
 
----
+![PDF heading selected with the text recognition toolbar button highlighted](assets/README/1.8.0/ocr-select.webp)
 
-### 3. Ultimate Snipping, Annotation & Offline OCR
+![OCR result matching all 21 characters: 不止是工具箱，而是可高度自定义的生产力平台](assets/README/1.8.0/ocr-result.webp)
 
-![Snipping and Annotation Toolbar](assets/README/ppt-screenshot-en-20261029.png)
+> For the portable build captured above, OCR worked after restoring the bundled OCR models to `%LOCALAPPDATA%\Kitopia\Ocr` and restarting Kitopia.
 
-Start capture with `Ctrl + Alt + Q`, with HDR, scrolling capture, annotations, and color picking. OCR uses local models. QR decoding, screenshot pinning, and screenshot translation come from `KitopiaEx`; translation requires network services.
+### Bulk rename and file utilities
 
----
+Use `KitopiaEx` to add prefixes or suffixes, replace text, sort, and number files with live conflict previews. Enabling image compression writes renamed copies while keeping originals; otherwise files are renamed or moved as previewed.
 
-### 4. Selection Translation & Batch Media Compression
+Turn off **Keep original name**, enter `摄影选集`, enable numbering from `1` with `3` digits, and review before running.
 
-![Selection Translation and Image Compression](assets/README/ppt-translation-compression-en-20261029.png)
+![Batch rename preview for IMG_4021, IMG_4023, and IMG_4025](assets/README/1.8.0/rename-preview.webp)
 
-Select text and press `Ctrl + Alt + Y`, or enable automatic translation on mouse release. `KitopiaEx` batch-compresses JPG, PNG, and WebP by quality or target size, with image resizing.
+![Batch rename completed with three renamed files and zero errors](assets/README/1.8.0/rename-done.webp)
 
-![Video Compression and Conversion](assets/README/ppt-video-compression-en-20261029.png)
+All three renamed files matched their originals byte for byte (SHA-256).
 
-Video supports MP4, WebM, MKV, and MOV with H.264, HEVC, VP9, and AV1; codec choices depend on the format. Configure target size, resolution, maximum dimension, audio retention, and HDR-to-SDR conversion, or change the container while keeping the original codec.
+### LAN chat and file transfer (Windows & Android)
 
----
+Discover devices on the same LAN without signing in and transfer messages or files over TCP/TLS. Transfer progress and receipt confirmation are tracked separately from device discovery.
 
-### 5. Batch File Renaming
+This full Windows chat window is captured from the 1.8.0 side of a LAN exchange with 1.8.0-rc.3. It shows a text message, outgoing `IMG_4026.png` (complete), rejected `IMG_4023.png`, and incoming `IMG_4031.png` (saved). Both completed transfers matched their original SHA-256 hashes (no Android or Bluetooth session is depicted).
 
-![Batch Renaming Rules, Numbering and Conflict Preview](assets/README/ppt-batch-rename-en-20261029.png)
+![Full Windows LAN chat window showing device details and file transfer states](assets/README/1.8.0/lan-chat.webp)
 
-`KitopiaEx` renames files using a base name, prefixes, suffixes, text replacement and sequential numbering. Add files or folders, sort by name, extension, size or time, and compare original and new names before running. The preview checks naming conflicts and invalid names. Open the tool from Explorer's context menu as well. Optional image compression creates renamed WebP, JPEG or PNG copies while preserving the originals; other files are renamed or moved as previewed.
+### Plugins, local models, and system tools
 
----
+Install extensions in the plugin center and pick a local ONNX inference backend (CPU, Windows GPU, or Intel OpenVINO depending on plugin, hardware, and drivers). The semantic search demo above used `KitopiaSemanticSearch` 1.0.1 on CPU with 40/40 files indexed (148 total entries, 20 documents, 20 images, 150 text vectors, 20 image vectors).
 
-### 6. Cross-Device LAN Sharing (Kitopia Mobile)
-
-![Cross-Device Chat & File Transfer](assets/README/ppt-device-chat-en-20261029.png)
-
-Windows and Android devices discover each other on the LAN and exchange messages and files without account login. Transfers use TCP/TLS, with receive confirmation, progress, and speed indicators.
-
----
-
-### 7. Node-Based Visual Automation (Scenarios)
-
-![Node-Based Scenario Editor](assets/README/ppt-scenario-en-20261029.png)
-
-Connect screenshot, OCR, translation, clipboard, and other nodes to build workflows. Run scenarios from search, hotkeys, or configured triggers, and download shared scenarios from the market.
-
----
-
-### 8. Deep Windows System Utilities
-
-![Deep Windows Utilities](assets/README/ppt-windows-integration-en-20261029.png)
-
-Inspect processes holding a file, then unlock it or end a process as needed. `Ctrl + Alt + T` toggles a window's topmost state. Explorer context menus provide access to LAN sharing, image compression, and indexing.
-
----
-
-### 9. Plugin Center & Hardware Acceleration
-
-![Plugin and Model Management](assets/README/ppt-plugins-en-20261029.png)
-
-Install, enable, and manage extensions in the plugin center. OCR and semantic search use local ONNX models with CPU, Windows GPU, or Intel OpenVINO backends. Device support depends on the plugin and runtime environment.
-
----
-
-## 📥 Download & Installation
-
-Please visit the [GitHub Releases Page](https://github.com/Maklith/Kitopia/releases) to download the latest version:
-
-| Platform / Edition | Package Type | Description |
-| :--- | :--- | :--- |
-| **Windows Desktop (Recommended)** | `win-x64` / `win-arm64` Installer (.exe) | Creates shortcuts automatically. For Explorer menus, install Kitopia Companion from Microsoft Store and choose actions in Settings → Context menu |
-| **Windows Portable** | `win-x64` / `win-arm64` Portable (.zip) | Extract and run. Configuration stays with the folder, ideal for USB drives |
-| **Android Mobile** | `android-arm64` / `android-x64` APK | Mobile LAN file sharing companion (Android 6.0+), connects with PC over Wi-Fi |
-| **Linux / iOS** | In Development | Linux desktop support is evolving; iOS mobile host project is in progress |
-
-> 📌 **Helpful Tips**:
-> 1. **Full-Disk File Search**: We recommend running Everything alongside Kitopia (can be set to auto-start with Kitopia in Settings) for millisecond disk search.
-> 2. **Advanced Extensions**: QR code recognition, screenshot translation, pinning, and batch image/video compression are provided by the official `KitopiaEx` plugin, which can be confirmed in "Installed Plugins".
-> 3. **Local AI & OCR**: Upon first launch, the local semantic search and offline OCR models will be prepared automatically without needing Python or manual setup.
-
----
-
-## 🔒 Privacy & Data Security
-
-In an age where data privacy is paramount, Kitopia adheres strictly to a **Local-First** design:
-
-- 🛡️ **100% Local Storage**: Your file indices, search history, OCR text, and AI embeddings are stored entirely on your local machine (under `%LOCALAPPDATA%\Kitopia`), never uploaded to external servers.
-- 🛡️ **Encrypted Direct Transfer**: Cross-device sharing uses peer-to-peer TLS encrypted communication within your LAN. No cloud account is required, and transfers work even without an internet connection.
-- 🛡️ **Open Source & Clean**: Completely open-source codebase with zero ads, zero bloatware, and zero background tracking.
-
----
-
-## ❓ Frequently Asked Questions (FAQ)
+![File index status showing 40/40 files, 148 total entries, 20 images, and 20 image vectors with EmbeddingGemma 2 Q4](assets/README/1.8.0/indexed.webp)
 
 <details>
-<summary><b>Q1: Why can't I find certain files with full-disk search?</b></summary>
+<summary>More tools: translation, media compression, file locks, and context menus</summary>
 
-Kitopia's full-disk file search integrates deeply with Everything. Please ensure Everything is installed and running. Prefixing your query with `@` (e.g. `@report`) triggers Everything search directly. You can also configure Kitopia to search all files without typing `@` in Settings -> "File Indexing".
+- **Selection translation**: Select text and press `Ctrl + Alt + Y` to send it to your configured translation provider.
+- **Image & video batch processing**: With `KitopiaEx` and `KitopiaFfmpeg`, compress images to JPG, PNG, or WebP by quality or target size; resize videos, keep audio, change containers, or convert HDR to SDR.
+- **File locks & quick menus**: Inspect processes locking a file, release a lock or terminate the process, toggle always-on-top (`Ctrl + Alt + T`), and customize per-app mouse quick menus.
+- **Windows Explorer context menus**: Install Kitopia Companion from the Microsoft Store and choose actions under **Settings → Context menu**.
+
+</details>
+
+## Turn repeated steps into a scenario
+
+Build a *Screenshot translation to clipboard* scenario manually without AI: select a region, extract text, translate it into Simplified Chinese, and copy the translation.
+
+Enable `KitopiaEx` and configure a local OCR model plus a translation service. **Your translation provider may receive the extracted text, and the result replaces your clipboard contents.** Test with non-sensitive text first.
+
+1. Open **Custom scenarios → New scenario** and name it. Drag from **Start** onto the canvas and choose **Select and capture a region** (`运行时选区截图`).
+2. **Wire execution order:** Connect each **Done** output to the next **Run** input: **Select and capture a region → Detect text and positions → Join text regions → Translate text → Copy text to clipboard**.
+3. **Wire data:** Pass the screenshot to OCR, text regions to the join node, joined text to translation (**Simplified Chinese**), and translated text to the clipboard node.
+4. Save and run the scenario, then paste into your notes to verify the translation.
+
+These two crops of the same canvas overlap at **Join text regions** (`合并文字块`). Upper wires set execution order; lower wires carry data. Red outlines reflect unverified wiring before execution.
+
+![Start, capture a region, detect text, and join text regions](assets/README/1.8.0/ocr.webp)
+
+![Pass joined text to translation, then copy the translation to the clipboard](assets/README/1.8.0/translation.webp)
+
+Once working, bind a shortcut, trigger, or entry point under **Scenario information → Available entry points** (Quick search, Screenshot toolbar, etc.). If an input conflict disables an entry point, uncheck the conflicting entry point as prompted.
+
+## Draft a scenario with AI
+
+An assistant supporting the Model Context Protocol (MCP) can draft scenarios for you to review. Kitopia's MCP server is **off by default**.
+
+### Connect via MCP
+
+1. Open **Settings → Scenario MCP server** and enable local access.
+2. Under **Agent configuration**, pick a trusted client and restart or reload it. Kitopia detects Pi, Codex, Claude Code, OpenCode, Cursor, and Gemini CLI. Automatic setup writes the URL and **plaintext token** into that client's user config for all projects.
+3. Ask the assistant to list available capture and OCR nodes to verify connectivity (saving config alone does not confirm a working connection).
+
+![Scenario MCP server settings shown stopped by default](assets/README/1.8.0/mcp-settings.webp)
+
+<details>
+<summary>Manual connection & token lifecycle</summary>
+
+Use Streamable HTTP with the URL shown in Settings (default `http://127.0.0.1:30513/mcp`) and set `Authorization: Bearer <token>` only in a trusted client's auth config. Never paste the token into a prompt or commit it to git.
+
+Clients sharing a token share permissions. Changing the port or regenerating the token requires reconfiguring clients. Changing either, disabling the server, or quitting Kitopia discards unsaved MCP drafts and cancels runs started by that server.
+
+</details>
+
+### Try this prompt
+
+> Draft a Kitopia scenario that lets me select a screen region, extracts the text, translates it into Simplified Chinese, and copies the translation to the clipboard. Check for missing nodes and inputs. Don't save or run it yet.
+
+Open a read-only preview and compare nodes, wiring, target language, and clipboard output against the manual guide above. **Static validation checks structure without executing the scenario.**
+
+### Separate permissions for saving, running, and reading results
+
+**Recorded example (`QA2138 Text Export`):** This is a separate file-append test scenario, not the translation draft above. It joins `kitopia` and `vm-2138` with `:`, converts to uppercase, and appends to a test file.
+
+After creating and validating the draft via MCP, we clicked **Allow once** separately for saving and running:
+
+![First authorization prompt: save a new scenario](assets/README/1.8.0/mcp-save.webp)
+
+![Second authorization prompt: run the same scenario](assets/README/1.8.0/mcp-run.webp)
+
+> Notice: in this 1.8.0 capture, the authorization dialog displays the node chain (including `定时重复` / scheduled repeat even though the script declared only concat, uppercase, and append) and the scenario UUID, **not** the target file path or text to write.
+
+After one MCP run (`21:59:18`) and one manual run with MCP turned off (`22:00:30`), the output file contained `KITOPIA:VM-2138KITOPIA:VM-2138`.
+
+![Scenario card updated to 22:00:30 after the manual run](assets/README/1.8.0/second-run.webp)
+
+Creating a draft neither saves nor executes it. Saving new scenarios, overwriting existing ones, configuring triggers, running, and reading results are separate permissions. Close the scenario editor before asking an assistant to set breakpoints and step through it. **Debugging runs real actions**, and inspecting variables or final outputs requires read-result permission.
+
+## Privacy and FAQ
+
+Windows stores app data under `%LOCALAPPDATA%\Kitopia` by default. File indexes and embeddings remain local. MCP runs over loopback, though your AI assistant may send context to an external provider. Check what is shared before using online translation, AI assistants, or device transfers.
+
+<details>
+<summary>Why are files missing from full-disk search?</summary>
+
+Confirm Everything is installed and running, then try `@report`. To omit `@`, enable that option in file indexing settings.
+
 </details>
 
 <details>
-<summary><b>Q2: Does local AI semantic search and OCR consume lots of CPU or GPU?</b></summary>
+<summary>How much CPU or GPU do indexing and OCR use?</summary>
 
-No. The built-in AI models are heavily quantized and lightweight, consuming virtually 0% resources when idle. They only compute during active indexing or when OCR is explicitly triggered. You can also cap CPU usage or switch to GPU/OpenVINO acceleration in Settings without affecting your gaming or work.
+Usage depends on file count, models, and hardware. Check indexing progress, adjust CPU limits, or pick a supported acceleration backend.
+
 </details>
 
 <details>
-<summary><b>Q3: Why can't my phone and PC find each other?</b></summary>
+<summary>Why can't my phone and PC find each other?</summary>
 
-1. Make sure both devices are connected to the **exact same Wi-Fi network** (not guest Wi-Fi or isolated subnets).
-2. Check if your router has "AP Isolation / Client Isolation" turned on; disable it if enabled.
-3. Verify that Windows Firewall allows Kitopia to communicate over private/local networks.
+Check that both devices are on the same LAN. Verify guest networks, router client isolation, and Windows Firewall permissions for private networks.
+
 </details>
 
 <details>
-<summary><b>Q4: What if a shortcut conflicts with my game or other software?</b></summary>
+<summary>What if a shortcut conflicts with another app?</summary>
 
-Click the keyboard icon on the left navigation bar to open "Hotkeys Management". You can double-click any action to customize its shortcut, map it to mouse buttons, or set exclusion rules for specific games or applications.
+Change the key combination or mouse button in hotkey management, or restrict/exclude specific processes.
+
 </details>
 
----
+## Open source and community
 
-## 🤝 Open Source & Community
+[GitHub](https://github.com/Maklith/Kitopia) · [Report an issue](https://github.com/Maklith/Kitopia/issues) · [Plugin SDK](https://github.com/Maklith/PluginCore) · [GPL-3.0](https://github.com/Maklith/Kitopia/blob/HEAD/LICENSE) · [DeepWiki](https://deepwiki.com/Maklith/Kitopia)
 
-Kitopia is an open-source project licensed under **GPL-3.0**. If you enjoy Kitopia, please consider giving it a ⭐️ Star on GitHub to support development!
-
-- 🌐 [Project Homepage (GitHub)](https://github.com/Maklith/Kitopia)
-- 🐛 [Issues & Feedback](https://github.com/Maklith/Kitopia/issues)
-- 🔌 [Plugin SDK (PluginCore)](https://github.com/Maklith/PluginCore)
-- 📜 [License (GPL-3.0)](https://github.com/Maklith/Kitopia/blob/HEAD/LICENSE)
-
-<details>
-<summary><b>💻 Developer & Build Instructions (Click to expand)</b></summary>
-
-Kitopia is built with **.NET 10 / C#**, **Avalonia UI**, and **Rust** (installer):
-
-```powershell
-# Clone repo with submodules
-git clone --recurse-submodules https://github.com/Maklith/Kitopia.git
-cd Kitopia
-
-# Build desktop project
-dotnet restore "src/Kitopia.Desktop/Kitopia.Desktop.csproj"
-dotnet build "src/Kitopia.Desktop/Kitopia.Desktop.csproj" -c Debug
-
-# Run tests
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj"
-```
-
-For architecture boundaries and guidelines, please refer to the [development architecture guide](development/architecture.md).
-</details>
+[Architecture](development/architecture.md) · [Build and test](development/verification.md) · [English slides](https://github.com/Maklith/Kitopia/blob/HEAD/docs/en-us/演示文稿1.pptx) · [中文演示文稿](https://github.com/Maklith/Kitopia/blob/HEAD/docs/演示文稿1.pptx)
