@@ -10,9 +10,9 @@ Kitopia is an open-source (GPL-3.0) desktop productivity toolbox. Press `Alt + S
 
 </div>
 
-![Semantic photo search in Kitopia 1.8.0: refining 海边 (seaside) to 海边的日落 (sunset by the sea) moves IMG_4026.png ahead of IMG_4025.png](../assets/README/1.8.0/sunset.gif)
+![Semantic photo search in Kitopia 1.8.0: refining 咖啡 (coffee) to 咖啡拉花 (latte art) promotes IMG_4024.png ahead of IMG_4011.png](../assets/README/1.8.0/image-search.gif)
 
-*Kitopia 1.8.0 recording (6.4s, Chinese UI): `IMG_4025.png` matches 海边 (seaside); adding 的日落 (sunset) promotes `IMG_4026.png`. Requires `KitopiaSemanticSearch` and a local image index.*
+*Kitopia 1.8.0 recording (4.0s, Chinese UI): `IMG_4011.png` matches 咖啡 (coffee); typing 拉花 (latte art) promotes `IMG_4024.png` and `IMG_4023.png`. Requires `KitopiaSemanticSearch` and a local image index.*
 
 ## Quick start
 

@@ -10,9 +10,9 @@ Kitopia 是开源（GPL-3.0）桌面效率工具箱。按 `Alt + Space` 启动�
 
 </div>
 
-![从「海边」搜到「海边的日落」，首位结果与右侧预览从 IMG_4025.png 切换为 IMG_4026.png](../assets/README/1.8.0/sunset.gif)
+![从「咖啡」逐字补全到「咖啡拉花」，首位结果与右侧预览从单杯咖啡 IMG_4011.png 切换为拉花咖啡 IMG_4024.png](../assets/README/1.8.0/image-search.gif)
 
-*Kitopia 1.8.0 实录（约 6.4 秒）：搜「海边」时首项是沙滩 `IMG_4025.png`，补上「的日落」后切为海上落日 `IMG_4026.png`。需安装 `KitopiaSemanticSearch` 并建立本地图片索引。*
+*Kitopia 1.8.0 实录（约 4.0 秒）：搜「咖啡」时首项是单杯咖啡 `IMG_4011.png`，继续输入「拉花」后，`IMG_4024.png` 与 `IMG_4023.png` 跃升前两位。需安装 `KitopiaSemanticSearch` 并建立本地图片索引。*
 
 ## 快速开始
 
