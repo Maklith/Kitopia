@@ -13,6 +13,8 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Services;
 using System.Net.Http.Headers;
 using System.Net.ServerSentEvents;
+using System.Net.Sockets;
+using ModelContextProtocol.Client;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Headless;
@@ -38,6 +40,159 @@ public sealed class McpTransportTests
 {
     private const string Token = "test-only-loopback-token";
     private const string ListTools = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+
+    [TestMethod]
+    public void DesktopRuntimeConfig_DoesNotRequireAspNetCore()
+    {
+        var path = Path.ChangeExtension(typeof(McpServerHost).Assembly.Location, ".runtimeconfig.json");
+        using var config = JsonDocument.Parse(File.ReadAllText(path));
+        var options = config.RootElement.GetProperty("runtimeOptions");
+        var frameworks = options.TryGetProperty("frameworks", out var list)
+            ? list.EnumerateArray().ToArray() : [options.GetProperty("framework")];
+        Assert.IsFalse(frameworks.Any(f => f.GetProperty("name").GetString() == "Microsoft.AspNetCore.App"));
+    }
+
+    [TestMethod]
+    public Task OfficialClient_StreamableHttp_InitializesAndListsTools() => WithTransportAsync(async (client, _) =>
+    {
+        client.DefaultRequestHeaders.Accept.Clear();
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(client.BaseAddress!, "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+            AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {Token}" }
+        }, client, ownsHttpClient: false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+        var tools = await mcp.ListToolsAsync(cancellationToken: timeout.Token);
+        Assert.AreEqual(7, tools.Count);
+        Assert.IsTrue(tools.Any(t => t.Name == "scenario_edit"));
+    });
+
+    [TestMethod]
+    public Task Post_ChunkedNotification_AcceptsWithoutSse() => WithTransportAsync(async (client, _) =>
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        client.DefaultRequestHeaders.TransferEncodingChunked = true;
+        const string initialized = """{"jsonrpc":"2.0","method":"notifications/initialized"}""";
+        using var response = await client.PostAsync("/mcp", new StringContent(initialized, Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
+    });
+
+    [TestMethod]
+    public Task Post_InvalidOrOversizeBodyAndUnsupportedVersion_RejectsBeforeDispatch() => WithTransportAsync(async (client, _) =>
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        using var malformed = await client.PostAsync("/mcp", new StringContent("{", Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.BadRequest, malformed.StatusCode);
+        using var obsolete = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(ListTools, Encoding.UTF8, "application/json")
+        };
+        obsolete.Headers.Add("MCP-Protocol-Version", "invalid");
+        using var rejected = await client.SendAsync(obsolete);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        foreach (var chunked in new[] { false, true })
+        {
+            client.DefaultRequestHeaders.TransferEncodingChunked = chunked;
+            var body = ListTools.PadRight(256 * 1024 + 1);
+            using var large = await client.PostAsync("/mcp", new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, large.StatusCode);
+        }
+    });
+
+    [TestMethod]
+    public async Task Stop_DuringPartialRequest_ReleasesPortWithoutWaitingForClient()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var tools = new ScenarioTools(services);
+        using var connection = new TcpClient();
+        var server = new McpHttpServer(tools, 0, Token);
+        try
+        {
+            await connection.ConnectAsync(server.EndPoint);
+            await connection.GetStream().WriteAsync("POST /mcp HTTP/1.1\r\n"u8.ToArray());
+        }
+        finally
+        {
+            await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        await using var restarted = new McpHttpServer(tools, server.EndPoint.Port, Token);
+        Assert.AreEqual(server.EndPoint, restarted.EndPoint);
+    }
+
+    private sealed class PendingApproval : IToastConfirmationService
+    {
+        public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<bool> ConfirmAsync(Window owner, string header, string text, string confirm, string cancel,
+            CancellationToken cancellationToken = default)
+        {
+            Started.SetResult(cancellationToken);
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return false;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PendingApproval_DisconnectOrShutdown_CancelsAndAllowsRestart(bool disconnect)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            var owner = lifetime.MainWindow = new Window();
+            var previous = ServiceManager.Services;
+            var configs = ConfigManger.Configs;
+            var config = TestConfig();
+            var prompt = new PendingApproval();
+            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService>(prompt).BuildServiceProvider();
+            using var tools = new ScenarioTools(services);
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, MaxResponseDrainSize = 0 });
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var server = new McpHttpServer(tools, 0, Token);
+            try
+            {
+                ServiceManager.Services = services;
+                ConfigManger.Configs = new() { [config.Name] = config };
+                owner.Show();
+                HttpResponseMessage? response = null;
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, $"http://{server.EndPoint}/mcp");
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+                    request.Headers.Accept.ParseAdd("application/json, text/event-stream");
+                    const string body = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scenario_list","arguments":{}}}""";
+                    request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                    var cancellation = await prompt.Started.Task.WaitAsync(deadline.Token);
+                    if (disconnect)
+                    {
+                        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        using var registration = cancellation.Register(() => cancelled.TrySetResult());
+                        response.Dispose();
+                        await cancelled.Task.WaitAsync(deadline.Token);
+                    }
+                }
+                finally
+                {
+                    await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+                    response?.Dispose();
+                }
+                Assert.IsTrue((await prompt.Started.Task).IsCancellationRequested);
+                await using var restarted = new McpHttpServer(tools, server.EndPoint.Port, Token);
+                return true;
+            }
+            finally
+            {
+                owner.Close();
+                ConfigManger.Configs = configs;
+                ServiceManager.Services = previous;
+            }
+        }, HeadlessTest.Profile.Approval);
+    }
 
     [TestMethod]
     public Task ListTools_Authorized_ListsSevenToolsWithoutSession() => WithTransportAsync(async (client, clock) =>
@@ -866,22 +1021,15 @@ public sealed class McpTransportTests
                 .AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>()
                 .BuildServiceProvider();
             using var tools = new ScenarioTools(services);
-            await using var server = await McpServerHost.StartTransportAsync(tools, 0, Token);
-            try
+            await using var server = new McpHttpServer(tools, 0, Token);
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
             {
-                using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
-                {
-                    BaseAddress = new Uri(server.Urls.Single()),
-                    Timeout = TimeSpan.FromSeconds(10)
-                };
-                Assert.AreEqual("127.0.0.1", client.BaseAddress.Host);
-                client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
-                await test(client, clock);
-            }
-            finally
-            {
-                await server.StopAsync();
-            }
+                BaseAddress = new Uri($"http://{server.EndPoint}"),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            Assert.AreEqual("127.0.0.1", client.BaseAddress.Host);
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+            await test(client, clock);
             return true;
         }
     }

@@ -80,7 +80,7 @@
         <PackageReference Include="Irihi.Ursa" Version="2.2.0" />
         <PackageReference Include="Irihi.Ursa.Themes.Semi" Version="2.2.0" />
         <PackageReference Include="Markdown.Avalonia" Version="12.0.0-a3" />
-        <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.2" />
+        <PackageReference Include="Glyph11" Version="0.4.1" />
         <PackageReference Include="Semi.Avalonia" Version="12.1.0.1" />
         <PackageReference Include="Semi.Avalonia.ColorPicker" Version="12.1.0.1" />
         <PackageReference Include="Semi.Avalonia.DataGrid" Version="12.1.0.1" />
