@@ -83,6 +83,10 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
     {
         NavigationResult Show()
         {
+            if (mainWindow is Windows.MainWindow desktopMainWindow)
+            {
+                desktopMainWindow.CancelFirstAutoHide();
+            }
             mainWindow.Show();
             mainWindow.WindowState = WindowState.Normal;
             mainWindow.Activate();

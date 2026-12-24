@@ -5,6 +5,7 @@
 - 代码编写要求：不要添加无意义的函数、类、薄包装、拷贝或锁；能用框架自带类型和已有 API 实现时，直接使用，避免额外引入同步机制。
 - 实现功能前先查找并复用已有的相同功能，禁止重复实现；必要时在对应主题文档记录复用入口与适用边界。
 - Check applicable scoped instructions before editing: `AGENTS.md`, `AGENTS.override.md`, `.cursorrules`, `.cursor/rules/` and `.github/copilot-instructions.md`. Respect their scope and explicit user instructions.
+- Preparing a client release: add curated release notes in `release-notes/<version>.md` matching the normalized `KitopiaVersion` in `KitopiaVersion.props` (e.g. `release-notes/1.8.1-rc.1.md`, lowercase prerelease label). `build/Build.Release.cs` prefers that file over filtered commit subjects. See [Verification](docs/development/verification.md) for the fallback and backend display override contract.
 - Preserve unrelated changes and submodule work. Keep edits focused; do not add global tooling or configuration without a task requirement.
 - Use targeted builds and tests for routine verification. Fallout defaults, `LocalTest`, `Clean` and packaging targets can publish artifacts; read the verification guide before invoking them.
 

@@ -1,4 +1,6 @@
+using System.Net;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Avalonia.Controls.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using NuGet.Versioning;
@@ -14,6 +16,12 @@ using Kitopia.Feature.Localization;
 using PluginCore;
 
 namespace Kitopia.Desktop.Platform.Windows;
+
+public sealed record ReleaseNotesOverride(
+    string Version,
+    string Language,
+    string ReleaseNotes,
+    DateTimeOffset UpdatedAt);
 
 public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager? manager = null)
 {
@@ -56,6 +64,71 @@ public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager?
             _ = ServiceManager.Services.GetRequiredService<IToastService>().Show(Lang.Get("lang.kitopia.update"),
                 Lang.Format("lang.kitopia.messages.update_check_failed_value", ex.Message), NotificationType.Error);
             return (false, null);
+        }
+    }
+
+    internal async Task<ReleaseNotesOverride?> GetReleaseNotesOverrideAsync(
+        string version,
+        string language,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(language))
+        {
+            return null;
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var url = $"{ConfigManger.ApiUrl}/api/v1/download/client/release-notes" +
+                      $"?version={Uri.EscapeDataString(version.TrimStart('v', 'V'))}" +
+                      $"&lang={Uri.EscapeDataString(language.Trim())}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await _client.SendAsync(request, cts.Token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound || !response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cts.Token).ConfigureAwait(false);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("flag", out var flag) || flag.ValueKind != JsonValueKind.True ||
+                !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
+                !data.TryGetProperty("releaseNotes", out var notesElement) || notesElement.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            var releaseNotes = notesElement.GetString();
+            if (string.IsNullOrWhiteSpace(releaseNotes))
+            {
+                return null;
+            }
+
+            var resolvedVersion = data.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? version
+                : version;
+            var resolvedLanguage = data.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String
+                ? l.GetString() ?? string.Empty
+                : string.Empty;
+            var updatedAt = data.TryGetProperty("updatedAt", out var u) && u.ValueKind == JsonValueKind.String &&
+                            DateTimeOffset.TryParse(u.GetString(), out var parsed)
+                ? parsed
+                : default;
+            return new ReleaseNotesOverride(resolvedVersion, resolvedLanguage, releaseNotes, updatedAt);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.Debug(ex, "Failed to fetch optional release notes override for {Version} ({Language}).",
+                version, language);
+            return null;
         }
     }
 

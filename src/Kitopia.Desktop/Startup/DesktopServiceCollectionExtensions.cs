@@ -24,6 +24,7 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Onnx;
+using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Features.ViewModel.Account;
 using Kitopia.Desktop.Features.ViewModel.Main;
@@ -90,6 +91,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddSingleton<AccountCardViewModel>();
         services.AddSingleton<INavigationService>(provider =>
             new NavigationService(provider.GetService<IWindowTool>()));
+        services.AddSingleton<ReleaseNotesStore>();
 #if WINDOWS
         services.AddSingleton<GitHubUpdateService>();
 #endif

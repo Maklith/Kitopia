@@ -11,8 +11,10 @@ using Kitopia.Desktop.Features.QuickMenu;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.UI.Updates;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
@@ -582,6 +584,36 @@ public class KitopiaConfig : ConfigBase
     public async Task CheckUpdate()
     {
         await ServiceManager.Services.GetService<IApplicationService>()!.CheckUpdate(true);
+    }
+
+    [ConfigField("lang.kitopia.view_release_notes", "lang.kitopia.view_release_notes_description", 0xF4C4, ConfigFieldType.按钮)]
+    public async Task ViewReleaseNotes()
+    {
+        var store = ServiceManager.Services?.GetService<ReleaseNotesStore>();
+        var notes = store?.GetCurrent(ServiceManager.Version);
+        if (notes is null)
+        {
+            if (ServiceManager.Services?.GetService<IToastService>() is { } toast)
+            {
+                _ = toast.Show(Lang.Get("lang.kitopia.release_notes"),
+                    Lang.Get("lang.kitopia.no_current_release_notes"));
+            }
+
+            return;
+        }
+
+        var viewModel = new ReleaseNotesDialogViewModel(
+            Lang.Get("lang.kitopia.release_notes"),
+            notes.Version,
+            notes.Markdown,
+            originalMarkdown: notes.OriginalMarkdown,
+            publishedAt: notes.PublishedAt);
+        using var translationCts = new CancellationTokenSource();
+        _ = viewModel.StartTranslationAsync(
+            onTranslated: translated => store!.UpdateCurrentTranslation(notes.Version, translated),
+            cancellationToken: translationCts.Token);
+        await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel);
+        translationCts.Cancel();
     }
 
 #if DEBUG

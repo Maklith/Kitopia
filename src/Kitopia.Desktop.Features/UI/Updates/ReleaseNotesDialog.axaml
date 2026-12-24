@@ -1,0 +1,127 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:mdxaml="https://github.com/whistyun/Markdown.Avalonia.Tight"
+             xmlns:u="https://irihi.tech/ursa"
+             xmlns:updates="clr-namespace:Kitopia.Desktop.Features.Services.Updates"
+             xmlns:ui="clr-namespace:Kitopia.Desktop.Features.UI.Updates"
+             mc:Ignorable="d" d:DesignWidth="760" d:DesignHeight="580"
+             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+             MaxWidth="780" MaxHeight="620"
+             Width="{Binding Bounds.Width, RelativeSource={RelativeSource AncestorType=u:OverlayDialogHost}, Converter={x:Static ui:ReleaseNotesDialog.DialogWidthExtent}}"
+             Height="{Binding Bounds.Height, RelativeSource={RelativeSource AncestorType=u:OverlayDialogHost}, Converter={x:Static ui:ReleaseNotesDialog.DialogHeightExtent}}"
+             x:DataType="updates:ReleaseNotesDialogViewModel"
+             x:Class="Kitopia.Desktop.Features.UI.Updates.ReleaseNotesDialog">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.meta">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border CornerRadius="12" Background="{DynamicResource SemiColorBackground1}" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+            <!-- Header -->
+            <Border Grid.Row="0" Theme="{DynamicResource KitopiaCardHeader}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
+                        <TextBlock Classes="heading" Text="{Binding Title}" />
+                        <Border Background="{DynamicResource KitopiaBadgeNeutralBackground}"
+                                CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
+                                IsVisible="{Binding VersionText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Text="{Binding VersionText}" FontSize="11"
+                                       Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                        </Border>
+                        <TextBlock Classes="meta" Text="{Binding PublishedAtText}"
+                                   IsVisible="{Binding HasPublishedAt}" />
+                    </WrapPanel>
+                    <Button Grid.Column="1" x:Name="CloseButton" Theme="{DynamicResource BorderlessButton}"
+                            Command="{Binding CloseCommand}"
+                            Width="28" Height="28" MinHeight="0" Padding="0" CornerRadius="6" Content="✕"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="{DynamicResource lang.kitopia.close}"
+                            ToolTip.Tip="{DynamicResource lang.kitopia.close}" />
+                </Grid>
+            </Border>
+
+            <!-- Translation status / toggle bar -->
+            <Border Grid.Row="1"
+                    IsVisible="{Binding ShowStatusBar}"
+                    Padding="20,8"
+                    BorderBrush="{DynamicResource SemiColorBorder}"
+                    BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Panel VerticalAlignment="Center">
+                        <TextBlock Classes="meta"
+                                   Text="{DynamicResource lang.kitopia.translating_release_notes}"
+                                   IsVisible="{Binding IsTranslating}" />
+                        <TextBlock Classes="meta"
+                                   Text="{Binding TranslationErrorMessage}"
+                                   IsVisible="{Binding TranslationFailed}"
+                                   Foreground="{DynamicResource SemiColorWarning}"
+                                   TextWrapping="Wrap" />
+                    </Panel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Theme="{DynamicResource BorderlessButton}"
+                                Command="{Binding RetryTranslationCommand}"
+                                IsVisible="{Binding TranslationFailed}"
+                                Content="{DynamicResource lang.kitopia.retry}"
+                                Height="26" Padding="8,0" FontSize="12" CornerRadius="6" />
+                        <Button Theme="{DynamicResource BorderlessButton}"
+                                Command="{Binding ToggleOriginalCommand}"
+                                IsVisible="{Binding HasTranslationToggle}"
+                                Content="{Binding ToggleLanguageButtonText}"
+                                Height="26" Padding="8,0" FontSize="12" CornerRadius="6" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Markdown body -->
+            <Border Grid.Row="2" Padding="20,14">
+                <mdxaml:MarkdownScrollViewer Markdown="{Binding Markdown}" />
+            </Border>
+
+            <!-- Footer -->
+            <Border Grid.Row="3"
+                    Padding="20,12"
+                    BorderBrush="{DynamicResource SemiColorBorder}"
+                    BorderThickness="0,1,0,0">
+                <Panel>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Spacing="8"
+                                IsVisible="{Binding ShowUpdateActions}">
+                        <Button Content="{DynamicResource lang.kitopia.allow_silent_updates}"
+                                Command="{Binding AllowSilentUpdateCommand}"
+                                IsVisible="{Binding OfferSilentUpdate}"
+                                Height="32" Padding="14,0" CornerRadius="6" />
+                        <Button Content="{DynamicResource lang.kitopia.cancel}"
+                                Command="{Binding CancelUpdateCommand}"
+                                Height="32" Padding="14,0" CornerRadius="6" />
+                        <Button Content="{DynamicResource lang.kitopia.download_and_update}"
+                                Command="{Binding DownloadAndUpdateCommand}"
+                                Theme="{DynamicResource SolidButton}"
+                                Classes="Primary"
+                                Height="32" Padding="16,0" CornerRadius="6" />
+                    </StackPanel>
+                    <Button HorizontalAlignment="Right"
+                            Content="{DynamicResource lang.kitopia.got_it}"
+                            Command="{Binding CloseCommand}"
+                            IsVisible="{Binding ShowCloseOnlyFooter}"
+                            Theme="{DynamicResource SolidButton}"
+                            Classes="Primary"
+                            Height="32" Padding="18,0" CornerRadius="6" />
+                </Panel>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Localization;
@@ -231,6 +232,7 @@ public sealed class GitHubUpdateServiceTests
         var content = new byte[] { 1 };
         var manifest = CreateClientManifest("1.1.0", content) with { ReleaseNotes = notes };
         var requests = 0;
+        var translationCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new ArtifactResponseHandler(fixture, manifest, content)
         {
             TranslationResponse = async (request, cancellationToken) =>
@@ -239,17 +241,22 @@ public sealed class GitHubUpdateServiceTests
                 using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
                 var message = payload.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
                 Assert.AreEqual($"请将以下文本翻译为简体中文，直接输出翻译结果，不要进行任何解释。\n\n{notes}", message);
-                return new HttpResponseMessage(translationFails ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
+                var response = new HttpResponseMessage(translationFails ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new
                     {
                         choices = new[] { new { message = new { content = translated }, finish_reason = "stop" } }
                     }))
                 };
+                translationCompleted.TrySetResult(true);
+                return response;
             }
         };
         using var client = new HttpClient(handler);
         var toast = new RecordingToast();
+        ReleaseNotesDialogViewModel? openedDialog = null;
+        var dialogPresented = new TaskCompletionSource<ReleaseNotesDialogViewModel>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         using var services = new ServiceCollection()
             .AddSingleton<IToastService>(toast)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
@@ -266,17 +273,115 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            await new ApplicationService().CheckUpdate(false);
+            var appService = new ApplicationService(vm =>
+            {
+                openedDialog = vm;
+                dialogPresented.TrySetResult(vm);
+                return WaitForTranslationThenCancelAsync(vm, translationCompleted.Task, translationFails ? notes : translated);
+            });
+            toast.ClickOnShow = true;
+            var keepChecking = await appService.CheckUpdate(false);
 
+            Assert.IsFalse(keepChecking);
             Assert.AreEqual(1, requests);
             Assert.HasCount(1, toast.Requests);
-            StringAssert.Contains(toast.Requests[0].Text, translationFails ? notes : translated);
+            Assert.IsFalse(toast.Requests[0].Text.Contains(notes, StringComparison.Ordinal));
+            Assert.IsFalse(toast.Requests[0].Text.Contains(translated, StringComparison.Ordinal));
+            Assert.IsTrue(toast.Requests[0].CloseOnClick);
+            Assert.IsNotNull(openedDialog);
+            Assert.AreEqual(translationFails ? notes : translated, openedDialog!.Markdown);
         }
         finally
         {
             ServiceManager.Version = previousVersion;
             ServiceManager.Services = previousServices;
             ConfigManger.Configs = previousConfigs;
+        }
+    }
+
+    private static async Task<bool> WaitForTranslationThenCancelAsync(
+        ReleaseNotesDialogViewModel viewModel,
+        Task translationCompleted,
+        string expectedMarkdown)
+    {
+        await translationCompleted.WaitAsync(TimeSpan.FromSeconds(5));
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline &&
+               !string.Equals(viewModel.Markdown, expectedMarkdown, StringComparison.Ordinal))
+        {
+            await Task.Delay(20);
+        }
+
+        viewModel.CancelUpdateCommand.Execute(null);
+        return true;
+    }
+
+    [TestMethod]
+    [DataRow(UpdatePromptChoice.None, true)]
+    [DataRow(UpdatePromptChoice.Cancel, false)]
+    [DataRow(UpdatePromptChoice.AllowSilent, true)]
+    public async Task CheckUpdate_DialogAction_DrivesUpdatePromptDecision(
+        UpdatePromptChoice choice, bool expectedKeepChecking)
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        byte[] content = [1, 2, 3];
+        var manifest = CreateClientManifest("1.1.0", content) with { ReleaseNotes = "## Notes\n* Item" };
+        var handler = new ArtifactResponseHandler(fixture, manifest, content);
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast { ClickOnShow = true };
+        var shell = new RecordingShell { FailLaunch = true };
+        var storePath = Path.Combine(Path.GetTempPath(), $"kitopia-rn-{Guid.NewGuid():N}.json");
+        var store = new ReleaseNotesStore(storePath);
+        using var services = new ServiceCollection()
+            .AddSingleton<IToastService>(toast)
+            .AddSingleton<IDesktopShell>(shell)
+            .AddSingleton(store)
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
+            .BuildServiceProvider();
+        var config = JsonSerializer.Deserialize<KitopiaConfig>("{}", ConfigManger.DefaultOptions)!;
+        config.Name = $"TestDialogAction-{Guid.NewGuid():N}";
+        var configPath = KitopiaPaths.GetConfigFilePath(config.Name);
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = config, [config.Name] = config };
+        ServiceManager.Version = "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var appService = new ApplicationService(vm =>
+            {
+                Assert.AreEqual("## Notes\n* Item", vm.Markdown);
+                switch (choice)
+                {
+                    case UpdatePromptChoice.Cancel:
+                        vm.CancelUpdateCommand.Execute(null);
+                        break;
+                    case UpdatePromptChoice.AllowSilent:
+                        vm.AllowSilentUpdateCommand.Execute(null);
+                        break;
+                    default:
+                        vm.CloseCommand.Execute(null);
+                        break;
+                }
+                return Task.FromResult(true);
+            });
+
+            var keepChecking = await appService.CheckUpdate(false);
+
+            Assert.AreEqual(expectedKeepChecking, keepChecking);
+            Assert.AreEqual(choice == UpdatePromptChoice.AllowSilent, config.allowSilentUpdates);
+            Assert.AreEqual(choice == UpdatePromptChoice.AllowSilent, shell.OpenedPath is not null);
+            // Failed installer launch must not persist pending release notes.
+            Assert.IsNull(store.PromotePendingForCurrentVersion("1.1.0"));
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+            File.Delete(configPath);
+            File.Delete(storePath);
         }
     }
 
@@ -365,9 +470,187 @@ public sealed class GitHubUpdateServiceTests
         };
     }
 
+    [TestMethod]
+    public async Task CheckUpdate_WithMatchingBackendReleaseNotesOverride_SkipsTranslationAndKeepsSignedOriginal()
+    {
+        const string signedNotes = "Raw signed commit log";
+        const string curatedZh = "## 精选更新\n- 支持后端多语言覆盖";
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 1 };
+        var manifest = CreateClientManifest("1.1.0", content) with { ReleaseNotes = signedNotes };
+        var translationRequests = 0;
+        var handler = new ArtifactResponseHandler(fixture, manifest, content)
+        {
+            OverrideResponse = request =>
+            {
+                Assert.AreEqual("/api/v1/download/client/release-notes?version=1.1.0&lang=zh-CN",
+                    request.RequestUri!.PathAndQuery);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        flag = true,
+                        data = new
+                        {
+                            version = "1.1.0",
+                            language = "zh-cn",
+                            releaseNotes = curatedZh,
+                            updatedAt = DateTimeOffset.UtcNow
+                        }
+                    }))
+                };
+            },
+            TranslationResponse = (_, _) =>
+            {
+                translationRequests++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            }
+        };
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast { ClickOnShow = true };
+        ReleaseNotesDialogViewModel? opened = null;
+        using var services = new ServiceCollection()
+            .AddSingleton<IToastService>(toast)
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
+            .AddSingleton<IConfigService, ConfigManger>()
+            .AddSingleton(new IndexTranslationService(client))
+            .AddSingleton<BingTranslationService>()
+            .AddSingleton<ITranslationService, TranslationService>()
+            .BuildServiceProvider();
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>
+        {
+            ["KitopiaConfig"] = new KitopiaConfig { language = "zh-CN", translationProvider = TranslationProvider.IndexTranslate }
+        };
+        ServiceManager.Version = "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var appService = new ApplicationService(vm =>
+            {
+                opened = vm;
+                vm.Close();
+                return Task.FromResult(true);
+            });
+            await appService.CheckUpdate(false);
+
+            Assert.AreEqual(0, translationRequests);
+            Assert.IsNotNull(opened);
+            Assert.AreEqual(curatedZh, opened.Markdown);
+            Assert.AreEqual(signedNotes, opened.OriginalMarkdown);
+            Assert.IsTrue(opened.HasTranslationToggle);
+            opened.ToggleOriginalCommand.Execute(null);
+            Assert.AreEqual(signedNotes, opened.Markdown);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+        }
+    }
+
+    [TestMethod]
+    public async Task GetReleaseNotesOverrideAsync_HandlesNoContentAndFailureGracefully()
+    {
+        using var fixture = new DownloadFixture();
+        HttpResponseMessage nextResponse = new(HttpStatusCode.NoContent);
+        var handler = new ArtifactResponseHandler(fixture, null, [])
+        {
+            OverrideResponse = _ => nextResponse
+        };
+        using var client = new HttpClient(handler);
+        var service = new GitHubUpdateService(client, fixture.Manager);
+
+        Assert.IsNull(await service.GetReleaseNotesOverrideAsync("1.8.0", "zh-CN"));
+
+        nextResponse = new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        Assert.IsNull(await service.GetReleaseNotesOverrideAsync("1.8.0", "zh-CN"));
+
+        nextResponse = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{not-json") };
+        Assert.IsNull(await service.GetReleaseNotesOverrideAsync("1.8.0", "zh-CN"));
+
+        nextResponse = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"flag":false,"data":{"releaseNotes":"ignored"}}""")
+        };
+        Assert.IsNull(await service.GetReleaseNotesOverrideAsync("1.8.0", "zh-CN"));
+    }
+
+    [TestMethod]
+    public async Task CheckUpdate_WithMismatchedOverrideLanguage_FallsBackToSignedNotes()
+    {
+        const string signedNotes = "Signed English notes";
+        const string wrongOverride = "## 誤って返された繁体字";
+        var previousVersion = ServiceManager.Version;
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        var content = new byte[] { 1 };
+        var manifest = CreateClientManifest("1.1.0", content) with { ReleaseNotes = signedNotes };
+        var handler = new ArtifactResponseHandler(fixture, manifest, content)
+        {
+            OverrideResponse = _ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    flag = true,
+                    data = new
+                    {
+                        version = "1.1.0",
+                        language = "zh-tw",
+                        releaseNotes = wrongOverride,
+                        updatedAt = DateTimeOffset.UtcNow
+                    }
+                }))
+            },
+            TranslationResponse = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
+        };
+        using var client = new HttpClient(handler);
+        var toast = new RecordingToast { ClickOnShow = true };
+        ReleaseNotesDialogViewModel? opened = null;
+        using var services = new ServiceCollection()
+            .AddSingleton<IToastService>(toast)
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
+            .AddSingleton<IConfigService, ConfigManger>()
+            .AddSingleton(new IndexTranslationService(client))
+            .AddSingleton<BingTranslationService>()
+            .AddSingleton<ITranslationService, TranslationService>()
+            .BuildServiceProvider();
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>
+        {
+            ["KitopiaConfig"] = new KitopiaConfig { language = "zh-CN", translationProvider = TranslationProvider.IndexTranslate }
+        };
+        ServiceManager.Version = "1.0.0";
+        ServiceManager.Services = services;
+        try
+        {
+            var appService = new ApplicationService(vm =>
+            {
+                opened = vm;
+                vm.Close();
+                return Task.FromResult(true);
+            });
+            await appService.CheckUpdate(false);
+
+            Assert.IsNotNull(opened);
+            Assert.AreEqual(signedNotes, opened.OriginalMarkdown);
+            Assert.AreEqual(signedNotes, opened.Markdown);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
+        }
+    }
+
     private sealed class ArtifactResponseHandler(
         DownloadFixture fixture, ArtifactManifest? manifest, byte[] content) : HttpMessageHandler
     {
+        public Func<HttpRequestMessage, HttpResponseMessage>? OverrideResponse { get; init; }
         public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? TranslationResponse { get; init; }
         public int LatestRequests { get; private set; }
         public bool TamperSignature { get; init; }
@@ -383,6 +666,8 @@ public sealed class GitHubUpdateServiceTests
             Assert.AreEqual(HttpMethod.Get, request.Method);
             HttpResponseMessage response;
             if (uri.AbsolutePath == "/api/v1/download/trust") response = fixture.TrustResponse();
+            else if (uri.AbsolutePath == "/api/v1/download/client/release-notes")
+                response = OverrideResponse?.Invoke(request) ?? new HttpResponseMessage(HttpStatusCode.NoContent);
             else if (uri.AbsolutePath.StartsWith("/api/v1/download/content/", StringComparison.Ordinal))
             {
                 ContentRequestUri = uri.PathAndQuery;
@@ -441,6 +726,7 @@ public sealed class GitHubUpdateServiceTests
     private sealed class RecordingToast : IToastService, IToastProgressHandle
     {
         public int? Button { get; init; }
+        public bool ClickOnShow { get; set; }
         public bool ProgressShown { get; private set; }
         public List<NotificationType> Notifications { get; } = [];
         public List<ToastRequest> Requests { get; } = [];
@@ -454,7 +740,8 @@ public sealed class GitHubUpdateServiceTests
         public Task Show(ToastRequest request, Window? dialogWindow = null)
         {
             Requests.Add(request);
-            if (Button is int button) request.Actions[button].Callback!();
+            if (ClickOnShow) request.ClickCallback?.Invoke();
+            else if (Button is int button) request.Actions[button].Callback!();
             return Show(request.Header, request.Text, request.NotificationType, dialogWindow);
         }
         public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,

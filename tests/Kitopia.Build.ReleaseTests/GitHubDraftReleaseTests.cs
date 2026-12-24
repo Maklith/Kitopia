@@ -224,4 +224,58 @@ public sealed class GitHubDraftReleaseTests
             temp.Delete(true);
         }
     }
+
+    [TestMethod]
+    public void ResolveLocalReleaseNotes_PrefersMatchingNormalizedVersionFile()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var version = NuGet.Versioning.NuGetVersion.Parse("1.8.1-rc.1");
+            Assert.IsNull(Build.ResolveLocalReleaseNotes(temp.FullName, version));
+
+            var notesDir = Directory.CreateDirectory(Path.Combine(temp.FullName, "release-notes"));
+            var notesPath = Path.Combine(notesDir.FullName, "1.8.1-rc.1.md");
+            File.WriteAllText(notesPath, "   \r\n  ");
+            Assert.IsNull(Build.ResolveLocalReleaseNotes(temp.FullName, version));
+
+            File.WriteAllText(notesPath, "  ## Kitopia 1.8.1-rc.1\n- Added feature X  \n");
+            Assert.AreEqual("## Kitopia 1.8.1-rc.1\n- Added feature X",
+                Build.ResolveLocalReleaseNotes(temp.FullName, version));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void FormatReleaseNotes_FiltersInternalNoiseAndUsesFirstLineBullets()
+    {
+        static Octokit.GitHubCommit Commit(string message) =>
+            new Octokit.Internal.SimpleJsonSerializer().Deserialize<Octokit.GitHubCommit>(
+                System.Text.Json.JsonSerializer.Serialize(new { commit = new { message } }));
+
+        var notes = Build.FormatReleaseNotes([
+            Commit("*chore: bump version to 1.8.1"),
+            Commit("chore: tidy scripts"),
+            Commit("ci: cache workload"),
+            Commit("test: isolate headless runner"),
+            Commit("docs(readme): tweak badge"),
+            Commit("style: format files"),
+            Commit("build(deps): bump package"),
+            Commit("Revert \"something\""),
+            Commit("Merge branch 'main'"),
+            Commit("Merge settings panels"),
+            Commit("feat(search): show file actions\n\nLong implementation body"),
+            Commit("fix: keep settings scrollbar below tabs")
+        ]);
+
+        Assert.AreEqual(
+            "- Merge settings panels" + Environment.NewLine +
+            "- feat(search): show file actions" + Environment.NewLine +
+            "- fix: keep settings scrollbar below tabs",
+            notes);
+        Assert.AreEqual("无明确更新说明", Build.FormatReleaseNotes([Commit("chore: only internal")]));
+    }
 }

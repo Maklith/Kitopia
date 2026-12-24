@@ -52,6 +52,7 @@ public partial class MainWindow : UrsaWindow
     };
 
     private CancellationTokenSource? _pageTransitionCts;
+    private bool _firstAutoHideCancelled;
 
     public MainWindow()
     {
@@ -133,9 +134,21 @@ public partial class MainWindow : UrsaWindow
     }
 
 
+    internal void CancelFirstAutoHide()
+    {
+        _firstAutoHideCancelled = true;
+        Opened -= FirstOpenEventHandler;
+    }
+
     private void FirstOpenEventHandler(object? o, EventArgs args)
     {
-        Dispatcher.UIThread.InvokeAsync(() => { IsVisible = false; });
+        Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (!_firstAutoHideCancelled)
+            {
+                IsVisible = false;
+            }
+        });
         Opened -= FirstOpenEventHandler;
     }
 

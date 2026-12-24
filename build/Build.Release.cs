@@ -7,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Fallout.Common;
 using Fallout.Common.Tools.Git;
@@ -112,9 +113,32 @@ partial class Build
         return signed;
     }
 
+    static readonly Regex NoiseCommitPattern = new(
+        @"^((chore|ci|tests?|docs|style|build|revert)(\([^)]*\))?!?\s*:|Revert\s+(""|'|:)|Merge\s+(branch|pull request|remote-tracking branch|commit|tag)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    internal static string ResolveLocalReleaseNotes(string rootDirectory, NuGetVersion currentVersion)
+    {
+        if (string.IsNullOrWhiteSpace(rootDirectory) || currentVersion is null)
+            return null;
+
+        var path = Path.Combine(rootDirectory, "release-notes", $"{currentVersion.ToNormalizedString()}.md");
+        if (!File.Exists(path))
+            return null;
+
+        var content = File.ReadAllText(path, Encoding.UTF8)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim();
+        return content.Length > 0 ? content : null;
+    }
+
     static async Task<string> BuildReleaseNotesAsync(GitHubClient client, IReadOnlyList<RepositoryTag> tags,
         NuGetVersion currentVersion, string currentCommit)
     {
+        if (ResolveLocalReleaseNotes(RootDirectory, currentVersion) is { } localNotes)
+            return localNotes;
+
         const string owner = GitHubDraftRelease.Owner;
         const string name = GitHubDraftRelease.Repository;
         if (tags.Count == 0)
@@ -167,11 +191,17 @@ partial class Build
         var body = new StringBuilder();
         foreach (var commit in commits)
         {
-            var message = commit?.Commit?.Message;
-            if (message is { Length: >= 3 } && !message.StartsWith('*'))
-                body.AppendLine(message);
+            var raw = commit?.Commit?.Message;
+            if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith('*'))
+                continue;
+
+            var subject = raw.Split(['\r', '\n'], 2, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+            if (subject.Length < 3 || subject.StartsWith('*') || NoiseCommitPattern.IsMatch(subject))
+                continue;
+
+            body.Append("- ").AppendLine(subject);
         }
 
-        return body.Length == 0 ? "无明确更新说明" : body.ToString();
+        return body.Length == 0 ? "无明确更新说明" : body.ToString().TrimEnd();
     }
 }

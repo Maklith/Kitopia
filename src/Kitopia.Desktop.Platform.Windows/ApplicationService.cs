@@ -5,9 +5,11 @@ using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Abstractions.Shell;
+using Kitopia.Desktop.Features.UI.Updates;
 using Kitopia.Feature.DeviceCommunication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
@@ -18,6 +20,13 @@ namespace Kitopia.Desktop.Platform.Windows;
 
 public partial class ApplicationService : IApplicationService {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ApplicationService>();
+    private readonly Func<ReleaseNotesDialogViewModel, Task<bool>> _updateDialogPresenter;
+
+    public ApplicationService() : this(null) { }
+
+    internal ApplicationService(Func<ReleaseNotesDialogViewModel, Task<bool>>? updateDialogPresenter) {
+        _updateDialogPresenter = updateDialogPresenter ?? ReleaseNotesDialog.ShowOnMainWindowAsync;
+    }
 
     public void Init() {
         InitUrlProtocol();
@@ -95,40 +104,111 @@ public partial class ApplicationService : IApplicationService {
         Logger.Information("发现新版本:{Version}", update.Version);
         var config = ConfigManger.Config;
         var silent = config.allowSilentUpdates && !toastIfNoUpdate;
+        var releaseNotesStore = ServiceManager.Services.GetService<ReleaseNotesStore>();
+        var currentLanguageTag = string.IsNullOrWhiteSpace(config.language)
+            ? Lang.Current.Culture.Name
+            : config.language.Trim();
+        var notesOverride = await updates.GetReleaseNotesOverrideAsync(
+            update.Version,
+            string.IsNullOrWhiteSpace(currentLanguageTag) ? "en-US" : currentLanguageTag);
+        var overrideMatchesLanguage = notesOverride is not null &&
+                                      OverrideMatchesTargetLanguage(notesOverride.Language, config.language);
+        var effectiveOverride = overrideMatchesLanguage ? notesOverride : null;
+        var baseOriginalNotes = effectiveOverride?.ReleaseNotes ?? update.ReleaseNotes;
+        ReleaseNotesDialogViewModel? dialogViewModel = null;
+        using var translationCts = new CancellationTokenSource();
         if (!silent) {
-            var releaseNotes = await TranslateReleaseNotesAsync(update.ReleaseNotes);
             var offerSilent = !config.allowSilentUpdates;
-            var installOnce = false;
-            var cancelled = false;
-            var dialog = new DialogContent {
-                Title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", update.Version),
-                Content = Lang.Format(offerSilent ? "lang.kitopia.silent_update_prompt"
-                    : "lang.kitopia.messages.new_version_value_is_available_download_now_release_notes_value",
-                    update.Version, releaseNotes ?? Lang.Get("lang.kitopia.no_release_notes")),
-                PrimaryButtonText = Lang.Get("lang.kitopia.download_and_update"),
-                PrimaryAction = () => installOnce = true,
-                SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-                SecondaryAction = () => cancelled = true,
-                CloseButtonText = offerSilent ? Lang.Get("lang.kitopia.allow_silent_updates") : null,
-                CloseAction = () => {
-                    if (!config.allowSilentUpdates) {
-                        config.allowSilentUpdates = true;
-                        try {
-                            ConfigManger.Save(config.Name);
-                        }
-                        catch (Exception ex) {
-                            config.allowSilentUpdates = false;
-                            Logger.Error(ex, "保存静默更新设置失败");
-                            return;
-                        }
-                        config.OnConfigChanged(this, nameof(config.allowSilentUpdates), true);
-                    }
-                    silent = true;
+            var decisionTcs = new TaskCompletionSource<UpdatePromptChoice>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var dialogOpened = 0;
+            var title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", update.Version);
+            dialogViewModel = new ReleaseNotesDialogViewModel(
+                title,
+                update.Version,
+                baseOriginalNotes,
+                originalMarkdown: effectiveOverride is not null ? update.ReleaseNotes : null,
+                publishedAt: update.PublishedAt,
+                showUpdateActions: true,
+                offerSilentUpdate: offerSilent,
+                onChoice: selected => decisionTcs.TrySetResult(selected));
+            if (effectiveOverride is null) {
+                _ = dialogViewModel.StartTranslationAsync(cancellationToken: translationCts.Token);
+            }
+
+            var actions = new List<ToastAction> {
+                new() {
+                    Text = Lang.Get("lang.kitopia.download_and_update"),
+                    IsPrimary = true,
+                    Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.InstallOnce)
+                },
+                new() {
+                    Text = Lang.Get("lang.kitopia.cancel"),
+                    Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.Cancel)
                 }
             };
-            await toast.Show(dialog.ToToastRequest());
-            if (cancelled) return false;
-            if (!installOnce && !silent) return true;
+            if (offerSilent) {
+                actions.Add(new ToastAction {
+                    Text = Lang.Get("lang.kitopia.allow_silent_updates"),
+                    Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.AllowSilent)
+                });
+            }
+
+            var request = new ToastRequest {
+                Header = title,
+                Text = Lang.Format(
+                    offerSilent ? "lang.kitopia.silent_update_toast" : "lang.kitopia.messages.new_version_toast_value",
+                    update.Version),
+                NotificationType = NotificationType.Information,
+                AutoCloseDelay = null,
+                Actions = actions,
+                ShowCloseButton = false,
+                CloseOnClick = true,
+                ClickCallback = () => {
+                    if (Interlocked.Exchange(ref dialogOpened, 1) == 1) return;
+                    _ = OpenUpdateDialogAsync(dialogViewModel, decisionTcs, _updateDialogPresenter);
+                }
+            };
+
+            var showToastTask = toast.Show(request);
+            var completed = await Task.WhenAny(decisionTcs.Task, showToastTask);
+            UpdatePromptChoice choice;
+            if (completed == decisionTcs.Task || Volatile.Read(ref dialogOpened) == 1) {
+                choice = await decisionTcs.Task;
+                if (completed == decisionTcs.Task && Volatile.Read(ref dialogOpened) == 1) {
+                    dialogViewModel.Close();
+                }
+            }
+            else {
+                choice = UpdatePromptChoice.None;
+                decisionTcs.TrySetResult(choice);
+            }
+
+            if (choice == UpdatePromptChoice.Cancel) {
+                translationCts.Cancel();
+                return false;
+            }
+
+            if (choice == UpdatePromptChoice.AllowSilent) {
+                if (!config.allowSilentUpdates) {
+                    config.allowSilentUpdates = true;
+                    try {
+                        ConfigManger.Save(config.Name);
+                    }
+                    catch (Exception ex) {
+                        config.allowSilentUpdates = false;
+                        Logger.Error(ex, "保存静默更新设置失败");
+                        translationCts.Cancel();
+                        return true;
+                    }
+                    config.OnConfigChanged(this, nameof(config.allowSilentUpdates), true);
+                }
+                silent = true;
+            }
+            else if (choice != UpdatePromptChoice.InstallOnce) {
+                translationCts.Cancel();
+                return true;
+            }
         }
 
         IToastProgressHandle? progressToast = null;
@@ -145,6 +225,11 @@ public partial class ApplicationService : IApplicationService {
                     lastProgress = progress;
                     progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
                 });
+            var displayNotes = dialogViewModel is not null && dialogViewModel.HasDisplayableOriginalNotes
+                ? dialogViewModel.BestAvailableMarkdown
+                : baseOriginalNotes;
+            releaseNotesStore?.SavePending(update.Version, displayNotes, update.ReleaseNotes, update.PublishedAt);
+            translationCts.Cancel();
             if (progressToast is not null) {
                 progressToast.Complete(Lang.Get("lang.kitopia.update_launching_installer"));
                 await Task.Delay(2000);
@@ -152,6 +237,7 @@ public partial class ApplicationService : IApplicationService {
             await ExitAsync().ConfigureAwait(false);
         }
         catch (Exception ex) {
+            translationCts.Cancel();
             Logger.Error(ex, "更新失败");
             var title = Lang.Get("lang.kitopia.update_failed");
             var message = Lang.Format("lang.kitopia.messages.download_failed_value", ex.Message);
@@ -161,41 +247,44 @@ public partial class ApplicationService : IApplicationService {
         return true;
     }
 
-    internal static async Task<string?> TranslateReleaseNotesAsync(
+    private static bool OverrideMatchesTargetLanguage(string overrideLanguage, string? configuredLanguage) {
+        if (string.IsNullOrWhiteSpace(overrideLanguage))
+            return false;
+
+        try {
+            var overrideCulture = CultureInfo.GetCultureInfo(overrideLanguage);
+            return TranslationLanguageResolver.TryMapCulture(overrideCulture, out var overrideTarget) &&
+                   TranslationLanguageResolver.TryResolveCurrentLanguage(configuredLanguage, Lang.Current.Culture,
+                       out var desiredTarget) &&
+                   overrideTarget == desiredTarget;
+        }
+        catch (CultureNotFoundException) {
+            return false;
+        }
+    }
+
+    private static async Task OpenUpdateDialogAsync(
+        ReleaseNotesDialogViewModel viewModel,
+        TaskCompletionSource<UpdatePromptChoice> decisionTcs,
+        Func<ReleaseNotesDialogViewModel, Task<bool>> presenter) {
+        try {
+            await presenter(viewModel);
+        }
+        catch (Exception ex) {
+            Logger.Warning(ex, "Failed to show update release notes dialog.");
+        }
+        finally {
+            decisionTcs.TrySetResult(UpdatePromptChoice.None);
+        }
+    }
+
+    internal static Task<string?> TranslateReleaseNotesAsync(
         string? releaseNotes,
         ITranslationService? translationService = null,
         string? configuredLanguage = null,
         CultureInfo? fallbackCulture = null)
-    {
-        if (string.IsNullOrWhiteSpace(releaseNotes))
-        {
-            return releaseNotes;
-        }
-
-        translationService ??= ServiceManager.Services?.GetService<ITranslationService>();
-        if (translationService is null)
-        {
-            return releaseNotes;
-        }
-
-        try
-        {
-            var targetLanguage = GetTranslationTargetLanguage(configuredLanguage, fallbackCulture);
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var translated = await translationService.TranslateAsync(
-                releaseNotes,
-                TranslationSourceLanguage.Auto,
-                targetLanguage,
-                cts.Token).ConfigureAwait(false);
-
-            return string.IsNullOrWhiteSpace(translated) ? releaseNotes : translated;
-        }
-        catch (Exception ex)
-        {
-            Logger.Warning(ex, "Failed to translate release notes to current language.");
-            return releaseNotes;
-        }
-    }
+        => ReleaseNotesDialogViewModel.TranslateMarkdownAsync(
+            releaseNotes, translationService, configuredLanguage, fallbackCulture);
 
     internal static Task<string?> TranslateReleaseNotesAsync(
         string? releaseNotes,

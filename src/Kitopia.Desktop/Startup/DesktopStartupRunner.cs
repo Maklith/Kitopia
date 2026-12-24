@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -13,7 +14,9 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.UI.Updates;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.ViewModel.Windows;
 using Kitopia.Feature.DeviceCommunication;
@@ -106,6 +109,7 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         }
 
         appService.Init();
+        _ = ShowPendingReleaseNotesIfUpdatedAsync();
         _ = RunPeriodicUpdateChecksAsync();
         _ = InitializeSearchIndexAsync();
     }
@@ -129,6 +133,41 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         }
 
         themeChange.SetAccentColor(ConfigManger.Config.followSystemAccentColor, ConfigManger.Config.accentColor);
+    }
+
+    private async Task ShowPendingReleaseNotesIfUpdatedAsync()
+    {
+        try
+        {
+            var store = services.GetRequiredService<ReleaseNotesStore>();
+            var notes = store.PromotePendingForCurrentVersion(ServiceManager.Version);
+            if (notes is null)
+            {
+                return;
+            }
+
+            var viewModel = new ReleaseNotesDialogViewModel(
+                Lang.Format("lang.kitopia.updated_to_value", notes.Version),
+                notes.Version,
+                notes.Markdown,
+                originalMarkdown: notes.OriginalMarkdown,
+                publishedAt: notes.PublishedAt);
+            using var translationCts = new CancellationTokenSource();
+            _ = viewModel.StartTranslationAsync(
+                onTranslated: translated => store.UpdateCurrentTranslation(notes.Version, translated),
+                cancellationToken: translationCts.Token);
+
+            var opened = await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel);
+            translationCts.Cancel();
+            if (opened)
+            {
+                store.MarkVersionSeen(ServiceManager.Version);
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.Warning(exception, "Failed to display release notes after update.");
+        }
     }
 
     private async Task RunPeriodicUpdateChecksAsync()
