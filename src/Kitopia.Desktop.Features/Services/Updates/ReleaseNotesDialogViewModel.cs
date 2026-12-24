@@ -23,7 +23,7 @@ public sealed partial class ReleaseNotesDialogViewModel : ObservableObject, IDia
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ReleaseNotesDialogViewModel>();
 
-    public static readonly TimeSpan DefaultTranslationTimeout = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan DefaultTranslationTimeout = TimeSpan.FromSeconds(120);
 
     private readonly Action<UpdatePromptChoice>? _onChoice;
     private readonly string _rawOriginalMarkdown;

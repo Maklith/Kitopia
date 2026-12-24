@@ -28,10 +28,18 @@ public sealed class TranslationService(
         TranslationSourceLanguage sourceLanguage = TranslationSourceLanguage.Auto,
         TranslationTargetLanguage targetLanguage = TranslationTargetLanguage.SimplifiedChinese,
         CancellationToken cancellationToken = default)
+        => TranslateSelectionAsync(text, sourceLanguage, targetLanguage, null, cancellationToken);
+
+    public Task<string> TranslateSelectionAsync(
+        string text,
+        TranslationSourceLanguage sourceLanguage,
+        TranslationTargetLanguage targetLanguage,
+        Action<string>? onPartialTranslation,
+        CancellationToken cancellationToken = default)
         => configService.Config.translationProvider switch
         {
             TranslationProvider.IndexTranslate => indexTranslationService.TranslateSelectionAsync(
-                text, sourceLanguage, targetLanguage, cancellationToken),
+                text, sourceLanguage, targetLanguage, onPartialTranslation, cancellationToken),
             TranslationProvider.Microsoft => bingTranslationService.TranslateAsync(
                 text, sourceLanguage, targetLanguage, cancellationToken),
             var provider => throw new ArgumentOutOfRangeException(nameof(provider), provider, null)

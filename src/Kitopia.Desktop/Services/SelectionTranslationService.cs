@@ -342,7 +342,15 @@ public sealed class SelectionTranslationService : ISelectionTranslationService
             });
 
             var translated = await _translationService.TranslateSelectionAsync(
-                    snapshot.Text, sourceLanguage, targetLanguage, token)
+                    snapshot.Text,
+                    sourceLanguage,
+                    targetLanguage,
+                    partial => Dispatcher.UIThread.Post(() =>
+                    {
+                        if (version != Volatile.Read(ref _requestVersion) || !_window.IsVisible) return;
+                        _window.ViewModel.SetPartialTranslatedText(partial);
+                    }),
+                    token)
                 .ConfigureAwait(false);
             Dispatcher.UIThread.Post(() =>
             {
@@ -438,7 +446,15 @@ public sealed class SelectionTranslationService : ISelectionTranslationService
         try
         {
             var translated = await _translationService.TranslateSelectionAsync(
-                    snapshot.Text, sourceLanguage, targetLanguage, token)
+                    snapshot.Text,
+                    sourceLanguage,
+                    targetLanguage,
+                    partial => Dispatcher.UIThread.Post(() =>
+                    {
+                        if (version == Volatile.Read(ref _requestVersion) && _window.IsVisible)
+                            _window.ViewModel.SetPartialTranslatedText(partial);
+                    }),
+                    token)
                 .ConfigureAwait(false);
             Dispatcher.UIThread.Post(() =>
             {

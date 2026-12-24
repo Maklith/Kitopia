@@ -238,7 +238,7 @@ public sealed class ReleaseNotesStoreTests
     [TestMethod]
     public async Task DialogViewModel_TranslationTimeoutAndFailure_ShowsErrorAndRetrySucceeds()
     {
-        Assert.AreEqual(TimeSpan.FromSeconds(60), ReleaseNotesDialogViewModel.DefaultTranslationTimeout);
+        Assert.AreEqual(TimeSpan.FromSeconds(120), ReleaseNotesDialogViewModel.DefaultTranslationTimeout);
 
         var attempts = 0;
         var retryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

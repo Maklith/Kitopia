@@ -83,7 +83,7 @@ public sealed class TranslationServiceTests
             Assert.AreEqual("Index-Translate-35B-A3B", payload.GetProperty("model").GetString());
             Assert.AreEqual(0, payload.GetProperty("temperature").GetInt32());
             Assert.AreEqual(4096, payload.GetProperty("max_tokens").GetInt32());
-            Assert.IsFalse(payload.GetProperty("stream").GetBoolean());
+            Assert.IsTrue(payload.GetProperty("stream").GetBoolean());
             Assert.IsFalse(payload.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
             var messages = payload.GetProperty("messages");
             Assert.AreEqual(1, messages.GetArrayLength());
@@ -143,6 +143,151 @@ public sealed class TranslationServiceTests
         })));
 
         await Assert.ThrowsExactlyAsync<HttpRequestException>(() => new IndexTranslationService(client).TranslateAsync("hello"));
+    }
+
+    [TestMethod]
+    public async Task IndexTranslate_EventStream_AssemblesDeltasAndStripsThinkingBlock()
+    {
+        const string sse =
+            ": keep-alive\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":null},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<think>plan\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</think>你好\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"，世界\"},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: [DONE]";
+        using var client = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream")
+        })));
+
+        Assert.AreEqual("你好，世界", await new IndexTranslationService(client).TranslateAsync("hello"));
+    }
+
+    [TestMethod]
+    public async Task IndexTranslate_SelectionEventStream_StreamsVisiblePartialTranslationsWithoutThinking()
+    {
+        const string sse =
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<th\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ink>hidden\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</think> \"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"你好\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"，\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"世界\"},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: [DONE]";
+        using var client = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream")
+        })));
+
+        var partials = new List<string>();
+        var final = await new IndexTranslationService(client).TranslateSelectionAsync(
+            "hello world",
+            TranslationSourceLanguage.Auto,
+            TranslationTargetLanguage.SimplifiedChinese,
+            partials.Add);
+
+        Assert.AreEqual("你好，世界", final);
+        CollectionAssert.AreEqual(new[] { "你好", "你好，", "你好，世界" }, partials);
+    }
+
+    [TestMethod]
+    [DataRow("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n")]
+    [DataRow("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n")]
+    [DataRow("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n")]
+    public async Task IndexTranslate_IncompleteOrTruncatedEventStream_ThrowsHttpRequestException(string sse)
+    {
+        using var client = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream")
+        })));
+
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => new IndexTranslationService(client).TranslateAsync("hello"));
+    }
+
+    [TestMethod]
+    public async Task IndexTranslate_EventStream_CancelledMidStream_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        using var client = new HttpClient(new TestHandler((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new BlockingEventStream(cts))
+            };
+            response.Content.Headers.ContentType = new("text/event-stream");
+            return Task.FromResult(response);
+        }));
+
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(
+            () => new IndexTranslationService(client).TranslateAsync("hello", cancellationToken: cts.Token));
+    }
+
+    [TestMethod]
+    public async Task IndexTranslate_EventStream_RespectsHttpClientTimeoutDuringBodyRead()
+    {
+        using var cts = new CancellationTokenSource();
+        using var client = new HttpClient(new TestHandler((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new BlockingEventStream(null))
+            };
+            response.Content.Headers.ContentType = new("text/event-stream");
+            return Task.FromResult(response);
+        }))
+        {
+            Timeout = TimeSpan.FromMilliseconds(50)
+        };
+
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(
+            () => new IndexTranslationService(client).TranslateAsync("hello", cancellationToken: cts.Token));
+    }
+
+    private sealed class BlockingEventStream(CancellationTokenSource? cancelOnRead) : Stream
+    {
+        private bool _sentFirstChunk;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_sentFirstChunk)
+            {
+                _sentFirstChunk = true;
+                var bytes = System.Text.Encoding.UTF8.GetBytes(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n");
+                bytes.CopyTo(buffer);
+                return bytes.Length;
+            }
+
+            cancelOnRead?.Cancel();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
+    [TestMethod]
+    [DataRow("data: {\"error\":{\"message\":\"upstream overloaded\"}}\n\ndata: [DONE]\n")]
+    [DataRow("data: {\"choices\":[{\"delta\":{\"content\":\"<think>only\"}}]}\n\ndata: [DONE]\n")]
+    [DataRow("data: [DONE]\n")]
+    public async Task IndexTranslate_InvalidEventStream_ThrowsJsonException(string sse)
+    {
+        using var client = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream")
+        })));
+
+        await Assert.ThrowsExactlyAsync<JsonException>(() => new IndexTranslationService(client).TranslateAsync("hello"));
     }
 
     [TestMethod]

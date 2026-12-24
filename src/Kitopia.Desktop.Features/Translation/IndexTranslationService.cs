@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using PluginCore;
 
@@ -23,20 +24,29 @@ public sealed class IndexTranslationService : ITranslationService
         TranslationSourceLanguage sourceLanguage = TranslationSourceLanguage.Auto,
         TranslationTargetLanguage targetLanguage = TranslationTargetLanguage.SimplifiedChinese,
         CancellationToken cancellationToken = default)
-        => TranslateAsync(text, sourceLanguage, targetLanguage, false, cancellationToken);
+        => TranslateAsync(text, sourceLanguage, targetLanguage, false, null, cancellationToken);
 
     public Task<string> TranslateSelectionAsync(
         string text,
         TranslationSourceLanguage sourceLanguage = TranslationSourceLanguage.Auto,
         TranslationTargetLanguage targetLanguage = TranslationTargetLanguage.SimplifiedChinese,
         CancellationToken cancellationToken = default)
-        => TranslateAsync(text, sourceLanguage, targetLanguage, true, cancellationToken);
+        => TranslateAsync(text, sourceLanguage, targetLanguage, true, null, cancellationToken);
+
+    public Task<string> TranslateSelectionAsync(
+        string text,
+        TranslationSourceLanguage sourceLanguage,
+        TranslationTargetLanguage targetLanguage,
+        Action<string>? onPartialTranslation,
+        CancellationToken cancellationToken = default)
+        => TranslateAsync(text, sourceLanguage, targetLanguage, true, onPartialTranslation, cancellationToken);
 
     private async Task<string> TranslateAsync(
         string text,
         TranslationSourceLanguage sourceLanguage,
         TranslationTargetLanguage targetLanguage,
         bool isSelection,
+        Action<string>? onPartialTranslation,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -113,17 +123,35 @@ public sealed class IndexTranslationService : ITranslationService
                 messages,
                 temperature = 0,
                 max_tokens = 4096,
-                stream = false,
+                stream = true,
                 chat_template_kwargs = new { enable_thinking = false }
             })
         };
         request.Headers.UserAgent.ParseAdd("Index-Translate-Client/1.0");
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = _httpClient.Timeout == Timeout.InfiniteTimeSpan
+            ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts?.CancelAfter(_httpClient.Timeout);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+
+        using var response = await _httpClient.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        using var document = await JsonDocument.ParseAsync(
-            await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(requestToken).ConfigureAwait(false);
+        var translation = string.Equals(
+            response.Content.Headers.ContentType?.MediaType,
+            "text/event-stream",
+            StringComparison.OrdinalIgnoreCase)
+            ? await ReadEventStreamAsync(stream, onPartialTranslation, requestToken).ConfigureAwait(false)
+            : await ReadJsonCompletionAsync(stream, requestToken).ConfigureAwait(false);
+        return NormalizeTranslation(translation);
+    }
+
+    private static async Task<string> ReadJsonCompletionAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array ||
@@ -136,7 +164,113 @@ public sealed class IndexTranslationService : ITranslationService
             finishReason.ValueKind == JsonValueKind.String && finishReason.GetString() == "length")
             throw new HttpRequestException("Index-Translate exceeded the translation output limit.");
 
-        var translation = content.GetString()!;
+        return content.GetString()!;
+    }
+
+    private static async Task<string> ReadEventStreamAsync(
+        Stream stream,
+        Action<string>? onPartialTranslation,
+        CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(
+            stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: -1, leaveOpen: true);
+        var builder = new StringBuilder();
+        var sawDone = false;
+        var sawStop = false;
+        string? lastEmitted = null;
+        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        {
+            if (line.Length == 0 || line[0] == ':' || !line.StartsWith("data:", StringComparison.Ordinal))
+                continue;
+
+            var payload = line.AsMemory("data:".Length).Trim();
+            if (payload.IsEmpty)
+                continue;
+
+            if (payload.Span.SequenceEqual("[DONE]"))
+            {
+                sawDone = true;
+                break;
+            }
+
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new JsonException("The Index-Translate stream contains an invalid chunk.");
+
+            if (root.TryGetProperty("error", out var error))
+            {
+                var errorMessage = error.ValueKind == JsonValueKind.Object &&
+                                   error.TryGetProperty("message", out var msg) &&
+                                   msg.ValueKind == JsonValueKind.String
+                    ? msg.GetString()
+                    : "The Index-Translate stream returned an error.";
+                throw new JsonException(errorMessage);
+            }
+
+            if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array ||
+                choices.GetArrayLength() == 0 || choices[0].ValueKind != JsonValueKind.Object)
+                continue;
+
+            var choice = choices[0];
+            if (choice.TryGetProperty("finish_reason", out var finishReason) &&
+                finishReason.ValueKind == JsonValueKind.String)
+            {
+                var reason = finishReason.GetString();
+                if (reason == "length")
+                    throw new HttpRequestException("Index-Translate exceeded the translation output limit.");
+                if (reason == "stop")
+                    sawStop = true;
+                else if (!string.IsNullOrEmpty(reason))
+                    throw new HttpRequestException($"Index-Translate stream ended with unexpected finish reason: {reason}.");
+            }
+
+            if (choice.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.Object &&
+                delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+            {
+                var chunk = content.GetString();
+                if (!string.IsNullOrEmpty(chunk))
+                {
+                    builder.Append(chunk);
+                    if (onPartialTranslation is not null)
+                    {
+                        var visible = TryGetVisiblePartialTranslation(builder.ToString());
+                        if (visible is not null && !string.Equals(visible, lastEmitted, StringComparison.Ordinal))
+                        {
+                            lastEmitted = visible;
+                            onPartialTranslation(visible);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!sawDone && !sawStop)
+            throw new HttpRequestException("Index-Translate stream ended before completion.");
+
+        return builder.ToString();
+    }
+
+    private static string? TryGetVisiblePartialTranslation(string raw)
+    {
+        var thinkingEnd = raw.IndexOf("</think>", StringComparison.Ordinal);
+        if (thinkingEnd >= 0)
+        {
+            var afterThink = raw[(thinkingEnd + "</think>".Length)..].TrimStart();
+            return afterThink.Length > 0 ? afterThink : null;
+        }
+
+        var trimmed = raw.TrimStart();
+        if (trimmed.Length == 0 ||
+            trimmed.StartsWith("<think>", StringComparison.Ordinal) ||
+            "<think>".StartsWith(trimmed, StringComparison.Ordinal))
+            return null;
+
+        return trimmed;
+    }
+
+    private static string NormalizeTranslation(string translation)
+    {
         // The official client also removes thinking blocks even when thinking is disabled.
         var thinkingEnd = translation.IndexOf("</think>", StringComparison.Ordinal);
         if (thinkingEnd >= 0)

@@ -71,6 +71,12 @@ public partial class SelectionTranslationWindowViewModel : ObservableObject
         IsLoading = true;
     }
 
+    public void SetPartialTranslatedText(string text)
+    {
+        TranslatedText = text;
+        ErrorMessage = null;
+    }
+
     public void SetTranslatedText(string text)
     {
         TranslatedText = text;
