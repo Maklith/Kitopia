@@ -10,6 +10,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.Win32.Input;
 using Kitopia.Desktop.Features.Services.HotKey;
@@ -198,11 +199,18 @@ public partial class HotKeyEditorWindow : UrsaWindow
         {
             Placement = PlacementMode.TopEdgeAlignedRight
         };
+        if (flyout.FlyoutPresenterTheme is null &&
+            this.TryFindResource("KitopiaErrorFlyoutPresenter", out var theme) &&
+            theme is ControlTheme presenterTheme)
+        {
+            flyout.FlyoutPresenterTheme = presenterTheme;
+        }
         flyout.Content = new TextBlock
         {
             Text = message,
             MaxWidth = 280,
             FontSize = 12,
+            LineHeight = 18,
             TextWrapping = TextWrapping.Wrap
         };
         FlyoutBase.SetAttachedFlyout(SaveButton, flyout);

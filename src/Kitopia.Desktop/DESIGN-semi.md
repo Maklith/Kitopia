@@ -214,7 +214,7 @@ components:
 2. **按作用域复用。** 页面外边距复用 `KitopiaPageMargin`；同层分组用无投影的 `KitopiaSection`，需要身份区或独立操作区时组合 `KitopiaCardHeader` 和 `KitopiaCardFooter`。可交互的独立卡片用 `KitopiaCard` 或 `KitopiaPluginCard`；`KitopiaCardBorderless` 仍带阴影，不等同于平面分组。编辑器的 `.field`、节点和连接器样式留在编辑器内，不扩大为全局选择器。
    - 等宽卡片集合在 `ItemsControl` 上设置 `Container.Name="CardArea"`、`Container.Sizing="Width"`、`VerticalAlignment="Top"`，面板使用 `UniformGrid.kitopia-cards`。按内容宽度 700 / 1060 / 1420 切到 2 / 3 / 4 列，间距 12。长列表、表格、长度差异大的内容不要套用等高网格。
    - 设备通信页在共享项目中，移动端保留独立的边距默认值；不要依赖桌面宿主独有的控件或画刷。
-3. **主题变化交给资源。** 用 `DynamicResource` 引用主题画刷和控件主题，不在页面复制色板。新增语义色须先查现有资源，确有缺口时在所属层同时定义明暗两套。共享警告用 `KitopiaWarningIndicatorButton`、`KitopiaWarningFlyoutPresenter`、`KitopiaWarningCard` 和 `KitopiaWarningActionButton`，不要在桌面端重做一份。
+3. **主题变化交给资源。** 用 `DynamicResource` 引用主题画刷和控件主题，不在页面复制色板。新增语义色须先查现有资源，确有缺口时在所属层同时定义明暗两套。共享警告用 `KitopiaWarningIndicatorButton`、`KitopiaWarningFlyoutPresenter`、`KitopiaWarningCard` 和 `KitopiaWarningActionButton`，不要在桌面端重做一份；桌面端紧凑错误浮层复用 `KitopiaErrorFlyoutPresenter`（`Styles/FluentUiStyles.axaml`），保持实底遮挡、`MinWidth`/`MinHeight` 为 0 及内容 `TextBlock` 默认换行。
 4. **保留框架行为。** 使用原生控件的焦点、命令、自动化语义与列表虚拟化。模板保留 `x:DataType`，可见文案走语言资源。共享 UI 不依赖桌面宿主，详见 [架构边界](../../docs/development/architecture.md) 与 [代码约定](../../docs/development/conventions.md)。
 
 ## 8. 交付前检查

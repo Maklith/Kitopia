@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.Utilities;
 using CommunityToolkit.Mvvm.Input;
@@ -428,6 +429,12 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
         {
             Placement = PlacementMode.BottomEdgeAlignedRight
         };
+        if (flyout.FlyoutPresenterTheme is null &&
+            this.TryFindResource("KitopiaErrorFlyoutPresenter", out var theme) &&
+            theme is ControlTheme presenterTheme)
+        {
+            flyout.FlyoutPresenterTheme = presenterTheme;
+        }
         if (_retryFlyoutAnchor is not null && !ReferenceEquals(_retryFlyoutAnchor, anchor))
         {
             flyout.Hide();
@@ -439,6 +446,7 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
             Text = message,
             MaxWidth = 260,
             FontSize = 12,
+            LineHeight = 18,
             TextWrapping = TextWrapping.Wrap
         };
         FlyoutBase.SetAttachedFlyout(anchor, flyout);

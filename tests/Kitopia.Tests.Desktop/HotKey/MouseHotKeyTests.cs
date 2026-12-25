@@ -1790,6 +1790,12 @@ public sealed class MouseHotKeyTests
             Assert.IsTrue(flyout.IsOpen);
             var flyoutText = ((TextBlock)flyout.Content!).Text;
             Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
+            Assert.AreSame(control.FindResource("KitopiaErrorFlyoutPresenter"), flyout.FlyoutPresenterTheme);
+            var retryPresenter = ((TextBlock)flyout.Content!).GetVisualAncestors().OfType<FlyoutPresenter>().Single();
+            Assert.AreEqual(0, retryPresenter.MinWidth);
+            Assert.AreEqual(0, retryPresenter.MinHeight);
+            Assert.IsGreaterThan(0, retryPresenter.Bounds.Height);
+            Assert.IsLessThan(72, retryPresenter.Bounds.Height);
 
             // Disabling closes the flyout.
             control.ToggleHotKey.Execute(null);
@@ -1970,6 +1976,12 @@ public sealed class MouseHotKeyTests
             var contentBlock = (TextBlock)flyout.Content!;
             Assert.AreEqual(280, contentBlock.MaxWidth);
             Assert.AreEqual(Avalonia.Media.TextWrapping.Wrap, contentBlock.TextWrapping);
+            Assert.AreSame(window.FindResource("KitopiaErrorFlyoutPresenter"), flyout.FlyoutPresenterTheme);
+            var presenter = contentBlock.GetVisualAncestors().OfType<FlyoutPresenter>().Single();
+            Assert.AreEqual(0, presenter.MinWidth);
+            Assert.AreEqual(0, presenter.MinHeight);
+            Assert.IsGreaterThan(0, presenter.Bounds.Height);
+            Assert.IsLessThan(72, presenter.Bounds.Height);
             var flyoutText = contentBlock.Text;
             Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
             Assert.AreEqual(flyoutText, window.FindControl<TextBlock>("ValidationMessage")!.Text);
@@ -1989,6 +2001,40 @@ public sealed class MouseHotKeyTests
             Assert.AreNotEqual(flyoutText, missingProcessText);
             Assert.AreEqual(expectedMissingProcess, window.FindControl<TextBlock>("ValidationMessage")!.Text);
             Assert.AreEqual(1, recorder.ModifyCallCount);
+
+            // Unwrapped TextBlock content also wraps within KitopiaErrorFlyoutPresenter without clipping.
+            var unwrappedBlock = new TextBlock { Text = new string('W', 120) };
+            var unwrappedFlyout = new Flyout
+            {
+                Content = unwrappedBlock,
+                FlyoutPresenterTheme = (Avalonia.Styling.ControlTheme)window.FindResource("KitopiaErrorFlyoutPresenter")!
+            };
+            FlyoutBase.SetAttachedFlyout(window, unwrappedFlyout);
+            unwrappedFlyout.ShowAt(window);
+            Dispatcher.UIThread.RunJobs();
+            var unwrappedPresenter = unwrappedBlock.GetVisualAncestors().OfType<FlyoutPresenter>().Single();
+            Assert.AreEqual(Avalonia.Media.TextWrapping.Wrap, unwrappedBlock.TextWrapping);
+            Assert.IsLessThanOrEqualTo(360, unwrappedPresenter.Bounds.Width);
+            Assert.IsGreaterThan(52, unwrappedPresenter.Bounds.Height);
+            unwrappedFlyout.Hide();
+            Dispatcher.UIThread.RunJobs();
+
+            // Plain string content also wraps within KitopiaErrorFlyoutPresenter without clipping.
+            var plainFlyout = new Flyout
+            {
+                Content = new string('W', 120),
+                FlyoutPresenterTheme = (Avalonia.Styling.ControlTheme)window.FindResource("KitopiaErrorFlyoutPresenter")!
+            };
+            FlyoutBase.SetAttachedFlyout(window, plainFlyout);
+            plainFlyout.ShowAt(window);
+            Dispatcher.UIThread.RunJobs();
+            var plainPresenter = (FlyoutPresenter)plainFlyout.Popup.Child!;
+            var plainTextBlock = plainPresenter.GetVisualDescendants().OfType<TextBlock>().Single();
+            Assert.AreEqual(Avalonia.Media.TextWrapping.Wrap, plainTextBlock.TextWrapping);
+            Assert.IsLessThanOrEqualTo(360, plainPresenter.Bounds.Width);
+            Assert.IsGreaterThan(52, plainPresenter.Bounds.Height);
+            plainFlyout.Hide();
+            Dispatcher.UIThread.RunJobs();
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
