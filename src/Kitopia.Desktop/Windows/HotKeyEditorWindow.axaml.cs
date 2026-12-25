@@ -140,6 +140,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         }
         if (_recordOnly)
         {
+            _saveErrorFlyout?.Hide();
             Close(_gesture?.ToString("g", Avalonia.Input.Platform.KeyGestureFormatInfo.Invariant));
             return;
         }

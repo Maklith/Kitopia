@@ -1944,7 +1944,9 @@ public sealed class MouseHotKeyTests
         {
             window.Show();
             Assert.AreEqual("Conflict reason text", window.FindControl<TextBlock>("ValidationMessage")!.Text);
-            window.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var saveButton = window.FindControl<Button>("SaveButton")!;
+            Assert.IsFalse((FlyoutBase.GetAttachedFlyout(saveButton) as Flyout)?.IsOpen == true);
+            saveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsNotNull(recorder.Modified);
             Assert.IsTrue(recorder.Modified.IsEnabled);
         }
@@ -1976,13 +1978,42 @@ public sealed class MouseHotKeyTests
             var flyout = FlyoutBase.GetAttachedFlyout(saveButton) as Flyout;
             Assert.IsNotNull(flyout);
             Assert.IsTrue(flyout.IsOpen);
-            var flyoutText = ((TextBlock)flyout.Content!).Text;
+            Assert.AreEqual(PlacementMode.TopEdgeAlignedRight, flyout.Placement);
+            var contentBlock = (TextBlock)flyout.Content!;
+            Assert.AreEqual(280, contentBlock.MaxWidth);
+            Assert.AreEqual(Avalonia.Media.TextWrapping.Wrap, contentBlock.TextWrapping);
+            var flyoutText = contentBlock.Text;
             Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
             Assert.AreEqual(flyoutText, window.FindControl<TextBlock>("ValidationMessage")!.Text);
+
+            // Missing process names for a scoped hotkey also opens the Flyout.
+            window.FindControl<ComboBox>("ProcessScope")!.SelectedIndex = 1;
+            saveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(flyout.IsOpen);
+            Assert.AreEqual(((TextBlock)flyout.Content!).Text, window.FindControl<TextBlock>("ValidationMessage")!.Text);
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
             Assert.IsFalse(flyout.IsOpen);
+
+            // Unset hotkey also shows the Flyout on Save.
+            var unsetWindow = new HotKeyEditorWindow(new HotKeyModel { Type = HotKeyType.Keyboard, SelectKey = EKey.未设置 });
+            try
+            {
+                unsetWindow.Show();
+                var unsetSave = unsetWindow.FindControl<Button>("SaveButton")!;
+                unsetSave.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                var unsetFlyout = FlyoutBase.GetAttachedFlyout(unsetSave) as Flyout;
+                Assert.IsNotNull(unsetFlyout);
+                Assert.IsTrue(unsetFlyout.IsOpen);
+                Assert.AreEqual(((TextBlock)unsetFlyout.Content!).Text, unsetWindow.FindControl<TextBlock>("ValidationMessage")!.Text);
+                unsetWindow.Close();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(unsetFlyout.IsOpen);
+            }
+            finally { if (unsetWindow.IsVisible) unsetWindow.Close(); }
         }
         finally
         {
