@@ -14,6 +14,7 @@ using Kitopia.Desktop.Features.Indexing;
 using Microsoft.Extensions.DependencyInjection;
 using Pinyin.NET;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
 using Vanara.PInvoke;
 using Vanara.Windows.Shell;
@@ -54,45 +55,55 @@ public static class AppIndexer
                     if (!File.Exists(
                             $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk"))
                     {
-                        var dialog = new DialogContent
+                        _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
                         {
                             Title = Lang.Get("lang.kitopia.kitopia_notice"),
-                            Content =
-                                $"Kitopia即将使用任务计划来创建绕过UAC启动Everything的快捷方式\n需要确认UAC权限\n按下取消则关闭自动启动功能\n路径:{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk",
-                            PrimaryButtonText = Lang.Get("lang.kitopia.ok"),
-                            CloseButtonText = Lang.Get("lang.kitopia.cancel"),
-                            PrimaryAction = () =>
-                            {
-                                Directory.CreateDirectory(AppDomain.CurrentDomain.BaseDirectory + "noUAC");
-                                var tempFileName =
-                                    $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.xml";
-                                var xmlText =
-                                    $"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <Triggers />\n  <Principals>\n    <Principal id=\"Author\">\n      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>HighestAvailable</RunLevel>\n    </Principal>\n  </Principals>\n  <Settings>\n    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>false</AllowHardTerminate>\n    <StartWhenAvailable>false</StartWhenAvailable>\n    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n    <IdleSettings>\n      <StopOnIdleEnd>false</StopOnIdleEnd>\n      <RestartOnIdle>false</RestartOnIdle>\n    </IdleSettings>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <Hidden>false</Hidden>\n    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n    <WakeToRun>false</WakeToRun>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n    <Priority>7</Priority>\n  </Settings>\n  <Actions Context=\"Author\">\n    <Exec>{Environment.NewLine}      <Command>\"{entry.OnlyKey}\"</Command>{Environment.NewLine}      <Arguments>-startup</Arguments>{Environment.NewLine}    </Exec>\n  </Actions>\n</Task>";
-                                File.WriteAllText(tempFileName, xmlText, Encoding.Unicode);
+                            Body = $"Kitopia即将使用任务计划来创建绕过UAC启动Everything的快捷方式\n需要确认UAC权限\n按下取消则关闭自动启动功能\n路径:{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk",
+                            Severity = NotificationSeverity.Warning,
+                            Duration = null,
+                            IsDismissible = false,
+                            Actions =
+                            [
+                                new NotificationAction
+                                {
+                                    Label = Lang.Get("lang.kitopia.ok"),
+                                    IsPrimary = true,
+                                    Callback = () =>
+                                    {
+                                        Directory.CreateDirectory(AppDomain.CurrentDomain.BaseDirectory + "noUAC");
+                                        var tempFileName =
+                                            $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.xml";
+                                        var xmlText =
+                                            $"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <Triggers />\n  <Principals>\n    <Principal id=\"Author\">\n      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>HighestAvailable</RunLevel>\n    </Principal>\n  </Principals>\n  <Settings>\n    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>false</AllowHardTerminate>\n    <StartWhenAvailable>false</StartWhenAvailable>\n    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n    <IdleSettings>\n      <StopOnIdleEnd>false</StopOnIdleEnd>\n      <RestartOnIdle>false</RestartOnIdle>\n    </IdleSettings>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <Hidden>false</Hidden>\n    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n    <WakeToRun>false</WakeToRun>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n    <Priority>7</Priority>\n  </Settings>\n  <Actions Context=\"Author\">\n    <Exec>{Environment.NewLine}      <Command>\"{entry.OnlyKey}\"</Command>{Environment.NewLine}      <Arguments>-startup</Arguments>{Environment.NewLine}    </Exec>\n  </Actions>\n</Task>";
+                                        File.WriteAllText(tempFileName, xmlText, Encoding.Unicode);
 
-                                ServiceManager.Services.GetService<IDesktopShell>()!.RunAsAdmin("schtasks.exe",
-                                    $"/create /tn \"{程序名称}\" /xml \"{tempFileName}\"");
-                                var shellLink = ShellLink.Create(
-                                    $"{AppDomain.CurrentDomain.BaseDirectory}noUAC\\{程序名称}.lnk",
-                                    "schtasks.exe", null, null, $"/run /tn \"{程序名称}\"");
-                                shellLink.IconLocation = new IconLocation(entry.OnlyKey, 0);
+                                        ServiceManager.Services.GetService<IDesktopShell>()!.RunAsAdmin("schtasks.exe",
+                                            $"/create /tn \"{程序名称}\" /xml \"{tempFileName}\"");
+                                        var shellLink = ShellLink.Create(
+                                            $"{AppDomain.CurrentDomain.BaseDirectory}noUAC\\{程序名称}.lnk",
+                                            "schtasks.exe", null, null, $"/run /tn \"{程序名称}\"");
+                                        shellLink.IconLocation = new IconLocation(entry.OnlyKey, 0);
 
-                                Thread.Sleep(200);
-                                File.Delete(tempFileName);
-                                Logger.Debug("创建Everything的noUAC任务计划完成");
-                                ServiceManager.Services.GetService<IDesktopShell>()!.Open(
-                                    $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk");
-                                action.Invoke();
-                            },
-                            CloseAction = () =>
-                            {
-                                Logger.Debug("关闭自动启动Everything功能");
-                                ConfigManger.Config.autoStartEverything = false;
-                                ConfigManger.Save();
-                            }
-                        };
-                        ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                            dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
+                                        Thread.Sleep(200);
+                                        File.Delete(tempFileName);
+                                        Logger.Debug("创建Everything的noUAC任务计划完成");
+                                        ServiceManager.Services.GetService<IDesktopShell>()!.Open(
+                                            $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk");
+                                        action.Invoke();
+                                    }
+                                },
+                                new NotificationAction
+                                {
+                                    Label = Lang.Get("lang.kitopia.cancel"),
+                                    Callback = () =>
+                                    {
+                                        Logger.Debug("关闭自动启动Everything功能");
+                                        ConfigManger.Config.autoStartEverything = false;
+                                        ConfigManger.Save();
+                                    }
+                                }
+                            ]
+                        });
                     }
                     else
 
@@ -173,46 +184,56 @@ public static class AppIndexer
             foreach (var s in ErrorLnkList) c.AppendLine(s);
 
             Logger.Debug(c.ToString());
-            var dialog = new DialogContent
+            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
             {
                 Title = Lang.Get("lang.kitopia.kitopia_suggestion"),
-                Content = c.ToString(),
-                PrimaryButtonText = Lang.Get("lang.kitopia.ok"),
-                SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-                PrimaryAction = () =>
-                {
-                    foreach (var s in ErrorLnkList)
+                Body = c.ToString(),
+                Severity = NotificationSeverity.Warning,
+                Duration = null,
+                Actions =
+                [
+                    new NotificationAction
                     {
-                        Logger.Debug($"删除无效快捷方式:{s}");
-                        try
+                        Label = Lang.Get("lang.kitopia.ok"),
+                        IsPrimary = true,
+                        Callback = () =>
                         {
-                            File.Delete(s);
+                            foreach (var s in ErrorLnkList)
+                            {
+                                Logger.Debug($"删除无效快捷方式:{s}");
+                                try
+                                {
+                                    File.Delete(s);
+                                }
+                                catch (Exception)
+                                {
+                                    Logger.Debug($"添加无效快捷方式记录:{s}");
+                                    ConfigManger.Config.errorLnk.Add(s);
+                                    ConfigManger.Save();
+                                }
+                            }
+
+                            ErrorLnkList.Clear();
                         }
-                        catch (Exception)
+                    },
+                    new NotificationAction
+                    {
+                        Label = Lang.Get("lang.kitopia.cancel"),
+                        Callback = () =>
                         {
-                            Logger.Debug($"添加无效快捷方式记录:{s}");
-                            ConfigManger.Config.errorLnk.Add(s);
-                            ConfigManger.Save();
+                            foreach (var s in ErrorLnkList)
+                            {
+                                Logger.Debug($"添加无效快捷方式记录:{s}");
+                                ConfigManger.Config.errorLnk.Add(s);
+                                ConfigManger.Save();
+                            }
+
+                            Logger.Debug("取消删除无效快捷方式");
+                            ErrorLnkList.Clear();
                         }
                     }
-
-                    ErrorLnkList.Clear();
-                },
-                SecondaryAction = () =>
-                {
-                    foreach (var s in ErrorLnkList)
-                    {
-                        Logger.Debug($"添加无效快捷方式记录:{s}");
-                        ConfigManger.Config.errorLnk.Add(s);
-                        ConfigManger.Save();
-                    }
-
-                    Logger.Debug("取消删除无效快捷方式");
-                    ErrorLnkList.Clear();
-                }
-            };
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
+                ]
+            });
         }
     }
 

@@ -11,7 +11,9 @@ using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
 using Kitopia.Feature.Localization;
+using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Features.ViewModel.Pages;
 
@@ -20,7 +22,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     private readonly IIndexService _indexService;
     private readonly IIndexMaintenanceService _maintenanceService;
     private readonly INavigationService _navigationService;
-    private readonly IToastService _toastService;
+    private readonly INotificationService _notifications;
     private IndexStatusSnapshot? _pendingStatus;
     private CancellationTokenSource? _operationCancellation;
     private string? _preparingOperation;
@@ -31,12 +33,12 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] private IndexStatusSnapshot _status;
 
     public IndexStatusPageViewModel(IIndexService indexService, IIndexMaintenanceService maintenanceService,
-        INavigationService navigationService, IToastService toastService)
+        INavigationService navigationService, INotificationService notifications)
     {
         _indexService = indexService;
         _maintenanceService = maintenanceService;
         _navigationService = navigationService;
-        _toastService = toastService;
+        _notifications = notifications;
         Status = indexService.GetStatus();
         indexService.StatusChanged += OnIndexStatusChanged;
         Lang.Current.PropertyChanged += OnLanguageChanged;
@@ -131,15 +133,48 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanResetAndRebuild))]
     private void ConfirmResetAndRebuild()
     {
-        var dialog = new DialogContent
+        var title = Lang.Get("lang.kitopia.reset_the_file_index");
+        var body = Lang.Get("lang.kitopia.remove_the_index_embeddings_and_fingerprints_then_rescan_your_files_and_indexing_settings_will_be_kept");
+        var confirmLabel = Lang.Get("lang.kitopia.reset_and_rebuild");
+        var cancelLabel = Lang.Get("lang.kitopia.cancel");
+        var foreground = ServiceManager.Services?.GetService<IWindowTool>()?.GetForegroundWindow();
+        if (foreground is not null && ServiceManager.Services?.GetService<IPromptService>() is { } prompt)
         {
-            Title = Lang.Get("lang.kitopia.reset_the_file_index"),
-            Content = Lang.Get("lang.kitopia.remove_the_index_embeddings_and_fingerprints_then_rescan_your_files_and_indexing_settings_will_be_kept"),
-            PrimaryButtonText = Lang.Get("lang.kitopia.reset_and_rebuild"),
-            SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-            PrimaryAction = async () => await ResetAndRebuildAsync()
-        };
-        _ = _toastService.Show(dialog.ToToastRequest(NotificationType.Warning));
+            _ = ConfirmResetAndRebuildAsync(prompt, foreground, title, body, confirmLabel, cancelLabel);
+            return;
+        }
+        _ = _notifications.NotifyAsync(new PluginCore.Notifications.NotificationMessage
+        {
+            Title = title,
+            Body = body,
+            Severity = PluginCore.Notifications.NotificationSeverity.Warning,
+            Duration = null,
+            Actions =
+            [
+                new PluginCore.Notifications.NotificationAction
+                {
+                    Label = confirmLabel,
+                    IsPrimary = true,
+                    Callback = () => _ = ResetAndRebuildAsync()
+                },
+                new PluginCore.Notifications.NotificationAction { Label = cancelLabel }
+            ]
+        });
+    }
+
+    private async Task ConfirmResetAndRebuildAsync(IPromptService prompt, Avalonia.Controls.Window owner,
+        string title, string body, string confirmLabel, string cancelLabel)
+    {
+        if (await prompt.ConfirmAsync(owner, new ConfirmationRequest
+            {
+                Title = title,
+                Body = body,
+                ConfirmLabel = confirmLabel,
+                CancelLabel = cancelLabel
+            }))
+        {
+            await ResetAndRebuildAsync();
+        }
     }
 
     private bool CanToggleIndexing() => !IsIndexingActive || Status.IsRebuilding;
@@ -204,7 +239,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
         catch (Exception exception)
         {
             _operationError = exception.Message;
-            _ = _toastService.Show(Lang.Get("lang.kitopia.indexing_failed"), exception.Message, NotificationType.Error);
+            _ = _notifications.NotifyAsync(Lang.Get("lang.kitopia.indexing_failed"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
         }
         finally
         {

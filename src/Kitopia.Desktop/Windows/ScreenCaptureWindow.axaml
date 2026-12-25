@@ -15,6 +15,12 @@
         Title="ScreenCaptureWindow">
 
     <Canvas RenderTransformOrigin="0%,0%">
+        <Grid ZIndex="50"
+              Width="{Binding $parent[Canvas].Bounds.Width}">
+            <controls1:WindowFeedbackHost x:Name="WindowFeedbackHost"
+                                          HorizontalAlignment="Center"
+                                          MaxWidth="520" />
+        </Grid>
 
         <Image Name="Image" Width="{Binding $parent[Canvas].Bounds.Width}" Stretch="Fill"
                Height="{Binding $parent[Canvas].Bounds.Height}" />

@@ -236,8 +236,8 @@ public class NodeInputDataTemplateSelector : IDataTemplate
             }
             catch (Exception error)
             {
-                _ = ServiceManager.Services?.GetService<IToastService>()?.Show("Kitopia",
-                    Lang.Format("lang.kitopia.nodes.picker_error", error.Message), NotificationType.Error);
+                _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync("Kitopia",
+                    Lang.Format("lang.kitopia.nodes.picker_error", error.Message), PluginCore.Notifications.NotificationSeverity.Error);
             }
             finally
             {

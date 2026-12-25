@@ -29,10 +29,10 @@ public sealed class FeatureInfo
         }
         catch (Exception exception)
         {
-            _ = ServiceManager.Services?.GetService<IToastService>()?.Show(
+            _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(
                 Lang.Get("lang.kitopia.action_failed"),
                 exception.InnerException?.Message ?? exception.Message,
-                NotificationType.Error);
+                PluginCore.Notifications.NotificationSeverity.Error);
         }
     }
 }

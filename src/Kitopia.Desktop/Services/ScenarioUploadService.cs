@@ -18,11 +18,12 @@ using Kitopia.Desktop.Features.Utils;
 
 
 using PluginCore;
+using PluginCore.Notifications;
 using Ursa.Controls;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed partial class ScenarioUploadService(IToastService toastService, IAccountService accountService)
+public sealed partial class ScenarioUploadService(INotificationService notifications, IAccountService accountService)
     : ObservableObject, IScenarioUploadService, IDialogContext
 {
     private CustomScenario? _scenario;
@@ -205,10 +206,11 @@ public sealed partial class ScenarioUploadService(IToastService toastService, IA
             }
             IsBusy = false;
             Close();
-            await toastService.Show(
+            await notifications.NotifyAsync(
                 IsInformationEdit ? Lang.Get("lang.kitopia.scenario_information_saved") : Lang.Get("lang.kitopia.scenario_version_uploaded"),
                 IsInformationEdit ? (IsPublic ? Lang.Get("lang.kitopia.public_information_submitted_for_review") : Lang.Get("lang.kitopia.scenario_information_saved_privately")) :
-                    $"{result.Name} · v{result.LatestReleaseVersion}\n{(result.LatestReleaseStatus == 3 ? Lang.Get("lang.kitopia.submitted_for_review") : Lang.Get("lang.kitopia.saved_as_a_private_version"))}");
+                    $"{result.Name} · v{result.LatestReleaseVersion}\n{(result.LatestReleaseStatus == 3 ? Lang.Get("lang.kitopia.submitted_for_review") : Lang.Get("lang.kitopia.saved_as_a_private_version"))}",
+                NotificationSeverity.Success);
         }
         catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {

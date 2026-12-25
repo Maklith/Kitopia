@@ -165,7 +165,7 @@ public sealed class SettingPageVisibilityTests
                 Width = width, Height = 840,
                 RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light
             };
-            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
+            using var services = new ServiceCollection().AddSingleton<IPromptService, DesktopPromptService>()
                 .BuildServiceProvider();
             try
             {
@@ -209,18 +209,18 @@ public sealed class SettingPageVisibilityTests
                 Assert.IsNull(rotate.Command);
                 rotate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
-                var toast = window.GetVisualDescendants().OfType<ToastDialogContent>().Single();
-                var prompt = (ToastDialogContentViewModel)toast.DataContext!;
-                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.rotate_warning"), prompt.Text);
-                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.regenerate"), prompt.Actions.Single(a => a.IsPrimary).Text);
-                prompt.Actions.Single(a => a.Text == Lang.Get("lang.kitopia.cancel")).Command.Execute(null);
+                var dialog = window.GetVisualDescendants().OfType<ModalPromptContent>().Single();
+                var prompt = (ModalPromptViewModel)dialog.DataContext!;
+                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.rotate_warning"), prompt.Body);
+                Assert.AreEqual(Lang.Get("lang.kitopia.mcp.regenerate"), prompt.Actions.Single(a => a.IsPrimary).Label);
+                prompt.Actions.Single(a => a.Label == Lang.Get("lang.kitopia.cancel")).Command.Execute(null);
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.IsFalse(window.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+                Assert.IsFalse(window.GetVisualDescendants().OfType<ModalPromptContent>().Any());
                 Assert.IsNull(model.RegenerateCommand.ExecutionTask);
                 rotate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
-                toast = window.GetVisualDescendants().OfType<ToastDialogContent>().Single();
-                ((ToastDialogContentViewModel)toast.DataContext!).Actions.Single(a => a.IsPrimary).Command.Execute(null);
+                dialog = window.GetVisualDescendants().OfType<ModalPromptContent>().Single();
+                ((ModalPromptViewModel)dialog.DataContext!).Actions.Single(a => a.IsPrimary).Command.Execute(null);
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 // The detached test config cannot rotate the real token.
                 Assert.IsNotNull(model.RegenerateCommand.ExecutionTask);

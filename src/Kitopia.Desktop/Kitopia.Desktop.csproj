@@ -88,10 +88,6 @@
         <PackageReference Include="SharpHook" Version="7.1.2" Condition="'$(OS)' == 'Windows_NT'" />
     </ItemGroup>
     <ItemGroup>
-        <Compile Update="Windows\DialogWindow.axaml.cs">
-            <DependentUpon>Dialog.axaml</DependentUpon>
-            <SubType>Code</SubType>
-        </Compile>
         <Compile Update="Windows\MainWindow.axaml.cs">
             <DependentUpon>MainWindow.axaml</DependentUpon>
             <SubType>Code</SubType>
@@ -111,10 +107,6 @@
         <Compile Update="Controls\Capture\CaptureToolBase.cs">
             <DependentUpon>CaptureToolBase.axaml</DependentUpon>
         </Compile>
-        <Compile Update="Controls\DialogOvercover.axaml.cs">
-            <DependentUpon>DialogWindow.axaml</DependentUpon>
-            <SubType>Code</SubType>
-        </Compile>
         <Compile Update="Pages\OnnxModelManagerPage.axaml.cs">
             <DependentUpon>OnnxModelManagerPage.axaml</DependentUpon>
             <SubType>Code</SubType>
@@ -133,8 +125,8 @@
         <Compile Update="Windows\LongScreenshotProgressWindow.axaml.cs">
           <DependentUpon>LongScreenshotProgressWindow.axaml</DependentUpon>
         </Compile>
-        <Compile Update="Services\ToastShowWindow.axaml.cs">
-          <DependentUpon>ToastShowWindow.axaml</DependentUpon>
+        <Compile Update="Services\DesktopNotificationWindow.axaml.cs">
+          <DependentUpon>DesktopNotificationWindow.axaml</DependentUpon>
           <SubType>Code</SubType>
         </Compile>
         <Compile Update="Ocr\OcrResultShowWindow.axaml.cs">

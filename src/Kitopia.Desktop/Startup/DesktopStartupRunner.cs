@@ -26,6 +26,7 @@ using Kitopia.Feature.DeviceCommunication;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
 using SharedMessageAppService = Kitopia.Feature.DeviceCommunication.Application.IMessageAppService;
 
@@ -115,8 +116,8 @@ internal sealed class DesktopStartupRunner
             return;
 
         var hotKeys = services.GetRequiredService<IHotKetImpl>();
-        var toast = services.GetService<IToastService>();
-        if (toast is null)
+        var notifications = services.GetService<INotificationService>();
+        if (notifications is null)
             return;
 
         var separator = Lang.Get("lang.kitopia.hotkey_list_separator");
@@ -126,11 +127,11 @@ internal sealed class DesktopStartupRunner
         var singleReason = isSingle
             ? HotKeyDisplay.FailureReason(hotKeys.GetStatus(singleUuid), hotKeys, Converter.HotKeySignNameToStringCtr.FormatFriendlyName)
             : string.Empty;
-        var actions = new List<ToastAction>
+        var actions = new List<NotificationAction>
         {
             new()
             {
-                Text = isSingle
+                Label = isSingle
                     ? Lang.Get("lang.kitopia.set_again")
                     : Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"),
                 IsPrimary = true,
@@ -148,9 +149,9 @@ internal sealed class DesktopStartupRunner
         };
         if (isSingle)
         {
-            actions.Add(new ToastAction
+            actions.Add(new NotificationAction
             {
-                Text = Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"),
+                Label = Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"),
                 Callback = () =>
                 {
                     var navigation = services.GetRequiredService<INavigationService>();
@@ -161,9 +162,9 @@ internal sealed class DesktopStartupRunner
         }
         else
         {
-            actions.Add(new ToastAction
+            actions.Add(new NotificationAction
             {
-                Text = Lang.Get("lang.kitopia.close"),
+                Label = Lang.Get("lang.kitopia.close"),
                 Callback = () => { }
             });
         }
@@ -172,16 +173,16 @@ internal sealed class DesktopStartupRunner
             ? Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")
             : $"{singleReason}\n{Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")}";
 
-        _ = toast.Show(new ToastRequest
+        _ = notifications.NotifyAsync(new NotificationMessage
         {
-            Header = isSingle
+            Title = isSingle
                 ? Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", names)
                 : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", issues.Count),
-            Text = isSingle
+            Body = isSingle
                 ? singleBody
                 : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_body", issues.Count, names),
-            NotificationType = Avalonia.Controls.Notifications.NotificationType.Warning,
-            AutoCloseDelay = null,
+            Severity = NotificationSeverity.Warning,
+            Duration = null,
             Actions = actions
         });
     }
@@ -258,8 +259,8 @@ internal sealed class DesktopStartupRunner
                         ConfigManger.Config.preferEarlyStartup,
                         allowElevation: false))
                 {
-                    _ = services.GetRequiredService<IToastService>()
-                        .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"));
+                    _ = services.GetRequiredService<INotificationService>()
+                        .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"), NotificationSeverity.Warning);
                 }
             }
             catch (Exception exception)
@@ -272,7 +273,7 @@ internal sealed class DesktopStartupRunner
     private void InitializeCoreInfrastructure()
     {
         CleanupExpiredLogFiles();
-        services.GetRequiredService<IToastService>().Init();
+        services.GetRequiredService<INotificationLifecycle>().Initialize();
 
         services.GetRequiredService<IHotKetImpl>().Init();
         RegisterHotKeyIssueListener();
@@ -347,8 +348,8 @@ internal sealed class DesktopStartupRunner
                 ConfigManger.Config.preferEarlyStartup,
                 allowElevation: false))
         {
-            _ = services.GetRequiredService<IToastService>()
-                .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"));
+            _ = services.GetRequiredService<INotificationService>()
+                .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"), NotificationSeverity.Warning);
         }
 
         _ = ShowPendingReleaseNotesIfUpdatedAsync();

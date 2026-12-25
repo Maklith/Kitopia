@@ -107,8 +107,15 @@ public sealed class AccountService : IAccountService
 
         if (showToast && !string.IsNullOrWhiteSpace(toastTitle))
         {
-            var toastService = ServiceManager.Services?.GetService<IToastService>();
-            toastService?.Show(toastTitle, toastMessage ?? string.Empty, toastType);
+            var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
+            var severity = toastType switch
+            {
+                NotificationType.Success => PluginCore.Notifications.NotificationSeverity.Success,
+                NotificationType.Warning => PluginCore.Notifications.NotificationSeverity.Warning,
+                NotificationType.Error => PluginCore.Notifications.NotificationSeverity.Error,
+                _ => PluginCore.Notifications.NotificationSeverity.Info
+            };
+            notifications?.NotifyAsync(toastTitle, toastMessage ?? string.Empty, severity);
         }
     }
 
@@ -136,8 +143,8 @@ public sealed class AccountService : IAccountService
 
                 if (!isSilent)
                 {
-                    var toastService = ServiceManager.Services?.GetService<IToastService>();
-                    toastService?.Show(Lang.Get("lang.kitopia.signed_in_successfully"), Lang.Format("lang.kitopia.messages.welcome_back_value", result.User.DisplayName), NotificationType.Success);
+                    var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.signed_in_successfully"), Lang.Format("lang.kitopia.messages.welcome_back_value", result.User.DisplayName), PluginCore.Notifications.NotificationSeverity.Success);
                 }
 
                 Logger.Information("用户登录成功: {UserName} ({DisplayName})", result.User.UserName, result.User.DisplayName);
@@ -171,8 +178,8 @@ public sealed class AccountService : IAccountService
 
                 if (!isSilent)
                 {
-                    var toastService = ServiceManager.Services?.GetService<IToastService>();
-                    toastService?.Show(Lang.Get("lang.kitopia.no_network_connection"), Lang.Get("lang.kitopia.cannot_reach_the_authentication_server_offline_sign_in_has_been_preserved"), NotificationType.Warning);
+                    var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.no_network_connection"), Lang.Get("lang.kitopia.cannot_reach_the_authentication_server_offline_sign_in_has_been_preserved"), PluginCore.Notifications.NotificationSeverity.Warning);
                 }
 
                 Logger.Warning("用户网络未连接，已保留本地登录凭证与离线状态");
@@ -189,8 +196,8 @@ public sealed class AccountService : IAccountService
             Logger.Error(ex, "登录验证过程中发生异常");
             if (!isSilent)
             {
-                var toastService = ServiceManager.Services?.GetService<IToastService>();
-                toastService?.Show(Lang.Get("lang.kitopia.sign_in_failed"), Lang.Format("lang.kitopia.messages.sign_in_error_value", ex.Message), NotificationType.Error);
+                var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
+                notifications?.NotifyAsync(Lang.Get("lang.kitopia.sign_in_failed"), Lang.Format("lang.kitopia.messages.sign_in_error_value", ex.Message), PluginCore.Notifications.NotificationSeverity.Error);
             }
             return false;
         }
@@ -313,8 +320,8 @@ public sealed class AccountService : IAccountService
         catch (Exception ex)
         {
             Logger.Error(ex, "打开默认浏览器失败: {Url}", authUrl);
-            var toastService = ServiceManager.Services?.GetService<IToastService>();
-            toastService?.Show(Lang.Get("lang.kitopia.unable_to_open_browser"), Lang.Format("lang.kitopia.messages.open_this_url_value", authUrl), NotificationType.Warning);
+            var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
+            notifications?.NotifyAsync(Lang.Get("lang.kitopia.unable_to_open_browser"), Lang.Format("lang.kitopia.messages.open_this_url_value", authUrl), PluginCore.Notifications.NotificationSeverity.Warning);
         }
     }
 

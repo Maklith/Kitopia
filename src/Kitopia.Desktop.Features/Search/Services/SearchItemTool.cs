@@ -71,8 +71,9 @@ public class SearchItemTool : ISearchItemTool
                         {
                             var remove = searchViewItem.ItemDisplayName.Remove(0, 1);
                             ServiceManager.Services.GetService<IClipboardService>()!.SetText(remove);
-                            ServiceManager.Services.GetService<IToastService>()!.Show("Kitopia",
-                                Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", remove));
+                            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()!.NotifyAsync("Kitopia",
+                                Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", remove),
+                                PluginCore.Notifications.NotificationSeverity.Success);
                         });
                         thread.SetApartmentState(ApartmentState.STA);
                         thread.Start();

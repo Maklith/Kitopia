@@ -1,20 +1,12 @@
 using System;
 using System.Threading.Tasks;
-using Avalonia.Controls.Notifications;
 using Kitopia.Feature.DeviceCommunication.Application;
-using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed class DesktopChatNotificationSink : IChatNotificationSink
+public sealed class DesktopChatNotificationSink(INotificationService notifications) : IChatNotificationSink
 {
-    private readonly IToastService _toastService;
-
-    public DesktopChatNotificationSink(IToastService toastService)
-    {
-        _toastService = toastService;
-    }
-
     public bool IncomingMessagesHandledExternally => true;
 
     public Task ShowAsync(
@@ -23,18 +15,18 @@ public sealed class DesktopChatNotificationSink : IChatNotificationSink
         ChatNotificationKind kind = ChatNotificationKind.Information,
         bool persistent = false)
     {
-        return _toastService.Show(new ToastRequest
+        return notifications.NotifyAsync(new NotificationMessage
         {
-            Header = header,
-            Text = text,
-            NotificationType = kind switch
+            Title = header,
+            Body = text,
+            Severity = kind switch
             {
-                ChatNotificationKind.Success => NotificationType.Success,
-                ChatNotificationKind.Warning => NotificationType.Warning,
-                ChatNotificationKind.Error => NotificationType.Error,
-                _ => NotificationType.Information
+                ChatNotificationKind.Success => NotificationSeverity.Success,
+                ChatNotificationKind.Warning => NotificationSeverity.Warning,
+                ChatNotificationKind.Error => NotificationSeverity.Error,
+                _ => NotificationSeverity.Info
             },
-            AutoCloseDelay = persistent ? null : TimeSpan.FromSeconds(5)
+            Duration = persistent ? null : TimeSpan.FromSeconds(5)
         });
     }
 }

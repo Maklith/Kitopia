@@ -20,7 +20,7 @@ public sealed class ScenarioTriggerContextTests
     {
         var previous = ServiceManager.Services;
         using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
-            .AddSingleton(DispatchProxy.Create<IToastService, TriggerServices>()).BuildServiceProvider();
+            .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, TriggerServices>()).BuildServiceProvider();
         ServiceManager.Services = services;
         try
         {
@@ -120,7 +120,7 @@ public sealed class ScenarioTriggerContextTests
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
-            nameof(IToastService.Show) => Task.CompletedTask,
+            nameof(PluginCore.Notifications.INotificationService.NotifyAsync) => Task.CompletedTask,
             nameof(IDesktopControl.GetForegroundWindow) => (nint)42,
             nameof(IDesktopControl.GetMousePosition) => new System.Drawing.Point(-200, 123),
             _ => throw new NotSupportedException(targetMethod?.Name)

@@ -8,6 +8,7 @@ using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Windows;
 
@@ -29,13 +30,13 @@ public partial class LanFileShareWindow : Window, ILanFileShareWindow
         {
             var deviceDiscoveryService = ServiceManager.Services.GetService<IDeviceDiscoveryService>();
             var messageAppService = ServiceManager.Services.GetService<IMessageAppService>();
-            var toastService = ServiceManager.Services.GetService<IToastService>();
-            if (deviceDiscoveryService is null || messageAppService is null || toastService is null)
+            var notifications = ServiceManager.Services.GetService<INotificationService>();
+            if (deviceDiscoveryService is null || messageAppService is null || notifications is null)
             {
                 return;
             }
 
-            vm = new LanFileShareWindowViewModel(deviceDiscoveryService, messageAppService, toastService);
+            vm = new LanFileShareWindowViewModel(deviceDiscoveryService, messageAppService, notifications);
             DataContext = vm;
         }
 

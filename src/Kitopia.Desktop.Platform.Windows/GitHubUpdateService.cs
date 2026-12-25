@@ -61,8 +61,8 @@ public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager?
         catch (Exception ex)
         {
             Logger.Error(ex, "Error checking for updates");
-            _ = ServiceManager.Services.GetRequiredService<IToastService>().Show(Lang.Get("lang.kitopia.update"),
-                Lang.Format("lang.kitopia.messages.update_check_failed_value", ex.Message), NotificationType.Error);
+            _ = ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(Lang.Get("lang.kitopia.update"),
+                Lang.Format("lang.kitopia.messages.update_check_failed_value", ex.Message), PluginCore.Notifications.NotificationSeverity.Error);
             return (false, null);
         }
     }

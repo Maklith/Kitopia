@@ -8,27 +8,27 @@ using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
-public partial class ToastShowWindow : Window
+public partial class DesktopNotificationWindow : Window
 {
     private readonly DispatcherTimer _regionSyncTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
 
-    public ToastShowWindow()
+    public DesktopNotificationWindow()
     {
         InitializeComponent();
-        _regionSyncTimer.Tick += (_, _) => UpdateWindowRegionToToastCards();
+        _regionSyncTimer.Tick += (_, _) => UpdateWindowRegionToCards();
 
         Opened += (_, _) =>
         {
             Reposition();
             ScrollToLatest();
-            UpdateWindowRegionToToastCards();
+            UpdateWindowRegionToCards();
         };
         SizeChanged += (_, _) =>
         {
             if (IsVisible)
             {
                 Reposition();
-                UpdateWindowRegionToToastCards();
+                UpdateWindowRegionToCards();
             }
         };
     }
@@ -55,15 +55,12 @@ public partial class ToastShowWindow : Window
         var maxX = Math.Max(minX, workingArea.Right - width - margin);
         var maxY = Math.Max(minY, workingArea.Bottom - height - margin);
 
-        targetX = Math.Clamp(targetX, minX, maxX);
-        targetY = Math.Clamp(targetY, minY, maxY);
-
-        Position = new PixelPoint(targetX, targetY);
+        Position = new PixelPoint(Math.Clamp(targetX, minX, maxX), Math.Clamp(targetY, minY, maxY));
     }
 
     public void ScrollToLatest()
     {
-        Dispatcher.UIThread.Post(() => { ToastScrollViewer.ScrollToEnd(); }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => NotificationScrollViewer.ScrollToEnd(), DispatcherPriority.Background);
     }
 
     protected override void IsVisibleChanged(AvaloniaPropertyChangedEventArgs e)
@@ -74,7 +71,7 @@ public partial class ToastShowWindow : Window
             _regionSyncTimer.Start();
             Reposition();
             ScrollToLatest();
-            UpdateWindowRegionToToastCards();
+            UpdateWindowRegionToCards();
         }
         else
         {
@@ -88,7 +85,7 @@ public partial class ToastShowWindow : Window
         base.OnClosed(e);
     }
 
-    private void UpdateWindowRegionToToastCards()
+    private void UpdateWindowRegionToCards()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -109,7 +106,7 @@ public partial class ToastShowWindow : Window
         {
             var cards = this.GetVisualDescendants()
                 .OfType<Control>()
-                .Where(control => control.Classes.Contains("toast-card")
+                .Where(control => control.Classes.Contains("notification-card")
                                   && control is { IsVisible: true, Bounds: { Width: > 0, Height: > 0 } });
 
             foreach (var card in cards)
@@ -130,7 +127,10 @@ public partial class ToastShowWindow : Window
                 Gdi32.DeleteObject(cardRegion);
             }
 
-            User32.SetWindowRgn(hwnd.Value, unionRegion, true);
+            if (User32.SetWindowRgn(hwnd.Value, unionRegion, true) == 0)
+            {
+                Gdi32.DeleteObject(unionRegion);
+            }
         }
         catch
         {
@@ -138,5 +138,4 @@ public partial class ToastShowWindow : Window
             throw;
         }
     }
-
 }

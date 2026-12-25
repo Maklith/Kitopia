@@ -226,7 +226,7 @@ public partial class OcrResultShowWindow : UrsaWindow
 
         this.Clipboard.SetTextAsync(sb.ToString());
         ClearAllSelected();
-        Kitopia.IToastService.Show(Lang.Get("lang.kitopiaex.copied"), sb.ToString());
+        _ = Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.copied"), sb.ToString(), PluginCore.Notifications.NotificationSeverity.Success);
     }
 
     private void InputElement_OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)

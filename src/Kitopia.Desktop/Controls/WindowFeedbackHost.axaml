@@ -1,0 +1,136 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:services="clr-namespace:Kitopia.Desktop.Services"
+             x:Class="Kitopia.Desktop.Controls.WindowFeedbackHost"
+             x:DataType="controls:WindowFeedbackHost"
+             IsHitTestVisible="False"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Top"
+             ClipToBounds="False">
+    <UserControl.Styles>
+        <Style Selector="Border.feedback-banner">
+            <Setter Property="Background" Value="{DynamicResource KitopiaToastBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardBoxShadow}" />
+            <Setter Property="IsHitTestVisible" Value="True" />
+        </Style>
+        <Style Selector="Border.feedback-banner.info PathIcon.severity-icon">
+            <Setter Property="Foreground" Value="{DynamicResource NotificationCardInformationIconForeground}" />
+            <Setter Property="Data" Value="{DynamicResource NotificationCardInformationIconPathData}" />
+        </Style>
+        <Style Selector="Border.feedback-banner.success PathIcon.severity-icon">
+            <Setter Property="Foreground" Value="{DynamicResource NotificationCardSuccessIconForeground}" />
+            <Setter Property="Data" Value="{DynamicResource NotificationCardSuccessIconPathData}" />
+        </Style>
+        <Style Selector="Border.feedback-banner.warning">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeWarningBorder}" />
+        </Style>
+        <Style Selector="Border.feedback-banner.warning PathIcon.severity-icon">
+            <Setter Property="Foreground" Value="{DynamicResource NotificationCardWarningIconForeground}" />
+            <Setter Property="Data" Value="{DynamicResource NotificationCardWarningIconPathData}" />
+        </Style>
+        <Style Selector="Border.feedback-banner.error">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        </Style>
+        <Style Selector="Border.feedback-banner.error PathIcon.severity-icon">
+            <Setter Property="Foreground" Value="{DynamicResource NotificationCardErrorIconForeground}" />
+            <Setter Property="Data" Value="{DynamicResource NotificationCardErrorIconPathData}" />
+        </Style>
+        <Style Selector="Button.feedback-action">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+        <Style Selector="Button.feedback-action.primary">
+            <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+    </UserControl.Styles>
+
+    <ItemsControl x:Name="BannerItemsControl" Margin="12,10,12,0" IsHitTestVisible="True">
+        <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+                <StackPanel Spacing="8" />
+            </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="services:NotificationItemViewModel">
+                <Border Classes="feedback-banner"
+                        Classes.info="{Binding IsInfo}"
+                        Classes.success="{Binding IsSuccess}"
+                        Classes.warning="{Binding IsWarning}"
+                        Classes.error="{Binding IsError}"
+                        PointerPressed="OnBannerPointerPressed">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <PathIcon Classes="severity-icon"
+                                  Grid.Column="0"
+                                  Width="16"
+                                  Height="16"
+                                  Margin="0,2,0,0"
+                                  VerticalAlignment="Top" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Title}"
+                                       IsVisible="{Binding HasTitle}"
+                                       Foreground="{DynamicResource SemiColorText0}"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Body}"
+                                       IsVisible="{Binding HasBody}"
+                                       Foreground="{DynamicResource SemiColorText1}"
+                                       FontSize="12"
+                                       LineHeight="17"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ItemsControl Grid.Column="2"
+                                      ItemsSource="{Binding Actions}"
+                                      IsVisible="{Binding HasActions}"
+                                      VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="services:NotificationActionViewModel">
+                                    <Button Content="{Binding Label}"
+                                            Command="{Binding Command}"
+                                            Classes="feedback-action"
+                                            Classes.primary="{Binding IsPrimary}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Grid.Column="3"
+                                Command="{Binding DismissCommand}"
+                                IsVisible="{Binding IsDismissible}"
+                                Width="24"
+                                Height="24"
+                                Padding="0"
+                                CornerRadius="4"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                VerticalAlignment="Top"
+                                ToolTip.Tip="{DynamicResource 'lang.kitopia.close'}">
+                            <controls:FontIcon FontSize="10"
+                                               Glyph="&#xf36a;"
+                                               Foreground="{DynamicResource SemiColorText2}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>

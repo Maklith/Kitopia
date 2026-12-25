@@ -70,15 +70,35 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     private async Task UploadScenario(Scenario scenario)
     {
         var account = ServiceManager.Services.GetRequiredService<IAccountService>();
-        var toast = ServiceManager.Services.GetRequiredService<IToastService>();
         var dialogWindow = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
         if (!account.IsLoggedIn)
         {
-            await toast.Show(new ToastRequest
+            var signInAction = new PluginCore.Notifications.NotificationAction
             {
-                Header = Lang.Get("lang.kitopia.upload_scenario"), Text = Lang.Get("lang.kitopia.sign_in_to_your_kitopia_account"), AutoCloseDelay = null,
-                Actions = [new ToastAction { Text = Lang.Get("lang.kitopia.sign_in"), IsPrimary = true, Callback = account.OpenBrowserLogin }]
-            }, dialogWindow);
+                Label = Lang.Get("lang.kitopia.sign_in"),
+                IsPrimary = true,
+                Callback = account.OpenBrowserLogin
+            };
+            if (dialogWindow is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+            {
+                await prompt.ShowDialogAsync(dialogWindow, new NoticeDialogRequest
+                {
+                    Title = Lang.Get("lang.kitopia.upload_scenario"),
+                    Body = Lang.Get("lang.kitopia.sign_in_to_your_kitopia_account"),
+                    Actions = [signInAction]
+                });
+            }
+            else
+            {
+                await ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+                    new PluginCore.Notifications.NotificationMessage
+                    {
+                        Title = Lang.Get("lang.kitopia.upload_scenario"),
+                        Body = Lang.Get("lang.kitopia.sign_in_to_your_kitopia_account"),
+                        Duration = null,
+                        Actions = [signInAction]
+                    });
+            }
             return;
         }
         await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowAsync(scenario, dialogWindow);
@@ -91,25 +111,62 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     }
 
     [RelayCommand]
-    private void RemoveCustomScenario(Scenario scenario)
+    private async Task RemoveCustomScenario(Scenario scenario)
     {
-        var dialog = new DialogContent
+        var title = Lang.Format("lang.kitopia.delete_value", scenario.Name);
+        var body = Lang.Get("lang.kitopia.delete_this_scenario_this_cannot_be_undone");
+        var okLabel = Lang.Get("lang.kitopia.ok");
+        var cancelLabel = Lang.Get("lang.kitopia.cancel");
+        var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+        var confirmed = false;
+        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
         {
-            Title = Lang.Format("lang.kitopia.delete_value", scenario.Name),
-            Content = Lang.Get("lang.kitopia.delete_this_scenario_this_cannot_be_undone"),
-            PrimaryButtonText = Lang.Get("lang.kitopia.ok"),
-            SecondaryButtonText = Lang.Get("lang.kitopia.cancel"),
-            PrimaryAction = async () =>
+            confirmed = await prompt.ConfirmAsync(owner, new ConfirmationRequest
             {
-                try { await CustomScenarioManger.RemoveAsync(scenario); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                Title = title,
+                Body = body,
+                ConfirmLabel = okLabel,
+                CancelLabel = cancelLabel
+            });
+        }
+        else
+        {
+            _ = ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+                new PluginCore.Notifications.NotificationMessage
                 {
-                    await ServiceManager.Services.GetRequiredService<IToastService>().Show(
-                        Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.delete_failed_value", error.Message));
-                }
-            }
-        };
-        ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-            dialog.ToToastRequest(), ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+                    Title = title,
+                    Body = body,
+                    Severity = PluginCore.Notifications.NotificationSeverity.Warning,
+                    Duration = null,
+                    Actions =
+                    [
+                        new PluginCore.Notifications.NotificationAction
+                        {
+                            Label = okLabel,
+                            IsPrimary = true,
+                            Callback = () => _ = DeleteScenarioCoreAsync(scenario)
+                        },
+                        new PluginCore.Notifications.NotificationAction { Label = cancelLabel }
+                    ]
+                });
+            return;
+        }
+
+        if (confirmed)
+        {
+            await DeleteScenarioCoreAsync(scenario);
+        }
+    }
+
+    private static async Task DeleteScenarioCoreAsync(Scenario scenario)
+    {
+        try { await CustomScenarioManger.RemoveAsync(scenario); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            await ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+                Lang.Get("lang.kitopia.scenarios"),
+                Lang.Format("lang.kitopia.messages.delete_failed_value", error.Message),
+                PluginCore.Notifications.NotificationSeverity.Error);
+        }
     }
 }

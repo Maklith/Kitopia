@@ -220,6 +220,13 @@ public static class KitopiaFeatures
 
     private static void ShowToast(string title, string message, NotificationType notificationType)
     {
-        _ = ServiceManager.Services?.GetService<IToastService>()?.Show(title, message, notificationType);
+        var severity = notificationType switch
+        {
+            NotificationType.Success => PluginCore.Notifications.NotificationSeverity.Success,
+            NotificationType.Warning => PluginCore.Notifications.NotificationSeverity.Warning,
+            NotificationType.Error => PluginCore.Notifications.NotificationSeverity.Error,
+            _ => PluginCore.Notifications.NotificationSeverity.Info
+        };
+        _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(title, message, severity);
     }
 }

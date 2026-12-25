@@ -179,8 +179,8 @@ public partial class ScreenCaptureWindow : Window
         {
             if (selectedScreen.ScreenInfo is not { } fullScreenBounds)
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
-                    Lang.Get("lang.kitopia.screen_recording_select_display"), NotificationType.Warning);
+                ShowWindowNotice(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.screen_recording_select_display"), PluginCore.Notifications.NotificationSeverity.Warning);
                 return;
             }
             captureInfo = selectedScreen with
@@ -197,8 +197,8 @@ public partial class ScreenCaptureWindow : Window
                 : captureInfo.WindowInfo;
             if (selectedWindow is null || selectedWindow.Value.Hwnd == IntPtr.Zero)
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
-                    Lang.Get("lang.kitopia.screen_recording_select_window"), NotificationType.Warning);
+                ShowWindowNotice(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.screen_recording_select_window"), PluginCore.Notifications.NotificationSeverity.Warning);
                 return;
             }
             captureInfo = captureInfo with
@@ -213,8 +213,8 @@ public partial class ScreenCaptureWindow : Window
             (region.X < 0 || region.Y < 0 || (long)region.X + region.Width > screen.Width ||
              (long)region.Y + region.Height > screen.Height))
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
-                Lang.Get("lang.kitopia.screen_recording_region_must_fit_display"), NotificationType.Warning);
+            ShowWindowNotice(Lang.Get("lang.kitopia.notice"),
+                Lang.Get("lang.kitopia.screen_recording_region_must_fit_display"), PluginCore.Notifications.NotificationSeverity.Warning);
             return;
         }
         using var cancellation = new CancellationTokenSource();
@@ -271,17 +271,17 @@ public partial class ScreenCaptureWindow : Window
         if (failure is not null)
         {
             Logger.Error(failure, "屏幕录制失败");
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
-                Lang.Get("lang.kitopia.screen_recording_failed"), NotificationType.Error);
+            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.error"),
+                Lang.Get("lang.kitopia.screen_recording_failed"), PluginCore.Notifications.NotificationSeverity.Error);
         }
         else if (File.Exists(settings.OutputPath))
         {
-            ServiceManager.Services.GetRequiredService<IToastService>()?.Show(new ToastRequest
+            ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(new PluginCore.Notifications.NotificationMessage
             {
-                Header = Lang.Get("lang.kitopia.success"),
-                Text = Lang.Get("lang.kitopia.screen_recording_saved"),
-                NotificationType = NotificationType.Success,
-                ClickCallback = () => ServiceManager.Services.GetRequiredService<IDesktopShell>()
+                Title = Lang.Get("lang.kitopia.success"),
+                Body = Lang.Get("lang.kitopia.screen_recording_saved"),
+                Severity = PluginCore.Notifications.NotificationSeverity.Success,
+                OnClick = () => ServiceManager.Services.GetRequiredService<IDesktopShell>()
                     .OpenFolderAndSelect(settings.OutputPath)
             });
         }
@@ -295,8 +295,8 @@ public partial class ScreenCaptureWindow : Window
         if (captureInfo.RequestRect is not { Width: > 0, Height: > 0 } ||
             !TryGetSelectedBitmapRect(out _, out var absoluteRect))
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
-                Lang.Get("lang.kitopia.select_a_region_first"), NotificationType.Warning);
+            ShowWindowNotice(Lang.Get("lang.kitopia.notice"),
+                Lang.Get("lang.kitopia.select_a_region_first"), PluginCore.Notifications.NotificationSeverity.Warning);
             return;
         }
 
@@ -349,8 +349,8 @@ public partial class ScreenCaptureWindow : Window
             if (excluded) progress.EnableDragging();
             if (!fitsOutside && !excluded)
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.notice"),
-                    Lang.Get("lang.kitopia.scrolling_screenshot_no_preview_space"), NotificationType.Warning);
+                ShowWindowNotice(Lang.Get("lang.kitopia.notice"),
+                    Lang.Get("lang.kitopia.scrolling_screenshot_no_preview_space"), PluginCore.Notifications.NotificationSeverity.Warning);
                 return;
             }
 
@@ -453,31 +453,31 @@ public partial class ScreenCaptureWindow : Window
             if (!finishing || _isClosed) return;
             if (accumulator is null)
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
-                    Lang.Get("lang.kitopia.initial_capture_failed"), NotificationType.Error);
+                ShowWindowNotice(Lang.Get("lang.kitopia.error"),
+                    Lang.Get("lang.kitopia.initial_capture_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                 return;
             }
             var copied = await ServiceManager.Services.GetRequiredService<IClipboardService>()
                 .SetImageAsync(new ScreenCaptureResult { Info = captureInfo, Source = accumulator });
             if (!copied)
             {
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.screenshot_failed"),
-                    Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), NotificationType.Error);
+                ShowWindowNotice(Lang.Get("lang.kitopia.screenshot_failed"),
+                    Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), PluginCore.Notifications.NotificationSeverity.Error);
                 return;
             }
 
             if (!_isClosed) Close();
             WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.success"),
-                Lang.Get("lang.kitopia.scrolling_screenshot_copied_to_clipboard"), NotificationType.Success);
+            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.success"),
+                Lang.Get("lang.kitopia.scrolling_screenshot_copied_to_clipboard"), PluginCore.Notifications.NotificationSeverity.Success);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Logger.Error(ex, "长截图发生异常");
             if (!_isClosed)
-                ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
-                    Lang.Format("lang.kitopia.messages.scrolling_screenshot_failed_value", ex.Message), NotificationType.Error);
+                ShowWindowNotice(Lang.Get("lang.kitopia.error"),
+                    Lang.Format("lang.kitopia.messages.scrolling_screenshot_failed_value", ex.Message), PluginCore.Notifications.NotificationSeverity.Error);
         }
         finally
         {
@@ -704,7 +704,7 @@ public partial class ScreenCaptureWindow : Window
                  if (!string.IsNullOrEmpty(hex))
                  {
                      ServiceManager.Services.GetService<IClipboardService>()?.SetText(hex);
-                     ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hex_value", hex), NotificationType.Success);
+                     ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hex_value", hex), PluginCore.Notifications.NotificationSeverity.Success);
                      e.Handled = true;
                      return;
                  }
@@ -723,7 +723,7 @@ public partial class ScreenCaptureWindow : Window
                 if (!string.IsNullOrEmpty(rgb))
                 {
                     ServiceManager.Services.GetService<IClipboardService>()?.SetText(rgb);
-                    ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_rgb_value", rgb), NotificationType.Success);
+                    ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_rgb_value", rgb), PluginCore.Notifications.NotificationSeverity.Success);
                     e.Handled = true;
                 }
             }
@@ -733,7 +733,7 @@ public partial class ScreenCaptureWindow : Window
                 if (!string.IsNullOrEmpty(hsv))
                 {
                     ServiceManager.Services.GetService<IClipboardService>()?.SetText(hsv);
-                    ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hsv_value", hsv), NotificationType.Success);
+                    ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hsv_value", hsv), PluginCore.Notifications.NotificationSeverity.Success);
                      e.Handled = true;
                 }
             }
@@ -775,8 +775,7 @@ public partial class ScreenCaptureWindow : Window
 
         if (ConfigManger.Config.截图直接复制到剪贴板) {
             FinnishCapture();
-            var toastService = ServiceManager.Services.GetService<IToastService>()!;
-            toastService.Show(Lang.Get("lang.kitopia.screenshot"), Lang.Get("lang.kitopia.copied_to_clipboard_notice"), NotificationType.Success);
+            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.screenshot"), Lang.Get("lang.kitopia.copied_to_clipboard_notice"), PluginCore.Notifications.NotificationSeverity.Success);
         }
         else if (_selectBytesMode || _selectMode) {
             FinnishCapture();
@@ -1829,8 +1828,27 @@ public partial class ScreenCaptureWindow : Window
             }
         }
 
-        ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.screenshot_failed"),
-            Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), NotificationType.Error);
+        _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(
+            Lang.Get("lang.kitopia.screenshot_failed"),
+            Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"),
+            PluginCore.Notifications.NotificationSeverity.Error);
+    }
+
+    private void ShowWindowNotice(string title, string body, PluginCore.Notifications.NotificationSeverity severity)
+    {
+        var message = new PluginCore.Notifications.NotificationMessage
+        {
+            Title = title,
+            Body = body,
+            Severity = severity,
+            Duration = PluginCore.Notifications.NotificationMessage.GetDefaultDuration(severity)
+        };
+        if (IsVisible && ServiceManager.Services?.GetService<IWindowFeedbackService>() is { } feedback)
+        {
+            feedback.Show(this, message);
+            return;
+        }
+        _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(message);
     }
 
     private void Close_Click(object? sender, RoutedEventArgs e)
@@ -2078,8 +2096,10 @@ public partial class ScreenCaptureWindow : Window
         }
         catch (Exception exception)
         {
-            ServiceManager.Services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.error"),
-                Lang.Format("lang.kitopia.messages.an_error_occurred_value", exception.Message), NotificationType.Error);
+            _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(
+                Lang.Get("lang.kitopia.error"),
+                Lang.Format("lang.kitopia.messages.an_error_occurred_value", exception.Message),
+                PluginCore.Notifications.NotificationSeverity.Error);
         }
         finally
         {

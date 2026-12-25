@@ -15,6 +15,7 @@ using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using NuGet.Versioning;
 using PluginCore;
+using PluginCore.Notifications;
 using PluginCore.Config;
 using PluginCore.CustomScenario.Attribute.ConfigField;
 using Serilog;
@@ -87,15 +88,22 @@ public class ConfigManger : IConfigService, IConfigProvider
     {
         try
         {
-            var toast = ServiceManager.Services?.GetService<IToastService>();
-            if (toast is null) return;
+            var notifications = ServiceManager.Services?.GetService<INotificationService>();
+            if (notifications is null) return;
 
-            _ = toast.Show(new ToastRequest
+            var severity = type switch
             {
-                Header = Lang.Get("lang.kitopia.configuration_error"),
-                Text = $"{key}：{message}",
-                NotificationType = type,
-                AutoCloseDelay = null
+                NotificationType.Success => NotificationSeverity.Success,
+                NotificationType.Warning => NotificationSeverity.Warning,
+                NotificationType.Error => NotificationSeverity.Error,
+                _ => NotificationSeverity.Info
+            };
+            _ = notifications.NotifyAsync(new NotificationMessage
+            {
+                Title = Lang.Get("lang.kitopia.configuration_error"),
+                Body = $"{key}：{message}",
+                Severity = severity,
+                Duration = null
             });
         }
         catch (Exception exception)

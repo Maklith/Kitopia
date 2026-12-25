@@ -17,6 +17,7 @@ using Kitopia.Feature.DeviceCommunication.Messages;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
 
 namespace Kitopia.Desktop.Services;
@@ -26,25 +27,25 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
     private static readonly ILogger Logger = LogManager.Logger.ForContext<DesktopIncomingMessageSink>();
     private readonly IncomingMessageBuffer _messageBuffer;
     private readonly IDeviceDiscoveryService _deviceDiscoveryService;
-    private readonly IToastService _toastService;
+    private readonly INotificationService _notifications;
     private readonly INavigationService _navigationService;
     private readonly IChatAttachmentStore _attachmentStore;
     private readonly IServiceProvider _serviceProvider;
-    private readonly Dictionary<Guid, (string ConversationId, IToastProgressHandle Handle)> _incomingTransferToasts = [];
+    private readonly Dictionary<Guid, (string ConversationId, INotificationProgress Handle)> _incomingTransferToasts = [];
     private readonly DispatcherTimer _transferToastContextTimer = new(DispatcherPriority.Background, Dispatcher.UIThread)
         { Interval = TimeSpan.FromMilliseconds(300) };
 
     public DesktopIncomingMessageSink(
         IncomingMessageBuffer messageBuffer,
         IDeviceDiscoveryService deviceDiscoveryService,
-        IToastService toastService,
+        INotificationService notifications,
         INavigationService navigationService,
         IChatAttachmentStore attachmentStore,
         IServiceProvider serviceProvider)
     {
         _messageBuffer = messageBuffer;
         _deviceDiscoveryService = deviceDiscoveryService;
-        _toastService = toastService;
+        _notifications = notifications;
         _navigationService = navigationService;
         _attachmentStore = attachmentStore;
         _serviceProvider = serviceProvider;
@@ -151,12 +152,12 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
         string text,
         TimeSpan? autoCloseDelay = null)
     {
-        _ = _toastService.Show(new ToastRequest
+        _ = _notifications.NotifyAsync(new NotificationMessage
         {
-            Header = Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
-            Text = text,
-            ClickCallback = () => OpenConversationFromToast(conversationId),
-            AutoCloseDelay = autoCloseDelay ?? TimeSpan.FromSeconds(5)
+            Title = Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
+            Body = text,
+            OnClick = () => OpenConversationFromToast(conversationId),
+            Duration = autoCloseDelay ?? TimeSpan.FromSeconds(5)
         });
     }
 
@@ -168,36 +169,36 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
         long? totalBytes)
     {
         var resolvedFileName = string.IsNullOrWhiteSpace(fileName) ? transferId.ToString("D") : fileName;
-        _ = _toastService.Show(new ToastRequest
+        _ = _notifications.NotifyAsync(new NotificationMessage
         {
-            Header = Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
-            Text = Lang.Format("lang.kitopia.messages.file_value_value", resolvedFileName, FormatFileSize(totalBytes ?? 0)),
-            AutoCloseDelay = null,
-            NotificationType = NotificationType.Information,
-            CloseOnClick = true,
-            ClickCallback = () => OpenConversationFromToast(conversationId),
+            Title = Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
+            Body = Lang.Format("lang.kitopia.messages.file_value_value", resolvedFileName, FormatFileSize(totalBytes ?? 0)),
+            Duration = null,
+            Severity = NotificationSeverity.Info,
+            DismissOnClick = true,
+            OnClick = () => OpenConversationFromToast(conversationId),
             Actions =
             [
-                new ToastAction
+                new NotificationAction
                 {
-                    Text = Lang.Get("lang.kitopia.agree"),
+                    Label = Lang.Get("lang.kitopia.agree"),
                     IsPrimary = true,
-                    CloseOnClick = true,
+                    DismissOnClick = true,
                     Callback = () => _ = AcceptIncomingOfferFromToastAsync(
                         conversationId,
                         transferId,
                         resolvedFileName)
                 },
-                new ToastAction
+                new NotificationAction
                 {
-                    Text = Lang.Get("lang.kitopia.reject"),
-                    CloseOnClick = true,
+                    Label = Lang.Get("lang.kitopia.reject"),
+                    DismissOnClick = true,
                     Callback = () => _ = RejectIncomingOfferFromToastAsync(conversationId, transferId)
                 },
-                new ToastAction
+                new NotificationAction
                 {
-                    Text = Lang.Get("lang.kitopia.open_chat"),
-                    CloseOnClick = true,
+                    Label = Lang.Get("lang.kitopia.open_chat"),
+                    DismissOnClick = true,
                     Callback = () => OpenConversationFromToast(conversationId)
                 }
             ]
@@ -230,7 +231,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                 "Accept incoming offer from desktop toast failed. ConversationId={ConversationId} TransferId={TransferId}",
                 conversationId,
                 transferId);
-            _ = _toastService.Show(Lang.Get("lang.kitopia.device_chat"), Lang.Format("lang.kitopia.messages.unable_to_accept_transfer_value", exception.Message), NotificationType.Error);
+            _ = _notifications.NotifyAsync(Lang.Get("lang.kitopia.device_chat"), Lang.Format("lang.kitopia.messages.unable_to_accept_transfer_value", exception.Message), NotificationSeverity.Error);
         }
     }
 
@@ -250,7 +251,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                 "Reject incoming offer from desktop toast failed. ConversationId={ConversationId} TransferId={TransferId}",
                 conversationId,
                 transferId);
-            _ = _toastService.Show(Lang.Get("lang.kitopia.device_chat"), Lang.Format("lang.kitopia.messages.unable_to_reject_transfer_value", exception.Message), NotificationType.Error);
+            _ = _notifications.NotifyAsync(Lang.Get("lang.kitopia.device_chat"), Lang.Format("lang.kitopia.messages.unable_to_reject_transfer_value", exception.Message), NotificationSeverity.Error);
         }
     }
 
@@ -258,11 +259,11 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
     {
         if (!_incomingTransferToasts.ContainsKey(transferId))
         {
-            var handle = _toastService.ShowProgress(
+            var handle = _notifications.StartProgress(
                 Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
                 Lang.Format("lang.kitopia.messages.receiving_value", fileName),
-                NotificationType.Information,
-                initialProgress: 0,
+                NotificationSeverity.Info,
+                initialPercent: 0,
                 isIndeterminate: false);
             _incomingTransferToasts.Add(transferId, (conversationId, handle));
             _transferToastContextTimer.Start();
@@ -293,10 +294,10 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                     var progress = CalculateProgressPercent(
                         transferEvent.BytesTransferred,
                         transferEvent.TotalBytes);
-                    handle.Update(
-                        progress: progress,
-                        text: Lang.Format("lang.kitopia.messages.receiving_value", fileName),
-                        header: Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
+                    handle.Report(
+                        percent: progress,
+                        body: Lang.Format("lang.kitopia.messages.receiving_value", fileName),
+                        title: Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
                         isIndeterminate: progress < 0);
                 }
 
@@ -329,7 +330,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                 RemoveIncomingTransferToast(transferEvent.TransferId);
                 break;
             case FileTransferStatus.Cancelled:
-                handle?.Close();
+                handle?.Dismiss();
                 RemoveIncomingTransferToast(transferEvent.TransferId);
                 break;
         }
@@ -354,7 +355,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
             if (messageAppService.ResolveIncomingDisplayMode(toast.ConversationId) ==
                 IncomingMessageDisplayMode.ShowInCurrentConversation)
             {
-                toast.Handle.Close();
+                toast.Handle.Dismiss();
                 RemoveIncomingTransferToast(transferId);
             }
         }

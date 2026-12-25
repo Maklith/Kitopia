@@ -28,7 +28,7 @@ public sealed class DesktopIncomingMessageSinkTests
             using var discovery = new FakeDiscoveryService();
             var buffer = new IncomingMessageBuffer();
             var messages = new MessageAppService(new MessageCodecRegistry(), null!, buffer, new FileTransferSessionStore());
-            var toasts = new ToastService();
+            var toasts = new DesktopNotificationService();
             using var services = new ServiceCollection().AddSingleton<IMessageAppService>(messages).BuildServiceProvider();
             var sink = new DesktopIncomingMessageSink(buffer, discovery, toasts, null!, null!, services);
             var transferId = Guid.NewGuid();
@@ -45,13 +45,13 @@ public sealed class DesktopIncomingMessageSinkTests
                 });
                 Dispatcher.UIThread.RunJobs();
                 // On a fullscreen desktop, the live transfer card is routed to the notification center.
-                var suppressed = toasts.HasUnreadSuppressedNotifications();
+                var suppressed = toasts.HasUnread;
                 if (suppressed)
                 {
-                    Assert.IsTrue(toasts.ShowSuppressedNotificationCenter());
+                    Assert.IsTrue(toasts.ToggleInboxWindow());
                     Dispatcher.UIThread.RunJobs();
                 }
-                var window = (Window?)typeof(ToastService).GetField(suppressed ? "_notificationCenterWindow" : "_toastShowWindow",
+                var window = (Window?)typeof(DesktopNotificationService).GetField(suppressed ? "_inboxWindow" : "_notificationWindow",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(toasts);
                 Assert.IsNotNull(window);
                 Assert.IsTrue(window.IsVisible);
@@ -67,7 +67,7 @@ public sealed class DesktopIncomingMessageSinkTests
             }
             finally
             {
-                toasts.Unregister();
+                toasts.Shutdown();
             }
             return true;
         });
@@ -195,7 +195,7 @@ public sealed class DesktopIncomingMessageSinkTests
         long bytesTransferred = 50) => new(conversationId, transferId, FileTransferDirection.Download, status,
         "archive.zip", bytesTransferred, 100, null, DateTimeOffset.UtcNow);
 
-    private sealed class RecordingProgressHandle : IToastProgressHandle
+    private sealed class RecordingProgressHandle : PluginCore.Notifications.INotificationProgress
     {
         public double? Progress { get; private set; }
         public int CloseCount { get; private set; }
@@ -203,42 +203,38 @@ public sealed class DesktopIncomingMessageSinkTests
         public int FailCount { get; private set; }
         public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Update(double? progress = null, string? text = null, string? header = null, bool? isIndeterminate = null)
-            => Progress = progress;
+        public void Report(double? percent = null, string? body = null, string? title = null, bool? isIndeterminate = null)
+            => Progress = percent;
 
-        public void Complete(string? text = null, string? header = null, TimeSpan? autoCloseDelay = null) => CompleteCount++;
-        public void Fail(string? text = null, string? header = null, TimeSpan? autoCloseDelay = null) => FailCount++;
-        public void Close()
+        public void Complete(string? body = null, string? title = null, TimeSpan? duration = null) => CompleteCount++;
+        public void Fail(string? body = null, string? title = null, TimeSpan? duration = null) => FailCount++;
+        public void Dismiss()
         {
             CloseCount++;
             Closed.TrySetResult();
         }
     }
 
-    private sealed class RecordingToastService : IToastService
+    private sealed class RecordingToastService : PluginCore.Notifications.INotificationService
     {
         public List<RecordingProgressHandle> Handles { get; } = [];
-        public List<ToastRequest> Requests { get; } = [];
-        public void Init() { }
-        public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null) => throw new NotSupportedException();
-        public Task Show(ToastRequest request, Window? dialogWindow = null)
+        public List<PluginCore.Notifications.NotificationMessage> Requests { get; } = [];
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info) =>
+            throw new NotSupportedException();
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message)
         {
-            Requests.Add(request);
+            Requests.Add(message);
             return Task.CompletedTask;
         }
-        public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false)
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false)
         {
             var handle = new RecordingProgressHandle();
             Handles.Add(handle);
             return handle;
         }
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
     }
 
     private sealed class FakeDiscoveryService : IDeviceDiscoveryService

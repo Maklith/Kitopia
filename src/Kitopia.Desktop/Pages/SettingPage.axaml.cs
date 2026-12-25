@@ -36,6 +36,7 @@ using Kitopia.Desktop.Controls;
 using PluginCore;
 using PluginCore.Config;
 using PluginCore.CustomScenario.Attribute.ConfigField;
+using PluginCore.Notifications;
 using Ursa.Controls;
 using FontIcon = Kitopia.Desktop.Controls.FontIcon;
 using SettingsExpander = Kitopia.Desktop.Controls.SettingsExpander.SettingsExpander;
@@ -915,8 +916,8 @@ public partial class SettingPage : UserControl
                                                         .ChangeAutoStartAsync(autoStart, earlyStartup, allowElevation: true))
                                                 {
                                                     toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
-                                                    _ = ServiceManager.Services.GetRequiredService<IToastService>()
-                                                        .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"));
+                                                    _ = ServiceManager.Services.GetRequiredService<INotificationService>()
+                                                        .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                                                     return;
                                                 }
                                             }
@@ -924,8 +925,8 @@ public partial class SettingPage : UserControl
                                             {
                                                 toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
                                                 Serilog.Log.Error(exception, "Failed to update startup registration");
-                                                _ = ServiceManager.Services.GetRequiredService<IToastService>()
-                                                    .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"));
+                                                _ = ServiceManager.Services.GetRequiredService<INotificationService>()
+                                                    .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                                                 return;
                                             }
                                             finally

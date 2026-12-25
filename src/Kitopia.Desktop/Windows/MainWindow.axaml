@@ -383,6 +383,10 @@
                 <Panel>
                     <ContentPresenter Name="PageContentHost"
                                       Content="{Binding Content,Converter={StaticResource ViewLocator}}" />
+                    <controls:WindowFeedbackHost x:Name="WindowFeedbackHost"
+                                                 ZIndex="10"
+                                                 HorizontalAlignment="Center"
+                                                 MaxWidth="560" />
                     <u:OverlayDialogHost HostId="LocalHost" />
                 </Panel>
             </Border>

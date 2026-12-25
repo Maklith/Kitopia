@@ -35,11 +35,16 @@ public sealed partial class McpSettingsView : UserControl
     {
         if (DataContext is not McpSettingsViewModel { IsBusy: false } model ||
             TopLevel.GetTopLevel(this) is not Window owner ||
-            ServiceManager.Services?.GetService<IToastConfirmationService>() is not { } toast) return;
+            ServiceManager.Services?.GetService<IPromptService>() is not { } prompt) return;
 
         var regenerate = Lang.Get("lang.kitopia.mcp.regenerate");
-        if (await toast.ConfirmAsync(owner, regenerate, Lang.Get("lang.kitopia.mcp.rotate_warning"),
-                regenerate, Lang.Get("lang.kitopia.cancel")) && IsLoaded && ReferenceEquals(model, DataContext))
+        if (await prompt.ConfirmAsync(owner, new ConfirmationRequest
+            {
+                Title = regenerate,
+                Body = Lang.Get("lang.kitopia.mcp.rotate_warning"),
+                ConfirmLabel = regenerate,
+                CancelLabel = Lang.Get("lang.kitopia.cancel")
+            }) && IsLoaded && ReferenceEquals(model, DataContext))
             await model.RegenerateCommand.ExecuteAsync(null);
     }
 

@@ -1,10 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.Reactive.Concurrency;
-using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services;
-using Avalonia.Controls.Notifications;
+using Kitopia.Feature.Localization;
 using PluginCore;
+using PluginCore.Notifications;
 using ReactiveUI;
 using Serilog;
 
@@ -18,9 +18,9 @@ public class MyCoolObservableExceptionHandler : IObserver<Exception>
     {
         if (Debugger.IsAttached) Debugger.Break();
         Logger.Error(value, "");
-        if (ServiceManager.Services.GetService(typeof(IToastService)) is IToastService toastService)
+        if (ServiceManager.Services.GetService(typeof(INotificationService)) is INotificationService notifications)
         {
-            _ = toastService.Show(Lang.Get("lang.kitopia.error"), value.ToString(), NotificationType.Error);
+            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.error"), value.ToString(), NotificationSeverity.Error);
         }
         RxSchedulers.MainThreadScheduler.Schedule(() => { throw value; });
     }
@@ -29,9 +29,9 @@ public class MyCoolObservableExceptionHandler : IObserver<Exception>
     {
         if (Debugger.IsAttached) Debugger.Break();
         Logger.Error(error, "");
-        if (ServiceManager.Services.GetService(typeof(IToastService)) is IToastService toastService)
+        if (ServiceManager.Services.GetService(typeof(INotificationService)) is INotificationService notifications)
         {
-            _ = toastService.Show(Lang.Get("lang.kitopia.error"), error.ToString(), NotificationType.Error);
+            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.error"), error.ToString(), NotificationSeverity.Error);
         }
         RxSchedulers.MainThreadScheduler.Schedule(() => { throw error; });
     }

@@ -35,10 +35,10 @@ public sealed class QRCode : IAction
         cancellationToken.ThrowIfCancellationRequested();
         if (qrCode.Length == 0)
         {
-            await Kitopia.IToastService.Show("QRCode", Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"));
+            await Kitopia.Notifications.NotifyAsync("QRCode", Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"), PluginCore.Notifications.NotificationSeverity.Warning);
             return;
         }
         Kitopia.IClipboardService.SetText(qrCode);
-        await Kitopia.IToastService.Show("QRCode", Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCode));
+        await Kitopia.Notifications.NotifyAsync("QRCode", Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCode), PluginCore.Notifications.NotificationSeverity.Success);
     }
 }

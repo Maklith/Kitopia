@@ -2,6 +2,7 @@ using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 using PluginCore.SearchWindow.InputData;
 using Math = Kitopia.Desktop.Features.Search.Utilities.Math;
 
@@ -68,9 +69,10 @@ public sealed class MathAnalyzer : IAction
         }
 
         ServiceManager.Services.GetRequiredService<IClipboardService>().SetText(result);
-        await ServiceManager.Services.GetRequiredService<IToastService>().Show(
+        await ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(
             "Kitopia",
-            Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", result));
+            Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", result),
+            NotificationSeverity.Success);
     }
 
     private static string EvaluateDisplayValue(string expression)

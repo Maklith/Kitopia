@@ -67,15 +67,20 @@ public static class McpAccess
                 return false;
             if (!owner.IsVisible || owner.WindowState == WindowState.Minimized) return false;
 
-            var toast = ServiceManager.Services?.GetService<IToastConfirmationService>();
+            var prompt = ServiceManager.Services?.GetService<IPromptService>();
             var token = Token;
-            if (toast is null || token.Length == 0) return false;
+            if (prompt is null || token.Length == 0) return false;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             var question = Lang.Format("lang.kitopia.mcp.confirm", Lang.Get(Operations[operation]));
-            var confirmed = await toast.ConfirmAsync(owner, Lang.Get("lang.kitopia.mcp.request"),
-                question + "\n\n" + detail.Replace(token, "••••", StringComparison.Ordinal),
-                Lang.Get("lang.kitopia.mcp.allow_once"), Lang.Get("lang.kitopia.mcp.deny"), timeout.Token);
+            var confirmed = await prompt.ConfirmAsync(owner, new ConfirmationRequest
+            {
+                Title = Lang.Get("lang.kitopia.mcp.request"),
+                Body = question + "\n\n" + detail.Replace(token, "••••", StringComparison.Ordinal),
+                ConfirmLabel = Lang.Get("lang.kitopia.mcp.allow_once"),
+                CancelLabel = Lang.Get("lang.kitopia.mcp.deny"),
+                Severity = PluginCore.Notifications.NotificationSeverity.Warning
+            }, timeout.Token);
             return confirmed && !timeout.IsCancellationRequested && owner.IsVisible && Enabled && token == Token &&
                    ReferenceEquals(config, ConfigManger.Config) && PermissionFor(config, operation) != McpPermission.Deny;
         }

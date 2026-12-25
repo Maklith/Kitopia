@@ -1,8 +1,7 @@
-using System.Reflection;
 using System.Collections;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Notifications;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -13,13 +12,13 @@ using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
 using Kitopia.Feature.Localization;
-using PluginCore;
+using PluginCore.Notifications;
 
 namespace KitopiaTest;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class SuppressedNotificationTests
+public sealed class NotificationInboxTests
 {
     [TestMethod]
     [DataRow(0, 0, 1920, 1040, 600, 1060, 1.0, 425, 597, 350, 433)]
@@ -33,7 +32,7 @@ public sealed class SuppressedNotificationTests
         int areaX, int areaY, int areaWidth, int areaHeight, int anchorX, int anchorY, double scaling,
         int expectedX, int expectedY, int expectedWidth, int expectedHeight)
     {
-        var method = typeof(SuppressedNotificationCenterWindow).GetMethod("GetPopupBounds", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var method = typeof(NotificationInboxWindow).GetMethod("GetPopupBounds", BindingFlags.Static | BindingFlags.NonPublic)!;
         var placement = (PixelRect)method.Invoke(null,
             [new PixelPoint(anchorX, anchorY), new PixelRect(areaX, areaY, areaWidth, areaHeight), scaling, new Size(350, 433)])!;
         Assert.AreEqual(new PixelRect(expectedX, expectedY, expectedWidth, expectedHeight), placement);
@@ -46,20 +45,20 @@ public sealed class SuppressedNotificationTests
     {
         await HeadlessTest.RunAsync(() =>
         {
-            var service = new ToastService();
+            var service = new DesktopNotificationService();
             try
             {
                 var opened = false;
-                var first = Suppress(service, new ToastRequest
+                var first = Suppress(service, new NotificationMessage
                 {
-                    Header = "新消息", Text = "设备发来了一条消息", ClickCallback = () => opened = true
+                    Title = "新消息", Body = "设备发来了一条消息", OnClick = () => opened = true
                 });
-                var second = Suppress(service, new ToastRequest
+                var second = Suppress(service, new NotificationMessage
                 {
-                    Header = "文件传输完成", Text = "来自另一台设备的文件已接收"
+                    Title = "文件传输完成", Body = "来自另一台设备的文件已接收"
                 });
-                Assert.IsTrue(service.ShowSuppressedNotificationCenter());
-                var window = GetField<SuppressedNotificationCenterWindow>(service, "_notificationCenterWindow");
+                Assert.IsTrue(service.ToggleInboxWindow());
+                var window = GetField<NotificationInboxWindow>(service, "_inboxWindow");
                 window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
                 Dispatcher.UIThread.RunJobs();
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -71,7 +70,7 @@ public sealed class SuppressedNotificationTests
 
                 var button = window.FindControl<Button>("ClearAllButton")!;
                 var items = window.FindControl<ItemsControl>("NotificationItemsControl")!;
-                var rootGrid = (Grid)window.FindControl<Border>("NotificationCenterRoot")!.Child!;
+                var rootGrid = (Grid)window.FindControl<Border>("NotificationInboxRoot")!.Child!;
                 Assert.AreEqual(2, items.ItemCount);
                 Assert.IsTrue(button.IsEffectivelyEnabled);
                 var header = ((Grid)button.Parent!).Children.OfType<TextBlock>().Single();
@@ -90,23 +89,23 @@ public sealed class SuppressedNotificationTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(0, items.ItemCount);
                 Assert.IsFalse(button.IsEffectivelyEnabled);
-                Assert.IsFalse(service.HasUnreadSuppressedNotifications());
+                Assert.IsFalse(service.HasUnread);
                 Assert.IsTrue(first.IsCompletedSuccessfully);
                 Assert.IsTrue(second.IsCompletedSuccessfully);
                 Assert.IsFalse(opened);
                 Assert.IsTrue(rootGrid.Children.OfType<TextBlock>().Single(item => Grid.GetRow(item) == 1).IsVisible);
 
-                var next = Suppress(service, new ToastRequest { Header = "新消息", Text = "下一条消息" });
+                var next = Suppress(service, new NotificationMessage { Title = "新消息", Body = "下一条消息" });
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(1, items.ItemCount);
                 Assert.IsTrue(button.IsEffectivelyEnabled);
-                Assert.IsTrue(service.HasUnreadSuppressedNotifications());
-                service.ClearUnreadSuppressedNotifications();
+                Assert.IsTrue(service.HasUnread);
+                service.ClearUnread();
                 Assert.IsTrue(next.IsCompletedSuccessfully);
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
 
             return true;
@@ -122,14 +121,14 @@ public sealed class SuppressedNotificationTests
     {
         await HeadlessTest.RunAsync(async () =>
         {
-            var service = backgroundThread ? await Task.Run(() => new ToastService()) : new ToastService();
+            var service = backgroundThread ? await Task.Run(() => new DesktopNotificationService()) : new DesktopNotificationService();
             try
             {
                 var timer = GetField<DispatcherTimer>(service, "_trayBlinkTimer");
                 Assert.AreSame(Dispatcher.UIThread, timer.Dispatcher, "Tray blinking must run on the UI dispatcher even when the service is created during background startup.");
                 Assert.IsTrue(AssetLoader.Exists(new Uri("avares://Kitopia.Desktop/Assets/icon_notify.ico")));
                 var trayIcon = TrayIcon.GetIcons(Application.Current!)![0];
-                var completion = Suppress(service, new ToastRequest { Header = "New message", Text = "Preview" });
+                var completion = Suppress(service, new NotificationMessage { Title = "New message", Body = "Preview" });
                 var notifyIcon = trayIcon.Icon;
                 Assert.IsNotNull(notifyIcon);
                 var ticks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -155,7 +154,7 @@ public sealed class SuppressedNotificationTests
                 }
                 StringAssert.Contains(trayIcon.ToolTipText!, "(1)");
 
-                service.ClearUnreadSuppressedNotifications();
+                service.ClearUnread();
                 Assert.IsFalse(timer.IsEnabled);
                 Assert.IsNotNull(trayIcon.Icon);
                 Assert.AreNotSame(notifyIcon, trayIcon.Icon);
@@ -165,7 +164,7 @@ public sealed class SuppressedNotificationTests
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
 
             return true;
@@ -202,22 +201,22 @@ public sealed class SuppressedNotificationTests
     }
 
     [TestMethod]
-    public async Task Suppress_CenterOpenAtCapacity_UpdatesListAndUnreadCount()
+    public async Task Suppress_InboxOpenAtCapacity_UpdatesListAndUnreadCount()
     {
         await HeadlessTest.RunAsync(() =>
         {
-            var service = new ToastService();
+            var service = new DesktopNotificationService();
             try
             {
-                var oldest = Suppress(service, new ToastRequest { Header = "Oldest", Text = "Old preview" });
-                Assert.IsTrue(service.ShowSuppressedNotificationCenter());
+                var oldest = Suppress(service, new NotificationMessage { Title = "Oldest", Body = "Old preview" });
+                Assert.IsTrue(service.ToggleInboxWindow());
                 for (var i = 1; i <= 20; i++)
                 {
-                    Suppress(service, new ToastRequest { Header = $"Message {i}", Text = $"Preview {i}" });
+                    Suppress(service, new NotificationMessage { Title = $"Message {i}", Body = $"Preview {i}" });
                 }
 
                 Dispatcher.UIThread.RunJobs();
-                var window = GetField<SuppressedNotificationCenterWindow>(service, "_notificationCenterWindow");
+                var window = GetField<NotificationInboxWindow>(service, "_inboxWindow");
                 var items = window.FindControl<ItemsControl>("NotificationItemsControl")!;
                 Assert.AreEqual(20, items.ItemCount);
                 var headers = window.GetVisualDescendants().OfType<TextBlock>().Select(item => item.Text).ToArray();
@@ -229,7 +228,7 @@ public sealed class SuppressedNotificationTests
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
 
             return true;
@@ -237,64 +236,63 @@ public sealed class SuppressedNotificationTests
     }
 
     [TestMethod]
-    [DataRow(NotificationType.Information, false, "zh-CN", 350)]
-    [DataRow(NotificationType.Success, true, "zh-CN", 280)]
-    [DataRow(NotificationType.Warning, false, "en-US", 280)]
-    [DataRow(NotificationType.Error, true, "en-US", 350)]
-    public async Task SuppressedCard_NotificationTypeProgressAndActions_MatchNormalToast(
-        NotificationType type, bool dark, string language, int width)
+    [DataRow(NotificationSeverity.Info, "Information", false, "zh-CN", 350)]
+    [DataRow(NotificationSeverity.Success, "Success", true, "zh-CN", 280)]
+    [DataRow(NotificationSeverity.Warning, "Warning", false, "en-US", 280)]
+    [DataRow(NotificationSeverity.Error, "Error", true, "en-US", 350)]
+    public async Task SuppressedCard_SeverityProgressAndActions_MatchNormalNotification(
+        NotificationSeverity severity, string resourceKey, bool dark, string language, int width)
     {
         await HeadlessTest.RunAsync(async () =>
         {
             var originalLanguage = Lang.Current.Language;
             Lang.Current.UseLanguage(language);
             Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
-            var normal = new ToastService();
-            var suppressed = new ToastService();
+            var normal = new DesktopNotificationService();
+            var suppressed = new DesktopNotificationService();
             try
             {
-                var request = new ToastRequest
+                var message = new NotificationMessage
                 {
-                    Header = "Phone", Text = "project-archive-with-a-very-long-file-name.zip (10 MB)",
-                    NotificationType = type, AutoCloseDelay = null,
-                    ShowProgressBar = true, ProgressValue = 45,
+                    Title = "Phone", Body = "project-archive-with-a-very-long-file-name.zip (10 MB)",
+                    Severity = severity, Duration = null,
                     Actions =
                     [
-                        new ToastAction { Text = Lang.Get("lang.kitopia.agree"), IsPrimary = true },
-                        new ToastAction { Text = Lang.Get("lang.kitopia.reject") },
-                        new ToastAction { Text = Lang.Get("lang.kitopia.open_chat") }
+                        new NotificationAction { Label = Lang.Get("lang.kitopia.agree"), IsPrimary = true },
+                        new NotificationAction { Label = Lang.Get("lang.kitopia.reject") },
+                        new NotificationAction { Label = Lang.Get("lang.kitopia.open_chat") }
                     ]
                 };
-                var add = typeof(ToastService).GetMethod("AddToastOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                add.Invoke(normal, [request, false]);
-                Suppress(suppressed, request);
-                Assert.IsTrue(suppressed.ShowSuppressedNotificationCenter());
-                var normalWindow = GetField<ToastShowWindow>(normal, "_toastShowWindow");
-                var centerWindow = GetField<SuppressedNotificationCenterWindow>(suppressed, "_notificationCenterWindow");
-                centerWindow.Width = width;
+                var add = typeof(DesktopNotificationService).GetMethod("AddOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                add.Invoke(normal, [message, false, true, 45d, false]);
+                add.Invoke(suppressed, [message, true, true, 45d, false]);
+                Assert.IsTrue(suppressed.ToggleInboxWindow());
+                var normalWindow = GetField<DesktopNotificationWindow>(normal, "_notificationWindow");
+                var inboxWindow = GetField<NotificationInboxWindow>(suppressed, "_inboxWindow");
+                inboxWindow.Width = width;
                 await Task.Delay(350);
                 Dispatcher.UIThread.RunJobs();
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                var normalCard = normalWindow.GetVisualDescendants().OfType<ToastCard>().Single();
-                var centerCard = centerWindow.GetVisualDescendants().OfType<ToastCard>().Single();
-                Assert.AreEqual(normalCard.DataContext!.GetType(), centerCard.DataContext!.GetType());
-                var createdAtText = (string)centerCard.DataContext.GetType().GetProperty("CreatedAtText")!.GetValue(centerCard.DataContext)!;
-                Assert.IsTrue(centerWindow.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == createdAtText));
-                foreach (var card in new[] { normalCard, centerCard })
+                var normalCard = normalWindow.GetVisualDescendants().OfType<NotificationCard>().Single();
+                var inboxCard = inboxWindow.GetVisualDescendants().OfType<NotificationCard>().Single();
+                Assert.AreEqual(normalCard.DataContext!.GetType(), inboxCard.DataContext!.GetType());
+                var createdAtText = (string)inboxCard.DataContext.GetType().GetProperty("CreatedAtText")!.GetValue(inboxCard.DataContext)!;
+                Assert.IsTrue(inboxWindow.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == createdAtText));
+                foreach (var card in new[] { normalCard, inboxCard })
                 {
-                    CollectionAssert.Contains(card.Classes.ToArray(), type.ToString().ToLowerInvariant());
-                    var icon = card.FindControl<PathIcon>("ToastIcon")!;
-                    Assert.AreSame(card.FindResource($"NotificationCard{type}IconPathData"), icon.Data);
+                    CollectionAssert.Contains(card.Classes.ToArray(), severity.ToString().ToLowerInvariant());
+                    var icon = card.FindControl<PathIcon>("SeverityIcon")!;
+                    Assert.AreSame(card.FindResource($"NotificationCard{resourceKey}IconPathData"), icon.Data);
                     Assert.AreEqual(45d, card.GetVisualDescendants().OfType<ProgressBar>().Single().Value);
-                    var background = (ISolidColorBrush)card.FindControl<Border>("ToastCardBorder")!.Background!;
+                    var background = (ISolidColorBrush)card.FindControl<Border>("NotificationCardBorder")!.Background!;
                     var expectedBackground = (ISolidColorBrush)card.FindResource(
                         dark ? ThemeVariant.Dark : ThemeVariant.Light, "KitopiaToastBackgroundBrush")!;
                     Assert.AreEqual(expectedBackground.Color, background.Color);
                     Assert.AreEqual(expectedBackground.Opacity, background.Opacity);
                     var buttons = card.GetVisualDescendants().OfType<Button>()
-                        .Where(button => button.Classes.Contains("toast-action")).ToArray();
+                        .Where(button => button.Classes.Contains("notification-action")).ToArray();
                     Assert.HasCount(3, buttons);
-                    CollectionAssert.AreEqual(request.Actions.Select(action => action.Text).ToArray(), buttons.Select(button => button.Content).ToArray());
+                    CollectionAssert.AreEqual(message.Actions.Select(action => action.Label).ToArray(), buttons.Select(button => button.Content).ToArray());
                     Assert.IsTrue(buttons[0].Classes.Contains("primary"));
                     foreach (var control in card.GetVisualDescendants().OfType<Control>()
                                  .Where(control => control.IsEffectivelyVisible && control is Button or TextBlock or ProgressBar))
@@ -305,14 +303,14 @@ public sealed class SuppressedNotificationTests
                     }
                 }
                 Assert.AreEqual(
-                    normalCard.FindControl<Border>("ToastCardBorder")!.CornerRadius,
-                    centerCard.FindControl<Border>("ToastCardBorder")!.CornerRadius);
-                Assert.AreEqual(normalCard.FindControl<PathIcon>("ToastIcon")!.Foreground, centerCard.FindControl<PathIcon>("ToastIcon")!.Foreground);
+                    normalCard.FindControl<Border>("NotificationCardBorder")!.CornerRadius,
+                    inboxCard.FindControl<Border>("NotificationCardBorder")!.CornerRadius);
+                Assert.AreEqual(normalCard.FindControl<PathIcon>("SeverityIcon")!.Foreground, inboxCard.FindControl<PathIcon>("SeverityIcon")!.Foreground);
             }
             finally
             {
-                normal.Unregister();
-                suppressed.Unregister();
+                normal.Shutdown();
+                suppressed.Shutdown();
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
@@ -324,27 +322,27 @@ public sealed class SuppressedNotificationTests
     [DataRow("Accept", true)]
     [DataRow("Reject", false)]
     [DataRow("Reject", true)]
-    public async Task SuppressedOffer_ActionClick_InvokesOnlyActionAndRespectsCloseSetting(string actionText, bool close)
+    public async Task SuppressedOffer_ActionClick_InvokesOnlyActionAndRespectsDismissSetting(string actionText, bool dismiss)
     {
         await HeadlessTest.RunAsync(() =>
         {
-            var service = new ToastService();
+            var service = new DesktopNotificationService();
             var clicked = 0;
             var accepted = 0;
             var rejected = 0;
             try
             {
-                var completion = Suppress(service, new ToastRequest
+                var completion = Suppress(service, new NotificationMessage
                 {
-                    Header = "Phone", Text = "archive.zip", ClickCallback = () => clicked++,
+                    Title = "Phone", Body = "archive.zip", OnClick = () => clicked++,
                     Actions =
                     [
-                        new ToastAction { Text = "Accept", Callback = () => accepted++, CloseOnClick = close, IsPrimary = true },
-                        new ToastAction { Text = "Reject", Callback = () => rejected++, CloseOnClick = close }
+                        new NotificationAction { Label = "Accept", Callback = () => accepted++, DismissOnClick = dismiss, IsPrimary = true },
+                        new NotificationAction { Label = "Reject", Callback = () => rejected++, DismissOnClick = dismiss }
                     ]
                 });
-                Assert.IsTrue(service.ShowSuppressedNotificationCenter());
-                var window = GetField<SuppressedNotificationCenterWindow>(service, "_notificationCenterWindow");
+                Assert.IsTrue(service.ToggleInboxWindow());
+                var window = GetField<NotificationInboxWindow>(service, "_inboxWindow");
                 Dispatcher.UIThread.RunJobs();
                 var button = window.GetVisualDescendants().OfType<Button>().Single(value => Equals(value.Content, actionText));
                 var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
@@ -353,12 +351,12 @@ public sealed class SuppressedNotificationTests
                 Assert.AreEqual(actionText == "Accept" ? 1 : 0, accepted);
                 Assert.AreEqual(actionText == "Reject" ? 1 : 0, rejected);
                 Assert.AreEqual(0, clicked);
-                Assert.AreEqual(close, completion.IsCompletedSuccessfully);
-                Assert.AreEqual(!close, service.HasUnreadSuppressedNotifications());
+                Assert.AreEqual(dismiss, completion.IsCompletedSuccessfully);
+                Assert.AreEqual(!dismiss, service.HasUnread);
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
         });
     }
@@ -366,51 +364,49 @@ public sealed class SuppressedNotificationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task SuppressedProgress_UpdatedAndFinished_PreservesLiveStateUntilClosed(bool failed)
+    public async Task SuppressedProgress_UpdatedAndFinished_PreservesLiveStateUntilDismissed(bool failed)
     {
         await HeadlessTest.RunAsync(async () =>
         {
-            var service = new ToastService();
+            var service = new DesktopNotificationService();
             try
             {
-                var completion = Suppress(service, new ToastRequest
-                {
-                    Header = "Phone", Text = "archive.zip", ShowProgressBar = true, IsProgressIndeterminate = true
-                });
+                var add = typeof(DesktopNotificationService).GetMethod("AddOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var id = (Guid)add.Invoke(service, [new NotificationMessage { Title = "Phone", Body = "archive.zip", Duration = null }, true, true, null, true])!;
+                var completion = GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(service, "_dismissedTcsMap")[id].Task;
                 var entries = GetField<IDictionary>(service, "_items");
-                var id = (Guid)entries.Keys.Cast<object>().Single();
-                var handleType = typeof(ToastService).GetNestedType("ToastProgressHandle", BindingFlags.NonPublic)!;
-                var handle = (IToastProgressHandle)Activator.CreateInstance(handleType,
+                var handleType = typeof(DesktopNotificationService).GetNestedType("NotificationProgressHandle", BindingFlags.NonPublic)!;
+                var handle = (INotificationProgress)Activator.CreateInstance(handleType,
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, [service, id], null)!;
-                Assert.IsTrue(service.ShowSuppressedNotificationCenter());
-                var window = GetField<SuppressedNotificationCenterWindow>(service, "_notificationCenterWindow");
+                Assert.IsTrue(service.ToggleInboxWindow());
+                var window = GetField<NotificationInboxWindow>(service, "_inboxWindow");
                 Dispatcher.UIThread.RunJobs();
-                await Task.Run(() => handle.Update(65, "Receiving 65%", "Tablet", false));
+                await Task.Run(() => handle.Report(65, "Receiving 65%", "Tablet", false));
                 Dispatcher.UIThread.RunJobs();
-                var card = window.GetVisualDescendants().OfType<ToastCard>().Single();
+                var card = window.GetVisualDescendants().OfType<NotificationCard>().Single();
                 var progress = card.GetVisualDescendants().OfType<ProgressBar>().Single();
                 Assert.AreEqual(65d, progress.Value);
                 Assert.IsFalse(progress.IsIndeterminate);
                 Assert.IsTrue(card.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Receiving 65%"));
-                if (failed) handle.Fail("Transfer failed", autoCloseDelay: TimeSpan.FromMilliseconds(1));
-                else handle.Complete("Saved", autoCloseDelay: TimeSpan.FromMilliseconds(1));
+                if (failed) handle.Fail("Transfer failed", duration: TimeSpan.FromMilliseconds(1));
+                else handle.Complete("Saved", duration: TimeSpan.FromMilliseconds(1));
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(failed ? 65d : 100d, progress.Value);
                 CollectionAssert.Contains(card.Classes.ToArray(), failed ? "error" : "success");
                 Assert.AreSame(card.FindResource(failed ? "NotificationCardErrorIconPathData" : "NotificationCardSuccessIconPathData"),
-                    card.FindControl<PathIcon>("ToastIcon")!.Data);
-                Assert.AreEqual(0, GetField<IDictionary>(service, "_autoCloseCtsMap").Count);
+                    card.FindControl<PathIcon>("SeverityIcon")!.Data);
+                Assert.AreEqual(0, GetField<IDictionary>(service, "_autoCloseTimers").Count);
                 Assert.IsFalse(completion.IsCompleted);
-                handle.Close();
+                handle.Dismiss();
                 Assert.IsTrue(completion.IsCompletedSuccessfully);
-                Assert.IsFalse(service.HasUnreadSuppressedNotifications());
+                Assert.IsFalse(service.HasUnread);
                 Assert.AreEqual(0, entries.Count);
-                handle.Update(75);
+                handle.Report(75);
                 Assert.AreEqual(0, entries.Count);
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
             return true;
         });
@@ -419,40 +415,39 @@ public sealed class SuppressedNotificationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task OpenLatest_CloseSetting_PreservesOtherNotifications(bool close)
+    public async Task OpenLatest_DismissSetting_PreservesOtherNotifications(bool dismiss)
     {
         await HeadlessTest.RunAsync(() =>
         {
-            var service = new ToastService();
+            var service = new DesktopNotificationService();
             var clicked = 0;
             try
             {
-                var older = Suppress(service, new ToastRequest { Header = "Older", Text = "Message" });
-                var latest = Suppress(service, new ToastRequest
+                var older = Suppress(service, new NotificationMessage { Title = "Older", Body = "Message" });
+                var latest = Suppress(service, new NotificationMessage
                 {
-                    Header = "Latest", Text = "Message", ClickCallback = () => clicked++, CloseOnClick = close
+                    Title = "Latest", Body = "Message", OnClick = () => clicked++, DismissOnClick = dismiss
                 });
-                Assert.IsTrue(service.TryOpenLatestSuppressedNotification());
+                Assert.IsTrue(service.OpenLatestUnread());
                 Assert.AreEqual(1, clicked);
-                Assert.AreEqual(close, latest.IsCompletedSuccessfully);
+                Assert.AreEqual(dismiss, latest.IsCompletedSuccessfully);
                 Assert.IsFalse(older.IsCompleted);
-                Assert.AreEqual(close ? 1 : 2, GetField<IDictionary>(service, "_items").Count);
+                Assert.AreEqual(dismiss ? 1 : 2, GetField<IDictionary>(service, "_items").Count);
             }
             finally
             {
-                service.Unregister();
+                service.Shutdown();
             }
         });
     }
 
-    private static Task Suppress(ToastService service, ToastRequest request)
+    private static Task Suppress(DesktopNotificationService service, NotificationMessage message)
     {
-        var add = typeof(ToastService).GetMethod("AddToastOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var id = (Guid)add.Invoke(service, [request, true])!;
-        var completion = typeof(ToastService).GetMethod("GetOrCreateDismissedTaskOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        return (Task)completion.Invoke(service, [id])!;
+        var add = typeof(DesktopNotificationService).GetMethod("AddOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var id = (Guid)add.Invoke(service, [message, true, false, null, false])!;
+        return GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(service, "_dismissedTcsMap")[id].Task;
     }
 
-    private static T GetField<T>(ToastService service, string name) =>
-        (T)typeof(ToastService).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+    private static T GetField<T>(DesktopNotificationService service, string name) =>
+        (T)typeof(DesktopNotificationService).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
 }

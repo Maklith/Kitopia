@@ -30,7 +30,7 @@ public partial class VideoCompressionWindow : UrsaWindow
             {
                 if (KitopiaEx.Ffmpeg is null)
                 {
-                    await Kitopia.IToastService.Show(Lang.Get("lang.kitopiaex.video_compression.title"), Lang.Get("lang.kitopiaex.video_compression.ffmpeg_missing"));
+                    await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"), Lang.Get("lang.kitopiaex.video_compression.ffmpeg_missing"), PluginCore.Notifications.NotificationSeverity.Warning);
                     return;
                 }
                 if (Current == null)
@@ -49,7 +49,7 @@ public partial class VideoCompressionWindow : UrsaWindow
             catch (Exception exception)
             {
                 if (Current != null) Current.ViewModel.Message = exception.Message;
-                else await Kitopia.IToastService.Show(Lang.Get("lang.kitopiaex.video_compression.title"), exception.Message);
+                else await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
             }
         });
     }

@@ -3,33 +3,32 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
-             xmlns:u="https://irihi.tech/ursa"
              mc:Ignorable="d"
              d:DesignWidth="440"
              d:DesignHeight="220"
              MinWidth="420"
              MaxWidth="520"
-             x:Class="Kitopia.Desktop.Controls.ToastDialogContent"
-             x:DataType="controls:ToastDialogContentViewModel">
+             x:Class="Kitopia.Desktop.Controls.ModalPromptContent"
+             x:DataType="controls:ModalPromptViewModel">
     <UserControl.Styles>
-        <Style Selector="PathIcon#ToastIcon.information">
+        <Style Selector="PathIcon#SeverityIcon.info">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardInformationIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardInformationIconPathData}" />
         </Style>
-        <Style Selector="PathIcon#ToastIcon.success">
+        <Style Selector="PathIcon#SeverityIcon.success">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardSuccessIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardSuccessIconPathData}" />
         </Style>
-        <Style Selector="PathIcon#ToastIcon.warning">
+        <Style Selector="PathIcon#SeverityIcon.warning">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardWarningIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardWarningIconPathData}" />
         </Style>
-        <Style Selector="PathIcon#ToastIcon.error">
+        <Style Selector="PathIcon#SeverityIcon.error">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardErrorIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardErrorIconPathData}" />
         </Style>
 
-        <Style Selector="Button.toast-dialog-action">
+        <Style Selector="Button.prompt-action">
             <Setter Property="MinWidth" Value="80" />
             <Setter Property="Height" Value="32" />
             <Setter Property="CornerRadius" Value="6" />
@@ -43,7 +42,7 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <Style Selector="Button.toast-dialog-action /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
@@ -51,54 +50,47 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.toast-dialog-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
         </Style>
-        <Style Selector="Button.toast-dialog-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource SemiColorFill2}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
         </Style>
 
-        <Style Selector="Button.toast-dialog-action.primary, Button.toast-dialog-action.Primary">
+        <Style Selector="Button.prompt-action.primary">
             <Setter Property="Foreground" Value="White" />
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
-            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style Selector="Button.toast-dialog-action.primary /template/ ContentPresenter#PART_ContentPresenter, Button.toast-dialog-action.Primary /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action.primary /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Foreground" Value="White" />
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
         </Style>
-        <Style Selector="Button.toast-dialog-action.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.toast-dialog-action.Primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Foreground" Value="White" />
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimaryPointerover}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimaryPointerover}" />
         </Style>
-        <Style Selector="Button.toast-dialog-action.primary:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.toast-dialog-action.Primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.prompt-action.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Foreground" Value="White" />
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimaryActive}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimaryActive}" />
         </Style>
     </UserControl.Styles>
 
-    <Border Background="Transparent"
-            Padding="24,20,24,20">
-        <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto"
-              HorizontalAlignment="Stretch">
-
-            <!-- Row 0: Header Area (Icon + Title + Close Button) -->
-            <Grid Grid.Row="0"
-                  ColumnDefinitions="Auto,*,Auto"
-                  VerticalAlignment="Center">
-                <PathIcon x:Name="ToastIcon"
+    <Border Background="Transparent" Padding="24,20">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto" HorizontalAlignment="Stretch">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                <PathIcon x:Name="SeverityIcon"
                           Grid.Column="0"
                           IsVisible="{Binding HasIcon}"
-                          Classes.information="{Binding IsInformation}"
+                          Classes.info="{Binding IsInfo}"
                           Classes.success="{Binding IsSuccess}"
                           Classes.warning="{Binding IsWarning}"
                           Classes.error="{Binding IsError}"
@@ -110,8 +102,8 @@
                           Foreground="{DynamicResource NotificationCardInformationIconForeground}" />
 
                 <TextBlock Grid.Column="1"
-                           IsVisible="{Binding HasHeader}"
-                           Text="{Binding Header}"
+                           IsVisible="{Binding HasTitle}"
+                           Text="{Binding Title}"
                            TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource SemiColorText0}"
                            FontWeight="SemiBold"
@@ -121,7 +113,7 @@
                            TextWrapping="Wrap" />
 
                 <Button Grid.Column="2"
-                        IsVisible="{Binding ShowCloseButton}"
+                        IsVisible="{Binding CanLightDismiss}"
                         Width="28"
                         Height="28"
                         Padding="0"
@@ -134,90 +126,62 @@
                         Cursor="Hand"
                         Click="CloseButton_OnClick"
                         ToolTip.Tip="{DynamicResource 'lang.kitopia.close'}">
-                    <Button.Styles>
-                        <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
-                            <Setter Property="Transitions">
-                                <Transitions>
-                                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                                </Transitions>
-                            </Setter>
-                        </Style>
-                        <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-                            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
-                        </Style>
-                        <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
-                            <Setter Property="Background" Value="{DynamicResource SemiColorFill2}" />
-                        </Style>
-                    </Button.Styles>
-                    <controls:FontIcon FontSize="11" Glyph="&#xf36a;"
+                    <controls:FontIcon FontSize="11"
+                                       Glyph="&#xf36a;"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center" />
                 </Button>
             </Grid>
 
-            <!-- Row 1: Content Text -->
             <ScrollViewer Grid.Row="1" MaxHeight="240" Margin="{Binding ContentMargin}"
                           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <TextBlock Text="{Binding Text}"
+                <TextBlock Text="{Binding Body}"
                            FontSize="14"
                            LineHeight="20"
                            Foreground="{DynamicResource SemiColorText1}"
                            TextWrapping="Wrap" />
             </ScrollViewer>
 
-            <!-- Row 2: Progress Bar -->
-            <ProgressBar Grid.Row="2"
-                         IsVisible="{Binding ShowProgressBar}"
-                         Height="4"
-                         CornerRadius="2"
-                         Minimum="0"
-                         Maximum="100"
-                         Value="{Binding ProgressValue}"
-                         IsIndeterminate="{Binding IsProgressIndeterminate}"
-                         Margin="0,16,0,0" />
-
-            <!-- Row 3: Selection Options -->
-            <StackPanel Grid.Row="3"
+            <StackPanel Grid.Row="2"
                         Spacing="6"
                         Margin="0,16,0,0"
                         IsVisible="{Binding HasSelectionOptions}">
-                <TextBlock Text="{DynamicResource 'lang.kitopia.version'}"
+                <TextBlock Text="{Binding FieldLabel}"
+                           IsVisible="{Binding HasFieldLabel}"
                            FontSize="13"
                            Foreground="{DynamicResource SemiColorText1}" />
-                <ComboBox ItemsSource="{Binding SelectionOptions}"
+                <ComboBox ItemsSource="{Binding Options}"
                           Height="32"
                           CornerRadius="6"
                           HorizontalAlignment="Stretch"
                           SelectedItem="{Binding SelectedOption, Mode=TwoWay}" />
             </StackPanel>
 
-            <!-- Row 4: Action Buttons Footer -->
-            <StackPanel Grid.Row="4"
+            <StackPanel Grid.Row="3"
                         Orientation="Horizontal"
                         HorizontalAlignment="Right"
                         Spacing="8"
                         Margin="0,24,0,0"
                         IsVisible="{Binding HasFooter}">
-                <Button Content="{Binding SelectionConfirmText}"
-                        Command="{Binding ConfirmSelectionCommand}"
-                        IsVisible="{Binding HasSelectionConfirmation}"
-                        Classes="toast-dialog-action primary" />
-                <ItemsControl ItemsSource="{Binding Actions}"
-                              IsVisible="{Binding HasActions}">
+                <ItemsControl ItemsSource="{Binding Actions}" IsVisible="{Binding HasActions}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="controls:ToastDialogActionViewModel">
-                            <Button Content="{Binding Text}"
+                        <DataTemplate x:DataType="controls:ModalPromptActionViewModel">
+                            <Button Content="{Binding Label}"
                                     Command="{Binding Command}"
-                                    Classes="toast-dialog-action"
+                                    Classes="prompt-action"
                                     Classes.primary="{Binding IsPrimary}" />
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                <Button Content="{Binding SelectionConfirmLabel}"
+                        Command="{Binding ConfirmSelectionCommand}"
+                        IsVisible="{Binding HasSelectionConfirmation}"
+                        Classes="prompt-action primary" />
             </StackPanel>
         </Grid>
     </Border>

@@ -8,7 +8,7 @@
         x:CompileBindings="False"
         d:DesignWidth="380"
         d:DesignHeight="520"
-        x:Class="Kitopia.Desktop.Services.ToastShowWindow"
+        x:Class="Kitopia.Desktop.Services.DesktopNotificationWindow"
         Width="380"
         Height="520"
         CanResize="False"
@@ -21,9 +21,9 @@
         Focusable="False"
         ShowActivated="False"
         Topmost="True"
-        Title="ToastShowWindow">
+        Title="DesktopNotificationWindow">
     <Window.Styles>
-        <Style Selector="LayoutTransformControl.toast-card">
+        <Style Selector="LayoutTransformControl.notification-card">
             <Style.Animations>
                 <Animation Easing="CubicEaseOut" FillMode="Forward" Duration="0:0:0.25">
                     <KeyFrame Cue="0%">
@@ -38,7 +38,7 @@
             </Style.Animations>
         </Style>
 
-        <Style Selector="LayoutTransformControl.toast-card.closing">
+        <Style Selector="LayoutTransformControl.notification-card.closing">
             <Style.Animations>
                 <Animation Easing="CubicEaseIn" FillMode="Forward" Duration="0:0:0.2">
                     <KeyFrame Cue="0%">
@@ -66,7 +66,7 @@
     </Window.Styles>
 
     <Border Background="Transparent" Padding="4" ClipToBounds="False">
-        <ScrollViewer x:Name="ToastScrollViewer"
+        <ScrollViewer x:Name="NotificationScrollViewer"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <ItemsControl ItemsSource="{Binding Items}" VerticalAlignment="Bottom">
@@ -76,11 +76,11 @@
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="services:ToastItemViewModel">
+                    <DataTemplate x:DataType="services:NotificationItemViewModel">
                         <LayoutTransformControl UseRenderTransform="True"
-                                                Classes="toast-card"
+                                                Classes="notification-card"
                                                 Classes.closing="{Binding IsClosing}">
-                            <controls:ToastCard Margin="10,4,10,8" />
+                            <controls:NotificationCard Margin="10,4,10,8" />
                         </LayoutTransformControl>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

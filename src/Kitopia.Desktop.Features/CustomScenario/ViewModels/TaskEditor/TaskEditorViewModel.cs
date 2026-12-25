@@ -19,6 +19,7 @@ using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.Notifications;
 using PluginCore.SearchWindow.InputData;
 using ScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
@@ -350,8 +351,20 @@ public partial class TaskEditorViewModel : ObservableRecipient
         catch (Exception error)
         {
             // RunCoreAsync reports execution failures. Input collection and validation happen earlier.
-            if (run == null) ServiceManager.Services.GetService<IToastService>()?.Show(
-                Lang.Get("lang.kitopia.editor.debug"), error.Message);
+            if (run == null)
+            {
+                var notice = new NotificationMessage
+                {
+                    Title = Lang.Get("lang.kitopia.editor.debug"),
+                    Body = error.Message,
+                    Severity = NotificationSeverity.Error,
+                    Duration = NotificationMessage.GetDefaultDuration(NotificationSeverity.Error)
+                };
+                if (_window is not null && ServiceManager.Services.GetService<IWindowFeedbackService>() is { } feedback)
+                    feedback.Show(_window, notice);
+                else
+                    _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(notice);
+            }
         }
         finally
         {
@@ -721,11 +734,19 @@ public partial class TaskEditorViewModel : ObservableRecipient
         var externalNeedsInputs = ExternalTriggers.Count > 0 && InputValues.Count > 0;
         if (needsInputs || externalNeedsInputs || Schedules.Any(rule => rule.HasError) || ExternalTriggers.Any(rule => rule.HasError))
         {
-            ServiceManager.Services?.GetService<IToastService>()?.Show(
-                Lang.Get("lang.kitopia.scenario_save_failed"),
-                Lang.Get(needsInputs ? "lang.kitopia.schedule.inputs" :
+            var notice = new NotificationMessage
+            {
+                Title = Lang.Get("lang.kitopia.scenario_save_failed"),
+                Body = Lang.Get(needsInputs ? "lang.kitopia.schedule.inputs" :
                     externalNeedsInputs ? "lang.kitopia.external_trigger.inputs" :
-                    ExternalTriggers.Any(rule => rule.HasError) ? "lang.kitopia.external_trigger.fix" : "lang.kitopia.schedule.fix"));
+                    ExternalTriggers.Any(rule => rule.HasError) ? "lang.kitopia.external_trigger.fix" : "lang.kitopia.schedule.fix"),
+                Severity = NotificationSeverity.Warning,
+                Duration = NotificationMessage.GetDefaultDuration(NotificationSeverity.Warning)
+            };
+            if (_window is not null && ServiceManager.Services?.GetService<IWindowFeedbackService>() is { } feedback)
+                feedback.Show(_window, notice);
+            else
+                _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(notice);
             return false;
         }
         if (cleanUnused) CleanUnusedNode();
@@ -784,27 +805,51 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private void SaveAndQuitCustomScenario(Window window)
     {
         if (IsPreview) return;
-        var dialog = new DialogContent
+        var owner = window ?? _window;
+        var request = new NoticeDialogRequest
         {
-            Content = Lang.Get("lang.kitopia.save_changes_and_exit"),
             Title = Lang.Get("lang.kitopia.confirm_save_and_exit"),
-            PrimaryButtonText = Lang.Get("lang.kitopia.ok"),
-            CloseButtonText = Lang.Get("lang.kitopia.cancel"),
-            PrimaryAction = () =>
-            {
-                Dispatcher.UIThread.InvokeAsync(() =>
+            Body = Lang.Get("lang.kitopia.save_changes_and_exit"),
+            Severity = NotificationSeverity.Warning,
+            CanLightDismiss = false,
+            Actions =
+            [
+                new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") },
+                new NotificationAction
                 {
-                    if (SaveScenario(cleanUnused: true))
+                    Label = Lang.Get("lang.kitopia.ok"),
+                    IsPrimary = true,
+                    Callback = () =>
                     {
-                        OnPropertyChanged(nameof(IsSaveInLocal));
-                        IsModified = false;
-                        window.Close();
+                        Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            if (SaveScenario(cleanUnused: true))
+                            {
+                                OnPropertyChanged(nameof(IsSaveInLocal));
+                                IsModified = false;
+                                owner.Close();
+                            }
+                        });
                     }
-                });
-            }
+                }
+            ]
         };
-        ServiceManager.Services.GetService<IToastService>()!.Show(
-            dialog.ToToastRequest(), window ?? _window);
+        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        {
+            _ = prompt.ShowDialogAsync(owner, request);
+        }
+        else
+        {
+            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+            {
+                Title = request.Title,
+                Body = request.Body,
+                Severity = request.Severity,
+                Duration = null,
+                IsDismissible = false,
+                Actions = request.Actions
+            });
+        }
     }
 
     [RelayCommand]
@@ -1122,39 +1167,62 @@ public partial class TaskEditorViewModel : ObservableRecipient
         {
             e.Cancel = true;
             if (!IsDebugging) Scenario.Stop();
-            var dialog = new DialogContent
+            var request = new NoticeDialogRequest
             {
-                Content = Lang.Get("lang.kitopia.exit_without_saving_changes"),
                 Title = Lang.Get("lang.kitopia.exit_without_saving"),
-                PrimaryButtonText = Lang.Get("lang.kitopia.save_and_exit"),
-                SecondaryButtonText = Lang.Get("lang.kitopia.discard_changes"),
-                CloseButtonText = Lang.Get("lang.kitopia.cancel"),
-                PrimaryAction = () =>
-                {
-                    Dispatcher.UIThread.InvokeAsync(() =>
+                Body = Lang.Get("lang.kitopia.exit_without_saving_changes"),
+                Severity = NotificationSeverity.Warning,
+                CanLightDismiss = false,
+                Actions =
+                [
+                    new NotificationAction { Label = Lang.Get("lang.kitopia.cancel"), Callback = () => e.Cancel = true },
+                    new NotificationAction
                     {
-                        if (SaveScenario())
+                        Label = Lang.Get("lang.kitopia.discard_changes"),
+                        Callback = () =>
                         {
-                            IsModified = false;
-                            _window.Close();
+                            Dispatcher.UIThread.InvokeAsync(() =>
+                            {
+                                CustomScenarioManger.Reload(Scenario);
+                                IsModified = false;
+                                _window.Close();
+                            });
                         }
-                    });
-                },
-                SecondaryAction = () =>
-                {
-                    Dispatcher.UIThread.InvokeAsync(() =>
+                    },
+                    new NotificationAction
                     {
-                        CustomScenarioManger.Reload(Scenario);
-                        IsModified = false;
-
-
-                        _window.Close();
-                    });
-                },
-                CloseAction = () => { e.Cancel = true; }
+                        Label = Lang.Get("lang.kitopia.save_and_exit"),
+                        IsPrimary = true,
+                        Callback = () =>
+                        {
+                            Dispatcher.UIThread.InvokeAsync(() =>
+                            {
+                                if (SaveScenario())
+                                {
+                                    IsModified = false;
+                                    _window.Close();
+                                }
+                            });
+                        }
+                    }
+                ]
             };
-            ServiceManager.Services.GetService<IToastService>()!
-                .Show(dialog.ToToastRequest(), _window);
+            if (_window is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+            {
+                _ = prompt.ShowDialogAsync(_window, request);
+            }
+            else
+            {
+                _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+                {
+                    Title = request.Title,
+                    Body = request.Body,
+                    Severity = request.Severity,
+                    Duration = null,
+                    IsDismissible = false,
+                    Actions = request.Actions
+                });
+            }
         }
     }
 

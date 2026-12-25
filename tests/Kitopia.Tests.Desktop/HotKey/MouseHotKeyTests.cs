@@ -1764,7 +1764,7 @@ public sealed class MouseHotKeyTests
         var originalServices = ServiceManager.Services;
         using var services = new ServiceCollection()
             .AddSingleton<IHotKetImpl>(service)
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .BuildServiceProvider();
         ServiceManager.Services = services;
         var control = new HotKeyShow { HotKeyModel = target, ShowStatusBadges = false };
@@ -1837,7 +1837,7 @@ public sealed class MouseHotKeyTests
         var toast = new RecordingToastService();
         using var services = new ServiceCollection()
             .AddSingleton<IHotKetImpl>(service)
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .BuildServiceProvider();
         var runner = new DesktopStartupRunner(services, Log.Logger);
         var completedField = typeof(DesktopStartupRunner).GetField("_startupHotKeySummaryCompleted", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -1855,11 +1855,11 @@ public sealed class MouseHotKeyTests
 
             Assert.HasCount(1, toast.Requests);
             var request = toast.Requests[0];
-            StringAssert.Contains(request.Text, ", ");
-            Assert.IsFalse(request.Text.Contains('、'));
-            Assert.AreEqual(Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"), request.Actions[0].Text);
+            StringAssert.Contains(request.Body, ", ");
+            Assert.IsFalse(request.Body.Contains('、'));
+            Assert.AreEqual(Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"), request.Actions[0].Label);
             Assert.IsTrue(request.Actions[0].IsPrimary);
-            Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", 2), request.Header);
+            Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", 2), request.Title);
         }
         finally
         {
@@ -1870,33 +1870,20 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
-    public void ToToastRequest_AppliesTieredAutoClosePolicy()
+    public void NotificationMessage_GetActionableDuration_AppliesTieredPolicy()
     {
-        var infoWithAction = new DialogContent { Title = "Info", Content = "Body", PrimaryButtonText = "OK" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Information);
-        Assert.AreEqual(TimeSpan.FromSeconds(4), infoWithAction.AutoCloseDelay);
-        Assert.IsTrue(infoWithAction.ShowCloseButton);
-
-        var success = new DialogContent { Title = "Done", Content = "Saved", CloseButtonText = "Close" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Success);
-        Assert.AreEqual(TimeSpan.FromSeconds(4), success.AutoCloseDelay);
-        Assert.IsFalse(success.ShowCloseButton);
-
-        var warningWithoutAction = new DialogContent { Title = "Warn", Content = "Heads up", CloseButtonText = "Close" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning);
-        Assert.AreEqual(TimeSpan.FromSeconds(6), warningWithoutAction.AutoCloseDelay);
-
-        var warningWithAction = new DialogContent { Title = "Warn", Content = "Fix it", PrimaryButtonText = "Fix" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning);
-        Assert.IsNull(warningWithAction.AutoCloseDelay);
-
-        var errorWithoutAction = new DialogContent { Title = "Err", Content = "Failed", CloseButtonText = "Close" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error);
-        Assert.AreEqual(TimeSpan.FromSeconds(6), errorWithoutAction.AutoCloseDelay);
-
-        var errorWithSecondary = new DialogContent { Title = "Err", Content = "Broken", SecondaryButtonText = "Open" }
-            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error);
-        Assert.IsNull(errorWithSecondary.AutoCloseDelay);
+        Assert.AreEqual(TimeSpan.FromSeconds(4),
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Info, true));
+        Assert.AreEqual(TimeSpan.FromSeconds(4),
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Success, false));
+        Assert.AreEqual(TimeSpan.FromSeconds(6),
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Warning, false));
+        Assert.IsNull(
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Warning, true));
+        Assert.AreEqual(TimeSpan.FromSeconds(6),
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Error, false));
+        Assert.IsNull(
+            PluginCore.Notifications.NotificationMessage.GetActionableDuration(PluginCore.Notifications.NotificationSeverity.Error, true));
     }
 
     [TestMethod]
@@ -1914,7 +1901,7 @@ public sealed class MouseHotKeyTests
         var originalServices = ServiceManager.Services;
         using var services = new ServiceCollection()
             .AddSingleton<IHotKetImpl>(recorder)
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .BuildServiceProvider();
         try
         {
@@ -2038,21 +2025,18 @@ public sealed class MouseHotKeyTests
         return Task.CompletedTask;
     });
 
-    private sealed class RecordingToastService : IToastService
+    private sealed class RecordingToastService : PluginCore.Notifications.INotificationService
     {
-        public List<ToastRequest> Requests { get; } = new();
-        public void Init() { }
-        public Task Show(string header, string text, Avalonia.Controls.Notifications.NotificationType notificationType = Avalonia.Controls.Notifications.NotificationType.Information, Window? dialogWindow = null) => Task.CompletedTask;
-        public Task Show(ToastRequest request, Window? dialogWindow = null)
+        public List<PluginCore.Notifications.NotificationMessage> Requests { get; } = new();
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info) => Task.CompletedTask;
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message)
         {
-            Requests.Add(request);
+            Requests.Add(message);
             return Task.CompletedTask;
         }
-        public IToastProgressHandle ShowProgress(string header, string text, Avalonia.Controls.Notifications.NotificationType notificationType, double initialProgress = 0, bool isIndeterminate = false) => throw new NotSupportedException();
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false) => throw new NotSupportedException();
     }
 }

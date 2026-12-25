@@ -62,30 +62,25 @@ public partial class PluginDetailViewModel : ObservableObject, IDialogContext
         try
         {
             var success = await PluginManager.DownloadPluginAndEnable(PluginInfo.PluginBaseInfo.NameSign, version);
-            var toastService = ServiceManager.Services.GetService<IToastService>();
-            var windowTool = ServiceManager.Services.GetService<IWindowTool>();
+            var notifications = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>();
             if (success)
             {
-                if (toastService != null)
+                if (notifications != null)
                 {
-                    await toastService.Show(new ToastRequest
-                    {
-                        Header = Lang.Get("lang.kitopia.plugin_installed"),
-                        Text = Lang.Format("lang.kitopia.value_value_installed_and_enabled", PluginInfo.PluginBaseInfo.Name, version),
-                        NotificationType = NotificationType.Success
-                    }, windowTool?.GetForegroundWindow());
+                    await notifications.NotifyAsync(
+                        Lang.Get("lang.kitopia.plugin_installed"),
+                        Lang.Format("lang.kitopia.value_value_installed_and_enabled", PluginInfo.PluginBaseInfo.Name, version),
+                        PluginCore.Notifications.NotificationSeverity.Success);
                 }
             }
             else
             {
-                if (toastService != null)
+                if (notifications != null)
                 {
-                    await toastService.Show(new ToastRequest
-                    {
-                        Header = Lang.Get("lang.kitopia.plugin_installation_failed"),
-                        Text = Lang.Format("lang.kitopia.cannot_download_or_install_value_value", PluginInfo.PluginBaseInfo.Name, version),
-                        NotificationType = NotificationType.Warning
-                    }, windowTool?.GetForegroundWindow());
+                    await notifications.NotifyAsync(
+                        Lang.Get("lang.kitopia.plugin_installation_failed"),
+                        Lang.Format("lang.kitopia.cannot_download_or_install_value_value", PluginInfo.PluginBaseInfo.Name, version),
+                        PluginCore.Notifications.NotificationSeverity.Warning);
                 }
             }
         }

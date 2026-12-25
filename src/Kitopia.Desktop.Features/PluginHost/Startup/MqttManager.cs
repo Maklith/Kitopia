@@ -18,6 +18,7 @@ using MQTTnet.Protocol;
 using MQTTnet.Server;
 using Newtonsoft.Json.Linq;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
 
 namespace Kitopia.Desktop.Features.Services.MQTT;
@@ -204,7 +205,7 @@ public class MqttManager
         }
 
         var searchFeature = HostServices.GetService<ISearchFeatureService>()!;
-        var toast = HostServices.GetService<IToastService>();
+        var notifications = HostServices.GetService<INotificationService>();
         var value = jObject["value"]?.ToString() ?? string.Empty;
         var values = ExtractActionValues(jObject, value);
 
@@ -253,15 +254,15 @@ public class MqttManager
                     var onlinePluginInfo = await PluginNetworkService.GetOnlinePluginInfo(pluginSign);
                     if (onlinePluginInfo == null)
                     {
-                        toast.Show(Lang.Get("lang.kitopia.url_operation_failed"),
-                            Lang.Format("lang.kitopia.plugins.not_found", pluginSign));
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.url_operation_failed"),
+                            Lang.Format("lang.kitopia.plugins.not_found", pluginSign), NotificationSeverity.Error);
                         break;
                     }
 
                     version ??= onlinePluginInfo.LastVersion;
                     if (string.IsNullOrWhiteSpace(version))
                     {
-                        toast.Show(Lang.Get("lang.kitopia.url_operation_failed"), Lang.Format("lang.kitopia.plugins.no_installable_version", onlinePluginInfo.Name));
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.url_operation_failed"), Lang.Format("lang.kitopia.plugins.no_installable_version", onlinePluginInfo.Name), NotificationSeverity.Warning);
                         break;
                     }
 
@@ -273,27 +274,26 @@ public class MqttManager
                         ? string.Join(", ", platforms.Select(PluginInfoUiHelper.FormatPlatformName).Distinct())
                         : Lang.Get("lang.kitopia.unknown");
                     var authorName = await authorNameTask ?? Lang.Format("lang.kitopia.users.default_name", onlinePluginInfo.AuthorId);
-                    var request = new ToastRequest
+                    var request = new NoticeDialogRequest
                     {
-                        Header = Lang.Format("lang.kitopia.plugins.install_title", onlinePluginInfo.Name),
-                        Text = Lang.Format("lang.kitopia.plugins.install_details", onlinePluginInfo.NameSign,
+                        Title = Lang.Format("lang.kitopia.plugins.install_title", onlinePluginInfo.Name),
+                        Body = Lang.Format("lang.kitopia.plugins.install_details", onlinePluginInfo.NameSign,
                             onlinePluginInfo.DescriptionShort ?? onlinePluginInfo.Description ?? Lang.Get("lang.kitopia.no_summary"),
                             version, supportSystems, authorName, onlinePluginInfo.DownloadCounts),
-                        NotificationType = Avalonia.Controls.Notifications.NotificationType.Information,
-                        AutoCloseDelay = null,
+                        Severity = NotificationSeverity.Info,
                         Actions =
                         [
-                            new ToastAction
+                            new NotificationAction
                             {
-                                Text = Lang.Get("lang.kitopia.install"),
+                                Label = Lang.Get("lang.kitopia.install"),
                                 IsPrimary = true,
                                 Callback = () => _ = InstallPluginFromUrlAsync(onlinePluginInfo, version)
                             },
-                            new ToastAction { Text = Lang.Get("lang.kitopia.cancel") }
+                            new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
                         ]
                     };
 
-                    await ShowPluginInstallDialogAsync(request, toast);
+                    await ShowPluginInstallDialogAsync(request, notifications);
                 }
                 break;
             }
@@ -304,18 +304,22 @@ public class MqttManager
                 try
                 {
                     var scenario = await ScenarioMarketService.GetScenarioAsync(scenarioId);
-                    await ShowPluginInstallDialogAsync(new ToastRequest
+                    await ShowPluginInstallDialogAsync(new NoticeDialogRequest
                     {
-                        Header = Lang.Format("lang.kitopia.scenarios.import_title", scenario.Name), Text = Lang.Format("lang.kitopia.messages.value_author_value_version_value", scenario.Description, scenario.Author, version ?? scenario.LastVersion ?? Lang.Get("lang.kitopia.latest_version")),
-                        AutoCloseDelay = null, ShowCloseButton = true,
-                        Actions = [new ToastAction { Text = Lang.Get("lang.kitopia.import"), IsPrimary = true, Callback = () => _ = ImportScenarioFromUrlAsync(scenario.Id, version) },
-                            new ToastAction { Text = Lang.Get("lang.kitopia.cancel") }]
-                    }, toast!);
+                        Title = Lang.Format("lang.kitopia.scenarios.import_title", scenario.Name),
+                        Body = Lang.Format("lang.kitopia.messages.value_author_value_version_value", scenario.Description, scenario.Author, version ?? scenario.LastVersion ?? Lang.Get("lang.kitopia.latest_version")),
+                        CanLightDismiss = true,
+                        Actions =
+                        [
+                            new NotificationAction { Label = Lang.Get("lang.kitopia.import"), IsPrimary = true, Callback = () => _ = ImportScenarioFromUrlAsync(scenario.Id, version) },
+                            new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
+                        ]
+                    }, notifications);
                 }
                 catch (Exception exception)
                 {
                     Logger.Error(exception, "无法获取市场情景 {ScenarioId}", scenarioId);
-                    await toast!.Show(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message);
+                    await notifications!.NotifyAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationSeverity.Error);
                 }
                 break;
             }
@@ -323,42 +327,42 @@ public class MqttManager
                 if (!string.IsNullOrEmpty(value))
                 {
                     searchFeature.AddToIndex(value);
-                    toast.Show(Lang.Get("lang.kitopia.index_operation"), Lang.Format("lang.kitopia.indexing.added", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.index_operation"), Lang.Format("lang.kitopia.indexing.added", value));
                 }
                 break;
             case StartupAction.IndexRemove:
                 if (!string.IsNullOrEmpty(value))
                 {
                     searchFeature.RemoveFromIndex(value);
-                    toast.Show(Lang.Get("lang.kitopia.index_operation"), Lang.Format("lang.kitopia.indexing.removed", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.index_operation"), Lang.Format("lang.kitopia.indexing.removed", value));
                 }
                 break;
             case StartupAction.IndexCheck:
                 if (!string.IsNullOrEmpty(value))
                 {
                     var exists = searchFeature.IsIndexed(value);
-                    toast.Show(Lang.Get("lang.kitopia.index_status"), Lang.Format(exists ? "lang.kitopia.indexing.present" : "lang.kitopia.indexing.missing", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.index_status"), Lang.Format(exists ? "lang.kitopia.indexing.present" : "lang.kitopia.indexing.missing", value));
                 }
                 break;
             case StartupAction.PinAdd:
                 if (!string.IsNullOrEmpty(value))
                 {
                     searchFeature.SetPinned(value, true);
-                    toast.Show(Lang.Get("lang.kitopia.favorite_operation"), Lang.Format("lang.kitopia.favorites.added", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.favorite_operation"), Lang.Format("lang.kitopia.favorites.added", value));
                 }
                 break;
             case StartupAction.PinRemove:
                 if (!string.IsNullOrEmpty(value))
                 {
                     searchFeature.SetPinned(value, false);
-                    toast.Show(Lang.Get("lang.kitopia.favorite_operation"), Lang.Format("lang.kitopia.favorites.removed", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.favorite_operation"), Lang.Format("lang.kitopia.favorites.removed", value));
                 }
                 break;
             case StartupAction.PinCheck:
                 if (!string.IsNullOrEmpty(value))
                 {
                     var pinned = searchFeature.IsPinned(value);
-                    toast.Show(Lang.Get("lang.kitopia.favorite_status"), Lang.Format(pinned ? "lang.kitopia.favorites.added" : "lang.kitopia.favorites.missing", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.favorite_status"), Lang.Format(pinned ? "lang.kitopia.favorites.added" : "lang.kitopia.favorites.missing", value));
                 }
                 break;
             case StartupAction.PluginCheck:
@@ -366,7 +370,7 @@ public class MqttManager
                 {
                     var info = PluginManager.GetPluginLocalInfoByPlgStr(value);
                     var installed = info != null;
-                    toast.Show(Lang.Get("lang.kitopia.plugin_status"), Lang.Format(installed ? "lang.kitopia.plugins.installed" : "lang.kitopia.plugins.not_installed", value));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_status"), Lang.Format(installed ? "lang.kitopia.plugins.installed" : "lang.kitopia.plugins.not_installed", value));
                 }
                 break;
             case StartupAction.PluginAdd:
@@ -376,11 +380,11 @@ public class MqttManager
                     if (onlineInfo != null)
                     {
                         await PluginManager.DownloadPluginAndEnable(onlineInfo.NameSign);
-                        toast.Show(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.install_succeeded", value));
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.install_succeeded", value), NotificationSeverity.Success);
                     }
                     else
                     {
-                        toast.Show(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.not_found", value));
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.not_found", value), NotificationSeverity.Warning);
                     }
                 }
                 break;
@@ -389,28 +393,27 @@ public class MqttManager
                 {
                     var pluginInfo = PluginManager.GetPluginLocalInfoByPlgStr(value);
                     var pluginDisplayName = pluginInfo != null ? pluginInfo.PluginBaseInfo.Name : value;
-                    var request = new ToastRequest
+                    var request = new NoticeDialogRequest
                     {
-                        Header = Lang.Get("lang.kitopia.plugins.uninstall_title"),
-                        Text = Lang.Format("lang.kitopia.plugins.uninstall_request", pluginDisplayName, value),
-                        NotificationType = Avalonia.Controls.Notifications.NotificationType.Warning,
-                        AutoCloseDelay = null,
+                        Title = Lang.Get("lang.kitopia.plugins.uninstall_title"),
+                        Body = Lang.Format("lang.kitopia.plugins.uninstall_request", pluginDisplayName, value),
+                        Severity = NotificationSeverity.Warning,
                         Actions =
                         [
-                            new ToastAction
+                            new NotificationAction
                             {
-                                Text = Lang.Get("lang.kitopia.confirm_uninstall"),
+                                Label = Lang.Get("lang.kitopia.confirm_uninstall"),
                                 IsPrimary = true,
                                 Callback = () =>
                                 {
                                     PluginManager.DeletePlugin(value);
-                                    toast?.Show(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.uninstalled", pluginDisplayName));
+                                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.uninstalled", pluginDisplayName), NotificationSeverity.Success);
                                 }
                             },
-                            new ToastAction { Text = Lang.Get("lang.kitopia.cancel") }
+                            new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
                         ]
                     };
-                    await ShowPluginInstallDialogAsync(request, toast);
+                    await ShowPluginInstallDialogAsync(request, notifications);
                 }
                 break;
             case StartupAction.LanFileShare:
@@ -425,7 +428,7 @@ public class MqttManager
                 var lanFileShareWindow = HostServices.GetService<ILanFileShareWindow>();
                 if (lanFileShareWindow == null)
                 {
-                    toast.Show(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.the_sharing_window_is_unavailable"));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.the_sharing_window_is_unavailable"), NotificationSeverity.Warning);
                     break;
                 }
 
@@ -433,7 +436,7 @@ public class MqttManager
 
                 if (filePaths.Count == 0)
                 {
-                    toast.Show(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.no_files_available_to_send_were_found"));
+                    notifications?.NotifyAsync(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.no_files_available_to_send_were_found"), NotificationSeverity.Warning);
                 }
             }
                 break;
@@ -510,23 +513,33 @@ public class MqttManager
                 {
                     if (StartupArgumentManager.Handlers.TryGetValue(action, out var handler))
                         await handler(values);
-                    else if (toast != null)
-                        await toast.Show(Lang.Get("lang.kitopia.action_failed"),
-                            Lang.Format("lang.kitopia.plugins.not_installed", "KitopiaEx"));
+                    else if (notifications != null)
+                        await notifications.NotifyAsync(Lang.Get("lang.kitopia.action_failed"),
+                            Lang.Format("lang.kitopia.plugins.not_installed", "KitopiaEx"), NotificationSeverity.Error);
                 });
                 break;
             }
         }
     }
 
-    private static async Task ShowPluginInstallDialogAsync(ToastRequest request, IToastService toast)
+    private static async Task ShowPluginInstallDialogAsync(NoticeDialogRequest request, INotificationService? notifications)
     {
         await Dispatcher.UIThread.InvokeAsync(async () =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
                 desktop.MainWindow is not { } mainWindow)
             {
-                await toast.Show(request);
+                if (notifications is not null)
+                {
+                    await notifications.NotifyAsync(new NotificationMessage
+                    {
+                        Title = request.Title,
+                        Body = request.Body,
+                        Severity = request.Severity,
+                        Duration = null,
+                        Actions = request.Actions
+                    });
+                }
                 return;
             }
 
@@ -539,32 +552,33 @@ public class MqttManager
                 HostServices.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
             }
 
-            await toast.Show(request, mainWindow);
+            await HostServices.GetRequiredService<IPromptService>().ShowDialogAsync(mainWindow, request);
         });
     }
 
     private static async Task ImportScenarioFromUrlAsync(long id, string? version)
     {
-        var toast = HostServices.GetRequiredService<IToastService>();
+        var notifications = HostServices.GetRequiredService<INotificationService>();
         try
         {
             var imported = await ScenarioMarketService.ImportAsync(id, version: version);
-            await toast.Show(Lang.Get("lang.kitopia.scenario_imported"), imported.HasInit ? imported.Name : $"{imported.Name}：{imported.InitError}");
+            await notifications.NotifyAsync(Lang.Get("lang.kitopia.scenario_imported"), imported.HasInit ? imported.Name : $"{imported.Name}：{imported.InitError}", NotificationSeverity.Success);
         }
         catch (Exception exception)
         {
             Logger.Error(exception, "从 URL 导入情景失败 {ScenarioId}", id);
-            await toast.Show(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message);
+            await notifications.NotifyAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationSeverity.Error);
         }
     }
 
     private static async Task InstallPluginFromUrlAsync(OnlinePluginInfo plugin, string version)
     {
-        var toast = HostServices.GetRequiredService<IToastService>();
+        var notifications = HostServices.GetRequiredService<INotificationService>();
         var installed = await PluginManager.DownloadPluginAndEnable(plugin.NameSign, version);
-        await toast.Show(Lang.Get("lang.kitopia.url_operation"), Lang.Format(installed
+        await notifications.NotifyAsync(Lang.Get("lang.kitopia.url_operation"), Lang.Format(installed
             ? "lang.kitopia.plugins.install_succeeded"
-            : "lang.kitopia.plugins.install_failed", plugin.Name));
+            : "lang.kitopia.plugins.install_failed", plugin.Name),
+            installed ? NotificationSeverity.Success : NotificationSeverity.Error);
     }
 
     private static JObject BuildActionPayload(StartupResult result)

@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Net.Http;
 using System.Text.Json;
-using Avalonia.Controls.Notifications;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Irihi.Avalonia.Shared.Contracts;
@@ -14,6 +13,7 @@ using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using NuGet.Versioning;
 using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Features.CustomScenario.ViewModels;
 
@@ -147,19 +147,19 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         try
         {
             var imported = await ScenarioMarketService.ImportAsync(Scenario.Id, version: release.Version);
-            await ShowToastAsync(Lang.Get("lang.kitopia.scenario_imported"),
+            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_imported"),
                 imported.HasInit ? imported.Name : $"{imported.Name}：{imported.InitError}",
-                imported.HasInit ? NotificationType.Success : NotificationType.Warning);
+                imported.HasInit ? NotificationSeverity.Success : NotificationSeverity.Warning);
         }
         catch (ScenarioCompatibilityException exception)
         {
             Compatibility = exception.Compatibility;
-            await ShowToastAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Compatibility.Message, NotificationType.Error);
+            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Compatibility.Message, NotificationSeverity.Error);
         }
         catch (Exception exception)
         {
             Error = exception.Message;
-            await ShowToastAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationType.Error);
+            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationSeverity.Error);
         }
         finally { IsCompatibilityBusy = false; }
     }
@@ -171,7 +171,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
             string.Equals(item.Uuid, Scenario.SourceUuid, StringComparison.OrdinalIgnoreCase));
         if (local is null)
         {
-            await ShowToastAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationType.Warning);
+            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationSeverity.Warning);
             return;
         }
 
@@ -234,8 +234,8 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         {
             await ScenarioMarketService.UpdateReleaseDetailAsync(Scenario.Id, EditingRelease.Version, EditingDetail.Trim());
             EditingRelease = null;
-            await ShowToastAsync(Lang.Get("lang.kitopia.release_notes_saved"),
-                Scenario.IsPrivate ? Lang.Get("lang.kitopia.release_notes_updated") : Lang.Get("lang.kitopia.release_notes_submitted_for_review"), NotificationType.Success);
+            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.release_notes_saved"),
+                Scenario.IsPrivate ? Lang.Get("lang.kitopia.release_notes_updated") : Lang.Get("lang.kitopia.release_notes_submitted_for_review"), NotificationSeverity.Success);
             await LoadAsync();
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
@@ -267,17 +267,41 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
     private void WithdrawRelease(ScenarioRelease? release)
     {
         if (release is not { CanWithdraw: true }) return;
-        ServiceManager.Services.GetRequiredService<IToastService>().Show(new ToastRequest
+        var foreground = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+        var title = Lang.Get("lang.kitopia.withdraw_scenario_version");
+        var body = Lang.Format("lang.kitopia.withdraw_value_this_version_will_no_longer_be_downloadable", release.DisplayVersion);
+        if (foreground is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
         {
-            Header = Lang.Get("lang.kitopia.withdraw_scenario_version"),
-            Text = Lang.Format("lang.kitopia.withdraw_value_this_version_will_no_longer_be_downloadable", release.DisplayVersion),
-            AutoCloseDelay = null,
+            _ = ConfirmWithdrawAsync(prompt, foreground, title, body, release);
+            return;
+        }
+        _ = ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
+        {
+            Title = title,
+            Body = body,
+            Severity = NotificationSeverity.Warning,
+            Duration = null,
             Actions =
             [
-                new ToastAction { Text = Lang.Get("lang.kitopia.withdraw"), IsPrimary = true, Callback = () => _ = WithdrawReleaseAsync(release) },
-                new ToastAction { Text = Lang.Get("lang.kitopia.cancel") }
+                new NotificationAction { Label = Lang.Get("lang.kitopia.withdraw"), IsPrimary = true, Callback = () => _ = WithdrawReleaseAsync(release) },
+                new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
             ]
-        }, ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+        });
+    }
+
+    private async Task ConfirmWithdrawAsync(IPromptService prompt, Avalonia.Controls.Window owner,
+        string title, string body, ScenarioRelease release)
+    {
+        if (await prompt.ConfirmAsync(owner, new ConfirmationRequest
+            {
+                Title = title,
+                Body = body,
+                ConfirmLabel = Lang.Get("lang.kitopia.withdraw"),
+                CancelLabel = Lang.Get("lang.kitopia.cancel")
+            }))
+        {
+            await WithdrawReleaseAsync(release);
+        }
     }
 
     private async Task WithdrawReleaseAsync(ScenarioRelease release)
@@ -291,11 +315,5 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         {
             Error = exception.Message;
         }
-    }
-
-    private static Task ShowToastAsync(string header, string text, NotificationType type)
-    {
-        return ServiceManager.Services.GetRequiredService<IToastService>().Show(header, text, type,
-            ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
     }
 }

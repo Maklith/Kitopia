@@ -37,7 +37,7 @@ public partial class TranslateWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             TargetText = string.Empty;
-            await Kitopia.IToastService.Show(Lang.Get("lang.kitopiaex.translate"), exception.Message);
+            await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.translate"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
         }
     }
     [RelayCommand]

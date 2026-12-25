@@ -5,9 +5,9 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Kitopia.Desktop.Services;
 
-internal sealed class SuppressedNotificationCenterViewModel : ObservableObject
+internal sealed class NotificationInboxViewModel : ObservableObject
 {
-    public SuppressedNotificationCenterViewModel(Action clearAllAction)
+    public NotificationInboxViewModel(Action clearAllAction)
     {
         ClearAllCommand = new RelayCommand(clearAllAction, () => HasNotifications);
         Items.CollectionChanged += (_, _) =>
@@ -17,7 +17,9 @@ internal sealed class SuppressedNotificationCenterViewModel : ObservableObject
         };
     }
 
-    public ObservableCollection<ToastItemViewModel> Items { get; } = [];
+    public ObservableCollection<NotificationItemViewModel> Items { get; } = [];
+
     public bool HasNotifications => Items.Count > 0;
+
     public IRelayCommand ClearAllCommand { get; }
 }

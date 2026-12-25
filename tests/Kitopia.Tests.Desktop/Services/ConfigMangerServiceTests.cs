@@ -323,7 +323,7 @@ public sealed class ConfigMangerServiceTests
         var path = KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
         const string backup = "{\"Value\":42}";
         File.WriteAllText(path + ".bak", backup);
@@ -332,8 +332,8 @@ public sealed class ConfigMangerServiceTests
             var config = (SampleConfig)ConfigManger.LoadConfig(key, new SampleConfig());
             Assert.AreEqual(42, config.Value);
             Assert.AreEqual(backup, File.ReadAllText(path));
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Warning
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Warning
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
         }
         finally
         {
@@ -351,7 +351,7 @@ public sealed class ConfigMangerServiceTests
         var path = KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
 
         try
@@ -360,8 +360,8 @@ public sealed class ConfigMangerServiceTests
                 useDefaultsOnInvalidJson: true);
             Assert.AreEqual(7, config.Value);
             Assert.IsTrue(File.Exists(path));
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Warning
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Warning
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
         }
         finally
         {
@@ -378,7 +378,7 @@ public sealed class ConfigMangerServiceTests
         var path = KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
 
         try
@@ -387,7 +387,7 @@ public sealed class ConfigMangerServiceTests
                 useDefaultsOnInvalidJson: true, notifyWhenMissing: false);
             Assert.AreEqual(7, config.Value);
             Assert.IsTrue(File.Exists(path));
-            Assert.IsFalse(toast.Requests.Any(request => request.Text.Contains(key, StringComparison.Ordinal)));
+            Assert.IsFalse(toast.Requests.Any(request => request.Body.Contains(key, StringComparison.Ordinal)));
         }
         finally
         {
@@ -439,7 +439,7 @@ public sealed class ConfigMangerServiceTests
         var path = Kitopia.Desktop.Features.Utils.KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
         File.WriteAllText(path, "broken");
         const string invalidBackup = "{\"Value\":\"not an integer\"}";
@@ -454,8 +454,8 @@ public sealed class ConfigMangerServiceTests
             ConfigManger.Save(key);
             Assert.AreEqual("broken", File.ReadAllText(path));
             Assert.AreEqual(invalidBackup, File.ReadAllText(path + ".bak"));
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Error
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
         }
         finally
         {
@@ -473,7 +473,7 @@ public sealed class ConfigMangerServiceTests
         var path = KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
         File.WriteAllText(path, "{\"Value\":42}");
         const string invalidBackup = "{\"Value\":\"not an integer\"}";
@@ -483,8 +483,8 @@ public sealed class ConfigMangerServiceTests
         {
             var config = (SampleConfig)ConfigManger.LoadConfig(key, new SampleConfig());
             Assert.AreEqual(42, config.Value);
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Error
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
             Assert.AreEqual(invalidBackup, File.ReadAllText(path + ".bak"));
         }
         finally
@@ -503,7 +503,7 @@ public sealed class ConfigMangerServiceTests
         var path = KitopiaPaths.GetConfigFilePath(key);
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
         File.WriteAllText(path, "broken");
         File.WriteAllText(path + ".bak", "broken backup");
@@ -511,8 +511,8 @@ public sealed class ConfigMangerServiceTests
         try
         {
             Assert.Throws<JsonException>(() => ConfigManger.LoadConfig(key, new SampleConfig()));
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Error
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
         }
         finally
         {
@@ -529,7 +529,7 @@ public sealed class ConfigMangerServiceTests
         var key = "test-config-" + Guid.NewGuid().ToString("N");
         var previousServices = ServiceManager.Services;
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ServiceManager.Services = services;
         ConfigManger.Configs.Add(key, new FailingSaveConfig());
         var recipient = new object();
@@ -540,8 +540,8 @@ public sealed class ConfigMangerServiceTests
         {
             Assert.ThrowsExactly<InvalidOperationException>(() => ConfigManger.Save(key));
             Assert.AreEqual(0, notifications);
-            Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
+            Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Error
+                && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
         }
         finally
         {
@@ -791,24 +791,20 @@ public sealed class ConfigMangerServiceTests
         public override void BeforeSave() => BeforeSaveThread = Environment.CurrentManagedThreadId;
     }
 
-    private sealed class RecordingToast : IToastService
+    private sealed class RecordingToast : PluginCore.Notifications.INotificationService
     {
-        public List<ToastRequest> Requests { get; } = [];
-        public void Init() { }
-        public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null) => Show(new ToastRequest { Header = header, Text = text, NotificationType = notificationType });
-        public Task Show(ToastRequest request, Window? dialogWindow = null)
+        public List<PluginCore.Notifications.NotificationMessage> Requests { get; } = [];
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info) =>
+            NotifyAsync(new PluginCore.Notifications.NotificationMessage { Title = title, Body = body, Severity = severity });
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message)
         {
-            Requests.Add(request);
+            Requests.Add(message);
             return Task.CompletedTask;
         }
-        public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false) => throw new NotSupportedException();
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false) => throw new NotSupportedException();
     }
 
 }

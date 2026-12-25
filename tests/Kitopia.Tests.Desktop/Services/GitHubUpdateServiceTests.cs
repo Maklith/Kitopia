@@ -49,7 +49,7 @@ public sealed class GitHubUpdateServiceTests
         var manifest = CreateClientManifest(latestVersion, content);
         var handler = new ArtifactResponseHandler(fixture, manifest, content);
         using var client = new HttpClient(handler);
-        using var services = new ServiceCollection().AddSingleton<IToastService, RecordingToast>().BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService, RecordingToast>().BuildServiceProvider();
         ConfigManger.Configs = new Dictionary<string, ConfigBase>
         {
             ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = true }
@@ -88,7 +88,7 @@ public sealed class GitHubUpdateServiceTests
         using var fixture = new DownloadFixture();
         var handler = new ArtifactResponseHandler(fixture, null, []);
         using var client = new HttpClient(handler);
-        using var services = new ServiceCollection().AddSingleton<IToastService, RecordingToast>().BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService, RecordingToast>().BuildServiceProvider();
         ConfigManger.Configs = new Dictionary<string, ConfigBase>();
         ServiceManager.Version = "1.0.0";
         ServiceManager.Services = services;
@@ -145,7 +145,7 @@ public sealed class GitHubUpdateServiceTests
         var handler = new ArtifactResponseHandler(fixture, manifest, content) { TamperSignature = error == "tampered" };
         using var client = new HttpClient(handler);
         var toast = new RecordingToast();
-        using var services = new ServiceCollection().AddSingleton<IToastService>(toast).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<PluginCore.Notifications.INotificationService>(toast).BuildServiceProvider();
         ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { allowPrereleaseUpdates = error != "opt-out" } };
         ServiceManager.Version = error == "invalid-current" ? "invalid" : "1.0.0";
         ServiceManager.Services = services;
@@ -258,7 +258,7 @@ public sealed class GitHubUpdateServiceTests
         var dialogPresented = new TaskCompletionSource<ReleaseNotesDialogViewModel>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         using var services = new ServiceCollection()
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
             .AddSingleton<IConfigService, ConfigManger>()
             .AddSingleton(new IndexTranslationService(client))
@@ -285,9 +285,9 @@ public sealed class GitHubUpdateServiceTests
             Assert.IsFalse(keepChecking);
             Assert.AreEqual(1, requests);
             Assert.HasCount(1, toast.Requests);
-            Assert.IsFalse(toast.Requests[0].Text.Contains(notes, StringComparison.Ordinal));
-            Assert.IsFalse(toast.Requests[0].Text.Contains(translated, StringComparison.Ordinal));
-            Assert.IsTrue(toast.Requests[0].CloseOnClick);
+            Assert.IsFalse(toast.Requests[0].Body.Contains(notes, StringComparison.Ordinal));
+            Assert.IsFalse(toast.Requests[0].Body.Contains(translated, StringComparison.Ordinal));
+            Assert.IsTrue(toast.Requests[0].DismissOnClick);
             Assert.IsNotNull(openedDialog);
             Assert.AreEqual(translationFails ? notes : translated, openedDialog!.Markdown);
         }
@@ -336,7 +336,7 @@ public sealed class GitHubUpdateServiceTests
         var storePath = Path.Combine(Path.GetTempPath(), $"kitopia-rn-{Guid.NewGuid():N}.json");
         var store = new ReleaseNotesStore(storePath);
         using var services = new ServiceCollection()
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .AddSingleton<IDesktopShell>(shell)
             .AddSingleton(store)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
@@ -405,7 +405,7 @@ public sealed class GitHubUpdateServiceTests
         var toast = new RecordingToast { Button = button };
         var shell = new RecordingShell { FailLaunch = true };
         using var services = new ServiceCollection()
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .AddSingleton<IDesktopShell>(shell)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
             .BuildServiceProvider();
@@ -426,11 +426,11 @@ public sealed class GitHubUpdateServiceTests
             else
             {
                 var offer = toast.Requests.Single();
-                Assert.IsNull(offer.CloseAction);
+                Assert.IsNull(offer.OnDismiss);
                 Assert.HasCount(enabled ? 2 : 3, offer.Actions);
-                Assert.AreEqual(Lang.Get("lang.kitopia.download_and_update"), offer.Actions[0].Text);
-                Assert.AreEqual(Lang.Get("lang.kitopia.cancel"), offer.Actions[1].Text);
-                if (!enabled) Assert.AreEqual(Lang.Get("lang.kitopia.allow_silent_updates"), offer.Actions[^1].Text);
+                Assert.AreEqual(Lang.Get("lang.kitopia.download_and_update"), offer.Actions[0].Label);
+                Assert.AreEqual(Lang.Get("lang.kitopia.cancel"), offer.Actions[1].Label);
+                if (!enabled) Assert.AreEqual(Lang.Get("lang.kitopia.allow_silent_updates"), offer.Actions[^1].Label);
             }
             Assert.AreEqual(enabled || button == 2, config.allowSilentUpdates);
             Assert.AreEqual(button == 2, File.Exists(path));
@@ -513,7 +513,7 @@ public sealed class GitHubUpdateServiceTests
         var toast = new RecordingToast { ClickOnShow = true };
         ReleaseNotesDialogViewModel? opened = null;
         using var services = new ServiceCollection()
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
             .AddSingleton<IConfigService, ConfigManger>()
             .AddSingleton(new IndexTranslationService(client))
@@ -612,7 +612,7 @@ public sealed class GitHubUpdateServiceTests
         var toast = new RecordingToast { ClickOnShow = true };
         ReleaseNotesDialogViewModel? opened = null;
         using var services = new ServiceCollection()
-            .AddSingleton<IToastService>(toast)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
             .AddSingleton<IConfigService, ConfigManger>()
             .AddSingleton(new IndexTranslationService(client))
@@ -723,41 +723,42 @@ public sealed class GitHubUpdateServiceTests
         public void OpenFolderAndSelect(string path) => throw new NotSupportedException();
     }
 
-    private sealed class RecordingToast : IToastService, IToastProgressHandle
+    private sealed class RecordingToast : PluginCore.Notifications.INotificationService, PluginCore.Notifications.INotificationProgress
     {
         public int? Button { get; init; }
         public bool ClickOnShow { get; set; }
         public bool ProgressShown { get; private set; }
         public List<NotificationType> Notifications { get; } = [];
-        public List<ToastRequest> Requests { get; } = [];
-        public void Init() { }
-        public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null)
+        public List<PluginCore.Notifications.NotificationMessage> Requests { get; } = [];
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info)
         {
-            Notifications.Add(notificationType);
+            Notifications.Add(severity switch
+            {
+                PluginCore.Notifications.NotificationSeverity.Success => NotificationType.Success,
+                PluginCore.Notifications.NotificationSeverity.Warning => NotificationType.Warning,
+                PluginCore.Notifications.NotificationSeverity.Error => NotificationType.Error,
+                _ => NotificationType.Information
+            });
             return Task.CompletedTask;
         }
-        public Task Show(ToastRequest request, Window? dialogWindow = null)
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message)
         {
-            Requests.Add(request);
-            if (ClickOnShow) request.ClickCallback?.Invoke();
-            else if (Button is int button) request.Actions[button].Callback!();
-            return Show(request.Header, request.Text, request.NotificationType, dialogWindow);
+            Requests.Add(message);
+            if (ClickOnShow) message.OnClick?.Invoke();
+            else if (Button is int button) message.Actions[button].Callback!();
+            return NotifyAsync(message.Title, message.Body, message.Severity);
         }
-        public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false)
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false)
         {
             ProgressShown = true;
             return this;
         }
-        public void Update(double? progress, string? text, string? header, bool? isIndeterminate) { }
-        public void Complete(string? text, string? header, TimeSpan? autoCloseDelay) { }
-        public void Fail(string? text, string? header, TimeSpan? autoCloseDelay) => Notifications.Add(NotificationType.Error);
-        public void Close() { }
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
+        public void Report(double? percent = null, string? body = null, string? title = null, bool? isIndeterminate = null) { }
+        public void Complete(string? body = null, string? title = null, TimeSpan? duration = null) { }
+        public void Fail(string? body = null, string? title = null, TimeSpan? duration = null) => Notifications.Add(NotificationType.Error);
+        public void Dismiss() { }
     }
 }

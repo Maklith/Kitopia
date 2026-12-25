@@ -564,9 +564,9 @@ public class KitopiaConfig : ConfigBase
     {
         if (ServiceManager.Services.GetService<IQuickMenuService>() is { } service)
             service.EditLayout();
-        else if (ServiceManager.Services.GetService<IToastService>() is { } toast)
-            _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
-                Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform"), NotificationType.Warning);
+        else if (ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>() is { } notifications)
+            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.mouse_quick_menu"),
+                Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform"), PluginCore.Notifications.NotificationSeverity.Warning);
     }
 
     [ConfigFieldCategory("lang.kitopia.device_sharing", 0xF5EB)]
@@ -602,9 +602,9 @@ public class KitopiaConfig : ConfigBase
         var notes = store?.GetCurrent(ServiceManager.Version);
         if (notes is null)
         {
-            if (ServiceManager.Services?.GetService<IToastService>() is { } toast)
+            if (ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>() is { } notifications)
             {
-                _ = toast.Show(Lang.Get("lang.kitopia.release_notes"),
+                _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.release_notes"),
                     Lang.Get("lang.kitopia.no_current_release_notes"));
             }
 
@@ -645,11 +645,11 @@ public class KitopiaConfig : ConfigBase
                     if (e.IsFaulted)
                     {
                         Logger.Error(e.Exception, "");
-                        var toastService = ServiceManager.Services.GetService<IToastService>();
-                        if (toastService is not null)
+                        var notifications = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>();
+                        if (notifications is not null)
                         {
-                            _ = toastService.Show(Lang.Get("lang.kitopia.screenshot_failed"), e.Exception.Message + e.Exception.StackTrace,
-                                NotificationType.Error);
+                            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.screenshot_failed"), e.Exception.Message + e.Exception.StackTrace,
+                                PluginCore.Notifications.NotificationSeverity.Error);
                         }
                     }
                 });

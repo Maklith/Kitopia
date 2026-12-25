@@ -83,6 +83,12 @@
                 Content="{DynamicResource 'lang.kitopia.add'}"
                 Command="{Binding AddNodesCommand}" />
 
+        <controls1:WindowFeedbackHost x:Name="WindowFeedbackHost"
+                                      Grid.Column="2"
+                                      ZIndex="20"
+                                      HorizontalAlignment="Center"
+                                      MaxWidth="520" />
+
         <!-- 左侧栏：分段标签页（设置 / 变量 / 节点） -->
         <Border x:Name="Border" Grid.Column="0" Margin="12,4,0,12" IsVisible="{Binding !IsDebugging}">
             <TabControl Classes="kitopia-segmented-tabs" SelectedIndex="0">

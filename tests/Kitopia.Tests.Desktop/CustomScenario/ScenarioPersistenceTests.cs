@@ -175,7 +175,7 @@ public sealed class ScenarioPersistenceTests
         {
             Assert.IsTrue(original.SaveEditedEntries(ActionSurface.Home, new(), new(), draft));
             Assert.AreSame(editedNodes, original.Nodes);
-            Assert.AreEqual(NotificationType.Warning, ((SilentToastService)provider.GetRequiredService<IToastService>()).LastType);
+            Assert.AreEqual(PluginCore.Notifications.NotificationSeverity.Warning, ((SilentNotificationService)provider.GetRequiredService<PluginCore.Notifications.INotificationService>()).LastSeverity);
             Assert.IsEmpty(draft.Nodes);
             Assert.AreEqual("Kitopia", original.Dependencies.Single().Key);
             using var saved = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -421,7 +421,7 @@ public sealed class ScenarioPersistenceTests
             var previousServices = ServiceManager.Services;
             using var provider = new ServiceCollection()
                 .AddSingleton<IPluginManger, PluginMangerService>()
-                .AddSingleton<IToastService, SilentToastService>()
+                .AddSingleton<PluginCore.Notifications.INotificationService, SilentNotificationService>()
                 .AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton<IScreenCaptureWindow>(picker)
                 .BuildServiceProvider();
@@ -667,7 +667,7 @@ public sealed class ScenarioPersistenceTests
     internal static ServiceProvider CreateServices() => new ServiceCollection()
         .AddSingleton<OpenCvNodes>()
         .AddSingleton<IPluginManger, PluginMangerService>()
-        .AddSingleton<IToastService, SilentToastService>()
+        .AddSingleton<PluginCore.Notifications.INotificationService, SilentNotificationService>()
         .AddSingleton<ActionRegistry>()
         .AddSingleton<IActionRegistry>(provider => provider.GetRequiredService<ActionRegistry>())
         .BuildServiceProvider();
@@ -686,23 +686,22 @@ public sealed class ScenarioPersistenceTests
         public Task<ScreenCaptureInfo> GetScreenCaptureInfo() => throw new NotSupportedException();
     }
 
-    private sealed class SilentToastService : IToastService
+    private sealed class SilentNotificationService : PluginCore.Notifications.INotificationService
     {
-        public void Init() { }
-        public NotificationType? LastType { get; private set; }
-        public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null)
+        public PluginCore.Notifications.NotificationSeverity? LastSeverity { get; private set; }
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info)
         {
-            LastType = notificationType;
+            LastSeverity = severity;
             return Task.CompletedTask;
         }
-        public Task Show(ToastRequest request, Window? dialogWindow = null) => Task.CompletedTask;
-        public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false) => null!;
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message)
+        {
+            LastSeverity = message.Severity;
+            return Task.CompletedTask;
+        }
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false) => null!;
     }
 }

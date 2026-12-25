@@ -2,18 +2,18 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:Kitopia.Desktop.Services"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
-             x:Class="Kitopia.Desktop.Controls.ToastCard"
-             x:DataType="services:ToastItemViewModel"
-             Classes.information="{Binding IsInformation}"
+             x:Class="Kitopia.Desktop.Controls.NotificationCard"
+             x:DataType="services:NotificationItemViewModel"
+             Classes.info="{Binding IsInfo}"
              Classes.success="{Binding IsSuccess}"
              Classes.warning="{Binding IsWarning}"
              Classes.error="{Binding IsError}">
     <UserControl.Styles>
-        <Style Selector="Border#ToastCardBorder:pointerover">
+        <Style Selector="Border#NotificationCardBorder:pointerover">
             <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
             <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
         </Style>
-        <Style Selector="Button.toast-action">
+        <Style Selector="Button.notification-action">
             <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
@@ -24,7 +24,7 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.toast-action /template/ ContentPresenter">
+        <Style Selector="Button.notification-action /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
@@ -32,36 +32,33 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.toast-action:pressed">
+        <Style Selector="Button.notification-action:pressed">
             <Setter Property="RenderTransform" Value="scale(0.96)" />
         </Style>
-        <Style Selector="Button.toast-action.primary">
+        <Style Selector="Button.notification-action.primary">
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
             <Setter Property="Foreground" Value="White" />
         </Style>
-        <Style Selector="controls|ToastCard.information PathIcon#ToastIcon">
+        <Style Selector="controls|NotificationCard.info PathIcon#SeverityIcon">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardInformationIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardInformationIconPathData}" />
         </Style>
-
-        <Style Selector="controls|ToastCard.success PathIcon#ToastIcon">
+        <Style Selector="controls|NotificationCard.success PathIcon#SeverityIcon">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardSuccessIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardSuccessIconPathData}" />
         </Style>
-
-        <Style Selector="controls|ToastCard.warning PathIcon#ToastIcon">
+        <Style Selector="controls|NotificationCard.warning PathIcon#SeverityIcon">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardWarningIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardWarningIconPathData}" />
         </Style>
-
-        <Style Selector="controls|ToastCard.error PathIcon#ToastIcon">
+        <Style Selector="controls|NotificationCard.error PathIcon#SeverityIcon">
             <Setter Property="Foreground" Value="{DynamicResource NotificationCardErrorIconForeground}" />
             <Setter Property="Data" Value="{DynamicResource NotificationCardErrorIconPathData}" />
         </Style>
     </UserControl.Styles>
 
-    <Border x:Name="ToastCardBorder"
+    <Border x:Name="NotificationCardBorder"
             Background="{DynamicResource KitopiaToastBackgroundBrush}"
             BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
             BorderThickness="1"
@@ -79,7 +76,7 @@
               ColumnDefinitions="Auto,*,Auto"
               RowSpacing="6"
               ColumnSpacing="10">
-            <PathIcon x:Name="ToastIcon"
+            <PathIcon x:Name="SeverityIcon"
                       Grid.Row="0"
                       Grid.Column="0"
                       Width="18"
@@ -89,7 +86,7 @@
 
             <TextBlock Grid.Row="0"
                        Grid.Column="1"
-                       Text="{Binding Header}"
+                       Text="{Binding Title}"
                        Foreground="{DynamicResource SemiColorText0}"
                        FontSize="13"
                        FontWeight="SemiBold"
@@ -98,8 +95,8 @@
 
             <Button Grid.Row="0"
                     Grid.Column="2"
-                    Command="{Binding CloseCommand}"
-                    IsVisible="{Binding ShowCloseButton}"
+                    Command="{Binding DismissCommand}"
+                    IsVisible="{Binding IsDismissible}"
                     Width="24"
                     Height="24"
                     Padding="0"
@@ -121,7 +118,8 @@
                         <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
                     </Style>
                 </Button.Styles>
-                <controls:FontIcon FontSize="10" Glyph="&#xf36a;"
+                <controls:FontIcon FontSize="10"
+                                   Glyph="&#xf36a;"
                                    Foreground="{DynamicResource SemiColorText2}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
@@ -130,7 +128,7 @@
             <TextBlock Grid.Row="1"
                        Grid.Column="1"
                        Grid.ColumnSpan="2"
-                       Text="{Binding Text}"
+                       Text="{Binding Body}"
                        FontSize="12"
                        LineHeight="17"
                        Foreground="{DynamicResource SemiColorText1}"
@@ -139,15 +137,15 @@
             <ProgressBar Grid.Row="2"
                          Grid.Column="1"
                          Grid.ColumnSpan="2"
-                         IsVisible="{Binding ShowProgressBar}"
+                         IsVisible="{Binding ShowProgress}"
                          Height="4"
                          CornerRadius="2"
                          Minimum="0"
                          Maximum="100"
                          Margin="0,4,0,0"
                          Foreground="{DynamicResource SemiColorPrimary}"
-                         Value="{Binding ProgressValue}"
-                         IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                         Value="{Binding ProgressPercent}"
+                         IsIndeterminate="{Binding IsIndeterminate}" />
 
             <ItemsControl Grid.Row="3"
                           Grid.Column="1"
@@ -161,10 +159,10 @@
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="services:ToastActionViewModel">
-                        <Button Content="{Binding Text}"
+                    <DataTemplate x:DataType="services:NotificationActionViewModel">
+                        <Button Content="{Binding Label}"
                                 Command="{Binding Command}"
-                                Classes="toast-action"
+                                Classes="notification-action"
                                 Classes.primary="{Binding IsPrimary}"
                                 Height="28"
                                 Padding="12,0"

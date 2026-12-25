@@ -64,7 +64,16 @@ public partial class OcrResultShowWindow : UrsaWindow, IOcrResultWindow
     }
 
     private static Task ShowToastAsync(string title, string message, NotificationType type) =>
-        ServiceManager.Services?.GetService<IToastService>()?.Show(title, message, type) ?? Task.CompletedTask;
+        ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(
+            title,
+            message,
+            type switch
+            {
+                NotificationType.Success => PluginCore.Notifications.NotificationSeverity.Success,
+                NotificationType.Warning => PluginCore.Notifications.NotificationSeverity.Warning,
+                NotificationType.Error => PluginCore.Notifications.NotificationSeverity.Error,
+                _ => PluginCore.Notifications.NotificationSeverity.Info
+            }) ?? Task.CompletedTask;
 
     public void UpdateImageScale()
     {

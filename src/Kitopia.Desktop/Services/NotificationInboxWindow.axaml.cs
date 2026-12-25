@@ -6,13 +6,13 @@ using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
-public partial class SuppressedNotificationCenterWindow : UrsaWindow
+public partial class NotificationInboxWindow : UrsaWindow
 {
     private readonly Size _preferredSize;
     private PixelPoint _anchorPoint;
     private bool _allowClose;
 
-    public SuppressedNotificationCenterWindow()
+    public NotificationInboxWindow()
     {
         InitializeComponent();
         _preferredSize = new Size(Width, Height);
@@ -79,7 +79,8 @@ public partial class SuppressedNotificationCenterWindow : UrsaWindow
         Hide();
     }
 
-    private void WindowBase_OnDeactivated(object? sender, EventArgs e) {
+    private void WindowBase_OnDeactivated(object? sender, EventArgs e)
+    {
         Hide();
     }
 }

@@ -13,6 +13,7 @@ using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.Notifications;
 using Serilog;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
@@ -182,7 +183,7 @@ public class CustomScenarioManger
             var triggerName = CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) ? Lang.Get(info.Name ?? trigger) : trigger;
             sb.Insert(0, Lang.Format("lang.kitopia.scenarios.triggered", triggerName));
             Logger.Information(sb.ToString());
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
+            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                 sb.ToString());
         }
         else
@@ -426,32 +427,39 @@ public class CustomScenarioManger
                 Environment.NewLine + error.Message;
             var failed = new CustomScenario { Name = name, Uuid = uuid, HasInit = false, InitError = message, IsActive = false };
             CustomScenarios.Add(failed);
-            var dialog = new DialogContent
-            {
-                Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
-                Content = message,
-                CloseButtonText = Lang.Get("lang.kitopia.got_it")
-            };
+            var actions = new List<NotificationAction>();
             if (result?.CanRepair == true)
             {
-                dialog.PrimaryButtonText = Lang.Get("lang.kitopia.scenarios.repair_dependencies");
-                dialog.PrimaryAction = async () =>
+                actions.Add(new NotificationAction
                 {
-                    if (!CustomScenarios.Contains(failed)) return;
-                    try
+                    Label = Lang.Get("lang.kitopia.scenarios.repair_dependencies"),
+                    IsPrimary = true,
+                    Callback = async () =>
                     {
-                        await result.RepairAsync();
-                        await Dispatcher.UIThread.InvokeAsync(() => Reload(failed));
+                        if (!CustomScenarios.Contains(failed)) return;
+                        try
+                        {
+                            await result.RepairAsync();
+                            await Dispatcher.UIThread.InvokeAsync(() => Reload(failed));
+                        }
+                        catch (Exception exception)
+                        {
+                            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                                Lang.Get("lang.kitopia.plugin_installation_failed"), exception.Message, NotificationSeverity.Error);
+                        }
                     }
-                    catch (Exception exception)
-                    {
-                        ServiceManager.Services.GetService<IToastService>()?.Show(
-                            Lang.Get("lang.kitopia.plugin_installation_failed"), exception.Message);
-                    }
-                };
+                });
             }
-            ServiceManager.Services.GetService<IToastService>()?.Show(
-                dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error));
+            actions.Add(new NotificationAction { Label = Lang.Get("lang.kitopia.got_it") });
+            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+            {
+                Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
+                Body = message,
+                Severity = NotificationSeverity.Error,
+                Duration = null,
+                IsDismissible = false,
+                Actions = actions
+            });
         }
     }
 
@@ -459,8 +467,8 @@ public class CustomScenarioManger
     {
         if (string.IsNullOrWhiteSpace(scenario.Name))
         {
-            ServiceManager.Services?.GetService<IToastService>()?.Show(
-                Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Get("lang.kitopia.enter_a_scenario_name"));
+            ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
+                Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Get("lang.kitopia.enter_a_scenario_name"), NotificationSeverity.Warning);
             return false;
         }
         var normalizedTriggers = scenario.AutoTriggers.Select(ScenarioExternalTrigger.Canonicalize).ToArray();
@@ -489,8 +497,8 @@ public class CustomScenarioManger
                 catch (Exception e)
                 {
                     Logger.Error(e, "情景已保存，但快捷键注册失败: {Scenario}", scenario.Name);
-                    ServiceManager.Services.GetService<IToastService>()?.Show(
-                        Lang.Get("lang.kitopia.hotkey_registration_failed"), Lang.Format("lang.kitopia.messages.scenario_value_saved_check_its_hotkey_settings", scenario.Name));
+                    ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                        Lang.Get("lang.kitopia.hotkey_registration_failed"), Lang.Format("lang.kitopia.messages.scenario_value_saved_check_its_hotkey_settings", scenario.Name), NotificationSeverity.Warning);
                 }
             }
             scenario.NotifySaved();
@@ -502,10 +510,10 @@ public class CustomScenarioManger
             Logger.Error(e, "情景已保存，但更新运行时注册或通知失败: {Scenario}", scenario.Name);
             try
             {
-                ServiceManager.Services?.GetService<IToastService>()?.Show(
+                ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
                     Lang.Get("lang.kitopia.scenario_information_saved"),
                     Lang.Format("lang.kitopia.scenarios.runtime_update_failed", scenario.Name),
-                    Avalonia.Controls.Notifications.NotificationType.Warning);
+                    NotificationSeverity.Warning);
             }
             catch (Exception error) { Logger.Warning(error, "无法显示情景保存提醒"); }
             return true;
@@ -519,18 +527,20 @@ public class CustomScenarioManger
                 {
                     var content = Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_missing_serializer_for_value_it_may_belong_to_a_plugin", scenario.Name, e.PluginName);
 
-                    var dialog = new DialogContent
+                    _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
                     {
                         Title = Lang.Format("lang.kitopia.messages.unable_to_save_custom_scenario_value", scenario.Name),
-                        Content = content,
-                        CloseButtonText = Lang.Get("lang.kitopia.got_it")
-                    };
-                    ServiceManager.Services.GetService<IToastService>()?.Show(dialog.ToToastRequest());
+                        Body = content,
+                        Severity = NotificationSeverity.Error,
+                        Duration = null,
+                        IsDismissible = false,
+                        Actions = [new NotificationAction { Label = Lang.Get("lang.kitopia.got_it") }]
+                    });
                     break;
                 }
                 default:
-                    ServiceManager.Services.GetService<IToastService>()?.Show(
-                        Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.FailedType));
+                    ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                        Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.FailedType), NotificationSeverity.Error);
                     break;
             }
             return false;
@@ -538,8 +548,8 @@ public class CustomScenarioManger
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ScenarioCompatibilityException)
         {
             Logger.Error(e, "情景保存失败: {Scenario}", scenario.Name);
-            ServiceManager.Services.GetService<IToastService>()?.Show(
-                Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.Message));
+            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.Message), NotificationSeverity.Error);
             return false;
         }
         finally

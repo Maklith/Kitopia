@@ -44,6 +44,7 @@ using Kitopia.Feature.DeviceCommunication.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Media;
+using PluginCore.Notifications;
 using PluginCore.Onnx;
 #if WINDOWS
 using Kitopia.Desktop.Platform.Windows;
@@ -76,9 +77,12 @@ internal static class DesktopServiceCollectionExtensions
     public static IServiceCollection AddDesktopCoreServices(this IServiceCollection services)
     {
         services.AddDesktopPluginHost();
-        services.AddSingleton<ToastService>();
-        services.AddSingleton<IToastService>(provider => provider.GetRequiredService<ToastService>());
-        services.AddSingleton<IToastConfirmationService>(provider => provider.GetRequiredService<ToastService>());
+        services.AddSingleton<DesktopNotificationService>();
+        services.AddSingleton<INotificationService>(provider => provider.GetRequiredService<DesktopNotificationService>());
+        services.AddSingleton<INotificationLifecycle>(provider => provider.GetRequiredService<DesktopNotificationService>());
+        services.AddSingleton<INotificationInbox>(provider => provider.GetRequiredService<DesktopNotificationService>());
+        services.AddSingleton<IWindowFeedbackService, WindowFeedbackService>();
+        services.AddSingleton<IPromptService, DesktopPromptService>();
         services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
         services.AddSingleton<IThemeChange, ThemeChange>();
         services.AddSingleton<IFeatureFilePicker, DesktopFeatureFilePicker>();

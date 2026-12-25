@@ -44,7 +44,7 @@ public partial class BatchRenameWindow : UrsaWindow
             catch (Exception exception)
             {
                 if (Current != null) Current.ViewModel.Message = exception.Message;
-                else await Kitopia.IToastService.Show(Lang.Get("lang.kitopiaex.batch_rename.title"), exception.Message);
+                else await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.batch_rename.title"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
             }
         });
     }

@@ -744,13 +744,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
 
         if (inTickError) {
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!)
-                .Show(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_due_to_an_error", Name));
+            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()
+                ?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_due_to_an_error", Name), PluginCore.Notifications.NotificationSeverity.Error);
             Logger.Debug("情景 {Name} 由于错误被停止", Name);
         }
         else {
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!)
-                .Show(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_by_the_user", Name));
+            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()
+                ?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_by_the_user", Name));
             Logger.Debug("情景 {Name} 被用户停止", Name);
         }
     }
@@ -761,7 +761,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         try {
             var initialized = await ExecutePhaseAsync(Nodes[0], inputs, token);
             if (!onExit && !Exited(initialized) && ScenarioGraph.GetFlowSuccessors(Nodes[1], Connections).Any()) {
-                ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
+                _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                     $"情景'{Name}'进入Tick");
                 using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(0.1, TickIntervalSecond ?? 0.1)));
                 do {
@@ -772,8 +772,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             }
 
             token.ThrowIfCancellationRequested();
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
-                Lang.Format("lang.kitopia.messages.scenario_value_completed", Name));
+            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+                Lang.Format("lang.kitopia.messages.scenario_value_completed", Name), PluginCore.Notifications.NotificationSeverity.Success);
             Logger.Debug("情景运行完成:{Name}", Name);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) {
@@ -781,8 +781,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
         catch (Exception e) {
             Logger.Error(e, "情景运行失败:{Name}", Name);
-            ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(Lang.Get("lang.kitopia.scenarios"),
-                Lang.Format("lang.kitopia.messages.scenario_value_failed_value", Name, e.InnerException?.Message ?? e.Message));
+            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+                Lang.Format("lang.kitopia.messages.scenario_value_failed_value", Name, e.InnerException?.Message ?? e.Message), PluginCore.Notifications.NotificationSeverity.Error);
             if (propagateErrors) throw;
         }
         finally {

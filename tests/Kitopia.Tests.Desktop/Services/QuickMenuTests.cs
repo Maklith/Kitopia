@@ -387,7 +387,7 @@ public sealed class QuickMenuTests
             .AddSingleton<IFileLocksmithWindow>(sink)
             .AddSingleton<IMouseQuickWindowService>(sink)
             .AddSingleton<IFeatureFilePicker>(sink)
-            .AddSingleton<IToastService>(sink)
+            .AddSingleton<PluginCore.Notifications.INotificationService>(sink)
             .BuildServiceProvider();
         ServiceManager.Services = services;
         try
@@ -470,7 +470,7 @@ public sealed class QuickMenuTests
                 var files = context.GetValue<IReadOnlyList<string>>("files") ?? [];
                 if (files.Count == 0)
                 {
-                    services.GetRequiredService<IToastService>().Show("Quick menu", Lang.Get("lang.kitopia.quick_menu.select_files"));
+                    services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync("Quick menu", Lang.Get("lang.kitopia.quick_menu.select_files"));
                     return Task.CompletedTask;
                 }
                 services.GetRequiredService<ILanFileShareWindow>().Show(files);
@@ -511,7 +511,7 @@ public sealed class QuickMenuTests
         public void Dispose() => Lang.Current.UseLanguage(_original);
     }
 
-    private sealed class EntryPoints : IQuickMenuService, IMouseQuickWindowService, IToastService,
+    private sealed class EntryPoints : IQuickMenuService, IMouseQuickWindowService, PluginCore.Notifications.INotificationService,
         ILanFileShareWindow, IFileLocksmithWindow, IFeatureFilePicker
     {
         public List<HotKeyModel?> MenuTriggers { get; } = [];
@@ -549,20 +549,15 @@ public sealed class QuickMenuTests
             PickerRequests.Add(title);
             throw new AssertFailedException("The contextual menu must not open a folder picker.");
         }
-        public void Init() { }
-        public Task Show(string header, string text, NotificationType notificationType = NotificationType.Information,
-            Window? dialogWindow = null)
+        public Task NotifyAsync(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info)
         {
-            Toasts.Add(text);
+            Toasts.Add(body);
             return Task.CompletedTask;
         }
-        public Task Show(ToastRequest request, Window? dialogWindow = null) => throw new NotSupportedException();
-        public IToastProgressHandle ShowProgress(string header, string text, NotificationType notificationType,
-            double initialProgress = 0, bool isIndeterminate = false) => throw new NotSupportedException();
-        public bool HasUnreadSuppressedNotifications() => false;
-        public bool TryOpenLatestSuppressedNotification() => false;
-        public bool ShowSuppressedNotificationCenter() => false;
-        public void ClearUnreadSuppressedNotifications() { }
-        public void Unregister() { }
+        public Task NotifyAsync(PluginCore.Notifications.NotificationMessage message) => throw new NotSupportedException();
+        public PluginCore.Notifications.INotificationProgress StartProgress(string title, string body,
+            PluginCore.Notifications.NotificationSeverity severity = PluginCore.Notifications.NotificationSeverity.Info,
+            double initialPercent = 0, bool isIndeterminate = false) => throw new NotSupportedException();
     }
 }

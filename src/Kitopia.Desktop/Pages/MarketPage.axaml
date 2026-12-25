@@ -62,7 +62,6 @@
     </UserControl.Styles>
 
     <Panel>
-        <ContentPresenter ZIndex="1" x:Name="DialogOvercover" />
         <Grid Margin="{DynamicResource KitopiaPageMargin}" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <TextBlock Text="{DynamicResource lang.kitopia.marketplace}" Theme="{DynamicResource KitopiaPageTitleText}" />

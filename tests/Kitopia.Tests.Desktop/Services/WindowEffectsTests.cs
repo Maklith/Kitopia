@@ -100,7 +100,7 @@ public sealed class WindowEffectsTests
                 .CreateDelegate<EventHandler>(main);
             main.Closing -= typeof(MainWindow).GetMethod("Window_OnClosing", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .CreateDelegate<EventHandler<WindowClosingEventArgs>>(main);
-            var notification = new SuppressedNotificationCenterWindow();
+            var notification = new NotificationInboxWindow();
             try
             {
                 main.Show();

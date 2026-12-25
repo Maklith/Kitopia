@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using Avalonia.Controls.Notifications;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Feature.Localization;
@@ -8,7 +7,7 @@ using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
 using ObservableCollections;
-using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Features.ViewModel.Windows;
 
@@ -16,7 +15,7 @@ public partial class LanFileShareWindowViewModel : ObservableObject, IDisposable
 {
     private readonly IDeviceDiscoveryService _deviceDiscoveryService;
     private readonly IMessageAppService _messageAppService;
-    private readonly IToastService _toastService;
+    private readonly INotificationService _notifications;
 
     public NotifyCollectionChangedSynchronizedViewList<DiscoveredDevice> DiscoveredDevices => _deviceDiscoveryService.Devices;
     public ObservableCollection<ShareFileItem> SelectedFiles { get; } = new();
@@ -33,11 +32,11 @@ public partial class LanFileShareWindowViewModel : ObservableObject, IDisposable
     public LanFileShareWindowViewModel(
         IDeviceDiscoveryService deviceDiscoveryService,
         IMessageAppService messageAppService,
-        IToastService toastService)
+        INotificationService notifications)
     {
         _deviceDiscoveryService = deviceDiscoveryService;
         _messageAppService = messageAppService;
-        _toastService = toastService;
+        _notifications = notifications;
 
         SelectedFiles.CollectionChanged += OnSelectedFilesCollectionChanged;
         DiscoveredDevices.CollectionChanged += OnDiscoveredDevicesCollectionChanged;
@@ -103,7 +102,7 @@ public partial class LanFileShareWindowViewModel : ObservableObject, IDisposable
         var filesToSend = SelectedFiles.Select(f => f.FilePath).ToList();
         if (filesToSend.Count == 0)
         {
-            _toastService.Show(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.no_files_available_to_send"), NotificationType.Warning);
+            _ = _notifications.NotifyAsync(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.no_files_available_to_send"), NotificationSeverity.Warning);
             return;
         }
 
@@ -121,17 +120,17 @@ public partial class LanFileShareWindowViewModel : ObservableObject, IDisposable
                 await SendFileToDeviceAsync(device, fileMessage, fileStream);
             }
 
-            _toastService.Show(
+            _ = _notifications.NotifyAsync(
                 Lang.Get("lang.kitopia.lan_sharing"),
                 Lang.Format("lang.kitopia.requested_value_file_transfers_to_value", targetName, filesToSend.Count),
-                NotificationType.Success);
+                NotificationSeverity.Success);
         }
         catch (Exception ex)
         {
-            _toastService.Show(
+            _ = _notifications.NotifyAsync(
                 Lang.Get("lang.kitopia.lan_sharing_failed"),
                 Lang.Format("lang.kitopia.failed_to_send_to_value_value", targetName, ex.Message),
-                NotificationType.Error);
+                NotificationSeverity.Error);
         }
         finally
         {

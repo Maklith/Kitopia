@@ -1,22 +1,16 @@
-using Kitopia.Feature.Localization;
 using System.Diagnostics;
-using Windows.Management.Deployment;
 using Kitopia.Desktop.Features.Services;
-using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Localization;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
+using Windows.Management.Deployment;
 
 namespace Kitopia.Desktop.Platform.Windows;
 
-public class ExplorerContextMenuService : IExplorerContextMenuService
+public class ExplorerContextMenuService(INotificationService notifications) : IExplorerContextMenuService
 {
-    private readonly IToastService _toastService;
     private static readonly ILogger Logger = LogManager.Logger.ForContext<IExplorerContextMenuService>();
-
-    public ExplorerContextMenuService(IToastService toastService)
-    {
-        _toastService = toastService;
-    }
 
     public static string? FindCompanionLocalState()
     {
@@ -33,14 +27,22 @@ public class ExplorerContextMenuService : IExplorerContextMenuService
     {
         if (FindCompanionLocalState() is not null) return Task.FromResult(true);
         Logger.Warning("Kitopia伴侣程序未安装，无法注册右键菜单");
-        var dialog = new DialogContent
+        _ = notifications.NotifyAsync(new NotificationMessage
         {
             Title = Lang.Get("lang.kitopia.notice"),
-            Content = Lang.Get("lang.kitopia.install_kitopia_companion_to_use_explorer_context_menus"),
-            PrimaryButtonText = Lang.Get("lang.kitopia.install_companion"),
-            PrimaryAction = InstallCompanion
-        };
-        _toastService.Show(dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
+            Body = Lang.Get("lang.kitopia.install_kitopia_companion_to_use_explorer_context_menus"),
+            Severity = NotificationSeverity.Warning,
+            Duration = null,
+            Actions =
+            [
+                new NotificationAction
+                {
+                    Label = Lang.Get("lang.kitopia.install_companion"),
+                    IsPrimary = true,
+                    Callback = InstallCompanion
+                }
+            ]
+        });
         return Task.FromResult(false);
     }
 

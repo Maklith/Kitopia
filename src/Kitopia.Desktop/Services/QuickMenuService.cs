@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Controls.Notifications;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.QuickMenu;
 using Kitopia.Desktop.Features.Services.Config;
@@ -16,12 +15,13 @@ using Kitopia.Desktop.Windows;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 using SharpHook;
 using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed class QuickMenuService(IConfigService configService, IWindowTool windowTool, IToastService toast,
+public sealed class QuickMenuService(IConfigService configService, IWindowTool windowTool, INotificationService notifications,
     SimpleGlobalHook inputHook, IHotKetImpl hotkeys, IActionRegistry actionRegistry,
     ExplorerFileSelection? explorerFileSelection = null) : IQuickMenuService
 {
@@ -103,8 +103,8 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
 
         if (!sourceExists || User32.GetForegroundWindow() != source)
         {
-            _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
-                Lang.Get("lang.kitopia.quick_menu.source_unavailable"), NotificationType.Warning);
+            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.mouse_quick_menu"),
+                Lang.Get("lang.kitopia.quick_menu.source_unavailable"), NotificationSeverity.Warning);
             return;
         }
         await DispatchActionAsync(action, source, selectedFiles);
@@ -115,8 +115,8 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
         if (actionRegistry.Find(action.ActionId) is not { } registered ||
             (registered.Definition.Surfaces & ActionSurface.QuickMenu) == 0)
         {
-            _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
-                Lang.Get("lang.kitopia.quick_menu.unavailable"), NotificationType.Warning);
+            _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.mouse_quick_menu"),
+                Lang.Get("lang.kitopia.quick_menu.unavailable"), NotificationSeverity.Warning);
             return;
         }
 
@@ -166,8 +166,8 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
                 {
                     config.quickMenuLayout = originalLayout;
                     hotkeys.Modify(originalHotkey);
-                    _ = toast.Show(Lang.Get("lang.kitopia.mouse_quick_menu"),
-                        Lang.Get("lang.kitopia.quick_menu.scope_update_failed"), NotificationType.Warning);
+                    _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.mouse_quick_menu"),
+                        Lang.Get("lang.kitopia.quick_menu.scope_update_failed"), NotificationSeverity.Warning);
                     return false;
                 }
 

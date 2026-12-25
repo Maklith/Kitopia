@@ -35,7 +35,7 @@ public sealed class StartupSettingsTests
             ConfigManger.Configs = new Dictionary<string, ConfigBase> { ["KitopiaConfig"] = config, [key] = config };
             var app = DispatchProxy.Create<IApplicationService, StartupSettingsProxy>();
             var appProxy = (StartupSettingsProxy)app;
-            var toast = DispatchProxy.Create<IToastService, StartupSettingsProxy>();
+            var toast = DispatchProxy.Create<PluginCore.Notifications.INotificationService, StartupSettingsProxy>();
             var toastProxy = (StartupSettingsProxy)toast;
             using var services = new ServiceCollection().AddSingleton(app).AddSingleton(toast).BuildServiceProvider();
             ServiceManager.Services = services;
@@ -123,7 +123,7 @@ public sealed class StartupSettingsTests
                 Request = ((bool)args![0]!, (bool)args[1]!, (bool)args[2]!);
                 return Pending.Task;
             }
-            if (targetMethod.Name == nameof(IToastService.Show)) return Pending.Task;
+            if (targetMethod.Name == nameof(PluginCore.Notifications.INotificationService.NotifyAsync)) return Pending.Task;
             throw new NotSupportedException(targetMethod.Name);
         }
     }

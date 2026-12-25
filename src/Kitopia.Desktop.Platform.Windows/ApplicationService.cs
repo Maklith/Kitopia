@@ -14,6 +14,7 @@ using Kitopia.Feature.DeviceCommunication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using PluginCore;
+using PluginCore.Notifications;
 using Serilog;
 
 namespace Kitopia.Desktop.Platform.Windows;
@@ -59,7 +60,7 @@ public partial class ApplicationService : IApplicationService {
 
         Logger.Information("程序退出");
         LogManager.Logger.Dispose();
-        ServiceManager.Services.GetService<IToastService>()!.Unregister();
+        ServiceManager.Services.GetService<INotificationLifecycle>()!.Shutdown();
         Environment.Exit(exitCode);
     }
 
@@ -93,11 +94,11 @@ public partial class ApplicationService : IApplicationService {
 
     public async Task<bool> CheckUpdate(bool toastIfNoUpdate) {
         var updates = ServiceManager.Services.GetRequiredService<GitHubUpdateService>();
-        var toast = ServiceManager.Services.GetRequiredService<IToastService>();
+        var notifications = ServiceManager.Services.GetRequiredService<INotificationService>();
         var (succeeded, update) = await updates.CheckForUpdatesAsync();
         if (update is null) {
             if (succeeded && toastIfNoUpdate)
-                await toast.Show(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
+                await notifications.NotifyAsync(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
             return true;
         }
 
@@ -136,41 +137,41 @@ public partial class ApplicationService : IApplicationService {
                 _ = dialogViewModel.StartTranslationAsync(cancellationToken: translationCts.Token);
             }
 
-            var actions = new List<ToastAction> {
+            var actions = new List<NotificationAction> {
                 new() {
-                    Text = Lang.Get("lang.kitopia.download_and_update"),
+                    Label = Lang.Get("lang.kitopia.download_and_update"),
                     IsPrimary = true,
                     Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.InstallOnce)
                 },
                 new() {
-                    Text = Lang.Get("lang.kitopia.cancel"),
+                    Label = Lang.Get("lang.kitopia.cancel"),
                     Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.Cancel)
                 }
             };
             if (offerSilent) {
-                actions.Add(new ToastAction {
-                    Text = Lang.Get("lang.kitopia.allow_silent_updates"),
+                actions.Add(new NotificationAction {
+                    Label = Lang.Get("lang.kitopia.allow_silent_updates"),
                     Callback = () => decisionTcs.TrySetResult(UpdatePromptChoice.AllowSilent)
                 });
             }
 
-            var request = new ToastRequest {
-                Header = title,
-                Text = Lang.Format(
+            var request = new NotificationMessage {
+                Title = title,
+                Body = Lang.Format(
                     offerSilent ? "lang.kitopia.silent_update_toast" : "lang.kitopia.messages.new_version_toast_value",
                     update.Version),
-                NotificationType = NotificationType.Information,
-                AutoCloseDelay = null,
+                Severity = NotificationSeverity.Info,
+                Duration = null,
                 Actions = actions,
-                ShowCloseButton = false,
-                CloseOnClick = true,
-                ClickCallback = () => {
+                IsDismissible = false,
+                DismissOnClick = true,
+                OnClick = () => {
                     if (Interlocked.Exchange(ref dialogOpened, 1) == 1) return;
                     _ = OpenUpdateDialogAsync(dialogViewModel, decisionTcs, _updateDialogPresenter);
                 }
             };
 
-            var showToastTask = toast.Show(request);
+            var showToastTask = notifications.NotifyAsync(request);
             var completed = await Task.WhenAny(decisionTcs.Task, showToastTask);
             UpdatePromptChoice choice;
             if (completed == decisionTcs.Task || Volatile.Read(ref dialogOpened) == 1) {
@@ -211,11 +212,11 @@ public partial class ApplicationService : IApplicationService {
             }
         }
 
-        IToastProgressHandle? progressToast = null;
+        INotificationProgress? progressToast = null;
         try {
             if (!silent)
-                progressToast = toast.ShowProgress(Lang.Get("lang.kitopia.update"),
-                    Lang.Get("lang.kitopia.update_download_started"), NotificationType.Information);
+                progressToast = notifications.StartProgress(Lang.Get("lang.kitopia.update"),
+                    Lang.Get("lang.kitopia.update_download_started"), NotificationSeverity.Info);
             var lastProgress = -1;
             var installerArguments = config.createShortcutsOnUpdate ? "--silent" : "--silent --no-shortcuts";
             await updates.DownloadAndLaunchAsync(update, ServiceManager.Services.GetRequiredService<IDesktopShell>(),
@@ -223,7 +224,7 @@ public partial class ApplicationService : IApplicationService {
                     var progress = (int)((double)downloaded / update.FileSize * 100);
                     if (progress <= lastProgress) return;
                     lastProgress = progress;
-                    progressToast.Update(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
+                    progressToast.Report(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
                 });
             var displayNotes = dialogViewModel is not null && dialogViewModel.HasDisplayableOriginalNotes
                 ? dialogViewModel.BestAvailableMarkdown
@@ -242,7 +243,7 @@ public partial class ApplicationService : IApplicationService {
             var title = Lang.Get("lang.kitopia.update_failed");
             var message = Lang.Format("lang.kitopia.messages.download_failed_value", ex.Message);
             if (progressToast is not null) progressToast.Fail(message, title);
-            else _ = toast.Show(title, message, NotificationType.Error);
+            else _ = notifications.NotifyAsync(title, message, NotificationSeverity.Error);
         }
         return true;
     }

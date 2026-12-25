@@ -122,17 +122,23 @@ public sealed class McpTransportTests
         Assert.AreEqual(server.EndPoint, restarted.EndPoint);
     }
 
-    private sealed class PendingApproval : IToastConfirmationService
+    private sealed class PendingApproval : IPromptService
     {
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<bool> ConfirmAsync(Window owner, string header, string text, string confirm, string cancel,
+        public async Task<bool> ConfirmAsync(Window owner, ConfirmationRequest request,
             CancellationToken cancellationToken = default)
         {
             Started.SetResult(cancellationToken);
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return false;
         }
+
+        public Task<string?> SelectOptionAsync(Window owner, SelectionPromptRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task ShowDialogAsync(Window owner, NoticeDialogRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [TestMethod]
@@ -148,7 +154,7 @@ public sealed class McpTransportTests
             var configs = ConfigManger.Configs;
             var config = TestConfig();
             var prompt = new PendingApproval();
-            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService>(prompt).BuildServiceProvider();
+            using var services = new ServiceCollection().AddSingleton<IPromptService>(prompt).BuildServiceProvider();
             using var tools = new ScenarioTools(services);
             using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, MaxResponseDrainSize = 0 });
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -369,7 +375,7 @@ public sealed class McpTransportTests
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
             using var services = new ServiceCollection().AddSingleton<ITaskEditorOpenService, BrokenPreview>()
-                .AddSingleton<IToastConfirmationService, ToastService>()
+                .AddSingleton<IPromptService, DesktopPromptService>()
                 .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
                 .BuildServiceProvider();
             using var tools = new ScenarioTools(services);
@@ -391,11 +397,11 @@ public sealed class McpTransportTests
                     Assert.IsTrue(result.GetProperty("pending").GetBoolean());
                     return result.GetProperty("approvalId").GetString()!;
                 }
-                ToastDialogContent Prompt()
+                ModalPromptContent Prompt()
                 {
                     Dispatcher.UIThread.RunJobs();
                     Assert.IsFalse(owner.OwnedWindows.Any(w => w.IsVisible));
-                    return owner.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                    return owner.GetVisualDescendants().OfType<ModalPromptContent>().Single();
                 }
                 async Task Respond(bool allow)
                 {
@@ -420,7 +426,7 @@ public sealed class McpTransportTests
                 key = await Pending(1);
                 await tools.Edit(default, [new ScenarioOperation("set_metadata", Name: "approved")], id, 1);
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ModalPromptContent>().Any());
                 await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() => tools.Manage("save", id, default, 2, approvalId: key));
                 key = await Pending(2);
                 await Respond(true);
@@ -454,7 +460,7 @@ public sealed class McpTransportTests
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
             var config = TestConfig();
-            using var services = new ServiceCollection().AddSingleton<IToastConfirmationService, ToastService>()
+            using var services = new ServiceCollection().AddSingleton<IPromptService, DesktopPromptService>()
                 .BuildServiceProvider();
             ServiceManager.Services = services;
             ConfigManger.Configs = new() { [config.Name] = config };
@@ -462,16 +468,16 @@ public sealed class McpTransportTests
             {
                 owner.Show();
                 Dispatcher.UIThread.RunJobs();
-                ToastDialogContent Prompt()
+                ModalPromptContent Prompt()
                 {
                     Dispatcher.UIThread.RunJobs();
-                    return owner.GetVisualDescendants().OfType<ToastDialogContent>().Single();
+                    return owner.GetVisualDescendants().OfType<ModalPromptContent>().Single();
                 }
                 var decision = McpAccess.ConfirmAsync("run", Token + new string((char)65, 4000), default);
                 var toast = Prompt();
-                var model = (ToastDialogContentViewModel)toast.DataContext!;
-                Assert.IsFalse(model.Text.Contains(Token, StringComparison.Ordinal));
-                StringAssert.Contains(model.Text, "••••");
+                var model = (ModalPromptViewModel)toast.DataContext!;
+                Assert.IsFalse(model.Body.Contains(Token, StringComparison.Ordinal));
+                StringAssert.Contains(model.Body, "••••");
                 Assert.IsTrue(toast.GetVisualDescendants().OfType<ScrollViewer>().Any(s => s.Extent.Height > s.Viewport.Height));
                 Assert.IsFalse(await McpAccess.ConfirmAsync("delete", "second", default).WaitAsync(TimeSpan.FromSeconds(3)));
                 model.Close();
@@ -483,10 +489,10 @@ public sealed class McpTransportTests
                 cancellation.Cancel();
                 Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ModalPromptContent>().Any());
 
                 decision = McpAccess.ConfirmAsync("run", "revoked", default);
-                model = (ToastDialogContentViewModel)Prompt().DataContext!;
+                model = (ModalPromptViewModel)Prompt().DataContext!;
                 config.mcpPermissions["run"] = McpPermission.Deny;
                 model.Actions.Single(a => a.IsPrimary).Command.Execute(null);
                 Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
@@ -497,7 +503,7 @@ public sealed class McpTransportTests
                 Assert.IsFalse(await decision.WaitAsync(TimeSpan.FromSeconds(3)));
                 owner.Show();
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsFalse(owner.GetVisualDescendants().OfType<ToastDialogContent>().Any());
+                Assert.IsFalse(owner.GetVisualDescendants().OfType<ModalPromptContent>().Any());
             }
             finally
             {

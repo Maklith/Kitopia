@@ -71,7 +71,6 @@
         </Style>
     </UserControl.Styles>
     <Panel Background="Transparent">
-        <ContentPresenter ZIndex="1" x:Name="DialogOvercover" />
         <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="{DynamicResource KitopiaPageMargin}" Spacing="12">
                 <TextBlock Text="{DynamicResource 'lang.kitopia.onnx_inference_and_models'}" Theme="{DynamicResource KitopiaPageTitleText}" />

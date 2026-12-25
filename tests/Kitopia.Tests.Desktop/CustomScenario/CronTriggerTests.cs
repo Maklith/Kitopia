@@ -146,7 +146,7 @@ public sealed class CronTriggerTests
             var previous = ServiceManager.Services;
             using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
                 .AddSingleton<IActionRegistry, ActionRegistry>()
-                .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, ScenarioServices>())
                 .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
             ServiceManager.Services = services;
             using var graph = ScenarioGraphEditing.Create();
@@ -209,7 +209,7 @@ public sealed class CronTriggerTests
         var previous = ServiceManager.Services;
         using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
             .AddSingleton<IActionRegistry, ActionRegistry>()
-            .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+            .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, ScenarioServices>())
             .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
         ServiceManager.Services = services;
         try
@@ -265,7 +265,7 @@ public sealed class CronTriggerTests
         var configs = ConfigManger.Configs;
         using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
             .AddSingleton<IActionRegistry, ActionRegistry>()
-            .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+            .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, ScenarioServices>())
             .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
         ServiceManager.Services = services;
         ConfigManger.Configs = new();
@@ -339,7 +339,7 @@ public sealed class CronTriggerTests
             var configs = ConfigManger.Configs;
             var editorService = DispatchProxy.Create<ITaskEditorOpenService, ScenarioServices>();
             using var services = new ServiceCollection().AddSingleton<TextNodes>().AddSingleton<ListNodes>()
-                .AddSingleton(editorService).AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton(editorService).AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, ScenarioServices>())
                 .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
             ServiceManager.Services = services;
@@ -404,7 +404,7 @@ public sealed class CronTriggerTests
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
             using var services = new ServiceCollection().AddSingleton<DialogNodes>()
-                .AddSingleton(DispatchProxy.Create<IToastService, ScenarioServices>())
+                .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, ScenarioServices>())
                 .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
             var registry = services.GetRequiredService<IActionRegistry>();
@@ -476,7 +476,7 @@ public sealed class CronTriggerTests
             {
                 nameof(ITaskEditorOpenService.IsEditing) when Dispatcher.UIThread.CheckAccess() =>
                     Editor?.Scenario == args![0] && (!(bool)args[1]! || Editor!.IsModified),
-                nameof(IToastService.Show) => Task.CompletedTask,
+                nameof(PluginCore.Notifications.INotificationService.NotifyAsync) => Task.CompletedTask,
                 nameof(IHotKetImpl.Remove) or nameof(IHotKetImpl.Register) => true,
                 _ => throw new NotSupportedException(targetMethod?.Name)
             };

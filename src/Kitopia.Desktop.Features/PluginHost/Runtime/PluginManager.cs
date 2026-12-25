@@ -12,6 +12,7 @@ using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.Notifications;
 using PluginCore.Onnx;
 using Serilog;
 using PluginKitopia = PluginCore.Kitopia;
@@ -42,7 +43,7 @@ public static class PluginManager
         PluginKitopia.ServiceProvider = services;
         PluginKitopia.ISearchItemTool = services.GetRequiredService<ISearchItemTool>();
         PluginKitopia.IClipboardService = services.GetRequiredService<IClipboardService>();
-        PluginKitopia.IToastService = services.GetRequiredService<IToastService>();
+        PluginKitopia.Notifications = services.GetRequiredService<INotificationService>();
         PluginKitopia.TypeNames = CustomScenarioGlobe.TypeNames;
         PluginKitopia._i18n = CustomScenarioGlobe.TypeNames;
         PluginKitopia.ToolTipConverters = CustomScenarioGlobe.ToolTipConverters;
@@ -156,7 +157,7 @@ public static class PluginManager
             return await Dispatcher.UIThread.InvokeAsync(() => RunOperationAsync(operation, refreshScenarios));
         if (_operationInProgress)
         {
-            HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_in_progress"), Lang.Get("lang.kitopia.wait_for_the_current_plugin_operation_to_finish"));
+            HostServices?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation_in_progress"), Lang.Get("lang.kitopia.wait_for_the_current_plugin_operation_to_finish"), NotificationSeverity.Warning);
             return false;
         }
         _operationInProgress = true;
@@ -166,7 +167,7 @@ public static class PluginManager
         catch (Exception exception)
         {
             Logger.Error(exception, "插件操作失败");
-            HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_operation_failed"), exception.Message);
+            HostServices?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation_failed"), exception.Message, NotificationSeverity.Error);
             return false;
         }
         finally
@@ -622,14 +623,25 @@ public static class PluginManager
             _ = RemovePluginsAsync(info.ToPlgString(), false);
             return;
         }
-        (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
-            .GetRequiredService<IToastService>().Show(new DialogContent
+        var host = HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。");
+        _ = host.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
         {
             Title = Lang.Format(delete ? "lang.kitopia.plugins.delete_title" : "lang.kitopia.plugins.disable_title", info.PluginBaseInfo.Name),
-            Content = Lang.Format("lang.kitopia.plugins.affected", string.Join("\n", affected.Select(item => item.PluginBaseInfo.Name))),
-            PrimaryButtonText = Lang.Get("lang.kitopia.ok"), CloseButtonText = Lang.Get("lang.kitopia.cancel"),
-            PrimaryAction = async () => { await RemovePluginsAsync(info.ToPlgString(), delete); }
-        }.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
+            Body = Lang.Format("lang.kitopia.plugins.affected", string.Join("\n", affected.Select(item => item.PluginBaseInfo.Name))),
+            Severity = NotificationSeverity.Warning,
+            Duration = null,
+            IsDismissible = false,
+            Actions =
+            [
+                new NotificationAction
+                {
+                    Label = Lang.Get("lang.kitopia.ok"),
+                    IsPrimary = true,
+                    Callback = () => _ = RemovePluginsAsync(info.ToPlgString(), delete)
+                },
+                new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
+            ]
+        });
     }
 
     private static Task<bool> RemovePluginsAsync(string name, bool delete) => RunOperationAsync(async () =>
@@ -641,8 +653,8 @@ public static class PluginManager
             var unloaded = await UnloadCoreAsync(info);
             ConfigManger.Config.EnabledPluginInfos.RemoveAll(item => item.NameSign == info.ToPlgString());
             if (!unloaded)
-                HostServices?.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.plugin_unload_failed"),
-                    Lang.Format("lang.kitopia.messages.plugin_value_is_still_in_use_restart_to_finish_value", info.PluginBaseInfo.Name, (delete ? Lang.Get("lang.kitopia.delete") : Lang.Get("lang.kitopia.deactivate"))));
+                HostServices?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.plugin_unload_failed"),
+                    Lang.Format("lang.kitopia.messages.plugin_value_is_still_in_use_restart_to_finish_value", info.PluginBaseInfo.Name, (delete ? Lang.Get("lang.kitopia.delete") : Lang.Get("lang.kitopia.deactivate"))), NotificationSeverity.Warning);
             if (!delete) continue;
             File.Delete(Path.Combine(info.Path, ".update"));
             try

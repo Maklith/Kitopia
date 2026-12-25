@@ -20,17 +20,17 @@ public partial class AppViewModel : ObservableObject
     [RelayCommand]
     public void OpenMainWindow()
     {
-        var toastService = ServiceManager.Services.GetService<IToastService>();
-        if (toastService?.HasUnreadSuppressedNotifications() == true)
+        var inbox = ServiceManager.Services.GetService<INotificationInbox>();
+        if (inbox?.HasUnread == true)
         {
-            var popupShown = toastService.ShowSuppressedNotificationCenter();
+            var popupShown = inbox.ToggleInboxWindow();
             if (popupShown)
             {
                 return;
             }
 
             ServiceManager.Services.GetService<INavigationService>()?.Navigate("device/chat");
-            toastService.ClearUnreadSuppressedNotifications();
+            inbox.ClearUnread();
         }
 
         ServiceManager.Services.GetService<INavigationService>()?.Open("window/main");

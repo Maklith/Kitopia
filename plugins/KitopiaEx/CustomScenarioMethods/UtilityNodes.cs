@@ -389,7 +389,7 @@ public sealed class InteractionNodes
     public Task Notify([SelfInput] string text = "", [SelfInput] string title = "Kitopia", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        return Kitopia.ServiceProvider.GetRequiredService<IToastService>().Show(title, text);
+        return Kitopia.ServiceProvider.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(title, text);
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.prompt", "title=lang.kitopiaex.utility.title", "initial=lang.kitopiaex.utility.initial",
