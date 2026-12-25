@@ -169,7 +169,7 @@ public sealed class DesktopAutomationNodeTests
         Assert.ThrowsExactly<ArgumentException>(() => ProcessNodes.StartApplication("relative.exe"));
         Assert.ThrowsExactly<ArgumentException>(() => ProcessNodes.StartApplication(executable, "[null]"));
         Assert.ThrowsExactly<JsonException>(() => ProcessNodes.StartApplication(executable, "[123]"));
-        var pid = ProcessNodes.StartApplication(executable, "[\"/?\"]");
+        var pid = ProcessNodes.StartApplication(executable, OperatingSystem.IsWindows() ? "[\"/Q\",\"kitopia-test-noop\"]" : "[]");
         Assert.IsTrue(pid > 0);
         Assert.IsTrue(await ProcessNodes.WaitForExit(pid));
     }

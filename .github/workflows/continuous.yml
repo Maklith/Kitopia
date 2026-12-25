@@ -36,7 +36,7 @@ jobs:
           "build=$(!$tag)" >> $env:GITHUB_OUTPUT
 
   test:
-    name: Run tests
+    name: Run fast tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,33 +45,95 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
+      - id: nuget-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.nuget/packages
-          key: windows-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
-      - name: Run core, architecture, release and offline desktop tests
+          key: windows-fast-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
+          restore-keys: windows-fast-test-nuget-
+      - id: restore-deps
+        name: Restore fast test suites
+        shell: pwsh
+        run: |
+          $projects = @(
+            'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj',
+            'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj',
+            'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj'
+          )
+          foreach ($project in $projects) {
+            dotnet restore $project --nologo
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Run core, architecture and release tests
         shell: pwsh
         run: |
           $suites = @(
-            @{ Project = 'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj'; Exe = 'tests/Kitopia.Tests.Core/bin/Release/net10.0/Kitopia.Tests.Core.exe'; Filter = '' },
-            @{ Project = 'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj'; Exe = 'tests/Kitopia.Tests.Architecture/bin/Release/net10.0/Kitopia.Tests.Architecture.exe'; Filter = '' },
-            @{ Project = 'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj'; Exe = 'tests/Kitopia.Build.ReleaseTests/bin/Release/net10.0/Kitopia.Build.ReleaseTests.exe'; Filter = '' },
-            @{ Project = 'tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj'; Exe = 'tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe'; Filter = 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino' }
+            @{ Project = 'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj'; Exe = 'tests/Kitopia.Tests.Core/bin/Release/net10.0/Kitopia.Tests.Core.exe' },
+            @{ Project = 'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj'; Exe = 'tests/Kitopia.Tests.Architecture/bin/Release/net10.0/Kitopia.Tests.Architecture.exe' },
+            @{ Project = 'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj'; Exe = 'tests/Kitopia.Build.ReleaseTests/bin/Release/net10.0/Kitopia.Build.ReleaseTests.exe' }
           )
           foreach ($suite in $suites) {
-            dotnet build $suite.Project -c Release --nologo
+            dotnet build $suite.Project -c Release --no-restore --nologo
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $testArgs = @('--no-ansi', '--results-directory', 'artifacts/test-results', '--report-trx')
-            if ($suite.Filter) {
-              $testArgs += @('--filter', $suite.Filter)
-            }
-            & $suite.Exe @testArgs
+            & $suite.Exe --no-ansi --results-directory artifacts/test-results --report-trx
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-fast
+          path: artifacts/test-results/**/*.trx
+          if-no-files-found: warn
+          retention-days: 3
+      - uses: actions/cache/save@v4
+        if: always() && steps.nuget-cache.outputs.cache-hit != 'true' && steps.restore-deps.outcome == 'success'
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+
+  test-desktop:
+    name: Run desktop tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - id: nuget-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.nuget/packages
+          key: windows-desktop-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
+          restore-keys: windows-desktop-test-nuget-
+      - id: restore-deps
+        name: Restore desktop tests
+        shell: pwsh
+        run: dotnet restore tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj --nologo
+      - name: Run offline desktop tests
+        shell: pwsh
+        run: |
+          dotnet build tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj -c Release --no-restore --nologo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --no-ansi --results-directory artifacts/test-results --report-trx --filter 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-desktop
+          path: artifacts/test-results/**/*.trx
+          if-no-files-found: warn
+          retention-days: 3
+      - uses: actions/cache/save@v4
+        if: always() && steps.nuget-cache.outputs.cache-hit != 'true' && steps.restore-deps.outcome == 'success'
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
 
   windows:
     name: Windows ${{ matrix.arch }}
-    needs: [check, test]
+    needs: [check, test, test-desktop]
     if: needs.check.outputs.build == 'true'
     environment: release
     runs-on: windows-latest
@@ -119,7 +181,7 @@ jobs:
 
   android:
     name: Android universal (ARM64 + x64)
-    needs: [check, test]
+    needs: [check, test, test-desktop]
     if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     steps:
@@ -160,7 +222,7 @@ jobs:
   plugins:
     name: Publish plugins
     # Plugin versions are independent of the client tag.
-    needs: [check, test]
+    needs: [check, test, test-desktop]
     environment: release
     runs-on: windows-latest
     steps:
