@@ -1,11 +1,6 @@
 using System.Buffers.Binary;
-using System.Runtime.InteropServices;
 using Hjg.Pngcs;
 using OpenCvSharp;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Memory;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Size = OpenCvSharp.Size;
 
 namespace Kitopia.Desktop.Features.Imaging;
@@ -23,21 +18,12 @@ internal static class ImageInputLoader
     public const int MaximumOcrPixels = 1024 * 1024;
 
     private const long MaximumDecodedPixels = 64L * 1024 * 1024;
+    private const long MaximumEncodedBytes = 128L * 1024 * 1024;
     private const int HeaderProbeBytes = 1024 * 1024;
     private const ulong GifSignatureMask = 0x0000_FFFF_FFFF_FFFFUL;
     private const ulong Gif87aSignatureLittleEndian = 0x0000_6137_3846_4947UL;
     private const ulong Gif89aSignatureLittleEndian = 0x0000_6139_3846_4947UL;
     private static readonly byte[] PngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-    internal static readonly Configuration ImageConfiguration = Configuration.Default.Clone();
-
-    static ImageInputLoader()
-    {
-        ImageConfiguration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions
-        {
-            AllocationLimitMegabytes = 256,
-            MaximumPoolSizeMegabytes = 16
-        });
-    }
 
     public static Mat LoadBgr(string path, int maximumPixels, CancellationToken cancellationToken = default)
     {
@@ -65,21 +51,10 @@ internal static class ImageInputLoader
                     $"Image '{path}' is too large for bounded indexing ({dimensions.Width}x{dimensions.Height}).");
             using var stream = File.OpenRead(path);
             using var rgb = LoadPngRows(stream, width, height, cancellationToken);
-            var bgr = new Mat(height, width, MatType.CV_8UC3);
+            var bgr = new Mat();
             try
             {
-                unsafe
-                {
-                    rgb.ProcessPixelRows(accessor =>
-                    {
-                        for (var row = 0; row < height; row++)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            accessor.GetRowSpan(row).CopyTo(new Span<Rgb24>((void*)bgr.Ptr(row), width));
-                        }
-                    });
-                }
-                Cv2.CvtColor(bgr, bgr, ColorConversionCodes.RGB2BGR);
+                Cv2.CvtColor(rgb, bgr, ColorConversionCodes.RGB2BGR);
                 return bgr;
             }
             catch
@@ -96,9 +71,50 @@ internal static class ImageInputLoader
                 $"Image '{path}' is too large for bounded decoding ({dimensions.Width}x{dimensions.Height}).");
         }
 
+        var image = DecodeImage(path, readMode);
+
+        try
+        {
+            var resized = ResizeToMaximumPixels(image, maximumPixels);
+            if (resized is null)
+            {
+                return image;
+            }
+
+            image.Dispose();
+            return resized;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+
+    internal static Mat DecodeImage(string path, ImreadModes mode)
+    {
+        byte[] bytes;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                   FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: false))
+        {
+            var length = stream.Length;
+            if (length <= 0)
+            {
+                throw new InvalidDataException($"Unable to decode empty image '{path}'.");
+            }
+            if (length > MaximumEncodedBytes)
+            {
+                throw new InvalidDataException(
+                    $"Image '{path}' ({length:N0} bytes) exceeds the {MaximumEncodedBytes:N0}-byte safety limit.");
+            }
+
+            bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+        }
+
         // OpenCvSharp's string overload marshals the path through an ANSI P/Invoke on
         // Windows, which fails for valid Unicode paths. Decode the file bytes instead.
-        var image = Cv2.ImDecode(File.ReadAllBytes(path), readMode);
+        var image = Cv2.ImDecode(bytes, mode);
         if (image.Empty())
         {
             image.Dispose();
@@ -114,14 +130,7 @@ internal static class ImageInputLoader
                     $"Decoded image '{path}' exceeds the {MaximumDecodedPixels:N0}-pixel safety limit.");
             }
 
-            var resized = ResizeToMaximumPixels(image, maximumPixels);
-            if (resized is null)
-            {
-                return image;
-            }
-
-            image.Dispose();
-            return resized;
+            return image;
         }
         catch
         {
@@ -172,7 +181,7 @@ internal static class ImageInputLoader
     internal static bool TryReadDimensions(string path, out Size size) =>
         TryReadDimensions(path, out size, out _, out _);
 
-    private static bool TryReadDimensions(string path, out Size size, out bool isJpeg, out bool isPng)
+    internal static bool TryReadDimensions(string path, out Size size, out bool isJpeg, out bool isPng)
     {
         size = default;
         isJpeg = false;
@@ -232,75 +241,103 @@ internal static class ImageInputLoader
         }
     }
 
-    internal static Image<Rgb24> LoadPngRows(Stream stream, int targetWidth, int targetHeight, CancellationToken cancellationToken)
+    internal static Mat LoadPngRows(Stream stream, int targetWidth, int targetHeight, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(targetWidth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(targetHeight, 1);
         PngReader? reader = null;
-        Image<Rgb24>? resized = null;
+        Mat? resized = null;
+        Mat? block = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             reader = new PngReader(stream) { ShouldCloseStream = false, MaxTotalBytesRead = stream.Length };
             reader.SetUnpackedMode(true);
             var info = reader.ImgInfo;
-            if (reader.IsInterlaced() || (long)targetWidth * info.Rows > MaximumDecodedPixels)
+            if (reader.IsInterlaced()
+                || info.Cols <= 0
+                || info.Rows <= 0
+                || info.Cols > MaximumDecodedPixels
+                || (long)targetWidth * info.Rows > MaximumDecodedPixels)
                 throw new InvalidDataException($"PNG ({info.Cols}x{info.Rows}) cannot be streamed within the indexing memory budget (interlaced: {reader.IsInterlaced()}).");
-            resized = new Image<Rgb24>(ImageConfiguration, targetWidth, info.Rows);
+            resized = new Mat(info.Rows, targetWidth, MatType.CV_8UC3);
             var blockRows = Math.Min(info.Rows, Math.Min(64, Math.Max(1, 1024 * 1024 / info.Cols)));
-            var buffer = new Rgb24[info.Cols * blockRows];
+            block = new Mat(blockRows, info.Cols, MatType.CV_8UC3);
             var palette = info.Indexed ? reader.GetMetadata().GetPLTE() : null;
+            if (info.Indexed && palette is null)
+                throw new InvalidDataException("Indexed PNG is missing a PLTE chunk.");
+            var paletteCount = palette?.GetNentries() ?? 0;
             var maximumSample = (1 << Math.Min(8, info.BitDepth)) - 1;
-            // Horizontal resize is row-independent; streaming blocks preserves the official two-pass rounding.
+            // Horizontal resize is row-independent; streaming blocks bounds peak memory.
             for (var startRow = 0; startRow < info.Rows; startRow += blockRows)
             {
                 var count = Math.Min(blockRows, info.Rows - startRow);
-                for (var row = 0; row < count; row++)
+                unsafe
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var samples = reader.ReadRowByte(startRow + row).ScanlineB;
-                    var pixels = buffer.AsSpan(row * info.Cols, info.Cols);
-                    if (!info.Indexed && !info.Greyscale && !info.Alpha)
+                    for (var row = 0; row < count; row++)
                     {
-                        samples.AsSpan().CopyTo(MemoryMarshal.AsBytes(pixels));
-                        continue;
-                    }
-                    for (var column = 0; column < info.Cols; column++)
-                    {
-                        var offset = column * info.Channels;
-                        if (info.Indexed)
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var samples = reader.ReadRowByte(startRow + row).ScanlineB;
+                        var destination = new Span<byte>((void*)block.Ptr(row), info.Cols * 3);
+                        if (!info.Indexed && !info.Greyscale && !info.Alpha)
                         {
-                            var color = palette!.GetEntry(samples[offset]);
-                            pixels[column] = new Rgb24((byte)(color >> 16), (byte)(color >> 8), (byte)color);
+                            samples.AsSpan(0, info.Cols * 3).CopyTo(destination);
+                            continue;
                         }
-                        else if (info.Greyscale)
+                        for (var column = 0; column < info.Cols; column++)
                         {
-                            var value = (byte)(samples[offset] * 255 / maximumSample);
-                            pixels[column] = new Rgb24(value, value, value);
-                        }
-                        else
-                        {
-                            pixels[column] = new Rgb24(samples[offset], samples[offset + 1], samples[offset + 2]);
+                            var offset = column * info.Channels;
+                            var destinationOffset = column * 3;
+                            if (info.Indexed)
+                            {
+                                var paletteIndex = samples[offset];
+                                if (paletteIndex >= paletteCount)
+                                    throw new InvalidDataException($"Indexed PNG palette index {paletteIndex} is out of range.");
+                                var color = palette!.GetEntry(paletteIndex);
+                                destination[destinationOffset] = (byte)(color >> 16);
+                                destination[destinationOffset + 1] = (byte)(color >> 8);
+                                destination[destinationOffset + 2] = (byte)color;
+                            }
+                            else if (info.Greyscale)
+                            {
+                                var value = (byte)(samples[offset] * 255 / maximumSample);
+                                destination[destinationOffset] = value;
+                                destination[destinationOffset + 1] = value;
+                                destination[destinationOffset + 2] = value;
+                            }
+                            else
+                            {
+                                destination[destinationOffset] = samples[offset];
+                                destination[destinationOffset + 1] = samples[offset + 1];
+                                destination[destinationOffset + 2] = samples[offset + 2];
+                            }
                         }
                     }
                 }
-                using var block = Image.WrapMemory<Rgb24>(ImageConfiguration, buffer.AsMemory(0, info.Cols * count), info.Cols, count);
-                using var scaledBlock = block.Clone(context => context.Resize(new ResizeOptions
-                {
-                    Size = new SixLabors.ImageSharp.Size(targetWidth, count), Mode = ResizeMode.Stretch,
-                    Sampler = KnownResamplers.Bicubic, Compand = false
-                }));
-                scaledBlock.ProcessPixelRows(resized, (source, destination) =>
-                {
-                    for (var row = 0; row < count; row++)
-                        source.GetRowSpan(row).CopyTo(destination.GetRowSpan(startRow + row));
-                });
+                using var sourceRoi = count == blockRows ? null : new Mat(block, new Rect(0, 0, info.Cols, count));
+                using var destinationRoi = new Mat(resized, new Rect(0, startRow, targetWidth, count));
+                ResizeHorizontalBicubicRgb(sourceRoi ?? block, destinationRoi, targetWidth);
             }
+            reader.End();
+            reader = null;
             cancellationToken.ThrowIfCancellationRequested();
-            resized.Mutate(context => context.Resize(new ResizeOptions
+            if (targetHeight == info.Rows)
             {
-                Size = new SixLabors.ImageSharp.Size(targetWidth, targetHeight), Mode = ResizeMode.Stretch,
-                Sampler = KnownResamplers.Bicubic, Compand = false
-            }));
-            return resized;
+                return resized;
+            }
+            var result = new Mat(targetHeight, targetWidth, MatType.CV_8UC3);
+            try
+            {
+                ResizeVerticalBicubicRgb(resized, result, targetHeight);
+                resized.Dispose();
+                resized = null;
+                return result;
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
         }
         catch (PngjException exception)
         {
@@ -314,9 +351,134 @@ internal static class ImageInputLoader
         }
         finally
         {
-            reader?.End();
+            block?.Dispose();
+            if (reader is not null)
+            {
+                try { reader.End(); }
+                catch (PngjException) { }
+            }
         }
     }
+
+    internal static void ResizeHorizontalBicubicRgb(Mat source, Mat destination, int targetWidth)
+    {
+        var sourceWidth = source.Cols;
+        var height = source.Rows;
+        if (sourceWidth == targetWidth)
+        {
+            source.CopyTo(destination);
+            return;
+        }
+
+        var (starts, weights) = BuildBicubicWeights(sourceWidth, targetWidth);
+        unsafe
+        {
+            for (var y = 0; y < height; y++)
+            {
+                var srcRow = (byte*)source.Ptr(y);
+                var dstRow = (byte*)destination.Ptr(y);
+                for (var x = 0; x < targetWidth; x++)
+                {
+                    var start = starts[x] * 3;
+                    var kernel = weights[x];
+                    double r = 0, g = 0, b = 0;
+                    for (var k = 0; k < kernel.Length; k++)
+                    {
+                        var w = kernel[k];
+                        var offset = start + k * 3;
+                        r += srcRow[offset] * w;
+                        g += srcRow[offset + 1] * w;
+                        b += srcRow[offset + 2] * w;
+                    }
+                    var dstOffset = x * 3;
+                    dstRow[dstOffset] = ClampToByte(r);
+                    dstRow[dstOffset + 1] = ClampToByte(g);
+                    dstRow[dstOffset + 2] = ClampToByte(b);
+                }
+            }
+        }
+    }
+
+    internal static void ResizeVerticalBicubicRgb(Mat source, Mat destination, int targetHeight)
+    {
+        var width = source.Cols;
+        var sourceHeight = source.Rows;
+        if (sourceHeight == targetHeight)
+        {
+            source.CopyTo(destination);
+            return;
+        }
+
+        var (starts, weights) = BuildBicubicWeights(sourceHeight, targetHeight);
+        var channelsLength = width * 3;
+        var accum = new double[channelsLength];
+        unsafe
+        {
+            for (var y = 0; y < targetHeight; y++)
+            {
+                Array.Clear(accum);
+                var start = starts[y];
+                var kernel = weights[y];
+                for (var k = 0; k < kernel.Length; k++)
+                {
+                    var w = kernel[k];
+                    var srcRow = (byte*)source.Ptr(start + k);
+                    for (var i = 0; i < channelsLength; i++)
+                    {
+                        accum[i] += srcRow[i] * w;
+                    }
+                }
+                var dstRow = (byte*)destination.Ptr(y);
+                for (var i = 0; i < channelsLength; i++)
+                {
+                    dstRow[i] = ClampToByte(accum[i]);
+                }
+            }
+        }
+    }
+
+    private static (int[] Starts, double[][] Weights) BuildBicubicWeights(int sourceSize, int targetSize)
+    {
+        var scale = (double)sourceSize / targetSize;
+        var filterScale = Math.Max(1.0, scale);
+        var support = 2.0 * filterScale;
+        var invScale = 1.0 / filterScale;
+
+        var starts = new int[targetSize];
+        var weights = new double[targetSize][];
+        for (var i = 0; i < targetSize; i++)
+        {
+            var center = (i + 0.5) * scale;
+            var start = (int)Math.Max(0.0, Math.Floor(center - support + 0.5));
+            var end = (int)Math.Min((double)sourceSize, Math.Floor(center + support + 0.5));
+            var count = Math.Max(1, end - start);
+            var kernel = new double[count];
+            var sum = 0.0;
+            for (var k = 0; k < count; k++)
+            {
+                var x = Math.Abs(((start + k) + 0.5 - center) * invScale);
+                double w = 0.0;
+                if (x < 1.0)
+                    w = ((1.5 * x - 2.5) * x) * x + 1.0;
+                else if (x < 2.0)
+                    w = (((-0.5 * x + 2.5) * x) - 4.0) * x + 2.0;
+                kernel[k] = w;
+                sum += w;
+            }
+            if (sum != 0.0)
+            {
+                var invSum = 1.0 / sum;
+                for (var k = 0; k < count; k++)
+                    kernel[k] *= invSum;
+            }
+            starts[i] = start;
+            weights[i] = kernel;
+        }
+        return (starts, weights);
+    }
+
+    private static byte ClampToByte(double value) =>
+        value <= 0.0 ? (byte)0 : value >= 255.0 ? (byte)255 : (byte)(value + 0.5);
 
     private static ImreadModes SelectReadMode(bool isJpeg, Size dimensions, int maximumPixels)
     {

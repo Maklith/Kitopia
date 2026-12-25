@@ -1,10 +1,9 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.PixelFormats;
 using Kitopia.Desktop.Features.Search.Preview;
 using Kitopia.Desktop.Features.Search.ViewModels;
+using OpenCvSharp;
 
 namespace KitopiaTest;
 
@@ -99,15 +98,69 @@ public sealed class FilePreviewTests
     public async Task LoadAsync_AnimatedWebp_KeepsNativePlayback()
     {
         var path = Path.Combine(_directory, "animated.webp");
-        using var image = new Image<Rgba32>(16, 16, new Rgba32(34, 139, 88));
-        using var secondFrame = new Image<Rgba32>(16, 16, new Rgba32(255, 0, 0));
-        image.Frames.RootFrame.Metadata.GetWebpMetadata().FrameDelay = 100;
-        image.Frames.AddFrame(secondFrame.Frames.RootFrame).Metadata.GetWebpMetadata().FrameDelay = 100;
-        await image.SaveAsync(path, new WebpEncoder { FileFormat = WebpFileFormatType.Lossless });
+        await File.WriteAllBytesAsync(path, CreateAnimatedWebp());
 
         var preview = await FilePreviewLoader.LoadAsync(path);
         Assert.AreEqual(path, preview.NativePath);
         Assert.IsNull(preview.Image);
+    }
+
+    private static byte[] CreateAnimatedWebp()
+    {
+        static byte[] EncodeFrameChunk(Scalar bgr)
+        {
+            using var mat = new Mat(16, 16, MatType.CV_8UC3, bgr);
+            Cv2.ImEncode(".webp", mat, out var webp, [new ImageEncodingParam(ImwriteFlags.WebPQuality, 100)]);
+            // Extract inner VP8/VP8L chunk from the single-frame RIFF/WEBP container.
+            var chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(webp.AsSpan(16, 4));
+            var paddedLength = (int)(chunkSize + (chunkSize & 1));
+            return webp.AsSpan(12, 8 + paddedLength).ToArray();
+        }
+
+        static void WriteChunk(Stream output, ReadOnlySpan<byte> fourCc, ReadOnlySpan<byte> payload)
+        {
+            Span<byte> sizeBytes = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(sizeBytes, (uint)payload.Length);
+            output.Write(fourCc);
+            output.Write(sizeBytes);
+            output.Write(payload);
+            if ((payload.Length & 1) != 0) output.WriteByte(0);
+        }
+
+        static byte[] BuildFramePayload(byte[] imageChunk)
+        {
+            var payload = new byte[16 + imageChunk.Length];
+            // 16x16 canvas at (0,0), stored as dimension minus 1; duration 100 ms.
+            payload[6] = 15;
+            payload[9] = 15;
+            payload[12] = 100;
+            payload[15] = 0x02; // do not blend
+            imageChunk.CopyTo(payload.AsSpan(16));
+            return payload;
+        }
+
+        using var body = new MemoryStream();
+        body.Write("WEBP"u8);
+
+        Span<byte> vp8x = stackalloc byte[10];
+        vp8x[0] = 0x02; // animation flag
+        vp8x[4] = 15;   // width - 1
+        vp8x[7] = 15;   // height - 1
+        WriteChunk(body, "VP8X"u8, vp8x);
+
+        Span<byte> anim = stackalloc byte[6];
+        WriteChunk(body, "ANIM"u8, anim);
+        WriteChunk(body, "ANMF"u8, BuildFramePayload(EncodeFrameChunk(new Scalar(88, 139, 34))));
+        WriteChunk(body, "ANMF"u8, BuildFramePayload(EncodeFrameChunk(new Scalar(0, 0, 255))));
+
+        using var riff = new MemoryStream();
+        Span<byte> riffSize = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(riffSize, (uint)body.Length);
+        riff.Write("RIFF"u8);
+        riff.Write(riffSize);
+        body.Position = 0;
+        body.CopyTo(riff);
+        return riff.ToArray();
     }
 
     [TestMethod]
