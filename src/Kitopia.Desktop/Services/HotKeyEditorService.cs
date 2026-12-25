@@ -11,7 +11,9 @@ namespace Kitopia.Desktop.Services;
 
 public class HotKeyEditorService(IHotKetImpl hotKeyImpl) : IHotKeyEditor
 {
-    public void EditByUuid(string uuid, object? owner)
+    public void EditByUuid(string uuid, object? owner) => EditByUuid(uuid, owner, null, false);
+
+    public void EditByUuid(string uuid, object? owner, string? initialValidationMessage, bool enableOnSave = false)
     {
         var hotKeyModel = hotKeyImpl.GetByUuid(uuid);
         if (hotKeyModel == null) return;
@@ -22,7 +24,7 @@ public class HotKeyEditorService(IHotKetImpl hotKeyImpl) : IHotKeyEditor
                                     ? mainWindow
                                     : null);
 
-        var hotKeyEditor = new HotKeyEditorWindow(hotKeyModel) {
+        var hotKeyEditor = new HotKeyEditorWindow(hotKeyModel, initialValidationMessage, enableOnSave) {
             WindowStartupLocation = resolvedOwner is not null
                 ? WindowStartupLocation.CenterOwner
                 : WindowStartupLocation.CenterScreen,

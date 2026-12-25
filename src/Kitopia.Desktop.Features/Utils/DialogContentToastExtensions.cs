@@ -40,14 +40,24 @@ public static class DialogContentToastExtensions
             });
         }
 
+        var hasActionableButton = !string.IsNullOrWhiteSpace(dialogContent.PrimaryButtonText) ||
+                                  !string.IsNullOrWhiteSpace(dialogContent.SecondaryButtonText);
+        var shouldPersist = hasActionableButton &&
+                            notificationType is NotificationType.Warning or NotificationType.Error;
+        TimeSpan? autoCloseDelay = shouldPersist
+            ? null
+            : notificationType is NotificationType.Warning or NotificationType.Error
+                ? TimeSpan.FromSeconds(6)
+                : TimeSpan.FromSeconds(4);
+
         return new ToastRequest
         {
             Header = dialogContent.Title,
             Text = dialogContent.Content?.ToString() ?? string.Empty,
             NotificationType = notificationType,
-            AutoCloseDelay = null,
+            AutoCloseDelay = autoCloseDelay,
             Actions = actions,
-            ShowCloseButton = actions.Count == 0
+            ShowCloseButton = string.IsNullOrWhiteSpace(dialogContent.CloseButtonText)
         };
     }
 }

@@ -40,7 +40,7 @@ public class ExplorerContextMenuService : IExplorerContextMenuService
             PrimaryButtonText = Lang.Get("lang.kitopia.install_companion"),
             PrimaryAction = InstallCompanion
         };
-        _toastService.Show(dialog.ToToastRequest());
+        _toastService.Show(dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
         return Task.FromResult(false);
     }
 

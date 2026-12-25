@@ -92,7 +92,7 @@ public static class AppIndexer
                             }
                         };
                         ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                            dialog.ToToastRequest());
+                            dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
                     }
                     else
 
@@ -212,7 +212,7 @@ public static class AppIndexer
                 }
             };
             ((IToastService)ServiceManager.Services.GetService(typeof(IToastService))!).Show(
-                dialog.ToToastRequest());
+                dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
         }
     }
 

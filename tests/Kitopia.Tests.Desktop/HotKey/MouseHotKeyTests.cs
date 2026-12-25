@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -13,15 +14,19 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Abstractions.TextSelection;
 using Kitopia.Desktop.Services;
+using Kitopia.Desktop.Startup;
 using Kitopia.Desktop.ViewModels;
 using Kitopia.Desktop.Windows;
+using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
+using Serilog;
 using SharpHook;
 using SharpHook.Data;
 using SharpHook.Testing;
@@ -94,7 +99,7 @@ public sealed class MouseHotKeyTests
     [TestMethod]
     public Task Register_MenuKeyboardShortcut_RejectsExplorerPreviewChordButAcceptsDifferentModifiers() => RunAsync(service =>
     {
-        var config = new KitopiaConfig();
+        var config = new KitopiaConfig { hasCompletedFirstRunSetup = true };
         ConfigManger.Configs[config.Name] = config;
         Assert.IsTrue(service.Register(config.mouseHotkey, _ => { }));
         var menu = config.quickMenuHotKey;
@@ -1392,16 +1397,26 @@ public sealed class MouseHotKeyTests
     {
         public HotKeyModel? Existing { get; init; }
         public string? RequestedUuid { get; private set; }
+        public string? RequestedMessage { get; private set; }
+        public bool RequestedEnableOnSave { get; private set; }
         public HotKeyModel? Modified { get; private set; }
-        public bool Modify(HotKeyModel model) { Modified = model; Existing?.ApplySettings(model); return true; }
+        public bool ModifyResult { get; init; } = true;
+        public bool Modify(HotKeyModel model) { Modified = model; if (ModifyResult) Existing?.ApplySettings(model); return ModifyResult; }
         public void Init() => throw new NotSupportedException();
         public void StartHook() => throw new NotSupportedException();
         public bool Register(HotKeyModel model, Action<HotKeyModel> callback, bool initHotKey = true) => throw new NotSupportedException();
         public bool UnRegister(string uuid) => throw new NotSupportedException();
         public bool Remove(string uuid) => throw new NotSupportedException();
-        public bool RequestUserModify(string uuid) { RequestedUuid = uuid; return true; }
+        public bool RequestUserModify(string uuid) => RequestUserModify(uuid, null, false);
+        public bool RequestUserModify(string uuid, string? initialValidationMessage, bool enableOnSave = false)
+        {
+            RequestedUuid = uuid;
+            RequestedMessage = initialValidationMessage;
+            RequestedEnableOnSave = enableOnSave;
+            return true;
+        }
         public HotKeyModel? GetByUuid(string uuid) => Existing;
-        public bool IsActive(string uuid) => throw new NotSupportedException();
+        public bool IsActive(string uuid) => Existing?.UUID == uuid && Existing.IsEnabled;
         public IEnumerable<HotKeyModel> GetAllRegistered() => throw new NotSupportedException();
     }
 
@@ -1409,5 +1424,589 @@ public sealed class MouseHotKeyTests
     public void FormatWindow_ZeroHandle_ReturnsNullString()
     {
         Assert.AreEqual("null", SelectionTranslationService.FormatWindow(0));
+    }
+
+    [TestMethod]
+    public Task Register_DuplicateChord_PreservesEnabledIntentAndTracksConflictReason() => RunAsync(service =>
+    {
+        var primary = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectAlt = true,
+            SelectKey = EKey.Q,
+            ProcessScope = HotKeyProcessScope.All
+        };
+        var duplicate = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectAlt = true,
+            SelectKey = EKey.Q,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        // First hotkey uses hook registration (no Win32 handle conflict) so second hits DuplicateInApp deterministically.
+        primary.IgnoreTextInput = true;
+        Assert.IsTrue(service.Register(primary, _ => { }));
+        Assert.IsFalse(service.Register(duplicate, _ => { }));
+
+        Assert.IsTrue(duplicate.IsEnabled);
+        Assert.IsFalse(service.IsActive(duplicate.UUID));
+        Assert.IsTrue(service.HasConflict(duplicate.UUID));
+        var status = service.GetStatus(duplicate.UUID);
+        Assert.AreEqual(HotKeyRegistrationState.Conflict, status.State);
+        Assert.AreEqual(HotKeyFailureReason.DuplicateInApp, status.FailureReason);
+        Assert.AreEqual(primary.UUID, status.ConflictingUuid);
+        Assert.IsTrue(service.GetAttentionHotKeys().Any(model => model.UUID == duplicate.UUID));
+
+        // Disabling the primary frees the chord; Retry activates duplicate without touching IsEnabled.
+        Assert.IsTrue(service.UnRegister(primary.UUID));
+        Assert.IsFalse(primary.IsEnabled);
+        Assert.AreEqual(HotKeyRegistrationState.Disabled, service.GetStatus(primary.UUID).State);
+
+        var messages = new List<HotKeyChanged>();
+        WeakReferenceMessenger.Default.Register<HotKeyChanged>(messages, static (recipient, message) =>
+            ((List<HotKeyChanged>)recipient).Add(message));
+        try
+        {
+            Assert.IsTrue(service.Retry(duplicate.UUID));
+            Assert.IsTrue(duplicate.IsEnabled);
+            Assert.IsTrue(service.IsActive(duplicate.UUID));
+            Assert.AreEqual(HotKeyRegistrationState.Active, service.GetStatus(duplicate.UUID).State);
+            Assert.IsTrue(messages.Any(m => m.Uuid == duplicate.UUID && m.Kind == HotKeyChangeKind.StatusChanged));
+            Assert.IsFalse(messages.Any(m => m.Uuid == duplicate.UUID && m.Kind == HotKeyChangeKind.Updated));
+        }
+        finally { WeakReferenceMessenger.Default.UnregisterAll(messages); }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task Register_EnabledUnsetAndInvalidMouse_DistinguishesUnsetFromFailed() => RunAsync(service =>
+    {
+        var unset = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            SelectKey = EKey.未设置
+        };
+        var invalidMouse = new HotKeyModel
+        {
+            Type = HotKeyType.Mouse,
+            IsEnabled = true,
+            MouseButton = (ushort)MouseHookType.MiddleButton,
+            MouseTrigger = MouseHotKeyTrigger.DragRelease,
+            DragDistancePixels = 0
+        };
+
+        Assert.IsFalse(service.Register(unset, _ => { }));
+        Assert.IsTrue(unset.IsEnabled);
+        Assert.IsFalse(service.HasConflict(unset.UUID));
+        Assert.AreEqual(HotKeyRegistrationState.Unset, service.GetStatus(unset.UUID).State);
+
+        Assert.IsFalse(service.Register(invalidMouse, _ => { }));
+        Assert.IsTrue(invalidMouse.IsEnabled);
+        Assert.IsFalse(service.HasConflict(invalidMouse.UUID));
+        var failedStatus = service.GetStatus(invalidMouse.UUID);
+        Assert.AreEqual(HotKeyRegistrationState.Failed, failedStatus.State);
+        Assert.AreEqual(HotKeyFailureReason.InvalidConfig, failedStatus.FailureReason);
+
+        var attentionUuids = service.GetAttentionHotKeys().Select(m => m.UUID).ToArray();
+        CollectionAssert.DoesNotContain(attentionUuids, unset.UUID);
+        CollectionAssert.Contains(attentionUuids, invalidMouse.UUID);
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task ActivateDeferred_Conflict_PreservesEnabledIntentAndEmitsStatusChanged() => RunAsync(service =>
+    {
+        var blocker = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.Y,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        var deferred = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.Y,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+
+        Assert.IsTrue(service.Register(blocker, _ => { }));
+        Assert.IsTrue(service.RegisterDeferred(deferred, _ => { }));
+        Assert.AreEqual(HotKeyRegistrationState.Deferred, service.GetStatus(deferred.UUID).State);
+
+        var messages = new List<HotKeyChanged>();
+        WeakReferenceMessenger.Default.Register<HotKeyChanged>(messages, static (recipient, message) =>
+            ((List<HotKeyChanged>)recipient).Add(message));
+        try
+        {
+            var issues = service.ActivateDeferred();
+            Assert.IsTrue(issues.Any(m => m.UUID == deferred.UUID));
+            Assert.IsTrue(deferred.IsEnabled);
+            Assert.IsFalse(service.IsActive(deferred.UUID));
+            Assert.IsTrue(service.HasConflict(deferred.UUID));
+            Assert.AreEqual(HotKeyFailureReason.DuplicateInApp, service.GetStatus(deferred.UUID).FailureReason);
+            Assert.IsTrue(messages.Any(m => m.Uuid == deferred.UUID && m.Kind == HotKeyChangeKind.StatusChanged));
+            Assert.IsFalse(messages.Any(m => m.Uuid == deferred.UUID && m.Kind == HotKeyChangeKind.Updated));
+        }
+        finally { WeakReferenceMessenger.Default.UnregisterAll(messages); }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task HotKeyShow_ConflictAndRetry_UpdatesBadgesAndDisableVisibility() => RunAsync(service =>
+    {
+        var blocker = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.P,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        var target = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.P,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+
+        Assert.IsTrue(service.Register(blocker, _ => { }));
+        Assert.IsFalse(service.Register(target, _ => { }));
+
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(service).BuildServiceProvider();
+        ServiceManager.Services = services;
+        var control = new HotKeyShow { HotKeyModel = target };
+        var window = new Window { Content = control, Width = 540, Height = 180 };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(control.HasConflict);
+            Assert.IsTrue(control.NeedsAttention);
+            Assert.IsFalse(control.IsActivated);
+            Assert.IsTrue(control.ShowDisableButton);
+            Assert.IsFalse(control.ShowEnableButton);
+            Assert.IsFalse(control.ShowDisabledBadge);
+
+            Assert.IsTrue(service.UnRegister(blocker.UUID));
+            Assert.IsTrue(service.Retry(target.UUID));
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(control.HasConflict);
+            Assert.IsFalse(control.NeedsAttention);
+            Assert.IsTrue(control.IsActivated);
+            Assert.IsTrue(control.ShowDisableButton);
+            Assert.IsFalse(control.ShowEnableButton);
+        }
+        finally
+        {
+            window.Close();
+            ServiceManager.Services = originalServices;
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task Modify_RestoreStatusChanges_EmitsStatusChangedOnlyWhenChanged() => RunAsync(service =>
+    {
+        var blocker = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.L,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        var target = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectShift = true,
+            SelectKey = EKey.L,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+
+        Assert.IsTrue(service.Register(blocker, _ => { }));
+        Assert.IsFalse(service.Register(target, _ => { }));
+        var invalidCandidate = new HotKeyModel(target) { Type = HotKeyType.Keyboard, SelectKey = EKey.未设置 };
+
+        var messages = new List<HotKeyChanged>();
+        WeakReferenceMessenger.Default.Register<HotKeyChanged>(messages, static (recipient, message) =>
+            ((List<HotKeyChanged>)recipient).Add(message));
+        try
+        {
+            // Repeated failed edit while conflict status is unchanged must not emit redundant StatusChanged.
+            Assert.IsFalse(service.Modify(invalidCandidate));
+            Assert.IsFalse(messages.Any(m => m.Uuid == target.UUID && m.Kind == HotKeyChangeKind.StatusChanged));
+
+            // Free blocker, then fail edit: restore succeeds and transitions Conflict -> Active, emitting StatusChanged.
+            Assert.IsTrue(service.UnRegister(blocker.UUID));
+            messages.Clear();
+            Assert.IsFalse(service.Modify(invalidCandidate));
+            Assert.AreEqual(HotKeyRegistrationState.Active, service.GetStatus(target.UUID).State);
+            Assert.IsTrue(service.IsActive(target.UUID));
+            Assert.AreEqual(1, messages.Count(m => m.Uuid == target.UUID && m.Kind == HotKeyChangeKind.StatusChanged));
+        }
+        finally { WeakReferenceMessenger.Default.UnregisterAll(messages); }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task Register_PreviouslyDeferredWithLiveRestore_DoesNotStayDeferred() => RunAsync(service =>
+    {
+        var config = new KitopiaConfig { hasCompletedFirstRunSetup = true };
+        ConfigManger.Configs[config.Name] = config;
+        var model = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectAlt = true,
+            SelectKey = EKey.M,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+
+        Assert.IsTrue(service.RegisterDeferred(model, _ => { }));
+        var invalidCandidate = new HotKeyModel(model) { SelectKey = EKey.未设置 };
+        Assert.IsFalse(service.Register(invalidCandidate, _ => { }));
+
+        var entry = GetHotkey(model.UUID);
+        Assert.IsFalse(entry.IsDeferred);
+        Assert.IsGreaterThanOrEqualTo(0, entry.Id);
+        Assert.IsTrue(service.IsActive(model.UUID));
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public void HotKeyDisplay_FailureReason_FormatsAllReasonsAndFallback()
+    {
+        var previousLanguage = Lang.Current.Language;
+        try
+        {
+            Lang.Current.UseLanguage("en-US");
+            var other = new HotKeyModel { UUID = "other-uuid", MainName = "Kitopia", Name = "searchHotKey" };
+            var hotKeys = new RecordingHotkeys { Existing = other };
+
+            StringAssert.Contains(
+                HotKeyDisplay.FailureReason(new HotKeyStatus(HotKeyRegistrationState.Conflict, HotKeyFailureReason.DuplicateInApp, "other-uuid"), hotKeys, _ => "Search"),
+                "Search");
+            StringAssert.Contains(
+                HotKeyDisplay.FailureReason(new HotKeyStatus(HotKeyRegistrationState.Conflict, HotKeyFailureReason.DuplicateInApp, "missing-uuid"), null),
+                "missing-uuid");
+            Assert.AreEqual(
+                Lang.Get("lang.kitopia.hotkey_reason.occupied_by_system"),
+                HotKeyDisplay.FailureReason(new HotKeyStatus(HotKeyRegistrationState.Conflict, HotKeyFailureReason.OccupiedBySystem)));
+            Assert.AreEqual(
+                Lang.Get("lang.kitopia.hotkey_reason.invalid_config"),
+                HotKeyDisplay.FailureReason(new HotKeyStatus(HotKeyRegistrationState.Failed, HotKeyFailureReason.InvalidConfig)));
+            Assert.AreEqual(
+                Lang.Get("lang.kitopia.hotkey_reason.platform_unavailable"),
+                HotKeyDisplay.FailureReason(new HotKeyStatus(HotKeyRegistrationState.Failed, HotKeyFailureReason.PlatformUnavailable)));
+        }
+        finally
+        {
+            Lang.Current.UseLanguage(previousLanguage);
+        }
+    }
+
+    [TestMethod]
+    public Task HotKeyShow_CommandsAndShowStatusBadges_UpdateStateAndSuppressDuplicates() => RunAsync(service =>
+    {
+        var blocker = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectAlt = true,
+            SelectKey = EKey.B,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        var target = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = true,
+            IsSelectCtrl = true,
+            IsSelectAlt = true,
+            SelectKey = EKey.B,
+            ProcessScope = HotKeyProcessScope.All,
+            IgnoreTextInput = true
+        };
+        Assert.IsTrue(service.Register(blocker, _ => { }));
+        Assert.IsFalse(service.Register(target, _ => { }));
+
+        var toast = new RecordingToastService();
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection()
+            .AddSingleton<IHotKetImpl>(service)
+            .AddSingleton<IToastService>(toast)
+            .BuildServiceProvider();
+        ServiceManager.Services = services;
+        var control = new HotKeyShow { HotKeyModel = target, ShowStatusBadges = false };
+        var window = new Window { Content = control, Width = 540, Height = 180 };
+        try
+        {
+            window.Show();
+            control.ApplyTemplate();
+            Dispatcher.UIThread.RunJobs();
+            var conflictBadge = control.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "ConflictBadge");
+            Assert.IsTrue(control.HasConflict);
+            Assert.IsFalse(conflictBadge.IsVisible);
+
+            // Clicking Retry while blocked keeps IsEnabled, does not show a toast, and shows a Flyout with the failure reason.
+            control.RetryHotKey.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(target.IsEnabled);
+            Assert.IsFalse(service.IsActive(target.UUID));
+            Assert.IsEmpty(toast.Requests);
+            var retryButton = control.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RetryButton");
+            var flyout = FlyoutBase.GetAttachedFlyout(retryButton) as Flyout ?? FlyoutBase.GetAttachedFlyout(control) as Flyout;
+            Assert.IsNotNull(flyout);
+            Assert.IsTrue(flyout.IsOpen);
+            var flyoutText = ((TextBlock)flyout.Content!).Text;
+            Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
+
+            // Disabling closes the flyout.
+            control.ToggleHotKey.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(flyout.IsOpen);
+            Assert.IsFalse(target.IsEnabled);
+
+            // Re-enable intent into conflict, verify Retry reopens flyout, then detaching hides it.
+            target.IsEnabled = true;
+            Assert.IsFalse(service.Retry(target.UUID));
+            control.RetryHotKey.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(flyout.IsOpen);
+            window.Content = null;
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(flyout.IsOpen);
+
+            // Reattach, free blocker and click Retry: closes the Flyout and recovers to Active.
+            window.Content = control;
+            Assert.IsTrue(service.UnRegister(blocker.UUID));
+            control.RetryHotKey.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(flyout.IsOpen);
+            Assert.IsTrue(control.IsActivated);
+
+            // Clicking Disable turns off IsEnabled intent.
+            control.ToggleHotKey.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(target.IsEnabled);
+            Assert.IsFalse(control.IsActivated);
+            Assert.IsTrue(control.ShowEnableButton);
+        }
+        finally
+        {
+            window.Close();
+            ServiceManager.Services = originalServices;
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task DesktopStartupRunner_PostStartupBurst_CoalescesIntoOneLocaleAwareToast() => RunAsync(service =>
+    {
+        var previousLanguage = Lang.Current.Language;
+        var toast = new RecordingToastService();
+        using var services = new ServiceCollection()
+            .AddSingleton<IHotKetImpl>(service)
+            .AddSingleton<IToastService>(toast)
+            .BuildServiceProvider();
+        var runner = new DesktopStartupRunner(services, Log.Logger);
+        var completedField = typeof(DesktopStartupRunner).GetField("_startupHotKeySummaryCompleted", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        completedField.SetValue(runner, 1);
+        runner.RegisterHotKeyIssueListener();
+
+        var first = new HotKeyModel { MainName = "Kitopia", Name = "First", Type = HotKeyType.Mouse, IsEnabled = true, MouseButton = 1, MouseTrigger = MouseHotKeyTrigger.DragRelease, DragDistancePixels = 0 };
+        var second = new HotKeyModel { MainName = "Kitopia", Name = "Second", Type = HotKeyType.Mouse, IsEnabled = true, MouseButton = 2, MouseTrigger = MouseHotKeyTrigger.DragRelease, DragDistancePixels = 0 };
+        try
+        {
+            Lang.Current.UseLanguage("en-US");
+            Assert.IsFalse(service.Register(first, _ => { }));
+            Assert.IsFalse(service.Register(second, _ => { }));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.HasCount(1, toast.Requests);
+            var request = toast.Requests[0];
+            StringAssert.Contains(request.Text, ", ");
+            Assert.IsFalse(request.Text.Contains('、'));
+            Assert.AreEqual(Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"), request.Actions[0].Text);
+            Assert.IsTrue(request.Actions[0].IsPrimary);
+            Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", 2), request.Header);
+        }
+        finally
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(runner);
+            Lang.Current.UseLanguage(previousLanguage);
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public void ToToastRequest_AppliesTieredAutoClosePolicy()
+    {
+        var infoWithAction = new DialogContent { Title = "Info", Content = "Body", PrimaryButtonText = "OK" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Information);
+        Assert.AreEqual(TimeSpan.FromSeconds(4), infoWithAction.AutoCloseDelay);
+        Assert.IsTrue(infoWithAction.ShowCloseButton);
+
+        var success = new DialogContent { Title = "Done", Content = "Saved", CloseButtonText = "Close" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Success);
+        Assert.AreEqual(TimeSpan.FromSeconds(4), success.AutoCloseDelay);
+        Assert.IsFalse(success.ShowCloseButton);
+
+        var warningWithoutAction = new DialogContent { Title = "Warn", Content = "Heads up", CloseButtonText = "Close" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning);
+        Assert.AreEqual(TimeSpan.FromSeconds(6), warningWithoutAction.AutoCloseDelay);
+
+        var warningWithAction = new DialogContent { Title = "Warn", Content = "Fix it", PrimaryButtonText = "Fix" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning);
+        Assert.IsNull(warningWithAction.AutoCloseDelay);
+
+        var errorWithoutAction = new DialogContent { Title = "Err", Content = "Failed", CloseButtonText = "Close" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error);
+        Assert.AreEqual(TimeSpan.FromSeconds(6), errorWithoutAction.AutoCloseDelay);
+
+        var errorWithSecondary = new DialogContent { Title = "Err", Content = "Broken", SecondaryButtonText = "Open" }
+            .ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error);
+        Assert.IsNull(errorWithSecondary.AutoCloseDelay);
+    }
+
+    [TestMethod]
+    public Task HotKeyShow_ToggleEnableFailure_OpensEditorWithReasonWithoutGlobalToast() => RunAsync(_ =>
+    {
+        var model = new HotKeyModel
+        {
+            Type = HotKeyType.Keyboard,
+            IsEnabled = false,
+            IsSelectCtrl = true,
+            SelectKey = EKey.K
+        };
+        var recorder = new RecordingHotkeys { Existing = model, ModifyResult = false };
+        var toast = new RecordingToastService();
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection()
+            .AddSingleton<IHotKetImpl>(recorder)
+            .AddSingleton<IToastService>(toast)
+            .BuildServiceProvider();
+        try
+        {
+            ServiceManager.Services = services;
+            var control = new HotKeyShow { HotKeyModel = model };
+            control.ToggleHotKey.Execute(null);
+            Assert.IsEmpty(toast.Requests);
+            Assert.AreEqual(model.UUID, recorder.RequestedUuid);
+            Assert.IsTrue(recorder.RequestedEnableOnSave);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(recorder.RequestedMessage));
+        }
+        finally { ServiceManager.Services = originalServices; }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task HotKeyEditorWindow_InitialValidationMessage_IsDisplayedInline() => RunAsync(_ =>
+    {
+        var model = new HotKeyModel { Type = HotKeyType.Keyboard, IsEnabled = false, SelectKey = EKey.K };
+        var recorder = new RecordingHotkeys { Existing = model, ModifyResult = true };
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection()
+            .AddSingleton<IHotKetImpl>(recorder)
+            .BuildServiceProvider();
+        ServiceManager.Services = services;
+        var window = new HotKeyEditorWindow(model, "Conflict reason text", enableOnSave: true);
+        try
+        {
+            window.Show();
+            Assert.AreEqual("Conflict reason text", window.FindControl<TextBlock>("ValidationMessage")!.Text);
+            window.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsNotNull(recorder.Modified);
+            Assert.IsTrue(recorder.Modified.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+            ServiceManager.Services = originalServices;
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task HotKeyEditorWindow_SaveFailure_ShowsFlyoutAnchoredToSaveButton() => RunAsync(_ =>
+    {
+        var model = new HotKeyModel { Type = HotKeyType.Keyboard, IsEnabled = true, SelectKey = EKey.K };
+        var recorder = new RecordingHotkeys { Existing = model, ModifyResult = false };
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection()
+            .AddSingleton<IHotKetImpl>(recorder)
+            .BuildServiceProvider();
+        ServiceManager.Services = services;
+        var window = new HotKeyEditorWindow(model);
+        try
+        {
+            window.Show();
+            var saveButton = window.FindControl<Button>("SaveButton")!;
+            saveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            var flyout = FlyoutBase.GetAttachedFlyout(saveButton) as Flyout;
+            Assert.IsNotNull(flyout);
+            Assert.IsTrue(flyout.IsOpen);
+            var flyoutText = ((TextBlock)flyout.Content!).Text;
+            Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
+            Assert.AreEqual(flyoutText, window.FindControl<TextBlock>("ValidationMessage")!.Text);
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(flyout.IsOpen);
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
+            ServiceManager.Services = originalServices;
+        }
+        return Task.CompletedTask;
+    });
+
+    private sealed class RecordingToastService : IToastService
+    {
+        public List<ToastRequest> Requests { get; } = new();
+        public void Init() { }
+        public Task Show(string header, string text, Avalonia.Controls.Notifications.NotificationType notificationType = Avalonia.Controls.Notifications.NotificationType.Information, Window? dialogWindow = null) => Task.CompletedTask;
+        public Task Show(ToastRequest request, Window? dialogWindow = null)
+        {
+            Requests.Add(request);
+            return Task.CompletedTask;
+        }
+        public IToastProgressHandle ShowProgress(string header, string text, Avalonia.Controls.Notifications.NotificationType notificationType, double initialProgress = 0, bool isIndeterminate = false) => throw new NotSupportedException();
+        public bool HasUnreadSuppressedNotifications() => false;
+        public bool TryOpenLatestSuppressedNotification() => false;
+        public bool ShowSuppressedNotificationCenter() => false;
+        public void ClearUnreadSuppressedNotifications() { }
+        public void Unregister() { }
     }
 }

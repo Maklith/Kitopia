@@ -56,8 +56,8 @@ public class Plugin
             var hotKeys = services.GetRequiredService<IHotKetImpl>();
             if (ConfigManger.IsFirstRunSetupPending)
                 hotKeys.RegisterDeferred(model, callback);
-            else if (!hotKeys.Register(model, callback))
-                services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.hotkey_registration_failed"), model.SignName);
+            else
+                hotKeys.Register(model, callback);
         }
     }
 

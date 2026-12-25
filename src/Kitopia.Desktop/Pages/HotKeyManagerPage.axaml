@@ -55,18 +55,48 @@
                                         </TextBlock>
                                     </StackPanel>
                                     <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
-                                            Background="{DynamicResource KitopiaBadgeSuccessBackground}" IsVisible="{Binding IsEnabled}">
+                                            Background="{DynamicResource KitopiaBadgeSuccessBackground}"
+                                            IsVisible="{Binding #HotKeyControl.IsActivated}">
                                         <TextBlock Text="{DynamicResource lang.kitopia.enabled}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
                                     </Border>
                                     <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
-                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}" IsVisible="{Binding !IsEnabled}">
+                                            Background="{DynamicResource KitopiaBadgeDangerBackground}"
+                                            BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}" BorderThickness="1"
+                                            ToolTip.Tip="{Binding #HotKeyControl.StatusReason}"
+                                            IsVisible="{Binding #HotKeyControl.HasConflict}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.hotkey_conflict_badge}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                    </Border>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeWarningBackground}"
+                                            BorderBrush="{DynamicResource KitopiaBadgeWarningBorder}" BorderThickness="1"
+                                            ToolTip.Tip="{Binding #HotKeyControl.StatusReason}"
+                                            IsVisible="{Binding #HotKeyControl.HasFailure}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.hotkey_failed_badge}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                    </Border>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}"
+                                            IsVisible="{Binding #HotKeyControl.IsDeferred}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.hotkey_deferred_badge}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                    </Border>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}"
+                                            IsVisible="{Binding #HotKeyControl.IsUnset}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.not_set}" FontSize="12" FontWeight="Medium"
+                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                    </Border>
+                                    <Border Grid.Column="2" VerticalAlignment="Top" CornerRadius="4" Padding="6,2"
+                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}"
+                                            IsVisible="{Binding #HotKeyControl.ShowDisabledBadge}">
                                         <TextBlock Text="{DynamicResource lang.kitopia.deactivated}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
                                     </Border>
                                 </Grid>
                                 <Border Grid.Row="1" Theme="{DynamicResource KitopiaCardFooter}">
-                                    <controls:HotKeyShow Classes="management" HotKeyModel="{Binding}" />
+                                    <controls:HotKeyShow x:Name="HotKeyControl" Classes="management" ShowStatusBadges="False" HotKeyModel="{Binding}" />
                                 </Border>
                             </Grid>
                         </Border>

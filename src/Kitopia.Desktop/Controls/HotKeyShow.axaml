@@ -39,7 +39,7 @@
                     <!-- Right: Secondary Edit Button & Status-Aware Toggle Button -->
                     <StackPanel Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <Border Name="ConflictBadge"
-                                IsVisible="{TemplateBinding HasConflict}"
+                                ToolTip.Tip="{TemplateBinding StatusReason}"
                                 Background="{DynamicResource KitopiaBadgeDangerBackground}"
                                 BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}"
                                 BorderThickness="1"
@@ -47,6 +47,12 @@
                                 Padding="6,2"
                                 Margin="0,0,2,0"
                                 VerticalAlignment="Center">
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <TemplateBinding Property="HasConflict" />
+                                    <TemplateBinding Property="ShowStatusBadges" />
+                                </MultiBinding>
+                            </Border.IsVisible>
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <controls:FontIcon Glyph="&#xf89f;" FontSize="11"
                                                    Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
@@ -55,15 +61,41 @@
                                            Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
                             </StackPanel>
                         </Border>
+                        <Border Name="FailedBadge"
+                                ToolTip.Tip="{TemplateBinding StatusReason}"
+                                Background="{DynamicResource KitopiaBadgeWarningBackground}"
+                                BorderBrush="{DynamicResource KitopiaBadgeWarningBorder}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="6,2"
+                                Margin="0,0,2,0"
+                                VerticalAlignment="Center">
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <TemplateBinding Property="HasFailure" />
+                                    <TemplateBinding Property="ShowStatusBadges" />
+                                </MultiBinding>
+                            </Border.IsVisible>
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <controls:FontIcon Glyph="&#xf89f;" FontSize="11"
+                                                   Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_failed_badge'}"
+                                           FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
+                            </StackPanel>
+                        </Border>
                         <controls:MouseHotKeyWarning Classes="compact" IsMouseHotKey="{TemplateBinding IsMouseHotKey}" />
                         <Button Name="EditButton" Classes="HotKeyEditBtn" Content="{DynamicResource 'lang.kitopia.modify'}"
-                                IsVisible="{TemplateBinding HasConflict, Converter={x:Static BoolConverters.Not}}"
+                                IsVisible="{TemplateBinding NeedsAttention, Converter={x:Static BoolConverters.Not}}"
                                 Command="{TemplateBinding EditHotKey}" />
+                        <Button Name="RetryButton" Classes="HotKeyEditBtn" Content="{DynamicResource 'lang.kitopia.retry'}"
+                                IsVisible="{TemplateBinding NeedsAttention}"
+                                Command="{TemplateBinding RetryHotKey}" />
                         <Button Name="ResetConflictButton" Classes="HotKeyResetBtn" Content="{DynamicResource 'lang.kitopia.set_again'}"
-                                IsVisible="{TemplateBinding HasConflict}"
+                                IsVisible="{TemplateBinding NeedsAttention}"
                                 Command="{TemplateBinding EditHotKey}" />
                         <Button Name="DisableButton" Classes="HotKeyDisableBtn" Content="{DynamicResource 'lang.kitopia.deactivate'}"
-                                IsVisible="{TemplateBinding IsActivated}"
+                                IsVisible="{TemplateBinding ShowDisableButton}"
                                 Command="{TemplateBinding ToggleHotKey}" />
                         <Button Name="EnableButton" Classes="HotKeyEnableBtn" Content="{DynamicResource 'lang.kitopia.enable'}"
                                 IsVisible="{TemplateBinding ShowEnableButton}"
@@ -183,6 +215,14 @@
     <Style Selector="controls|HotKeyShow.conflict /template/ controls|HotKeyShowItme /template/ Border#Root">
         <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="controls|HotKeyShow.failed /template/ controls|HotKeyShowItme">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="controls|HotKeyShow.failed /template/ controls|HotKeyShowItme /template/ Border#Root">
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeWarningBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeWarningBorder}" />
         <Setter Property="BorderThickness" Value="1.5" />
     </Style>
     <Style Selector="Button.HotKeyResetBtn">

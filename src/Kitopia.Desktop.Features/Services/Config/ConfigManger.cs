@@ -162,13 +162,8 @@ public class ConfigManger : IConfigService, IConfigProvider
                             var hotKeys = ServiceManager.Services.GetService<IHotKetImpl>()!;
                             if (deferHotKeyRegistration)
                                 hotKeys.RegisterDeferred(hotKeyModel, (Action<HotKeyModel>)value);
-                            else if (!hotKeys.Register(hotKeyModel, value as Action<HotKeyModel>))
-                                ServiceManager.Services.GetService<IToastService>().Show(new DialogContent
-                                {
-                                    Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", hotKeyModel.SignName),
-                                    Content = Lang.Get("lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use"),
-                                    CloseButtonText = Lang.Get("lang.kitopia.close")
-                                }.ToToastRequest());
+                            else
+                                hotKeys.Register(hotKeyModel, value as Action<HotKeyModel>);
                         }
                     }
             });

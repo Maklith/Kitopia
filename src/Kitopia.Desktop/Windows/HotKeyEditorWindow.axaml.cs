@@ -6,8 +6,10 @@ using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.Win32.Input;
 using Kitopia.Desktop.Features.Services.HotKey;
@@ -29,18 +31,22 @@ public partial class HotKeyEditorWindow : UrsaWindow
     private volatile bool _isClosed;
 
     private readonly bool _recordOnly;
+    private readonly bool _enableOnSave;
     private KeyGesture? _gesture;
+    private Flyout? _saveErrorFlyout;
 
-    public HotKeyEditorWindow(HotKeyModel hotKeyModel) : this(hotKeyModel, false) { }
+    public HotKeyEditorWindow(HotKeyModel hotKeyModel, string? initialValidationMessage = null, bool enableOnSave = false)
+        : this(hotKeyModel, false, initialValidationMessage, enableOnSave) { }
 
-    public HotKeyEditorWindow() : this(new HotKeyModel(), true) { }
+    public HotKeyEditorWindow() : this(new HotKeyModel(), true, null, false) { }
 
-    private HotKeyEditorWindow(HotKeyModel hotKeyModel, bool recordOnly)
+    private HotKeyEditorWindow(HotKeyModel hotKeyModel, bool recordOnly, string? initialValidationMessage, bool enableOnSave)
     {
         ArgumentNullException.ThrowIfNull(hotKeyModel);
         InitializeComponent();
         _hotKeyModel = hotKeyModel;
         _recordOnly = recordOnly;
+        _enableOnSave = enableOnSave;
         if (recordOnly)
         {
             InputTypes.IsVisible = ScopeSettings.IsVisible = false;
@@ -75,6 +81,10 @@ public partial class HotKeyEditorWindow : UrsaWindow
 
         IgnoreTextInput.IsChecked = hotKeyModel.IgnoreTextInput;
         AllowInFullScreen.IsChecked = hotKeyModel.AllowInFullScreen;
+        if (!string.IsNullOrWhiteSpace(initialValidationMessage))
+        {
+            ValidationMessage.Text = initialValidationMessage;
+        }
         UpdateCaptureHint();
         Opened += (_, _) =>
         {
@@ -84,6 +94,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         Closed += (_, _) =>
         {
             _isClosed = true;
+            _saveErrorFlyout?.Hide();
             Lang.Current.PropertyChanged -= OnLanguageChanged;
         };
     }
@@ -97,6 +108,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
             KeyName.Content = _type == HotKeyType.Keyboard ? Lang.Get(_selectedKey ?? EKey.未设置) : HotKeyDisplay.MouseButtonName(_selectedMouseButton);
             UpdateCaptureHint();
             ValidationMessage.Text = string.Empty;
+            _saveErrorFlyout?.Hide();
         });
     }
 
@@ -123,7 +135,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
         if ((_type == HotKeyType.Keyboard && _selectedKey is null or EKey.未设置 or 0) ||
             (_type == HotKeyType.Mouse && _selectedMouseButton is null or 0 or ushort.MaxValue))
         {
-            ValidationMessage.Text = Lang.Get("lang.kitopia.enter_a_hotkey_first");
+            ShowSaveError(Lang.Get("lang.kitopia.enter_a_hotkey_first"));
             return;
         }
         if (_recordOnly)
@@ -138,13 +150,13 @@ public partial class HotKeyEditorWindow : UrsaWindow
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (scope != HotKeyProcessScope.All && processes.Length == 0)
         {
-            ValidationMessage.Text = Lang.Get("lang.kitopia.enter_at_least_one_process_name");
+            ShowSaveError(Lang.Get("lang.kitopia.enter_at_least_one_process_name"));
             return;
         }
         var hotKeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
         var candidate = new HotKeyModel(_hotKeyModel)
         {
-            IsEnabled = _hotKeyModel.IsEnabled || hotKeys.HasConflict(_hotKeyModel.UUID),
+            IsEnabled = _hotKeyModel.IsEnabled || _enableOnSave,
             IsSelectAlt = Alt.IsVisible,
             IsSelectWin = Win.IsVisible,
             IsSelectShift = Shift.IsVisible,
@@ -162,10 +174,41 @@ public partial class HotKeyEditorWindow : UrsaWindow
         };
         if (!hotKeys.Modify(candidate))
         {
-            ValidationMessage.Text = Lang.Get("lang.kitopia.unable_to_register_the_hotkey_it_may_be_in_use_by_another_application");
+            var isInvalidMouse = candidate.Type == HotKeyType.Mouse &&
+                                 candidate.MouseTrigger == MouseHotKeyTrigger.DragRelease &&
+                                 candidate.DragDistancePixels == 0;
+            var status = hotKeys.GetStatus(candidate.UUID);
+            var reason = HotKeyDisplay.FailureReason(status, hotKeys, Converter.HotKeySignNameToStringCtr.FormatFriendlyName);
+            ShowSaveError(isInvalidMouse
+                ? Lang.Get("lang.kitopia.hotkey_reason.invalid_config")
+                : !string.IsNullOrEmpty(reason)
+                    ? reason
+                    : Lang.Get("lang.kitopia.unable_to_register_the_hotkey_it_may_be_in_use_by_another_application"));
             return;
         }
+        _saveErrorFlyout?.Hide();
         Close();
+    }
+
+    private void ShowSaveError(string message)
+    {
+        ValidationMessage.Text = message;
+        var flyout = _saveErrorFlyout ??= new Flyout
+        {
+            Placement = PlacementMode.TopEdgeAlignedRight
+        };
+        flyout.Content = new TextBlock
+        {
+            Text = message,
+            MaxWidth = 280,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+        FlyoutBase.SetAttachedFlyout(SaveButton, flyout);
+        if (IsVisible)
+        {
+            flyout.ShowAt(SaveButton);
+        }
     }
 
     private void ButtonCancle_OnClick(object sender, RoutedEventArgs e) => Close();
@@ -274,6 +317,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
             _processTags.Add(normalized);
         }
         ValidationMessage.Text = string.Empty;
+        _saveErrorFlyout?.Hide();
     }
 
 

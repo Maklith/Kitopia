@@ -629,7 +629,7 @@ public static class PluginManager
             Content = Lang.Format("lang.kitopia.plugins.affected", string.Join("\n", affected.Select(item => item.PluginBaseInfo.Name))),
             PrimaryButtonText = Lang.Get("lang.kitopia.ok"), CloseButtonText = Lang.Get("lang.kitopia.cancel"),
             PrimaryAction = async () => { await RemovePluginsAsync(info.ToPlgString(), delete); }
-        }.ToToastRequest());
+        }.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Warning));
     }
 
     private static Task<bool> RemovePluginsAsync(string name, bool delete) => RunOperationAsync(async () =>

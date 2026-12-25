@@ -1,11 +1,28 @@
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.HotKey;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using PluginCore;
 
 namespace Kitopia.Desktop.Features.Utils;
 
 public static class HotKeyDisplay
 {
+    public static string FailureReason(
+        HotKeyStatus status,
+        IHotKetImpl? hotKeys = null,
+        Func<string, string>? nameFormatter = null) => status.FailureReason switch
+    {
+        HotKeyFailureReason.DuplicateInApp when status.ConflictingUuid is { Length: > 0 } conflictUuid =>
+            Lang.Format(
+                "lang.kitopia.hotkey_reason.duplicate_in_app",
+                hotKeys?.GetByUuid(conflictUuid) is { } other
+                    ? (nameFormatter ?? (static name => name))(other.SignName)
+                    : conflictUuid),
+        HotKeyFailureReason.OccupiedBySystem => Lang.Get("lang.kitopia.hotkey_reason.occupied_by_system"),
+        HotKeyFailureReason.InvalidConfig => Lang.Get("lang.kitopia.hotkey_reason.invalid_config"),
+        HotKeyFailureReason.PlatformUnavailable => Lang.Get("lang.kitopia.hotkey_reason.platform_unavailable"),
+        _ => string.Empty
+    };
     public static string MouseButtonName(ushort? button) => button switch
     {
         (ushort)MouseHookType.LeftButton => Lang.Get("lang.kitopia.left_mouse_button"),

@@ -81,7 +81,10 @@ public class ToastService : IToastService, IToastConfirmationService
         {
             Header = header,
             Text = text,
-            NotificationType = notificationType
+            NotificationType = notificationType,
+            AutoCloseDelay = notificationType is NotificationType.Warning or NotificationType.Error
+                ? TimeSpan.FromSeconds(6)
+                : TimeSpan.FromSeconds(4)
         }, dialogWindow);
     }
 

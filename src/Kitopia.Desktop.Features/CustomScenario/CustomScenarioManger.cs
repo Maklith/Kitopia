@@ -450,7 +450,8 @@ public class CustomScenarioManger
                     }
                 };
             }
-            ServiceManager.Services.GetService<IToastService>()?.Show(dialog.ToToastRequest());
+            ServiceManager.Services.GetService<IToastService>()?.Show(
+                dialog.ToToastRequest(Avalonia.Controls.Notifications.NotificationType.Error));
         }
     }
 

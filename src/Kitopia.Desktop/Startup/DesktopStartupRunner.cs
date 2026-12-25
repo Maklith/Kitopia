@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
+using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Mcp;
@@ -12,6 +13,7 @@ using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.HotKey;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -29,9 +31,24 @@ using SharedMessageAppService = Kitopia.Feature.DeviceCommunication.Application.
 
 namespace Kitopia.Desktop.Startup;
 
-internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger logger)
+internal sealed class DesktopStartupRunner
 {
+    private readonly IServiceProvider _services;
+    private readonly ILogger _logger;
+    private readonly object _pendingHotKeyIssuesGate = new();
+    private readonly HashSet<string> _pendingHotKeyIssueUuids = new(StringComparer.Ordinal);
+    private int _hotKeyFlushScheduled;
     private int _firstRunCompleted;
+    private int _startupHotKeySummaryCompleted;
+
+    public DesktopStartupRunner(IServiceProvider services, ILogger logger)
+    {
+        _services = services;
+        _logger = logger;
+    }
+
+    private IServiceProvider services => _services;
+    private ILogger logger => _logger;
 
     public async Task RunAsync(string[] args)
     {
@@ -85,21 +102,37 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
             services.GetService<ISelectionTranslationService>()?.Start());
 #endif
         var conflicts = hotKeys.ActivateDeferred();
+        Interlocked.Exchange(ref _startupHotKeySummaryCompleted, 1);
         if (conflicts.Count == 0 || !showConflictSummary)
             return;
 
+        ShowHotKeyIssuesSummary(conflicts);
+    }
+
+    internal void ShowHotKeyIssuesSummary(IReadOnlyList<HotKeyModel> issues)
+    {
+        if (issues.Count == 0)
+            return;
+
+        var hotKeys = services.GetRequiredService<IHotKetImpl>();
         var toast = services.GetService<IToastService>();
         if (toast is null)
             return;
 
-        var names = string.Join("、", conflicts.Select(model => Converter.HotKeySignNameToStringCtr.FormatFriendlyName(model.SignName)));
-        var isSingle = conflicts.Count == 1;
-        var singleUuid = conflicts[0].UUID;
+        var separator = Lang.Get("lang.kitopia.hotkey_list_separator");
+        var names = string.Join(separator, issues.Select(model => Converter.HotKeySignNameToStringCtr.FormatFriendlyName(model.SignName)));
+        var isSingle = issues.Count == 1;
+        var singleUuid = issues[0].UUID;
+        var singleReason = isSingle
+            ? HotKeyDisplay.FailureReason(hotKeys.GetStatus(singleUuid), hotKeys, Converter.HotKeySignNameToStringCtr.FormatFriendlyName)
+            : string.Empty;
         var actions = new List<ToastAction>
         {
             new()
             {
-                Text = Lang.Get("lang.kitopia.set_again"),
+                Text = isSingle
+                    ? Lang.Get("lang.kitopia.set_again")
+                    : Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"),
                 IsPrimary = true,
                 Callback = () =>
                 {
@@ -108,7 +141,7 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
                     navigation.Navigate("hotkey");
                     if (isSingle)
                     {
-                        hotKeys.RequestUserModify(singleUuid);
+                        hotKeys.RequestUserModify(singleUuid, string.IsNullOrEmpty(singleReason) ? null : singleReason);
                     }
                 }
             }
@@ -135,18 +168,67 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
             });
         }
 
+        var singleBody = string.IsNullOrEmpty(singleReason)
+            ? Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")
+            : $"{singleReason}\n{Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")}";
+
         _ = toast.Show(new ToastRequest
         {
             Header = isSingle
                 ? Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", names)
-                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", conflicts.Count),
+                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", issues.Count),
             Text = isSingle
-                ? Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")
-                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_body", conflicts.Count, names),
+                ? singleBody
+                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_body", issues.Count, names),
             NotificationType = Avalonia.Controls.Notifications.NotificationType.Warning,
             AutoCloseDelay = null,
             Actions = actions
         });
+    }
+
+    internal void RegisterHotKeyIssueListener()
+    {
+        if (WeakReferenceMessenger.Default.IsRegistered<HotKeyChanged>(this))
+            return;
+
+        WeakReferenceMessenger.Default.Register<HotKeyChanged>(this, static (recipient, message) =>
+        {
+            var runner = (DesktopStartupRunner)recipient;
+            if (Volatile.Read(ref runner._startupHotKeySummaryCompleted) == 0 ||
+                message.Kind != HotKeyChangeKind.Added)
+                return;
+
+            var hotKeys = runner._services.GetRequiredService<IHotKetImpl>();
+            if (!hotKeys.GetStatus(message.Uuid).NeedsAttention)
+                return;
+
+            lock (runner._pendingHotKeyIssuesGate)
+                runner._pendingHotKeyIssueUuids.Add(message.Uuid);
+
+            if (Interlocked.CompareExchange(ref runner._hotKeyFlushScheduled, 1, 0) == 0)
+                Dispatcher.UIThread.Post(runner.FlushPendingHotKeyIssues, DispatcherPriority.Background);
+        });
+    }
+
+    private void FlushPendingHotKeyIssues()
+    {
+        string[] uuids;
+        lock (_pendingHotKeyIssuesGate)
+        {
+            Interlocked.Exchange(ref _hotKeyFlushScheduled, 0);
+            if (_pendingHotKeyIssueUuids.Count == 0)
+                return;
+            uuids = _pendingHotKeyIssueUuids.ToArray();
+            _pendingHotKeyIssueUuids.Clear();
+        }
+
+        var hotKeys = _services.GetRequiredService<IHotKetImpl>();
+        var issues = uuids
+            .Where(uuid => hotKeys.GetStatus(uuid).NeedsAttention)
+            .Select(hotKeys.GetByUuid)
+            .OfType<HotKeyModel>()
+            .ToArray();
+        ShowHotKeyIssuesSummary(issues);
     }
 
     private async Task ApplyDeferredSystemIntegrationsAsync()
@@ -193,6 +275,7 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         services.GetRequiredService<IToastService>().Init();
 
         services.GetRequiredService<IHotKetImpl>().Init();
+        RegisterHotKeyIssueListener();
         logger.Debug("注册热键管理器完成");
         ConfigManger.Init();
         logger.Information("配置文件初始化完成");
@@ -255,6 +338,9 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
             _ = RunPeriodicUpdateChecksAsync();
             return;
         }
+
+        Interlocked.Exchange(ref _startupHotKeySummaryCompleted, 1);
+        ShowHotKeyIssuesSummary(services.GetRequiredService<IHotKetImpl>().GetAttentionHotKeys());
 
         if (!await appService.ChangeAutoStartAsync(
                 ConfigManger.Config.autoStart,

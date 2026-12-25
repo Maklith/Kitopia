@@ -364,36 +364,16 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         {
             if (ConfigManger.IsFirstRunSetupPending)
                 hotKeys.RegisterDeferred(RunHotKey, RunFromHotKey);
-            else if (!hotKeys.Register(RunHotKey, RunFromHotKey)) {
-                
-                ServiceManager.Services.GetService<IToastService>()!.Show(new DialogContent {
-                    Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", RunHotKey.Name),
-                    Content = Lang.Get("lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use"),
-                    CloseButtonText = Lang.Get("lang.kitopia.close"),
-                    PrimaryButtonText = Lang.Get("lang.kitopia.set_again"),
-                    PrimaryAction = (() => {
-                        ServiceManager.Services.GetService<IHotKetImpl>()!.RequestUserModify(RunHotKey.UUID);
-                    })
-                }.ToToastRequest());
-            }
+            else
+                hotKeys.Register(RunHotKey, RunFromHotKey);
         }
 
         if (StopHotKey.IsEnabled)
         {
             if (ConfigManger.IsFirstRunSetupPending)
                 hotKeys.RegisterDeferred(StopHotKey, _ => Stop());
-            else if (!hotKeys.Register(StopHotKey, _ => Stop())) {
-                
-                ServiceManager.Services.GetService<IToastService>()!.Show(new DialogContent {
-                    Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", StopHotKey.Name),
-                    Content = Lang.Get("lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use"),
-                    CloseButtonText = Lang.Get("lang.kitopia.close"),
-                    PrimaryButtonText = Lang.Get("lang.kitopia.set_again"),
-                    PrimaryAction = (() => {
-                        ServiceManager.Services.GetService<IHotKetImpl>()!.RequestUserModify(StopHotKey.UUID);
-                    })
-                }.ToToastRequest());
-            }
+            else
+                hotKeys.Register(StopHotKey, _ => Stop());
         }
     }
 
