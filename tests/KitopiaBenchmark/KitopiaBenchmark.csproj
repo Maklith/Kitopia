@@ -23,7 +23,6 @@
         <PackageReference Include="PDFsharp" Version="6.2.4" />
     </ItemGroup>
     <ItemGroup>
-      <Compile Remove="EmbeddingComparison/Tokenize/**/*.cs" />
       <ProjectReference Include="..\..\src\Kitopia.Desktop.Platform.Windows\Kitopia.Desktop.Platform.Windows.csproj" />
       <ProjectReference Include="..\..\src\Kitopia.Desktop.Features\Kitopia.Desktop.Features.csproj" />
       <ProjectReference Include="..\..\src\Kitopia.Desktop\Kitopia.Desktop.csproj" />
