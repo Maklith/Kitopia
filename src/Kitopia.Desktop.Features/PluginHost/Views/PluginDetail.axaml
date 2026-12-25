@@ -134,7 +134,7 @@
 
                     <StackPanel Spacing="8" IsVisible="{Binding #PluginDescription.Markdown, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                         <TextBlock Classes="heading" Text="{DynamicResource lang.kitopia.about_this_plugin}" />
-                        <mdxaml:MarkdownScrollViewer x:Name="PluginDescription" Markdown="{Binding PluginInfo.Description}" />
+                        <mdxaml:MarkdownScrollViewer x:Name="PluginDescription" MarkdownStyleName="Empty" Markdown="{Binding PluginInfo.Description}" />
                     </StackPanel>
 
                     <Border Theme="{DynamicResource KitopiaSection}">

@@ -186,12 +186,15 @@ public sealed class FileLocksmithService : IFileLockService
             var rawResults = new ConcurrentBag<(int Pid, string ProcessName, string FilePath, bool IsDriver)>();
             int selfPid = Environment.ProcessId;
 
+            string[]? normalizedTargets = null;
             HashSet<string>? targetSet = null;
             if (targetPaths != null && targetPaths.Count > 0)
             {
-                targetSet = new HashSet<string>(
-                    targetPaths.Select(Path.GetFullPath),
-                    StringComparer.OrdinalIgnoreCase);
+                normalizedTargets = targetPaths
+                    .Select(Path.GetFullPath)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                targetSet = new HashSet<string>(normalizedTargets, StringComparer.OrdinalIgnoreCase);
             }
 
             string? normalizedRoot = null;
@@ -200,109 +203,155 @@ public sealed class FileLocksmithService : IFileLockService
                 normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDir));
             }
 
-            using var handleTable = GetHandleTable();
-            var processHandles = new ConcurrentDictionary<int, Lazy<IntPtr>>();
-            if (handleTable.Count > 0 && handleTable.First != IntPtr.Zero)
+            var rawList = new List<(int Pid, string ProcessName, string FilePath, bool IsDriver)>();
+            Dictionary<string, string>? states = null;
+            var restartManagerRan = false;
+            var skipHandleScan = false;
+
+            // Fast path for file-only target checks: prefer Restart Manager before walking every OS handle.
+            // Full system handle enumeration can block indefinitely inside GetFileType/NtQueryObject on synchronous pipes.
+            if (normalizedRoot == null && normalizedTargets is { Length: > 0 } && !normalizedTargets.Any(Directory.Exists))
             {
-                try
+                QueryRestartManagerForFiles(normalizedTargets, rawList, seen, cancellationToken);
+                restartManagerRan = true;
+                states = ProbeFileStates(normalizedTargets, cancellationToken);
+
+                var identifiedPaths = rawList
+                    .Where(r => r.Pid > 0)
+                    .Select(r => r.FilePath)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                skipHandleScan = normalizedTargets.All(path =>
+                    states.GetValueOrDefault(path) != StateLocked || identifiedPaths.Contains(path));
+            }
+
+            if (!skipHandleScan)
+            {
+                using var probeFile = TryOpenFileTypeProbe();
+                using var handleTable = GetHandleTable();
+                var fileTypeIndex = probeFile is not null
+                    ? FindHandleObjectTypeIndex(handleTable, selfPid, probeFile.SafeFileHandle.DangerousGetHandle())
+                    : null;
+                var processHandles = new ConcurrentDictionary<int, Lazy<IntPtr>>();
+                if (handleTable.Count > 0 && handleTable.First != IntPtr.Zero)
                 {
-                    // Parallel.For waits for every worker before the snapshot is disposed.
-                    IntPtr firstHandle = handleTable.First;
-                    int handleStride = handleTable.Stride;
-                    Parallel.For(0L, handleTable.Count,
-                        new ParallelOptions
-                        {
-                            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount * 4, 8, 64),
-                            CancellationToken = cancellationToken
-                        },
-                        i =>
-                        {
-                            var e = Marshal.PtrToStructure<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>(
-                                firstHandle + (nint)(i * handleStride));
-                            int pid = (int)e.ProcessId.ToUInt32();
-                            if (pid == 0 || pid == selfPid) return;
-
-                            var key = (pid, e.Handle);
-                            if (HandleCache.TryGetValue(key, out CachedHandle? cached))
-                            {
-                                cached.Seen = true;
-                                if (IsPathMatching(cached.DosPath, normalizedRoot, includeSubDirs, targetSet))
-                                {
-                                    if (seen.TryAdd((pid, cached.DosPath), 0))
-                                    {
-                                        string pname0 = _procNames.TryGetValue(pid, out string? n0) ? n0 : $"PID {pid}";
-                                        rawResults.Add((pid, pname0, cached.DosPath, false));
-                                    }
-                                }
-                                return;
-                            }
-
-                            IntPtr dup = TryDuplicate(pid, e.Handle, processHandles);
-                            if (dup == IntPtr.Zero) return;
-
-                            try
-                            {
-                                if (NativeMethods.GetFileType(dup) != 1) return;
-
-                                string typeName = QueryString(dup, NativeMethods.ObjectTypeInformation) ?? "";
-                                if (!string.Equals(typeName, "File", StringComparison.Ordinal)) return;
-
-                                string ntPath = QueryString(dup, NativeMethods.ObjectNameInformation) ?? "";
-                                if (string.IsNullOrEmpty(ntPath)) return;
-
-                                if (!TryNtToDosPath(ntPath, driveMap, out string dosPath)) return;
-
-                                HandleCache[key] = new CachedHandle { DosPath = dosPath, Seen = true };
-
-                                if (IsPathMatching(dosPath, normalizedRoot, includeSubDirs, targetSet))
-                                {
-                                    if (seen.TryAdd((pid, dosPath), 0))
-                                    {
-                                        string pname = _procNames.TryGetValue(pid, out string? n) ? n : $"PID {pid}";
-                                        rawResults.Add((pid, pname, dosPath, false));
-                                    }
-                                }
-                            }
-                            finally
-                            {
-                                NativeMethods.CloseHandle(dup);
-                            }
-                        });
-                }
-                finally
-                {
-                    foreach (Lazy<IntPtr> processHandle in processHandles.Values)
+                    try
                     {
-                        if (processHandle.IsValueCreated && processHandle.Value != IntPtr.Zero)
+                        // Parallel.For waits for every worker before the snapshot is disposed.
+                        IntPtr firstHandle = handleTable.First;
+                        int handleStride = handleTable.Stride;
+                        Parallel.For(0L, handleTable.Count,
+                            new ParallelOptions
+                            {
+                                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount * 4, 8, 64),
+                                CancellationToken = cancellationToken
+                            },
+                            i =>
+                            {
+                                var e = Marshal.PtrToStructure<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>(
+                                    firstHandle + (nint)(i * handleStride));
+                                int pid = (int)e.ProcessId.ToUInt32();
+                                if (pid == 0 || pid == selfPid) return;
+                                if (fileTypeIndex is { } expectedFileType && e.ObjectTypeIndex != expectedFileType) return;
+
+                                var key = (pid, e.Handle);
+                                if (HandleCache.TryGetValue(key, out CachedHandle? cached))
+                                {
+                                    cached.Seen = true;
+                                    if (IsPathMatching(cached.DosPath, normalizedRoot, includeSubDirs, targetSet))
+                                    {
+                                        if (seen.TryAdd((pid, cached.DosPath), 0))
+                                        {
+                                            string pname0 = _procNames.TryGetValue(pid, out string? n0) ? n0 : $"PID {pid}";
+                                            rawResults.Add((pid, pname0, cached.DosPath, false));
+                                        }
+                                    }
+                                    return;
+                                }
+
+                                IntPtr dup = TryDuplicate(pid, e.Handle, processHandles);
+                                if (dup == IntPtr.Zero) return;
+
+                                try
+                                {
+                                    if (NativeMethods.GetFileType(dup) != 1) return;
+
+                                    if (!fileTypeIndex.HasValue)
+                                    {
+                                        string typeName = QueryString(dup, NativeMethods.ObjectTypeInformation) ?? "";
+                                        if (!string.Equals(typeName, "File", StringComparison.Ordinal)) return;
+                                    }
+
+                                    string ntPath = QueryString(dup, NativeMethods.ObjectNameInformation) ?? "";
+                                    if (string.IsNullOrEmpty(ntPath)) return;
+
+                                    if (!TryNtToDosPath(ntPath, driveMap, out string dosPath)) return;
+
+                                    HandleCache[key] = new CachedHandle { DosPath = dosPath, Seen = true };
+
+                                    if (IsPathMatching(dosPath, normalizedRoot, includeSubDirs, targetSet))
+                                    {
+                                        if (seen.TryAdd((pid, dosPath), 0))
+                                        {
+                                            string pname = _procNames.TryGetValue(pid, out string? n) ? n : $"PID {pid}";
+                                            rawResults.Add((pid, pname, dosPath, false));
+                                        }
+                                    }
+                                }
+                                finally
+                                {
+                                    NativeMethods.CloseHandle(dup);
+                                }
+                            });
+                    }
+                    finally
+                    {
+                        foreach (Lazy<IntPtr> processHandle in processHandles.Values)
                         {
-                            NativeMethods.CloseHandle(processHandle.Value);
+                            if (processHandle.IsValueCreated && processHandle.Value != IntPtr.Zero)
+                            {
+                                NativeMethods.CloseHandle(processHandle.Value);
+                            }
                         }
                     }
                 }
-            }
 
-            foreach (var kv in HandleCache)
-            {
-                if (kv.Value.Seen)
+                foreach (var kv in HandleCache)
                 {
-                    kv.Value.Seen = false;
-                }
-                else
-                {
-                    HandleCache.TryRemove(kv.Key, out _);
+                    if (kv.Value.Seen)
+                    {
+                        kv.Value.Seen = false;
+                    }
+                    else
+                    {
+                        HandleCache.TryRemove(kv.Key, out _);
+                    }
                 }
             }
 
             AddLoadedDrivers(rawResults, seen, normalizedRoot, includeSubDirs, targetSet);
 
-            var rawList = rawResults.ToList();
-            if (targetPaths != null && targetPaths.Count > 0)
+            rawList.AddRange(rawResults);
+            if (!restartManagerRan && normalizedTargets is { Length: > 0 })
             {
-                QueryRestartManagerForFiles(targetPaths, rawList, seen, cancellationToken);
+                QueryRestartManagerForFiles(normalizedTargets, rawList, seen, cancellationToken);
             }
 
             var distinctPaths = rawList.Select(r => r.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var states = ProbeFileStates(distinctPaths, cancellationToken);
+            if (states is null)
+            {
+                states = ProbeFileStates(distinctPaths, cancellationToken);
+            }
+            else
+            {
+                var unprobedPaths = distinctPaths.Where(p => !states.ContainsKey(p)).ToList();
+                if (unprobedPaths.Count > 0)
+                {
+                    foreach (var kv in ProbeFileStates(unprobedPaths, cancellationToken))
+                    {
+                        states[kv.Key] = kv.Value;
+                    }
+                }
+            }
 
             if (!string.IsNullOrWhiteSpace(normalizedRoot) && Directory.Exists(normalizedRoot))
             {
@@ -559,6 +608,49 @@ public sealed class FileLocksmithService : IFileLockService
         long count = Marshal.ReadIntPtr(buffer).ToInt64();
         int stride = Marshal.SizeOf<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>();
         return new HandleTableSnapshot(buffer, buffer + IntPtr.Size * 2, count, stride);
+    }
+
+    private static FileStream? TryOpenFileTypeProbe()
+    {
+        var probePath = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(probePath) || !File.Exists(probePath))
+        {
+            probePath = typeof(FileLocksmithService).Assembly.Location;
+        }
+
+        if (string.IsNullOrEmpty(probePath) || !File.Exists(probePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new FileStream(probePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static ushort? FindHandleObjectTypeIndex(HandleTableSnapshot snapshot, int selfPid, IntPtr targetHandle)
+    {
+        if (snapshot.Count <= 0 || snapshot.First == IntPtr.Zero || targetHandle == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        for (long i = 0; i < snapshot.Count; i++)
+        {
+            var entry = Marshal.PtrToStructure<NativeMethods.SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX>(
+                snapshot.First + (nint)(i * snapshot.Stride));
+            if ((int)entry.ProcessId.ToUInt32() == selfPid && entry.Handle == targetHandle)
+            {
+                return entry.ObjectTypeIndex;
+            }
+        }
+
+        return null;
     }
 
     private static IntPtr TryDuplicate(

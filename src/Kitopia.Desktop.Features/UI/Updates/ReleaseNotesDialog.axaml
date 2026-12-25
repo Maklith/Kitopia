@@ -87,7 +87,7 @@
 
             <!-- Markdown body -->
             <Border Grid.Row="2" Padding="20,14">
-                <mdxaml:MarkdownScrollViewer Markdown="{Binding Markdown}" />
+                <mdxaml:MarkdownScrollViewer MarkdownStyleName="Empty" Markdown="{Binding Markdown}" />
             </Border>
 
             <!-- Footer -->

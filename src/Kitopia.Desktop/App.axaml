@@ -42,6 +42,7 @@
         <StyleInclude Source="avares://Semi.Avalonia.ColorPicker/Index.axaml" />
         <StyleInclude Source="avares://Semi.Avalonia.DataGrid/Index.axaml" />
         <StyleInclude Source="Styles/Styles.axaml" />
+        <StyleInclude Source="Styles/MarkdownStyles.axaml" />
 
         <StyleInclude Source="Controls/SearchItemShow.axaml" />
         <StyleInclude Source="Controls/ListShow.axaml" />

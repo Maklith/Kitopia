@@ -600,6 +600,14 @@ public class KitopiaConfig : ConfigBase
     {
         var store = ServiceManager.Services?.GetService<ReleaseNotesStore>();
         var notes = store?.GetCurrent(ServiceManager.Version);
+#if DEBUG
+        var isDebugPreview = false;
+        if (notes is null && TryLoadDebugReleaseNotes(ServiceManager.Version) is { } previewNotes)
+        {
+            notes = previewNotes;
+            isDebugPreview = true;
+        }
+#endif
         if (notes is null)
         {
             if (ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>() is { } notifications)
@@ -617,6 +625,13 @@ public class KitopiaConfig : ConfigBase
             notes.Markdown,
             originalMarkdown: notes.OriginalMarkdown,
             publishedAt: notes.PublishedAt);
+#if DEBUG
+        if (isDebugPreview)
+        {
+            await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel);
+            return;
+        }
+#endif
         using var translationCts = new CancellationTokenSource();
         _ = viewModel.StartTranslationAsync(
             onTranslated: translated => store!.UpdateCurrentTranslation(notes.Version, translated),
@@ -624,6 +639,29 @@ public class KitopiaConfig : ConfigBase
         await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel);
         translationCts.Cancel();
     }
+
+#if DEBUG
+    private static StoredReleaseNotes? TryLoadDebugReleaseNotes(string version)
+    {
+        var normalized = version.TrimStart('v', 'V');
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return null;
+        }
+
+        var fileName = $"{normalized}.md";
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "release-notes", fileName);
+            if (File.Exists(candidate))
+            {
+                return new StoredReleaseNotes(normalized, File.ReadAllText(candidate), PublishedAt: DateTimeOffset.Now);
+            }
+        }
+
+        return null;
+    }
+#endif
 
 #if DEBUG
     [ConfigFieldCategory("lang.kitopia.settings.developer", 0xE207)]

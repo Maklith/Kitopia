@@ -361,6 +361,7 @@ public sealed class FileLocksmithServiceTests
     {
         IFileLockService service = new FileLocksmithService();
         var tempFile = Path.Combine(Path.GetTempPath(), $"kitopia_test_lock_{Guid.NewGuid():N}.tmp");
+        var readyFile = Path.Combine(Path.GetTempPath(), $"kitopia_test_lock_ready_{Guid.NewGuid():N}.tmp");
 
         Process? childProc = null;
         try
@@ -371,41 +372,57 @@ public sealed class FileLocksmithServiceTests
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
-                Arguments = $"-NoProfile -Command \"$f = [System.IO.File]::Open('{tempFile.Replace("'", "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Start-Sleep -Seconds 10\"",
+                Arguments = $"-NoProfile -NonInteractive -Command \"$f = [System.IO.File]::Open('{tempFile.Replace("'", "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); [System.IO.File]::WriteAllText('{readyFile.Replace("'", "''")}', 'ready'); Start-Sleep -Seconds 30\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
             childProc = Process.Start(psi);
             Assert.IsNotNull(childProc);
 
-            // Wait briefly for powershell to open the file
-            for (int i = 0; i < 30; i++)
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!File.Exists(readyFile))
             {
-                await Task.Delay(100);
-                try
-                {
-                    using var s = new FileStream(tempFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                }
-                catch (IOException)
-                {
-                    // Locked!
-                    break;
-                }
+                Assert.IsFalse(childProc.HasExited, "The lock fixture exited before opening its file.");
+                await Task.Delay(50, timeout.Token);
             }
+
+            var lockObserved = false;
+            try
+            {
+                using var s = new FileStream(tempFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                lockObserved = true;
+            }
+            Assert.IsTrue(lockObserved, "Expected child process to hold an exclusive lock before scanning.");
 
             var results = await service.ScanLocksAsync(targetPaths: [tempFile]);
             Assert.IsTrue(results.Count > 0, "Expected at least one lock record for exclusively opened file.");
 
             var lockedRecord = results.FirstOrDefault(r => r.ProcessId == childProc.Id);
-            Assert.IsNotNull(lockedRecord, $"Expected child process (PID={childProc.Id}) to be detected as locking the file.");
+            var diagnostics = string.Join("; ", results.Select(r => $"PID={r.ProcessId},Name={r.ProcessName},State={r.State}"));
+            Assert.IsNotNull(lockedRecord,
+                $"Expected child process (PID={childProc.Id}) to be detected as locking the file. Actual: [{diagnostics}]");
             Assert.IsTrue(lockedRecord.IsLocked, "Expected file state to be locked.");
             Assert.IsTrue(string.Equals(tempFile, lockedRecord.FilePath, StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
-            if (childProc != null && !childProc.HasExited)
+            if (childProc != null)
             {
-                try { childProc.Kill(); } catch { }
+                if (!childProc.HasExited)
+                {
+                    try { childProc.Kill(); } catch { }
+                }
+                using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                try { await childProc.WaitForExitAsync(exitTimeout.Token); } catch { }
+                childProc.Dispose();
+            }
+
+            if (File.Exists(readyFile))
+            {
+                try { File.Delete(readyFile); } catch { }
             }
 
             if (File.Exists(tempFile))
