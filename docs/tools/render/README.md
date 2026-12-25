@@ -5,7 +5,7 @@
 先构建测试程序集：
 
 ```powershell
-dotnet build tests/KitopiaTest/KitopiaTest.csproj -c Debug
+dotnet build tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj -c Debug
 ```
 
 按需运行：

@@ -35,9 +35,43 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "build=$(!$tag)" >> $env:GITHUB_OUTPUT
 
+  test:
+    name: Run tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: windows-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
+      - name: Run core, architecture, release and offline desktop tests
+        shell: pwsh
+        run: |
+          $suites = @(
+            @{ Project = 'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj'; Exe = 'tests/Kitopia.Tests.Core/bin/Release/net10.0/Kitopia.Tests.Core.exe'; Filter = '' },
+            @{ Project = 'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj'; Exe = 'tests/Kitopia.Tests.Architecture/bin/Release/net10.0/Kitopia.Tests.Architecture.exe'; Filter = '' },
+            @{ Project = 'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj'; Exe = 'tests/Kitopia.Build.ReleaseTests/bin/Release/net10.0/Kitopia.Build.ReleaseTests.exe'; Filter = '' },
+            @{ Project = 'tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj'; Exe = 'tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe'; Filter = 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg' }
+          )
+          foreach ($suite in $suites) {
+            dotnet build $suite.Project -c Release --nologo
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $testArgs = @('--no-ansi', '--results-directory', 'artifacts/test-results', '--report-trx')
+            if ($suite.Filter) {
+              $testArgs += @('--filter', $suite.Filter)
+            }
+            & $suite.Exe @testArgs
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
   windows:
     name: Windows ${{ matrix.arch }}
-    needs: check
+    needs: [check, test]
     if: needs.check.outputs.build == 'true'
     environment: release
     runs-on: windows-latest
@@ -85,7 +119,7 @@ jobs:
 
   android:
     name: Android universal (ARM64 + x64)
-    needs: check
+    needs: [check, test]
     if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     steps:
@@ -126,7 +160,7 @@ jobs:
   plugins:
     name: Publish plugins
     # Plugin versions are independent of the client tag.
-    needs: check
+    needs: [check, test]
     environment: release
     runs-on: windows-latest
     steps:

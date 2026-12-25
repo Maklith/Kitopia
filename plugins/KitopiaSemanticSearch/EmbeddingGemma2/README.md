@@ -12,10 +12,10 @@ limit, without Git LFS. ONNX Runtime loads the shards directly; no merging is ne
 Only external-data locations and offsets change; all tensors retain their original bytes.
 The upstream model is licensed under Apache 2.0; see LICENSE.txt and NOTICE.txt.
 
-To regenerate shards from the original pinned downloads (requires onnx==1.22.0):
+To regenerate shards from the original pinned downloads (requires `onnx==1.22.0`):
 
 ```powershell
-artifacts/embedding-comparison/.venv/Scripts/python.exe build/SplitEmbeddingGemmaWeights.py --source-directory artifacts/embedding-comparison/eg2/onnx
+python build/SplitEmbeddingGemmaWeights.py --source-directory <path-to-eg2-onnx-dir>
 ```
 
 - Query: `task: search result | query: {query}`.

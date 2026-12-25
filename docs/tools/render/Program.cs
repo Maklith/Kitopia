@@ -4,7 +4,7 @@ using System.Runtime.Loader;
 
 internal static class Program
 {
-    internal static string Bin => Path.Combine(Repo, "tests", "KitopiaTest", "bin", "Debug", "net10.0-windows10.0.19041.0");
+    internal static string Bin => Path.Combine(Repo, "tests", "Kitopia.Tests.Desktop", "bin", "Debug", "net10.0-windows10.0.19041.0");
     internal static string Repo { get; } = FindRepositoryRoot();
     internal static string Root => Path.Combine(Repo, "docs", "tools", "render");
 

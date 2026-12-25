@@ -18,26 +18,32 @@ dotnet build "src/Mobile/Kitopia.Mobile.Android/Kitopia.Mobile.Android.csproj" -
 
 Windows desktop Debug builds keep optional large assets in separate plugins. The `KitopiaFfmpeg` plugin project prepares its LGPL bundle through `BundleFfmpeg`; the first build can download dependencies. The `KitopiaSemanticSearch` plugin project publishes EmbeddingGemma 2, including its native ONNX external-data shards. The client continues to copy OCR assets into local application data. EmbeddingGemma 2 shards remain below GitHub's 100 MiB file limit, with one intact 64 MiB embedding tensor. Git LFS and runtime merging are not required.
 
-Compression tests resolve the prepared FFmpeg bundle from `artifacts/ffmpeg/<rid>/tools/ffmpeg` through `tests/KitopiaTest/Services/FfmpegTestAssets.cs`. Prepare that bundle explicitly before running native compression tests; client and test builds do not build the optional asset plugins automatically.
+Compression tests resolve the prepared FFmpeg bundle from `artifacts/ffmpeg/<rid>/tools/ffmpeg` through `tests/Kitopia.Tests.Desktop/Services/FfmpegTestAssets.cs`. Prepare that bundle explicitly before running native compression tests; client and test builds do not build the optional asset plugins automatically.
 
 When all platform prerequisites are available:
 
 ```powershell
-dotnet restore "Kitopia.slnx"
-dotnet build "Kitopia.slnx" -c Debug
+dotnet restore "Kitopia.sln"
+dotnet build "Kitopia.sln" -c Debug
 ```
 
-### MSTest
+### MSTest (Microsoft.Testing.Platform)
+
+All four test projects enable `EnableMSTestRunner` (`OutputType=Exe`) and `global.json` selects `Microsoft.Testing.Platform`. Run the built test executables directly when local Windows security policies block parent-child IPC (`testhost.exe` `OpenProcess` or `dotnet test` named-pipe handshake):
 
 ```powershell
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj"
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --list-tests
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~KitopiaTest.DeviceCommunication.SharedProtocolFrameTests"
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~KitopiaTest.DeviceCommunication.SharedProtocolFrameTests.BuildHeader_ThenReadHeader_RoundTrips"
-dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~KitopiaTest.Architecture"
+dotnet build "tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj" -c Debug
+./tests/Kitopia.Tests.Core/bin/Debug/net10.0/Kitopia.Tests.Core.exe --results-directory artifacts/test-results --report-trx
+./tests/Kitopia.Tests.Architecture/bin/Debug/net10.0/Kitopia.Tests.Architecture.exe --results-directory artifacts/test-results --report-trx
+./tests/Kitopia.Build.ReleaseTests/bin/Debug/net10.0/Kitopia.Build.ReleaseTests.exe --results-directory artifacts/test-results --report-trx
+./tests/Kitopia.Tests.Desktop/bin/Debug/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --results-directory artifacts/test-results --report-trx --filter "TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg"
+./tests/Kitopia.Tests.Desktop/bin/Debug/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --list-tests
+./tests/Kitopia.Tests.Core/bin/Debug/net10.0/Kitopia.Tests.Core.exe --filter "FullyQualifiedName~KitopiaTest.DeviceCommunication.SharedProtocolFrameTests"
 ```
 
-- Headless UI tests use `[DoNotParallelize]` and `await HeadlessTest.RunAsync(...)` from `tests/KitopiaTest/HeadlessTest.cs`. One Avalonia session owns the assembly's UI thread; `PerTest` creates a fresh application and dispatcher for every dispatch. Do not start, dispose or nest sessions inside tests. Use the theme, approval or icon profile only when the test needs its platform overrides. Return or await all asynchronous UI work before leaving the callback.
+- Pass `--results-directory artifacts/test-results --report-trx` to store TRX outputs under `artifacts/test-results/`.
+- BenchmarkDotNet suites live in `tests/Kitopia.Benchmarks/README.md`; interactive Windows/native probes live in `tests/Kitopia.Diagnostics/README.md`.
+- Headless UI tests use `[DoNotParallelize]` and `await HeadlessTest.RunAsync(...)` from `tests/Kitopia.Tests.Desktop/HeadlessTest.cs`. One Avalonia session owns the assembly's UI thread; `PerTest` creates a fresh application and dispatcher for every dispatch. Do not start, dispose or nest sessions inside tests. Use the theme, approval or icon profile only when the test needs its platform overrides. Return or await all asynchronous UI work before leaving the callback.
 - Close windows and release subscriptions, registrations and temporary files inside the callback. The shared runner restores the service provider, configuration dictionary reference and language even if window cleanup fails; it does not roll back mutations inside existing objects. Native window tests using `UsePlatformDetect()` are not headless tests.
 - Single-test runs still build a large dependency graph.
 - Relevant test areas include `Search/`, `Indexing/`, `CustomScenario/`, `DeviceCommunication/`, `src/Mobile/`, `Services/` and `Architecture/`.
@@ -48,7 +54,7 @@ dotnet test "tests/KitopiaTest/KitopiaTest.csproj" --filter "FullyQualifiedName~
 ### Format and Analysis
 
 ```powershell
-dotnet format "Kitopia.slnx" --verify-no-changes
+dotnet format "Kitopia.sln" --verify-no-changes
 ```
 
 Use `--include` to limit formatting to touched files when applying changes. There is no dedicated format target in the Fallout pipeline.
@@ -76,17 +82,17 @@ Use `./build/build.cmd --help` to inspect targets. Shell equivalents are `./buil
 | `Clean` | Full Windows, ONNX/asset plugin, Android and installer packaging/publishing dependency chain. This is not a cleanup command. |
 | `CompileWindowsX64`, `BuildNativeInstaller` | Compatibility aliases for `PackWindowsX64` and `PackInstallerX64`; not standalone local compile commands. |
 
-The `Build and release` workflow (`.github/workflows/continuous.yml`) serializes default-branch release runs, not individual platforms. Keep the workflow path stable to preserve the release sequence from `github.run_number`. A tag check skips client builds for published versions. Windows x64 and ARM64 run as separate matrix jobs with only the public release root. Only the Android job installs and caches the Android workload; the other jobs require neither the Android SDK nor the NDK. The plugin job uses its own API keys and version checks even when the client tag exists. After all jobs succeed, the release job downloads the staged artifacts and calls `PublishStagedRelease` to recreate the legacy x64 alias, sign both installer manifests and publish. `KITOPIA_WINDOWS_RUNNER` selects the final signing runner. No client signing key is passed to build jobs.
+The `Build and release` workflow (`.github/workflows/continuous.yml`) serializes default-branch release runs, not individual platforms. Keep the workflow path stable to preserve the release sequence from `github.run_number`. A `test` job runs Core, Architecture, ReleaseTests and offline Desktop tests before `windows`, `android` and `plugins` proceed. A tag check skips client builds for published versions. Windows x64 and ARM64 run as separate matrix jobs with only the public release root. Only the Android job installs and caches the Android workload; the other jobs require neither the Android SDK nor the NDK. The plugin job uses its own API keys and version checks even when the client tag exists. After all jobs succeed, the release job downloads the staged artifacts and calls `PublishStagedRelease` to recreate the legacy x64 alias, sign both installer manifests and publish. `KITOPIA_WINDOWS_RUNNER` selects the final signing runner. No client signing key is passed to build jobs.
 
 `StageAndroid` and `PackAndroid` run `SignAndroidPackage` with isolated build intermediates and no single RID, using the .NET 10 Android SDK's default `android-arm64;android-x64`. The Android project sets `UseDefaultPublishRuntimeIdentifier=false` because workload 36.1.2 otherwise appends the host RID (e.g. `win-x64`) and fails with `XA0035`. Do not use the generic `Publish` target for this package: the NativeAOT post-publish step expects a single RID-less `.so` even though the SDK built one per ABI. `Kitopia.Mobile_android-universal.apk` must contain the NativeAOT application library for both `arm64-v8a` and `x86_64`; it does not support 32-bit devices. The staged release checks both again after download.
 
 GitHub release targets share the `CreateReleaseAsync` draft preparation step, which requires `GitHubToken` and prepares a draft at the current commit. `BuildReleaseNotesAsync` reads `release-notes/<version>.md` (matching the normalized `KitopiaVersion`, e.g. `release-notes/1.8.1.md`) first and falls back to filtered user-facing commit subjects (skipping `*`, `chore`, `ci`, `test`/`tests`, `docs`, `style`, `build`, `revert`, `Revert `, and `Merge ` commits) when the file is absent. `PublishStagedRelease` and the all-in-one `Clean` target publish only after checking all eight assets, GitHub SHA-256 digests, the legacy x64 alias and both signed installer manifests. The release is marked as a prerelease only when its NuGet version has a prerelease label, such as `-beta.1` or `-rc.1`. Set `KitopiaVersion` in `KitopiaVersion.props` to a valid NuGet version, for example `1.7.0-rc.1`, not `1.7.0.rc1`. With SDK 10.0.404, the invalid dotted suffix reproduces `MSB4181: RestoreTask returned false but did not log an error` during desktop restore; check the version format before changing feeds or clearing caches. An existing tag causes those release package targets to be skipped.
 
-The default entrypoint selects `Clean` when a GitHub token is supplied and `LocalTest` otherwise. Standalone plugin publication uses configured API keys and defaults to a local API for local runs. Treat default/package targets as publishing workflows; use `dotnet build` and `dotnet test` for ordinary verification.
+The default entrypoint selects `Clean` when a GitHub token is supplied and `LocalTest` otherwise. Standalone plugin publication uses configured API keys and defaults to a local API for local runs. Treat default/package targets as publishing workflows; use `dotnet build` and the built MTP test executables for ordinary verification.
 
 ### Signed downloads
 
-A failed run may leave a draft. Check its ID and commit, the public release and tag, and whether another build is running. If publication succeeded, verify it before retrying. Otherwise discard only the confirmed abandoned draft before rerunning the same commit. Plugin API uploads have a separate lifecycle. Use `dotnet test tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj` for the offline GitHub simulation.
+A failed run may leave a draft. Check its ID and commit, the public release and tag, and whether another build is running. If publication succeeded, verify it before retrying. Otherwise discard only the confirmed abandoned draft before rerunning the same commit. Plugin API uploads have a separate lifecycle. Build and run `./tests/Kitopia.Build.ReleaseTests/bin/Debug/net10.0/Kitopia.Build.ReleaseTests.exe` for the offline GitHub simulation.
 
 See [offline initialization and renewal](../../tools/ReleaseCertificates/README.md) and [HTTPS deployment checks](../../tools/VerifyDeployment/README.md). The backend repository contains `deploy/1panel/README.md` for Compose and existing Nginx installations.
 

@@ -76,8 +76,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <InternalsVisibleTo Include="KitopiaBenchmark" />
-        <InternalsVisibleTo Include="KitopiaTest" />
+        <InternalsVisibleTo Include="Kitopia.Benchmarks" />
+        <InternalsVisibleTo Include="Kitopia.Diagnostics" />
+        <InternalsVisibleTo Include="Kitopia.Tests.Desktop" />
     </ItemGroup>
 
 

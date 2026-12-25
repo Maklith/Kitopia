@@ -159,7 +159,7 @@
     </Target>
 
     <ItemGroup>
-        <InternalsVisibleTo Include="KitopiaTest" />
+        <InternalsVisibleTo Include="Kitopia.Tests.Desktop" />
     </ItemGroup>
 
 </Project>

@@ -2,7 +2,7 @@
 
 Paths in backticks are relative to the repository root unless stated otherwise.
 
-These rules are enforced by `tests/KitopiaTest/Architecture/`, especially `ProjectDependencyBoundaryTests.cs` and `LayeringConventionTests.cs`.
+These rules are enforced by `tests/Kitopia.Tests.Architecture/`, especially `ProjectDependencyBoundaryTests.cs` and `LayeringConventionTests.cs`.
 
 - `Kitopia.Feature` must remain independent of Avalonia, desktop/mobile hosts, native APIs, OS branches and platform compilation symbols.
 - `Kitopia.Feature.Avalonia` references `Kitopia.Feature` only as a project dependency. Keep native APIs, OS branches and host types out of this reusable UI layer. Its `Controls/HoverFlyoutButton` owns hover-card dismissal for device compatibility, desktop hotkeys and Everything status: keep the card open over the indicator or content, allow a short crossing delay, and close it on exit or detachment. `Views/DeviceCommunication/DeviceCommunicationStyles.axaml` owns the shared warning palette and `KitopiaWarningIndicatorButton`, `KitopiaWarningFlyoutPresenter`, `KitopiaWarningCard` and `KitopiaWarningActionButton` themes. Reuse these framework control themes; callers supply their header, message content and actions without duplicating the warning shell or introducing forwarding controls.

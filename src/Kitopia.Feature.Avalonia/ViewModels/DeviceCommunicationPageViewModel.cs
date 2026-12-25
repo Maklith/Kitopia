@@ -609,8 +609,10 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
                         fileInfo.Name,
                         fileInfo.Length,
                         iconPng);
-                    await using var fs = File.OpenRead(capturedPath);
-                    await SendFileToConversationAsync(capturedConversation, msgWithIcon, fs, capturedToken);
+                    await using (var fs = File.OpenRead(capturedPath))
+                    {
+                        await SendFileToConversationAsync(capturedConversation, msgWithIcon, fs, capturedToken);
+                    }
                     ExecuteOnUiThread(() =>
                     {
                         if (!capturedBubble.IsTransferActive) return;

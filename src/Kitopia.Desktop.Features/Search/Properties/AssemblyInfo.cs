@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("KitopiaTest")]
+[assembly: InternalsVisibleTo("Kitopia.Tests.Desktop")]

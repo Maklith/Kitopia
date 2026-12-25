@@ -7,11 +7,11 @@ Paths in backticks are relative to the repository root unless stated otherwise.
 - C#/.NET 10, Avalonia, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, and Serilog.
 - Source projects live in `src/`, plugins in `plugins/`, tests and benchmarks in `tests/`, examples in `samples/`, third-party libraries in `external/`, and the Rust installer in `installer/`.
 - Versions shared by desktop projects are defined in `KitopiaVersion.props` and imported through the root `Directory.Build.props`; plugin versions and manifests are maintained by their own projects.
-- Solution files: `Kitopia.slnx` and `Kitopia.sln`. Architecture tests currently locate the repository using `Kitopia.sln`.
+- Solution file: `Kitopia.sln` (architecture tests locate the repository using `Kitopia.sln`).
 - Desktop composition root: `src/Kitopia.Desktop/Program.cs`; Avalonia lifecycle: `src/Kitopia.Desktop/App.axaml.cs`.
 - Mobile composition: `src/Mobile/Kitopia.Mobile/App.axaml.cs` and `src/Mobile/Kitopia.Mobile/Services/`; native lifecycle code belongs to the Android/iOS hosts.
 - Build automation: Fallout (`FalloutBuild`), implemented in `build/Build.cs` and `build/Build.*.cs`, launched by `build/build.cmd`, `build/build.ps1`, or `build/build.sh`.
-- Main tests: `tests/KitopiaTest/KitopiaTest.csproj`, MSTest with Avalonia.Headless for UI tests.
+- Main tests: `tests/Kitopia.Tests.Core/`, `tests/Kitopia.Tests.Architecture/`, `tests/Kitopia.Tests.Desktop/` (MSTest with Avalonia.Headless for UI tests) and `tests/Kitopia.Build.ReleaseTests/`.
 - Windows installer and uninstaller: separate Rust crates under `installer/ModernInstallerR/`.
 
 ### Submodules
@@ -49,8 +49,12 @@ Initialize missing submodules with `git submodule update --init --recursive`. In
 | `src/Kitopia.StoreCompanion/`, `src/Kitopia.StoreCompanionPacking/` | Windowless launcher for desktop context menu settings and Desktop Bridge/MSIX packaging. |
 | `external/NodifyM.Avalonia/` | Node editor library and example application. |
 | `external/PinyinM.NET/` | Pinyin library and its test project. |
-| `tests/KitopiaTest/` | Behavioral, UI, protocol, mobile and architecture tests, plus plugin lifecycle/unload fixtures. |
-| `tests/KitopiaBenchmark/` | BenchmarkDotNet benchmarks. |
+| `tests/Kitopia.Tests.Core/` | Fast cross-platform unit tests for shared feature, Bluetooth, device communication and mobile view-model logic (`net10.0`). |
+| `tests/Kitopia.Tests.Architecture/` | Fast cross-platform dependency boundary, layering, SDK compatibility and configuration tests (`net10.0`). |
+| `tests/Kitopia.Tests.Desktop/` | Desktop behavioral, Avalonia.Headless UI, Windows integration and plugin lifecycle/unload fixture tests. |
+| `tests/Kitopia.Build.ReleaseTests/` | Offline release/manifest GitHub simulation tests (`net10.0`). |
+| `tests/Kitopia.Benchmarks/` | BenchmarkDotNet CPU/memory micro-benchmarks. |
+| `tests/Kitopia.Diagnostics/` | Interactive Windows/native diagnostic probes (WGC, D3D11/NVENC, search latency, OCR native memory). |
 | `build/` | Fallout targets, FFmpeg bundling and installer input preparation. |
 | `installer/ModernInstallerR/`, `installer/ModernInstallerR/modern_uninstaller_r/` | Rust installer and uninstaller crates; `scripts/build_release.ps1` produces installer artifacts. |
 | `docs/` | Docsify documentation. `README.md` is the English feature overview; `zh-cn/README.md` is the Chinese version. |

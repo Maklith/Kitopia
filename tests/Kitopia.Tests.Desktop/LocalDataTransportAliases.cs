@@ -1,0 +1,1 @@
+global using LocalDataTransportProtocol = Kitopia.Feature.DeviceCommunication.Transport.LocalDataTransportProtocol;

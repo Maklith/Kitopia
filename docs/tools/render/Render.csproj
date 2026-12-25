@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>KitopiaDocumentationRender</AssemblyName>
     <ApplicationManifest>$(MSBuildProjectDirectory)\..\..\..\src\Kitopia.Desktop\app.manifest</ApplicationManifest>
-    <KitopiaTestOutput>$(MSBuildProjectDirectory)\..\..\..\tests\KitopiaTest\bin\Debug\net10.0-windows10.0.19041.0</KitopiaTestOutput>
+    <KitopiaTestOutput>$(MSBuildProjectDirectory)\..\..\..\tests\Kitopia.Tests.Desktop\bin\Debug\net10.0-windows10.0.19041.0</KitopiaTestOutput>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Drawing.Common" Version="10.0.9" />
