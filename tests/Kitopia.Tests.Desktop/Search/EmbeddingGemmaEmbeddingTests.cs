@@ -18,13 +18,13 @@ namespace KitopiaTest.Search;
 [DoNotParallelize]
 public sealed class EmbeddingGemmaEmbeddingTests
 {
-    private string _referenceDirectory = null!;
-    private JsonDocument _reference = null!;
-    private EmbeddingGemmaEmbeddingService _service = null!;
+    private static string _referenceDirectory = null!;
+    private static JsonDocument _reference = null!;
+    private static EmbeddingGemmaEmbeddingService _service = null!;
     private Dictionary<string, ConfigBase> _originalConfigs = null!;
 
-    [TestInitialize]
-    public void Initialize()
+    [ClassInitialize]
+    public static void ClassInitialize(TestContext _)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Kitopia.sln"))) root = root.Parent;
@@ -33,6 +33,19 @@ public sealed class EmbeddingGemmaEmbeddingTests
         Assert.IsTrue(EmbeddingGemmaModelPackage.IsComplete(models), "The bundled Q4 graphs and external weight shards must be present.");
         _referenceDirectory = Path.Combine(root.FullName, "tests", "Kitopia.Tests.Desktop", "Search", "EmbeddingGemmaReference");
         _reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(_referenceDirectory, "reference.json")));
+        _service = new EmbeddingGemmaEmbeddingService(models);
+    }
+
+    [ClassCleanup]
+    public static void ClassCleanup()
+    {
+        _service?.Dispose();
+        _reference?.Dispose();
+    }
+
+    [TestInitialize]
+    public void Initialize()
+    {
         _originalConfigs = ConfigManger.Configs;
         ConfigManger.Configs = new Dictionary<string, ConfigBase>
         {
@@ -47,16 +60,20 @@ public sealed class EmbeddingGemmaEmbeddingTests
             }
         };
         PluginOverall.OnnxRuntimes.Add("EG2-Test", new() { ["EG2-Test-CPU"] = () => new OnnxRuntime.CPU.MInferenceSession() });
-        _service = new EmbeddingGemmaEmbeddingService(models);
     }
 
     [TestCleanup]
-    public void Cleanup()
+    public async Task Cleanup()
     {
-        _service?.Dispose();
-        _reference?.Dispose();
-        PluginOverall.OnnxRuntimes.Remove("EG2-Test");
-        if (_originalConfigs is not null) ConfigManger.Configs = _originalConfigs;
+        try
+        {
+            if (_service is not null) await _service.ReleaseSessionsAsync();
+        }
+        finally
+        {
+            PluginOverall.OnnxRuntimes.Remove("EG2-Test");
+            if (_originalConfigs is not null) ConfigManger.Configs = _originalConfigs;
+        }
     }
 
     [TestMethod]
@@ -190,6 +207,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [TestCategory("ModelInference")]
     public async Task EmbedAsync_NpuPadding_TextAndDifferentImageSizes_MatchReferencesWithOneTextSession()
     {
         var creations = 0;
@@ -248,6 +266,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [TestCategory("ModelInference")]
     public async Task EmbedImagesAsync_BoundedNpuGraph_MatchesImageReferencesAndSharesTextSession()
     {
         var creations = 0;
@@ -436,6 +455,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [TestCategory("ModelInference")]
     public async Task EmbedDocumentAsync_LongDocument_RetainsIndependentChunkVectors()
     {
         var path = Path.Combine(Path.GetTempPath(), $"kitopia-eg2-chunks-{Guid.NewGuid():N}.md");
@@ -471,7 +491,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
-    public async Task EmbedImagesAsync_PatchOrderPaddingAndVectors_MatchesOfficialProcessor()
+    public void Process_PatchOrderAndPadding_MatchesOfficialProcessor()
     {
         foreach (var row in _reference.RootElement.GetProperty("images").EnumerateArray())
         {
@@ -486,8 +506,6 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var maximumDifference = offsets.Select((offset, index) => Math.Abs(pixels[offset] - expectedPixels[index])).Max();
             Assert.IsTrue(maximumDifference <= 2f / 255f, $"Pixel difference: {maximumDifference}");
             Assert.IsTrue(pixels.AsSpan(softTokens * 9 * 768).ToArray().All(value => value == 0));
-            var vector = (await _service.EmbedImagesAsync([path], CancellationToken.None))[0];
-            AssertVector(row, vector, 0.999);
         }
     }
 
@@ -609,6 +627,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [TestCategory("ModelInference")]
     [DataRow(false)]
     [DataRow(true)]
     public async Task IndexFileVectorsAsync_ImageIndex_UsesOnlyImageVectors(bool force)

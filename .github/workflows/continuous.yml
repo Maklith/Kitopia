@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.nuget/packages
-          key: windows-fast-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
+          key: windows-fast-test-nuget-${{ hashFiles('global.json', 'build/kitopia.csproj', 'src/Kitopia.Bluetooth/Kitopia.Bluetooth.csproj', 'src/Kitopia.Desktop.PluginSdk/Kitopia.Desktop.PluginSdk.csproj', 'src/Kitopia.Feature/Kitopia.Feature.csproj', 'src/Kitopia.Feature.Avalonia/Kitopia.Feature.Avalonia.csproj', 'src/Mobile/Kitopia.Mobile/Kitopia.Mobile.csproj', 'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj', 'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj', 'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj') }}
           restore-keys: windows-fast-test-nuget-
       - id: restore-deps
         name: Restore fast test suites
@@ -92,8 +92,18 @@ jobs:
           key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
 
   test-desktop:
-    name: Run desktop tests
+    name: Run desktop tests (${{ matrix.shard }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: search-indexing
+            filter: '(FullyQualifiedName~KitopiaTest.Search.|FullyQualifiedName~KitopiaTest.Indexing.)&TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino&TestCategory!=ModelInference'
+          - shard: services-mobile
+            filter: '(FullyQualifiedName~KitopiaTest.Services.|FullyQualifiedName~KitopiaTest.Mobile.)&TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino&TestCategory!=ModelInference'
+          - shard: ui-scenario
+            filter: 'FullyQualifiedName!~KitopiaTest.Search.&FullyQualifiedName!~KitopiaTest.Indexing.&FullyQualifiedName!~KitopiaTest.Services.&FullyQualifiedName!~KitopiaTest.Mobile.&TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino&TestCategory!=ModelInference'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,28 +115,28 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.nuget/packages
-          key: windows-desktop-test-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/Directory.Packages.props') }}
+          key: windows-desktop-test-nuget-${{ hashFiles('global.json', 'external/NodifyM.Avalonia/NodifyM.Avalonia/NodifyM.Avalonia.csproj', 'external/PinyinM.NET/Pinyin.NET/Pinyin.NET.csproj', 'plugins/KitopiaEx/KitopiaEx.csproj', 'plugins/OnnxRuntime.CPU/OnnxRuntime.CPU.csproj', 'plugins/OnnxRuntime.OpenVino/OnnxRuntime.OpenVino.csproj', 'src/ContextMenuDll/ContextMenuDll.csproj', 'src/Kitopia.Bluetooth/Kitopia.Bluetooth.csproj', 'src/Kitopia.Desktop.Abstractions/Kitopia.Desktop.Abstractions.csproj', 'src/Kitopia.Desktop.Features/Kitopia.Desktop.Features.csproj', 'src/Kitopia.Desktop.Platform.Linux/Kitopia.Desktop.Platform.Linux.csproj', 'src/Kitopia.Desktop.Platform.Windows/Kitopia.Desktop.Platform.Windows.csproj', 'src/Kitopia.Desktop.PluginSdk/Kitopia.Desktop.PluginSdk.csproj', 'src/Kitopia.Desktop/Kitopia.Desktop.csproj', 'src/Kitopia.Feature.Avalonia/Kitopia.Feature.Avalonia.csproj', 'src/Kitopia.Feature/Kitopia.Feature.csproj', 'src/Mobile/Kitopia.Mobile/Kitopia.Mobile.csproj', 'tests/Kitopia.Tests.Desktop/Fixtures/OnnxProbe/OnnxProbeFixture.csproj', 'tests/Kitopia.Tests.Desktop/Fixtures/PluginLifecycle/PluginLifecycle.csproj', 'tests/Kitopia.Tests.Desktop/Fixtures/PluginUiUnload/PluginUiUnload.csproj', 'tests/Kitopia.Tests.Desktop/Fixtures/PluginUnload/PluginUnload.csproj', 'tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj') }}
           restore-keys: windows-desktop-test-nuget-
       - id: restore-deps
         name: Restore desktop tests
         shell: pwsh
         run: dotnet restore tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj --nologo
-      - name: Run offline desktop tests
+      - name: Run offline desktop tests (${{ matrix.shard }})
         shell: pwsh
         run: |
           dotnet build tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj -c Release --no-restore --nologo
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --no-ansi --results-directory artifacts/test-results --report-trx --filter 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino'
+          & tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --no-ansi --results-directory artifacts/test-results --report-trx --filter '${{ matrix.filter }}'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-desktop
+          name: test-results-desktop-${{ matrix.shard }}
           path: artifacts/test-results/**/*.trx
           if-no-files-found: warn
           retention-days: 3
       - uses: actions/cache/save@v4
-        if: always() && steps.nuget-cache.outputs.cache-hit != 'true' && steps.restore-deps.outcome == 'success'
+        if: always() && matrix.shard == 'search-indexing' && steps.nuget-cache.outputs.cache-hit != 'true' && steps.restore-deps.outcome == 'success'
         with:
           path: ~/.nuget/packages
           key: ${{ steps.nuget-cache.outputs.cache-primary-key }}

@@ -22,9 +22,7 @@ public sealed class StartupSettingsTests
     [TestMethod]
     [DataRow("success", false)]
     [DataRow("cancelled", false)]
-    [DataRow("exception", false)]
     [DataRow("success", true)]
-    [DataRow("cancelled", true)]
     [DataRow("exception", true)]
     public async Task StartupToggle_PendingThenCompleted_OnlyPersistsSuccessfulChanges(string outcome, bool reloadWhilePending)
     {

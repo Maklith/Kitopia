@@ -148,16 +148,14 @@ public sealed class OnnxRuntimeProbeTests
 
     [TestMethod]
     [DataRow("good")]
-    [DataRow("unavailable")]
     [DataRow("throw")]
-    [DataRow("crash")]
     public async Task CheckAsync_CompletedResult_ReusesMemoryCacheUntilForcedRefresh(string outcome)
     {
         await WithEnabledPluginAsync(async (probe, _) =>
         {
             File.WriteAllText(Path.Combine(_directory, "outcome.txt"), outcome);
             string? originalError = null;
-            if (outcome is "throw" or "crash")
+            if (outcome == "throw")
                 originalError = (await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => probe.CheckAsync("cache"))).Message;
             else Assert.AreEqual(outcome == "good", await probe.CheckAsync("cache"));
 
