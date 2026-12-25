@@ -309,6 +309,7 @@ public sealed class PluginHostRuntimeTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public void PluginNetworkService_CreateAuthorizedGetRequest_AttachesBearerTokenWhenPresent()
     {
         var originalConfigs = Kitopia.Desktop.Features.Services.Config.ConfigManger.Configs;

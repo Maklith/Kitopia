@@ -7,6 +7,7 @@ using PluginCore.CustomScenario;
 namespace KitopiaTest.CustomScenario;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class CustomScenarioValueJsonConverterTests
 {
     [TestMethod]

@@ -7,6 +7,7 @@ using PluginCore.Config;
 namespace KitopiaTest.Services;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class ApplicationUpdateTranslationTests
 {
     [TestMethod]
