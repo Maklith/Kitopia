@@ -7,6 +7,7 @@ using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 
 namespace Kitopia.Desktop.Features.Mcp;
 

@@ -7,6 +7,7 @@ using Irihi.Avalonia.Shared.Contracts;
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
@@ -147,19 +148,19 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         try
         {
             var imported = await ScenarioMarketService.ImportAsync(Scenario.Id, version: release.Version);
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_imported"),
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.scenario_imported"),
                 imported.HasInit ? imported.Name : $"{imported.Name}：{imported.InitError}",
                 imported.HasInit ? NotificationSeverity.Success : NotificationSeverity.Warning);
         }
         catch (ScenarioCompatibilityException exception)
         {
             Compatibility = exception.Compatibility;
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Compatibility.Message, NotificationSeverity.Error);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Compatibility.Message, NotificationSeverity.Error);
         }
         catch (Exception exception)
         {
             Error = exception.Message;
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationSeverity.Error);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.scenario_import_failed"), exception.Message, NotificationSeverity.Error);
         }
         finally { IsCompatibilityBusy = false; }
     }
@@ -171,7 +172,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
             string.Equals(item.Uuid, Scenario.SourceUuid, StringComparison.OrdinalIgnoreCase));
         if (local is null)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationSeverity.Warning);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationSeverity.Warning);
             return;
         }
 
@@ -234,7 +235,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         {
             await ScenarioMarketService.UpdateReleaseDetailAsync(Scenario.Id, EditingRelease.Version, EditingDetail.Trim());
             EditingRelease = null;
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.release_notes_saved"),
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.release_notes_saved"),
                 Scenario.IsPrivate ? Lang.Get("lang.kitopia.release_notes_updated") : Lang.Get("lang.kitopia.release_notes_submitted_for_review"), NotificationSeverity.Success);
             await LoadAsync();
         }

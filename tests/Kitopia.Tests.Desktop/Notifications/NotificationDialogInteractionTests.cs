@@ -8,7 +8,6 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
-using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Services;
 using Kitopia.Feature.Localization;
 using PluginCore.Notifications;
@@ -146,6 +145,8 @@ public sealed class NotificationDialogInteractionTests
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(WindowFeedbackHost.TryGetHost(window, out var registeredHost));
+                Assert.AreSame(host, registeredHost);
                 service.Show(window, new NotificationMessage
                 {
                     Title = "Inline Notice",
@@ -157,6 +158,10 @@ public sealed class NotificationDialogInteractionTests
                 Assert.AreEqual(1, host.ActiveCount);
                 Assert.IsEmpty(fallback.Messages);
                 Assert.IsTrue(host.IsHitTestVisible);
+                var closeIcon = host.GetVisualDescendants()
+                    .OfType<Avalonia.Controls.Shapes.Path>()
+                    .Single(path => path.FindAncestorOfType<Button>() is not null);
+                Assert.IsNotNull(closeIcon.Data);
 
                 service.Clear(window);
                 Dispatcher.UIThread.RunJobs();
@@ -166,7 +171,9 @@ public sealed class NotificationDialogInteractionTests
             finally
             {
                 window.Close();
+                Dispatcher.UIThread.RunJobs();
             }
+            Assert.IsFalse(WindowFeedbackHost.TryGetHost(window, out _));
             return true;
         });
     }

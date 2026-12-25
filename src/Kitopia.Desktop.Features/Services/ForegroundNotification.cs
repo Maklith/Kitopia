@@ -1,21 +1,12 @@
-using Avalonia.Controls;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Notifications;
 
-namespace Kitopia.Desktop.Features.Services.Interfaces;
+namespace Kitopia.Desktop.Features.Services;
 
-/// <summary>
-/// Window-level non-blocking feedback service (L2).
-/// Falls back to desktop notifications (L3) when the owner window has no mounted host or is not visible.
-/// </summary>
-public interface IWindowFeedbackService
+internal static class ForegroundNotification
 {
-    void Show(Window owner, NotificationMessage message);
-
-    void Clear(Window owner);
-
-    internal static Task NotifyForegroundAsync(string title, string body, NotificationSeverity severity)
+    public static Task NotifyAsync(string title, string body, NotificationSeverity severity)
     {
         var message = new NotificationMessage
         {

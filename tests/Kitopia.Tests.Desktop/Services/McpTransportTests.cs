@@ -5,6 +5,7 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using PluginCore;
 using PluginCore.CustomScenario;
+using PluginCore.Notifications;
 using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 using System.Reflection;
 using Kitopia.Desktop.Features.CustomScenario.Services;

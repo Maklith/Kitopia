@@ -11,6 +11,7 @@ using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Notifications;
 using Scenario = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
 
 namespace Kitopia.Desktop.Features.CustomScenario.ViewModels;

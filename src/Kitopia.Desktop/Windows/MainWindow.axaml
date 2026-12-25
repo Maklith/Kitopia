@@ -12,6 +12,7 @@
               xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
               xmlns:main="clr-namespace:Kitopia.Desktop.Features.ViewModel.Main;assembly=Kitopia.Desktop.Features"
               xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
+              xmlns:notifications="clr-namespace:PluginCore.Notifications;assembly=PluginCore"
               Icon="/Assets/icon.png"
               WindowState="Minimized"
               IsTitleBarVisible="True"
@@ -383,10 +384,10 @@
                 <Panel>
                     <ContentPresenter Name="PageContentHost"
                                       Content="{Binding Content,Converter={StaticResource ViewLocator}}" />
-                    <controls:WindowFeedbackHost x:Name="WindowFeedbackHost"
-                                                 ZIndex="10"
-                                                 HorizontalAlignment="Center"
-                                                 MaxWidth="560" />
+                    <notifications:WindowFeedbackHost x:Name="WindowFeedbackHost"
+                                                      ZIndex="10"
+                                                      HorizontalAlignment="Center"
+                                                      MaxWidth="560" />
                     <u:OverlayDialogHost HostId="LocalHost" />
                 </Panel>
             </Border>

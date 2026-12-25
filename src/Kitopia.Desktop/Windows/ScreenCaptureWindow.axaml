@@ -7,6 +7,7 @@
         xmlns:capture="clr-namespace:Kitopia.Desktop.Controls.Capture"
         xmlns:plugin1="clr-namespace:Kitopia.Desktop.Features.Services.Plugin;assembly=Kitopia.Desktop.Features"
         xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
+        xmlns:notifications="clr-namespace:PluginCore.Notifications;assembly=PluginCore"
         xmlns:utils="clr-namespace:Kitopia.Desktop.Features.Utils;assembly=Kitopia.Desktop.Features"
         xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
         xmlns:u="https://irihi.tech/ursa"
@@ -17,9 +18,9 @@
     <Canvas RenderTransformOrigin="0%,0%">
         <Grid ZIndex="50"
               Width="{Binding $parent[Canvas].Bounds.Width}">
-            <controls1:WindowFeedbackHost x:Name="WindowFeedbackHost"
-                                          HorizontalAlignment="Center"
-                                          MaxWidth="520" />
+            <notifications:WindowFeedbackHost x:Name="WindowFeedbackHost"
+                                              HorizontalAlignment="Center"
+                                              MaxWidth="520" />
         </Grid>
 
         <Image Name="Image" Width="{Binding $parent[Canvas].Bounds.Width}" Stretch="Fill"

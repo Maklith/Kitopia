@@ -44,6 +44,8 @@ public static class PluginManager
         PluginKitopia.ISearchItemTool = services.GetRequiredService<ISearchItemTool>();
         PluginKitopia.IClipboardService = services.GetRequiredService<IClipboardService>();
         PluginKitopia.Notifications = services.GetRequiredService<INotificationService>();
+        PluginKitopia.WindowFeedback = services.GetRequiredService<IWindowFeedbackService>();
+        PluginKitopia.Prompts = services.GetRequiredService<IPromptService>();
         PluginKitopia.TypeNames = CustomScenarioGlobe.TypeNames;
         PluginKitopia._i18n = CustomScenarioGlobe.TypeNames;
         PluginKitopia.ToolTipConverters = CustomScenarioGlobe.ToolTipConverters;

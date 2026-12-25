@@ -25,6 +25,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
 using PluginCore.CustomScenario.Attribute.ConfigField;
+using PluginCore.Notifications;
 using SettingsExpander = Kitopia.Desktop.Controls.SettingsExpander.SettingsExpander;
 
 namespace KitopiaTest.Services;

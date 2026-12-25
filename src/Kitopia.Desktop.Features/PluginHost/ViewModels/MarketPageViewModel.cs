@@ -9,6 +9,7 @@ using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels;
 using Kitopia.Desktop.Features.CustomScenario.Views;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -314,7 +315,7 @@ public partial class MarketPageViewModel : ObservableObject
             string.Equals(item.Uuid, scenario.SourceUuid, StringComparison.OrdinalIgnoreCase));
         if (local is null)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationSeverity.Warning);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.cannot_publish_version"), Lang.Get("lang.kitopia.scenario_file_not_found_open_the_scenario_in_the_client_first"), NotificationSeverity.Warning);
             return;
         }
 
@@ -342,7 +343,7 @@ public partial class MarketPageViewModel : ObservableObject
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.failed_to_cancel_review"), exception.Message, NotificationSeverity.Error);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.failed_to_cancel_review"), exception.Message, NotificationSeverity.Error);
         }
     }
 
@@ -398,7 +399,7 @@ public partial class MarketPageViewModel : ObservableObject
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.withdrawal_failed"), exception.Message, NotificationSeverity.Error);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.withdrawal_failed"), exception.Message, NotificationSeverity.Error);
         }
     }
 
@@ -453,7 +454,7 @@ public partial class MarketPageViewModel : ObservableObject
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.deletion_failed"), exception.Message, NotificationSeverity.Error);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.deletion_failed"), exception.Message, NotificationSeverity.Error);
         }
     }
 
@@ -469,7 +470,7 @@ public partial class MarketPageViewModel : ObservableObject
         var versions = await PluginNetworkService.GetAvailableVersionsAsync(plugin.NameSign);
         if (versions is null)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.cannot_retrieve_available_versions"), Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", plugin.Name), NotificationSeverity.Warning);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.cannot_retrieve_available_versions"), Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", plugin.Name), NotificationSeverity.Warning);
             return;
         }
 
@@ -482,7 +483,7 @@ public partial class MarketPageViewModel : ObservableObject
 
         if (versionOptions.Count == 0)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.cannot_retrieve_available_versions"), Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", plugin.Name), NotificationSeverity.Warning);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.cannot_retrieve_available_versions"), Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", plugin.Name), NotificationSeverity.Warning);
             return;
         }
 
@@ -514,11 +515,11 @@ public partial class MarketPageViewModel : ObservableObject
         var downloaded = await PluginManager.DownloadPluginAndEnable(plugin.NameSign, version);
         if (downloaded)
         {
-            await IWindowFeedbackService.NotifyForegroundAsync(Lang.Get("lang.kitopia.plugin_installed"), Lang.Format("lang.kitopia.value_value_downloaded_and_enabled", plugin.Name, version), NotificationSeverity.Success);
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.plugin_installed"), Lang.Format("lang.kitopia.value_value_downloaded_and_enabled", plugin.Name, version), NotificationSeverity.Success);
             return;
         }
 
-        await IWindowFeedbackService.NotifyForegroundAsync(
+        await ForegroundNotification.NotifyAsync(
             Lang.Get("lang.kitopia.plugin_download_failed"),
             Lang.Format("lang.kitopia.cannot_download_value_value_try_a_version_compatible_with_this_system", plugin.Name, version),
             NotificationSeverity.Warning);

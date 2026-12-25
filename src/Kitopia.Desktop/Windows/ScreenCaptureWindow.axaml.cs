@@ -32,6 +32,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
 using PluginCore.ExMethod;
+using PluginCore.Notifications;
 using Serilog;
 using Ursa.Controls;
 using Math = System.Math;
