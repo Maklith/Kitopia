@@ -30,8 +30,10 @@ public class HotKeyImpl : IHotKetImpl
     public class HotkeyInfo
     {
         public HotKeyModel HotKeyModel;
-        // 正数为 Win32 热键 ID，0 为共享钩子处理的快捷键，-1 为停用。
+        // 正数为 Win32 热键 ID，0 为共享钩子处理的快捷键，-1 为停用或延迟注册。
         public int Id;
+        public bool IsDeferred;
+        public bool HasConflict;
         public required Action<HotKeyModel> CallBack;
         public DispatcherTimer? Timer;
         public HWND PressWindow;
@@ -288,7 +290,13 @@ public class HotKeyImpl : IHotKetImpl
         ArgumentNullException.ThrowIfNull(callback);
         if (HotKeys.TryGetValue(model.UUID, out var existing))
         {
-            if (!Modify(model)) return false;
+            var wasDeferred = existing.IsDeferred;
+            existing.IsDeferred = false;
+            if (!Modify(model))
+            {
+                existing.IsDeferred = wasDeferred;
+                return false;
+            }
             existing.CallBack = callback;
             return true;
         }
@@ -296,9 +304,143 @@ public class HotKeyImpl : IHotKetImpl
         model.IsEnabled &= initHotKey;
         var registered = TryRegister(model, out var id);
         if (!registered) model.IsEnabled = false;
-        HotKeys[model.UUID] = new HotkeyInfo { HotKeyModel = model, Id = id, CallBack = callback };
+        HotKeys[model.UUID] = new HotkeyInfo
+        {
+            HotKeyModel = model,
+            Id = id,
+            HasConflict = !registered && initHotKey,
+            CallBack = callback
+        };
         WeakReferenceMessenger.Default.Send(new HotKeyChanged(model.UUID, HotKeyChangeKind.Added));
         return registered;
+    }
+
+    public bool RegisterDeferred(HotKeyModel model, Action<HotKeyModel> callback)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+            return Dispatcher.UIThread.Invoke(() => RegisterDeferred(model, callback));
+
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(callback);
+        if (HotKeys.TryGetValue(model.UUID, out var existing))
+        {
+            existing.CallBack = callback;
+            return true;
+        }
+
+        HotKeys[model.UUID] = new HotkeyInfo
+        {
+            HotKeyModel = model,
+            Id = -1,
+            IsDeferred = true,
+            CallBack = callback
+        };
+        WeakReferenceMessenger.Default.Send(new HotKeyChanged(model.UUID, HotKeyChangeKind.Added));
+        return true;
+    }
+
+    public bool CheckAvailability(HotKeyModel model)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+            return Dispatcher.UIThread.Invoke(() => CheckAvailability(model));
+
+        ArgumentNullException.ThrowIfNull(model);
+        if (!model.IsEnabled) return true;
+        if (model.Type == HotKeyType.Mouse)
+            return IsValidMouseHotKey(model);
+        if (model.SelectKey is EKey.未设置 or 0) return false;
+        if (HasHotKeyConflict(model, includeDeferred: true)) return false;
+        if (IsHookKeyboardHotKey(model) || model.UUID == ConfigManger.Config?.quickMenuHotKey.UUID) return true;
+
+        // An active Win32 hotkey with the same chord belongs to this UUID and would collide with its own probe.
+        if (HotKeys.TryGetValue(model.UUID, out var current) && current.Id > 0 &&
+            SameKeyboardChord(current.HotKeyModel, model))
+            return true;
+
+        if (_globalHotKeyWindow?.TryGetPlatformHandle() is not { } handle) return false;
+        var modifiers = ToWin32Modifiers(model);
+        var probeId = ++_id;
+        if (!User32.RegisterHotKey(handle.Handle, probeId, modifiers, (uint)model.SelectKey))
+            return false;
+        User32.UnregisterHotKey(handle.Handle, probeId);
+        return true;
+    }
+
+    public bool HasConflict(string uuid) =>
+        !string.IsNullOrEmpty(uuid) && HotKeys.TryGetValue(uuid, out var hotkey) && hotkey.HasConflict;
+
+    public IReadOnlyList<HotKeyModel> ActivateDeferred()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+            return Dispatcher.UIThread.Invoke(ActivateDeferred);
+
+        var conflicts = new List<HotKeyModel>();
+        foreach (var (uuid, hotkey) in HotKeys.ToArray())
+        {
+            if (!hotkey.IsDeferred) continue;
+            hotkey.IsDeferred = false;
+            if (!hotkey.HotKeyModel.IsEnabled)
+            {
+                hotkey.HasConflict = false;
+                continue;
+            }
+            if (TryRegister(hotkey.HotKeyModel, out var id))
+            {
+                hotkey.Id = id;
+                hotkey.HasConflict = false;
+                WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.Updated));
+                continue;
+            }
+
+            hotkey.Id = -1;
+            hotkey.HasConflict = true;
+            hotkey.HotKeyModel.IsEnabled = false;
+            ConfigManger.RequsetUpdateHotKey(hotkey.HotKeyModel);
+            WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.Updated));
+            conflicts.Add(hotkey.HotKeyModel);
+        }
+
+        if (conflicts.Count > 0)
+            ConfigManger.Save();
+
+        return conflicts;
+    }
+
+    private static bool IsValidMouseHotKey(HotKeyModel model) =>
+        model.MouseButton is not (null or 0 or ushort.MaxValue) &&
+        (model.MouseTrigger != MouseHotKeyTrigger.DragRelease || model.DragDistancePixels != 0);
+
+    private static bool IsHookKeyboardHotKey(HotKeyModel model) =>
+        model.SelectKey == EKey.任意键 || model.ProcessScope != HotKeyProcessScope.All || model.IgnoreTextInput ||
+        !model.AllowInFullScreen || model.UUID == ConfigManger.Config?.explorerSearchHotKey.UUID;
+
+    private static bool SameKeyboardChord(HotKeyModel left, HotKeyModel right) =>
+        left.SelectKey == right.SelectKey && left.IsSelectCtrl == right.IsSelectCtrl &&
+        left.IsSelectAlt == right.IsSelectAlt && left.IsSelectShift == right.IsSelectShift &&
+        left.IsSelectWin == right.IsSelectWin;
+
+    private static bool HasHotKeyConflict(HotKeyModel model, bool includeDeferred)
+    {
+        var quickMenuId = ConfigManger.Config?.quickMenuHotKey.UUID;
+        return HotKeys.Any(entry =>
+            entry.Value is { HotKeyModel: { IsEnabled: true, Type: HotKeyType.Keyboard } registered } info &&
+            (info.Id != -1 || (includeDeferred && info.IsDeferred)) &&
+            model.UUID != registered.UUID &&
+            SameKeyboardChord(model, registered) &&
+            ((quickMenuId is not null && (model.UUID == quickMenuId || registered.UUID == quickMenuId)) ||
+             (model.SelectKey != EKey.任意键 &&
+              model.ProcessScope == HotKeyProcessScope.All &&
+              registered.ProcessScope == HotKeyProcessScope.All)));
+    }
+
+    private static User32.HotKeyModifiers ToWin32Modifiers(HotKeyModel model)
+    {
+        User32.HotKeyModifiers modifiers = 0;
+        if (model.IsSelectAlt) modifiers |= User32.HotKeyModifiers.MOD_ALT;
+        if (model.IsSelectCtrl) modifiers |= User32.HotKeyModifiers.MOD_CONTROL;
+        if (model.IsSelectShift) modifiers |= User32.HotKeyModifiers.MOD_SHIFT;
+        if (model.IsSelectWin) modifiers |= User32.HotKeyModifiers.MOD_WIN;
+        return modifiers;
     }
 
     private static void ApplyQuickMenuScope(HotKeyModel model, KitopiaConfig? config = null)
@@ -316,31 +458,19 @@ public class HotKeyImpl : IHotKetImpl
         if (!model.IsEnabled) return true;
         if (model.Type == HotKeyType.Mouse)
         {
-            if (model.MouseButton is null or 0 or ushort.MaxValue) return false;
-            if (model.MouseTrigger == MouseHotKeyTrigger.DragRelease && model.DragDistancePixels == 0) return false;
+            if (!IsValidMouseHotKey(model)) return false;
             id = 0;
             return true;
         }
         if (model.SelectKey is EKey.未设置 or 0) return false;
-        if (ConfigManger.Config?.quickMenuHotKey.UUID is { } quickMenuId && HotKeys.Any(entry =>
-                entry.Value is { Id: not -1, HotKeyModel: { IsEnabled: true, Type: HotKeyType.Keyboard } registered } &&
-                model.UUID != registered.UUID && (model.UUID == quickMenuId || registered.UUID == quickMenuId) &&
-                model.SelectKey == registered.SelectKey && model.IsSelectCtrl == registered.IsSelectCtrl &&
-                model.IsSelectAlt == registered.IsSelectAlt && model.IsSelectShift == registered.IsSelectShift &&
-                model.IsSelectWin == registered.IsSelectWin))
-            return false;
-        if (model.SelectKey == EKey.任意键 || model.ProcessScope != HotKeyProcessScope.All || model.IgnoreTextInput ||
-            !model.AllowInFullScreen || model.UUID == ConfigManger.Config?.explorerSearchHotKey.UUID)
+        if (HasHotKeyConflict(model, includeDeferred: false)) return false;
+        if (IsHookKeyboardHotKey(model))
         {
             id = 0;
             return true;
         }
 
-        User32.HotKeyModifiers modifiers = 0;
-        if (model.IsSelectAlt) modifiers |= User32.HotKeyModifiers.MOD_ALT;
-        if (model.IsSelectCtrl) modifiers |= User32.HotKeyModifiers.MOD_CONTROL;
-        if (model.IsSelectShift) modifiers |= User32.HotKeyModifiers.MOD_SHIFT;
-        if (model.IsSelectWin) modifiers |= User32.HotKeyModifiers.MOD_WIN;
+        var modifiers = ToWin32Modifiers(model);
         var nextId = ++_id;
         if (_globalHotKeyWindow?.TryGetPlatformHandle() is not { } handle ||
             !User32.RegisterHotKey(handle.Handle, nextId, modifiers, (uint)model.SelectKey)) return false;
@@ -367,6 +497,8 @@ public class HotKeyImpl : IHotKetImpl
         if (!Dispatcher.UIThread.CheckAccess())
             return Dispatcher.UIThread.Invoke(() => UnRegister(uuid));
         if (!HotKeys.TryGetValue(uuid, out var hotkey) || !StopRegistration(hotkey)) return false;
+        hotkey.IsDeferred = hotkey.IsDeferred || ConfigManger.IsFirstRunSetupPending;
+        hotkey.HasConflict = false;
         hotkey.HotKeyModel.IsEnabled = false;
         ConfigManger.SaveHotKey(hotkey.HotKeyModel);
         WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.Updated));
@@ -399,11 +531,24 @@ public class HotKeyImpl : IHotKetImpl
         if (!Dispatcher.UIThread.CheckAccess())
             return Dispatcher.UIThread.Invoke(() => Modify(candidate));
         if (!HotKeys.TryGetValue(candidate.UUID, out var hotkey)) return false;
+        if (hotkey.IsDeferred || ConfigManger.IsFirstRunSetupPending)
+        {
+            if (candidate.IsEnabled && !CheckAvailability(candidate)) return false;
+            if (hotkey.Id > 0 && !StopRegistration(hotkey)) return false;
+            hotkey.IsDeferred = true;
+            hotkey.Id = -1;
+            hotkey.HasConflict = false;
+            hotkey.HotKeyModel.ApplySettings(candidate);
+            ConfigManger.SaveHotKey(hotkey.HotKeyModel);
+            WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.Updated));
+            return true;
+        }
         if (!StopRegistration(hotkey)) return false;
         if (!TryRegister(candidate, out var id))
         {
             if (!TryRegister(hotkey.HotKeyModel, out hotkey.Id))
             {
+                hotkey.HasConflict = true;
                 hotkey.HotKeyModel.IsEnabled = false;
                 ConfigManger.SaveHotKey(hotkey.HotKeyModel);
                 WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.Updated));
@@ -412,6 +557,7 @@ public class HotKeyImpl : IHotKetImpl
         }
 
         hotkey.Id = id;
+        hotkey.HasConflict = false;
         hotkey.HotKeyModel.ApplySettings(candidate);
         ConfigManger.SaveHotKey(hotkey.HotKeyModel);
         WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.Updated));

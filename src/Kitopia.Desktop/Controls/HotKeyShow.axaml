@@ -38,14 +38,35 @@
 
                     <!-- Right: Secondary Edit Button & Status-Aware Toggle Button -->
                     <StackPanel Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Border Name="ConflictBadge"
+                                IsVisible="{TemplateBinding HasConflict}"
+                                Background="{DynamicResource KitopiaBadgeDangerBackground}"
+                                BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="6,2"
+                                Margin="0,0,2,0"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <controls:FontIcon Glyph="&#xf89f;" FontSize="11"
+                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_conflict_badge'}"
+                                           FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                            </StackPanel>
+                        </Border>
                         <controls:MouseHotKeyWarning Classes="compact" IsMouseHotKey="{TemplateBinding IsMouseHotKey}" />
                         <Button Name="EditButton" Classes="HotKeyEditBtn" Content="{DynamicResource 'lang.kitopia.modify'}"
+                                IsVisible="{TemplateBinding HasConflict, Converter={x:Static BoolConverters.Not}}"
+                                Command="{TemplateBinding EditHotKey}" />
+                        <Button Name="ResetConflictButton" Classes="HotKeyResetBtn" Content="{DynamicResource 'lang.kitopia.set_again'}"
+                                IsVisible="{TemplateBinding HasConflict}"
                                 Command="{TemplateBinding EditHotKey}" />
                         <Button Name="DisableButton" Classes="HotKeyDisableBtn" Content="{DynamicResource 'lang.kitopia.deactivate'}"
                                 IsVisible="{TemplateBinding IsActivated}"
                                 Command="{TemplateBinding ToggleHotKey}" />
                         <Button Name="EnableButton" Classes="HotKeyEnableBtn" Content="{DynamicResource 'lang.kitopia.enable'}"
-                                IsVisible="{TemplateBinding IsActivated, Converter={x:Static BoolConverters.Not}}"
+                                IsVisible="{TemplateBinding ShowEnableButton}"
                                 Command="{TemplateBinding ToggleHotKey}" />
                     </StackPanel>
                 </Grid>
@@ -94,8 +115,8 @@
         <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
     </Style>
     <Style Selector="Button.HotKeyEditBtn:pressed /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryActiveBrush}" />
-        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
     </Style>
 
     <!-- Clear Danger Disable Button (Never muted gray) -->
@@ -125,7 +146,7 @@
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
     </Style>
 
-    <!-- Accent Enable Button -->
+    <!-- Accent Enable Button (high contrast in both Light and Dark themes) -->
     <Style Selector="Button.HotKeyEnableBtn">
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="12,0" />
@@ -133,21 +154,62 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryBrush}" />
-        <Setter Property="Foreground" Value="#FFFFFF" />
-        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Transitions">
             <Transitions>
                 <BrushTransition Property="Background" Duration="0:0:0.12" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
             </Transitions>
         </Setter>
     </Style>
     <Style Selector="Button.HotKeyEnableBtn:pointerover /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
-        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeTagHoverBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
     </Style>
     <Style Selector="Button.HotKeyEnableBtn:pressed /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryActiveBrush}" />
-        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryActiveBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
+    </Style>
+
+    <!-- Conflict keycap and prominent reset button style -->
+    <Style Selector="controls|HotKeyShow.conflict /template/ controls|HotKeyShowItme">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="controls|HotKeyShow.conflict /template/ controls|HotKeyShowItme /template/ Border#Root">
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.HotKeyResetBtn">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.12" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Button.HotKeyResetBtn:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+    </Style>
+    <Style Selector="Button.HotKeyResetBtn:pressed">
+        <Setter Property="RenderTransform" Value="scale(0.96)" />
     </Style>
 </Styles>

@@ -359,8 +359,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             IsSelectWin = false,
             IsSelectShift = false, SelectKey = EKey.未设置
         };
+        var hotKeys = ServiceManager.Services.GetService<IHotKetImpl>()!;
         if (RunHotKey.IsEnabled)
-            if (!ServiceManager.Services.GetService<IHotKetImpl>()!.Register(RunHotKey, RunFromHotKey)) {
+        {
+            if (ConfigManger.IsFirstRunSetupPending)
+                hotKeys.RegisterDeferred(RunHotKey, RunFromHotKey);
+            else if (!hotKeys.Register(RunHotKey, RunFromHotKey)) {
                 
                 ServiceManager.Services.GetService<IToastService>()!.Show(new DialogContent {
                     Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", RunHotKey.Name),
@@ -372,9 +376,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                     })
                 }.ToToastRequest());
             }
+        }
 
         if (StopHotKey.IsEnabled)
-            if (!ServiceManager.Services.GetService<IHotKetImpl>()!.Register(StopHotKey, _ => Stop())) {
+        {
+            if (ConfigManger.IsFirstRunSetupPending)
+                hotKeys.RegisterDeferred(StopHotKey, _ => Stop());
+            else if (!hotKeys.Register(StopHotKey, _ => Stop())) {
                 
                 ServiceManager.Services.GetService<IToastService>()!.Show(new DialogContent {
                     Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", StopHotKey.Name),
@@ -386,6 +394,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                     })
                 }.ToToastRequest());
             }
+        }
     }
 
     public void UnRegisterHotKey() {

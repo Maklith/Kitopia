@@ -25,6 +25,9 @@ public class HotKeySignNameToIconConverter : IValueConverter
         {
             "置顶窗口快捷键" or "置顶当前窗口" => "\uf602",
             "显示搜索框" or "唤出快速搜索" => "\uf68f",
+            "资源管理器目录搜索" => "\uf691",
+            "划词翻译" => "\uf834",
+            "自动划词翻译" => "\ue446",
             "文件速览" => "\uf3ae", // ic_fluent_document_search_20_regular
             "截图" or "屏幕区域截图" => "\uf68d", // ic_fluent_screenshot_20_regular
             "激活鼠标快捷菜单" or "鼠标快捷菜单" => "\uf37a",

@@ -29,6 +29,8 @@ public class HotKeySignNameToDescriptionCtr : IMultiValueConverter
             "显示搜索框" or "唤出快速搜索" => Lang.Get("lang.kitopia.quickly_find_apps_files_and_actions"),
             "文件速览" => Lang.Get("lang.kitopia.press_space_to_preview_selected_files"),
             "资源管理器目录搜索" => Lang.Get("lang.kitopia.explorer_search_description"),
+            "划词翻译" => Lang.Get("lang.kitopia.selection_translation_hotkey_description"),
+            "自动划词翻译" => Lang.Get("lang.kitopia.selection_translation_auto_hotkey_description"),
             "截图" or "屏幕区域截图" => Lang.Get("lang.kitopia.screen_capture_scrolling_screenshots_and_annotations"),
             "激活鼠标快捷菜单" or "鼠标快捷菜单" => Lang.Get("lang.kitopia.open_the_mouse_quick_tools_panel"),
             _ => Lang.Get("lang.kitopia.global_hotkey")

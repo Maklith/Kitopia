@@ -74,6 +74,7 @@ public class ConfigManger : IConfigService, IConfigProvider
         }
     }
     public static KitopiaConfig Config => Configs.TryGetValue("KitopiaConfig", out var config) ? (KitopiaConfig)config : null!;
+    public static bool IsFirstRunSetupPending => Config is { hasCompletedFirstRunSetup: false };
 
     private static readonly Dictionary<string, (ConfigBase Config, FieldInfo Field)> hotkeysMappings = new();
     private static readonly HashSet<string> UnsupportedConfigKeys = new(StringComparer.Ordinal);
@@ -142,6 +143,9 @@ public class ConfigManger : IConfigService, IConfigProvider
         RemoveConfig("KitopiaConfig");
         LoadConfig("KitopiaConfig", new KitopiaConfig(), useDefaultsOnInvalidJson: true,
             notifyWhenMissing: hasExistingConfig);
+        if (RecoveredConfigKeys.Contains("KitopiaConfig"))
+            Config.hasCompletedFirstRunSetup = true;
+        var deferHotKeyRegistration = IsFirstRunSetupPending;
         Lang.Current.UseLanguage(Config.language);
         Config.GetType()
             .GetFields(BindingFlags.Instance | BindingFlags.Public)
@@ -154,13 +158,18 @@ public class ConfigManger : IConfigService, IConfigProvider
                         var hotKeyModel = (HotKeyModel)x.GetValue(Config);
                         hotkeysMappings[hotKeyModel.UUID] = (Config, x);
                         if (Config.invokes.TryGetValue(configField.ActionName, out var value))
-                            if (!ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, value as Action<HotKeyModel>))
+                        {
+                            var hotKeys = ServiceManager.Services.GetService<IHotKetImpl>()!;
+                            if (deferHotKeyRegistration)
+                                hotKeys.RegisterDeferred(hotKeyModel, (Action<HotKeyModel>)value);
+                            else if (!hotKeys.Register(hotKeyModel, value as Action<HotKeyModel>))
                                 ServiceManager.Services.GetService<IToastService>().Show(new DialogContent
                                 {
                                     Title = Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", hotKeyModel.SignName),
                                     Content = Lang.Get("lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use"),
                                     CloseButtonText = Lang.Get("lang.kitopia.close")
                                 }.ToToastRequest());
+                        }
                     }
             });
         Config.ConfigChanged += (sender, args) =>

@@ -141,8 +141,10 @@ public partial class HotKeyEditorWindow : UrsaWindow
             ValidationMessage.Text = Lang.Get("lang.kitopia.enter_at_least_one_process_name");
             return;
         }
+        var hotKeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
         var candidate = new HotKeyModel(_hotKeyModel)
         {
+            IsEnabled = _hotKeyModel.IsEnabled || hotKeys.HasConflict(_hotKeyModel.UUID),
             IsSelectAlt = Alt.IsVisible,
             IsSelectWin = Win.IsVisible,
             IsSelectShift = Shift.IsVisible,
@@ -158,7 +160,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
             IgnoreTextInput = IgnoreTextInput.IsChecked == true,
             AllowInFullScreen = AllowInFullScreen.IsChecked == true
         };
-        if (!ServiceManager.Services.GetRequiredService<IHotKetImpl>().Modify(candidate))
+        if (!hotKeys.Modify(candidate))
         {
             ValidationMessage.Text = Lang.Get("lang.kitopia.unable_to_register_the_hotkey_it_may_be_in_use_by_another_application");
             return;

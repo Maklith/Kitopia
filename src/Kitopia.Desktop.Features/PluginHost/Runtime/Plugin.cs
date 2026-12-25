@@ -53,7 +53,10 @@ public class Plugin
                 throw new InvalidOperationException($"未找到快捷键 {model.SignName} 的触发方法。");
             _hotKeyIds.Add(model.UUID);
             var services = HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。");
-            if (!services.GetRequiredService<IHotKetImpl>().Register(model, callback))
+            var hotKeys = services.GetRequiredService<IHotKetImpl>();
+            if (ConfigManger.IsFirstRunSetupPending)
+                hotKeys.RegisterDeferred(model, callback);
+            else if (!hotKeys.Register(model, callback))
                 services.GetService<IToastService>()?.Show(Lang.Get("lang.kitopia.hotkey_registration_failed"), model.SignName);
         }
     }

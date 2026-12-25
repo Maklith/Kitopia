@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
@@ -45,7 +46,9 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
             return NavigationResult.Ok();
         }
 
-        if (!string.IsNullOrWhiteSpace(CurrentPageRoute))
+        if (!string.IsNullOrWhiteSpace(CurrentPageRoute) &&
+            !string.Equals(CurrentPageRoute, "onboarding", StringComparison.Ordinal) &&
+            !string.Equals(resolvedRoute, "onboarding", StringComparison.Ordinal))
         {
             _history.Push(CurrentPageRoute);
         }
@@ -86,6 +89,23 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
             if (mainWindow is Windows.MainWindow desktopMainWindow)
             {
                 desktopMainWindow.CancelFirstAutoHide();
+            }
+            if (string.Equals(CurrentPageRoute, "onboarding", StringComparison.Ordinal))
+            {
+                var screen = mainWindow.Screens.ScreenFromWindow(mainWindow) ?? mainWindow.Screens.Primary;
+                var scale = screen?.Scaling > 0 ? screen.Scaling : 1.0;
+                var workArea = screen?.WorkingArea ?? new PixelRect(0, 0, 1280, 720);
+                var maxWidth = Math.Max(320, workArea.Width / scale);
+                var maxHeight = Math.Max(240, workArea.Height / scale);
+                var preferredMinWidth = Math.Min(mainWindow.MinWidth > 0 ? mainWindow.MinWidth : 480, maxWidth);
+                var preferredMinHeight = Math.Min(mainWindow.MinHeight > 0 ? mainWindow.MinHeight : 460, maxHeight);
+                var width = Math.Clamp(Math.Min(960, maxWidth - 48), preferredMinWidth, maxWidth);
+                var height = Math.Clamp(Math.Min(680, maxHeight - 48), preferredMinHeight, maxHeight);
+                mainWindow.Width = width;
+                mainWindow.Height = height;
+                mainWindow.Position = new PixelPoint(
+                    workArea.X + Math.Max(0, (int)((workArea.Width - width * scale) / 2)),
+                    workArea.Y + Math.Max(0, (int)((workArea.Height - height * scale) / 2)));
             }
             mainWindow.Show();
             mainWindow.WindowState = WindowState.Normal;
@@ -150,7 +170,7 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
 
         return route switch
         {
-            "home" or "market" or "plugin" or "scenario" or "hotkey" or "onnx/model-manager" or "downloads" or "index/status" or "device/chat" or "settings" => route,
+            "home" or "onboarding" or "market" or "plugin" or "scenario" or "hotkey" or "onnx/model-manager" or "downloads" or "index/status" or "device/chat" or "settings" => route,
             _ => null
         };
     }

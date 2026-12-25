@@ -73,10 +73,28 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
     public static readonly StyledProperty<bool> IsMouseHotKeyProperty =
         AvaloniaProperty.Register<HotKeyShow, bool>(nameof(IsMouseHotKey));
 
+    public static readonly StyledProperty<bool> HasConflictProperty =
+        AvaloniaProperty.Register<HotKeyShow, bool>(nameof(HasConflict));
+
+    public static readonly StyledProperty<bool> ShowEnableButtonProperty =
+        AvaloniaProperty.Register<HotKeyShow, bool>(nameof(ShowEnableButton), true);
+
     public bool IsMouseHotKey
     {
         get => GetValue(IsMouseHotKeyProperty);
         private set => SetValue(IsMouseHotKeyProperty, value);
+    }
+
+    public bool HasConflict
+    {
+        get => GetValue(HasConflictProperty);
+        private set => SetValue(HasConflictProperty, value);
+    }
+
+    public bool ShowEnableButton
+    {
+        get => GetValue(ShowEnableButtonProperty);
+        private set => SetValue(ShowEnableButtonProperty, value);
     }
 
     public bool IsActivated
@@ -197,11 +215,18 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
         {
             hotKeyShow.KeyType = (KeyTypeE)type;
             hotKeyShow.IsActivated = false;
+            hotKeyShow.HasConflict = false;
+            hotKeyShow.ShowEnableButton = true;
+            hotKeyShow.Classes.Set("conflict", false);
             hotKeyShow.ScopeDescription = Lang.Get("lang.kitopia.not_set");
             return;
         }
 
         var hotKeyModel = hotKeyModelN;
+        var hasConflict = ServiceManager.Services?.GetService<IHotKetImpl>()?.HasConflict(hotKeyModel.UUID) == true;
+        hotKeyShow.HasConflict = hasConflict;
+        hotKeyShow.ShowEnableButton = !hotKeyModel.IsEnabled && !hasConflict;
+        hotKeyShow.Classes.Set("conflict", hasConflict);
         hotKeyShow.ScopeDescription = HotKeyDisplay.ScopeDescription(hotKeyModel);
         if (hotKeyModel.Type == HotKeyType.Mouse)
         {

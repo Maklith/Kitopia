@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -30,20 +31,159 @@ namespace Kitopia.Desktop.Startup;
 
 internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger logger)
 {
+    private int _firstRunCompleted;
+
     public async Task RunAsync(string[] args)
     {
         try
         {
             logger.Information("启动");
             InitializeCoreInfrastructure();
-            await InitializeDesktopIntegrationsAsync();
+            var isFirstRunSetupPending = ConfigManger.IsFirstRunSetupPending;
+            await InitializeDesktopIntegrationsAsync(isFirstRunSetupPending);
             await InitializePluginsAndScenariosAsync(args);
-            await InitializeRuntimeServicesAsync();
+            await InitializeRuntimeServicesAsync(isFirstRunSetupPending);
         }
         catch (Exception exception)
         {
             logger.Fatal(exception, "启动失败");
             await ExitApplicationAsync(1);
+        }
+    }
+
+    public async Task CompleteFirstRunSetupAsync(bool showConflictSummary)
+    {
+        if (Interlocked.CompareExchange(ref _firstRunCompleted, 1, 0) != 0)
+            return;
+
+        var previous = ConfigManger.Config.hasCompletedFirstRunSetup;
+        try
+        {
+            ConfigManger.Config.hasCompletedFirstRunSetup = true;
+            await ConfigManger.SaveAsync("KitopiaConfig");
+        }
+        catch (Exception exception)
+        {
+            ConfigManger.Config.hasCompletedFirstRunSetup = previous;
+            Interlocked.Exchange(ref _firstRunCompleted, 0);
+            logger.Error(exception, "保存首次使用完成状态失败");
+            return;
+        }
+
+        services.GetRequiredService<INavigationService>().Navigate("home");
+        ActivateHotKeysAndHooks(showConflictSummary);
+        _ = ApplyDeferredSystemIntegrationsAsync();
+        _ = InitializeSearchIndexAsync();
+    }
+
+    private void ActivateHotKeysAndHooks(bool showConflictSummary)
+    {
+        var hotKeys = services.GetRequiredService<IHotKetImpl>();
+        hotKeys.StartHook();
+#if WINDOWS
+        Dispatcher.UIThread.Post(() =>
+            services.GetService<ISelectionTranslationService>()?.Start());
+#endif
+        var conflicts = hotKeys.ActivateDeferred();
+        if (conflicts.Count == 0 || !showConflictSummary)
+            return;
+
+        var toast = services.GetService<IToastService>();
+        if (toast is null)
+            return;
+
+        var names = string.Join("、", conflicts.Select(model => Converter.HotKeySignNameToStringCtr.FormatFriendlyName(model.SignName)));
+        var isSingle = conflicts.Count == 1;
+        var singleUuid = conflicts[0].UUID;
+        var actions = new List<ToastAction>
+        {
+            new()
+            {
+                Text = Lang.Get("lang.kitopia.set_again"),
+                IsPrimary = true,
+                Callback = () =>
+                {
+                    var navigation = services.GetRequiredService<INavigationService>();
+                    navigation.Open("window/main");
+                    navigation.Navigate("hotkey");
+                    if (isSingle)
+                    {
+                        hotKeys.RequestUserModify(singleUuid);
+                    }
+                }
+            }
+        };
+        if (isSingle)
+        {
+            actions.Add(new ToastAction
+            {
+                Text = Lang.Get("lang.kitopia.onboarding.open_hotkey_manager"),
+                Callback = () =>
+                {
+                    var navigation = services.GetRequiredService<INavigationService>();
+                    navigation.Open("window/main");
+                    navigation.Navigate("hotkey");
+                }
+            });
+        }
+        else
+        {
+            actions.Add(new ToastAction
+            {
+                Text = Lang.Get("lang.kitopia.close"),
+                Callback = () => { }
+            });
+        }
+
+        _ = toast.Show(new ToastRequest
+        {
+            Header = isSingle
+                ? Lang.Format("lang.kitopia.messages.unable_to_set_hotkey_value", names)
+                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_title_value", conflicts.Count),
+            Text = isSingle
+                ? Lang.Get("lang.kitopia.onboarding.hotkey_single_conflict_body")
+                : Lang.Format("lang.kitopia.onboarding.hotkey_conflicts_summary_body", conflicts.Count, names),
+            NotificationType = Avalonia.Controls.Notifications.NotificationType.Warning,
+            AutoCloseDelay = null,
+            Actions = actions
+        });
+    }
+
+    private async Task ApplyDeferredSystemIntegrationsAsync()
+    {
+        if (ConfigManger.Config.checkKitopiaCompanion &&
+            services.GetService<IExplorerContextMenuService>() is { } explorerMenu)
+        {
+            try
+            {
+                if (await explorerMenu.RegisterAsync())
+                    logger.Information("资源管理器右键菜单注册完成");
+                else
+                    logger.Warning("资源管理器右键菜单注册失败");
+            }
+            catch (Exception exception)
+            {
+                logger.Warning(exception, "资源管理器右键菜单注册异常");
+            }
+        }
+
+        if (services.GetService<IApplicationService>() is { } appService)
+        {
+            try
+            {
+                if (!await appService.ChangeAutoStartAsync(
+                        ConfigManger.Config.autoStart,
+                        ConfigManger.Config.preferEarlyStartup,
+                        allowElevation: false))
+                {
+                    _ = services.GetRequiredService<IToastService>()
+                        .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"));
+                }
+            }
+            catch (Exception exception)
+            {
+                logger.Warning(exception, "应用开机自启设置失败");
+            }
         }
     }
 
@@ -59,22 +199,25 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         _ = InitializeAccountAsync();
     }
 
-    private async Task InitializeDesktopIntegrationsAsync()
+    private async Task InitializeDesktopIntegrationsAsync(bool isFirstRunSetupPending)
     {
         PluginOverall.InitializeContextMenu(
             services.GetService<IActionRegistry>(),
             services.GetService<IExplorerContextMenuConfiger>());
-        services.GetRequiredService<IHotKetImpl>().StartHook();
-#if WINDOWS
-        await Dispatcher.UIThread.InvokeAsync(() =>
-            services.GetService<ISelectionTranslationService>()?.Start());
-#endif
-        if (ConfigManger.Config.checkKitopiaCompanion)
+        if (!isFirstRunSetupPending)
         {
-            if (await services.GetRequiredService<IExplorerContextMenuService>().RegisterAsync())
-                logger.Information("资源管理器右键菜单注册完成");
-            else
-                logger.Warning("资源管理器右键菜单注册失败");
+            services.GetRequiredService<IHotKetImpl>().StartHook();
+#if WINDOWS
+            await Dispatcher.UIThread.InvokeAsync(() =>
+                services.GetService<ISelectionTranslationService>()?.Start());
+#endif
+            if (ConfigManger.Config.checkKitopiaCompanion)
+            {
+                if (await services.GetRequiredService<IExplorerContextMenuService>().RegisterAsync())
+                    logger.Information("资源管理器右键菜单注册完成");
+                else
+                    logger.Warning("资源管理器右键菜单注册失败");
+            }
         }
 
         ApplyThemeConfiguration();
@@ -93,12 +236,26 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
         logger.Information("场景管理器初始化完成");
     }
 
-    private async Task InitializeRuntimeServicesAsync()
+    private async Task InitializeRuntimeServicesAsync(bool isFirstRunSetupPending)
     {
         services.GetService<SharedMessageAppService>();
         await services.GetRequiredService<IDeviceCommunicationRuntime>().StartAsync();
 
         var appService = services.GetRequiredService<IApplicationService>();
+        appService.Init();
+
+        if (isFirstRunSetupPending)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var navigation = services.GetRequiredService<INavigationService>();
+                navigation.Navigate("onboarding");
+                navigation.Open("window/main");
+            });
+            _ = RunPeriodicUpdateChecksAsync();
+            return;
+        }
+
         if (!await appService.ChangeAutoStartAsync(
                 ConfigManger.Config.autoStart,
                 ConfigManger.Config.preferEarlyStartup,
@@ -108,7 +265,6 @@ internal sealed class DesktopStartupRunner(IServiceProvider services, ILogger lo
                 .Show(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"));
         }
 
-        appService.Init();
         _ = ShowPendingReleaseNotesIfUpdatedAsync();
         _ = RunPeriodicUpdateChecksAsync();
         _ = InitializeSearchIndexAsync();

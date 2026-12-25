@@ -70,7 +70,7 @@ internal class Program
                 return;
             }
 
-            var startupRunner = new DesktopStartupRunner(services, Logger);
+            var startupRunner = services.GetRequiredService<DesktopStartupRunner>();
             BuildAvaloniaApp(() => new App(services, () => startupRunner.RunAsync(args)))
                 .StartWithClassicDesktopLifetime(args);
         }

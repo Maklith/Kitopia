@@ -57,7 +57,7 @@
                 </Grid>
             </u:TitleBar.LeftContent>
             <u:TitleBar.CenterContent>
-                <Border Grid.Column="2" Padding="6">
+                <Border Grid.Column="2" Padding="6" IsVisible="{Binding !IsOnboarding}">
                     <AutoCompleteBox Name="SearchBox"
                                      MaxWidth="500"
                                      PlaceholderText="{DynamicResource lang.kitopia.search}"
@@ -77,6 +77,7 @@
               Margin="{DynamicResource SemiThicknessExtraTight}">
             <!-- 1. Left Sidebar Navigation Pane -->
             <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="0" VerticalAlignment="Stretch"
+                    IsVisible="{Binding !IsOnboarding}"
                     Background="Transparent"
                     Margin="6,0,6,0">
 
@@ -388,12 +389,13 @@
 
             <TextBlock Margin="0,0,8,4" Grid.Row="1" Grid.Column="1" FontSize="11"
                        IsHitTestVisible="False"
+                       IsVisible="{Binding !IsOnboarding}"
                        Foreground="{DynamicResource SemiColorText3}"
                        Text="{x:Static pluginCore:ServiceManager.Version}"
                        HorizontalAlignment="Right" VerticalAlignment="Bottom" />
             <Border Name="IndexingNoticeCard"
                     Grid.Row="2" Grid.Column="1"
-                    IsVisible="{Binding IsIndexing}"
+                    IsVisible="{Binding ShowIndexingNotice}"
                     Classes="kitopia-enter-up"
                     Theme="{DynamicResource KitopiaCard}"
                     Margin="8,8,8,4" Padding="16,12">

@@ -31,7 +31,13 @@ public partial class MainWindowViewModel : ObservableRecipient
 
     [ObservableProperty] private object? _content;
     [ObservableProperty] private bool _settingPage;
+    [ObservableProperty] private bool _isOnboarding;
     [ObservableProperty] private bool _isIndexing;
+
+    public bool ShowIndexingNotice => IsIndexing && !IsOnboarding;
+
+    partial void OnIsIndexingChanged(bool value) => OnPropertyChanged(nameof(ShowIndexingNotice));
+    partial void OnIsOnboardingChanged(bool value) => OnPropertyChanged(nameof(ShowIndexingNotice));
 
     [ObservableProperty] private bool _isUserLoggedIn;
     [ObservableProperty] private string _userAvatarTooltip = Lang.Get("lang.kitopia.sign_in_account");
@@ -201,6 +207,7 @@ public partial class MainWindowViewModel : ObservableRecipient
     private void OnPageNavigated(string route)
     {
         Content = route;
+        IsOnboarding = string.Equals(route, "onboarding", StringComparison.Ordinal);
         SettingPage = route == "settings" || route.StartsWith("settings/field/", StringComparison.Ordinal);
 
         UpdateMenuSelection(MenuItems, route);

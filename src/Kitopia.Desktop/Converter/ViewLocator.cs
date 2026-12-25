@@ -48,6 +48,8 @@ public class ViewLocator : IValueConverter
         {
             case "home":
                 return ServiceManager.Services.GetKeyedService<UserControl>("HomePage");
+            case "onboarding":
+                return ServiceManager.Services.GetKeyedService<UserControl>("OnboardingPage");
             case "market":
                 return ServiceManager.Services.GetKeyedService<UserControl>("MarketPage");
             case "plugin":

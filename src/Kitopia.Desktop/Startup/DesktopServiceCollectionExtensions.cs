@@ -197,6 +197,26 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<MouseQuickWindowViewModel>();
         services.AddTransient<MouseQuickWindow>(provider => new MouseQuickWindow { DataContext = provider.GetService<MouseQuickWindowViewModel>() });
 
+        services.AddSingleton<DesktopStartupRunner>(provider =>
+            new DesktopStartupRunner(provider, LogManager.Logger.ForContext<DesktopStartupRunner>()));
+        services.AddKeyedTransient<UserControl, OnboardingPage>("OnboardingPage",
+            (provider, _) =>
+            {
+                var runner = provider.GetRequiredService<DesktopStartupRunner>();
+                var hotKeys = provider.GetService<IHotKetImpl>();
+                var viewModel = new OnboardingPageViewModel(
+                    ConfigManger.Config,
+                    hotKeys,
+                    provider.GetRequiredService<IThemeChange>(),
+                    runner.CompleteFirstRunSetupAsync,
+                    Converter.HotKeySignNameToStringCtr.FormatFriendlyName,
+                    hasHotKeySupport: hotKeys is not null,
+                    hasAutoStartSupport: provider.GetService<IApplicationService>() is not null,
+                    hasExplorerContextMenuSupport: provider.GetService<IExplorerContextMenuService>() is not null,
+                    hasEverythingSupport: provider.GetService<IEverythingAvailabilityService>() is not null,
+                    hasSelectionTranslationSupport: provider.GetService<ISelectionTranslationService>() is not null);
+                return new OnboardingPage { DataContext = viewModel };
+            });
         services.AddSingleton<HomePageViewModel>(provider =>
             new HomePageViewModel(provider.GetRequiredService<IActionRegistry>()) { IsActive = true });
         services.AddKeyedSingleton<UserControl, HomePage>("HomePage",

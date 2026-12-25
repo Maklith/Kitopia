@@ -13,8 +13,12 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
 using Kitopia.Feature.Avalonia.DeviceCommunication.Views;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
 using Serilog;
 using Ursa.Controls;
 
@@ -53,6 +57,7 @@ public partial class MainWindow : UrsaWindow
 
     private CancellationTokenSource? _pageTransitionCts;
     private bool _firstAutoHideCancelled;
+    private bool _exitingFromOnboarding;
 
     public MainWindow()
     {
@@ -129,8 +134,26 @@ public partial class MainWindow : UrsaWindow
     private void Window_OnClosing(object? sender, WindowClosingEventArgs e)
     {
         CancelPageTransition();
+        if (ConfigManger.IsFirstRunSetupPending)
+        {
+            e.Cancel = true;
+            if (!_exitingFromOnboarding)
+            {
+                _exitingFromOnboarding = true;
+                _ = ExitApplicationAsync();
+            }
+            return;
+        }
         IsVisible = false;
         e.Cancel = true;
+    }
+
+    private async Task ExitApplicationAsync()
+    {
+        if (ServiceManager.Services?.GetService<IApplicationService>() is { } appService)
+            await appService.StopAsync();
+        else
+            Environment.Exit(0);
     }
 
 
@@ -144,7 +167,7 @@ public partial class MainWindow : UrsaWindow
     {
         Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (!_firstAutoHideCancelled)
+            if (!_firstAutoHideCancelled && !ConfigManger.IsFirstRunSetupPending)
             {
                 IsVisible = false;
             }

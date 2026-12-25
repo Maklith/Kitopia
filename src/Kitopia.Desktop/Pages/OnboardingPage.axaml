@@ -1,0 +1,887 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
+             xmlns:config="clr-namespace:Kitopia.Desktop.Features.Services.Config;assembly=Kitopia.Desktop.Features"
+             xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
+             xmlns:dependency="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
+             xmlns:localization="clr-namespace:Kitopia.Feature.Localization;assembly=Kitopia.Feature"
+             mc:Ignorable="d" d:DesignWidth="920" d:DesignHeight="640"
+             x:Class="Kitopia.Desktop.Pages.OnboardingPage"
+             x:DataType="pages:OnboardingPageViewModel">
+    <UserControl.Resources>
+        <converter:HotKeySignNameToIconConverter x:Key="HotKeySignNameToIconConverter" />
+        <converter:HotKeySignNameToDescriptionCtr x:Key="HotKeySignNameToDescriptionCtr" />
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <!-- Stepper pills -->
+        <Style Selector="Border.step-pill">
+            <Setter Property="Height" Value="6" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeNeutralBackground}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Width" Duration="0:0:0.22" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.step-pill.active">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryBrush}" />
+        </Style>
+        <Style Selector="Border.step-pill.done">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeSuccessForeground}" />
+        </Style>
+
+        <!-- Theme choice cards -->
+        <Style Selector="Button.theme-card">
+            <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button.theme-card:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KitopiaCardHoverBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
+        </Style>
+        <Style Selector="Button.theme-card:pressed">
+            <Setter Property="RenderTransform" Value="scale(0.98)" />
+        </Style>
+        <Style Selector="Button.theme-card.selected">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+
+        <!-- Hotkey card and dedicated conflict style -->
+        <Style Selector="Border.hotkey-row">
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Background" Value="{DynamicResource KitopiaCardBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.hotkey-footer">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="14,10" />
+        </Style>
+        <Style Selector="Border.hotkey-row.conflict">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="Border.hotkey-row.conflict Border.hotkey-footer">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+        </Style>
+        <Style Selector="Border.hotkey-row.conflict Button.HotKeyResetBtn, Border.conflict-banner Button.HotKeyResetBtn">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        </Style>
+        <Style Selector="Border.hotkey-conflict-badge">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+        </Style>
+        <Style Selector="Border.hotkey-row.conflict Border.hotkey-conflict-badge">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+        </Style>
+        <Style Selector="Border.hotkey-row.conflict controls|HotKeyShowItme /template/ Border#Root">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPopoverCardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+
+        <!-- Animated conflict banner -->
+        <Style Selector="Border.conflict-banner">
+            <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="Border.conflict-banner[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0" />
+                        <Setter Property="TranslateTransform.Y" Value="-6" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                        <Setter Property="TranslateTransform.Y" Value="0" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+
+        <!-- Summary checkmark pop -->
+        <Style Selector="Border.summary-hero[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:0.18" Easing="CubicEaseOut" FillMode="None">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="0.96" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="0.96" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="{DynamicResource KitopiaPageMargin}">
+        <!-- Header & progress indicator -->
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" Margin="0,0,0,18">
+            <Image Source="/Assets/icon.png" Width="36" Height="36"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.title}"
+                           Theme="{DynamicResource KitopiaPageKickerText}" />
+                <TextBlock Text="{Binding StepCounterText}"
+                           FontSize="12"
+                           Foreground="{DynamicResource SemiColorText2}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Border Classes="step-pill" Classes.active="{Binding IsStep0}" Classes.done="{Binding IsStep0Done}" />
+                <Border Classes="step-pill" Classes.active="{Binding IsStep1}" Classes.done="{Binding IsStep1Done}" />
+                <Border Classes="step-pill" Classes.active="{Binding IsStep2}" Classes.done="{Binding IsStep2Done}" />
+                <Border Classes="step-pill" Classes.active="{Binding IsStep3}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Scrollable animated step body -->
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <Panel Name="StepHost" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="0,0,6,12">
+                <Panel.RenderTransform>
+                    <TranslateTransform />
+                </Panel.RenderTransform>
+
+                <!-- Step 0: Welcome, Language, Theme & Live Preview -->
+                <StackPanel IsVisible="{Binding IsStep0}" MaxWidth="760" HorizontalAlignment="Stretch" Spacing="16">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_welcome_title}"
+                                   Theme="{DynamicResource KitopiaPageTitleText}" />
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_welcome_subtitle}"
+                                   Theme="{DynamicResource KitopiaPageSubtitleText}" />
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,1.1*" ColumnSpacing="16">
+                        <!-- Left: Language & Theme controls -->
+                        <StackPanel Spacing="12">
+                            <Border Theme="{DynamicResource KitopiaSection}" Padding="16,14">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.display_language}"
+                                                   FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                        <TextBlock Text="{DynamicResource lang.kitopia.changes_apply_immediately}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                    </StackPanel>
+                                    <ComboBox Name="LanguageComboBox"
+                                              ItemsSource="{Binding Languages}"
+                                              SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.display_language}"
+                                              HorizontalAlignment="Stretch"
+                                              Height="34" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Theme="{DynamicResource KitopiaSection}" Padding="16,14">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.theme}"
+                                               FontSize="14" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <UniformGrid Columns="3" ColumnSpacing="8">
+                                        <Button Classes="theme-card" Classes.selected="{Binding IsThemeSystem}"
+                                                Command="{Binding SelectThemeCommand}"
+                                                CommandParameter="{x:Static config:ThemeEnum.跟随系统}">
+                                            <StackPanel Spacing="6" HorizontalAlignment="Center">
+                                                <controls:FontIcon Glyph="&#xf33c;" FontSize="18" HorizontalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock Text="{DynamicResource lang.kitopia.system_default}"
+                                                           FontSize="12" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="theme-card" Classes.selected="{Binding IsThemeLight}"
+                                                Command="{Binding SelectThemeCommand}"
+                                                CommandParameter="{x:Static config:ThemeEnum.浅色}">
+                                            <StackPanel Spacing="6" HorizontalAlignment="Center">
+                                                <controls:FontIcon Glyph="&#xf827;" FontSize="18" HorizontalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock Text="{DynamicResource lang.kitopia.light}"
+                                                           FontSize="12" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="theme-card" Classes.selected="{Binding IsThemeDark}"
+                                                Command="{Binding SelectThemeCommand}"
+                                                CommandParameter="{x:Static config:ThemeEnum.深色}">
+                                            <StackPanel Spacing="6" HorizontalAlignment="Center">
+                                                <controls:FontIcon Glyph="&#xf57e;" FontSize="18" HorizontalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock Text="{DynamicResource lang.kitopia.dark}"
+                                                           FontSize="12" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4,0,0">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.use_system_accent_color}"
+                                                   FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                        <ToggleSwitch Grid.Column="1"
+                                                      AutomationProperties.Name="{DynamicResource lang.kitopia.use_system_accent_color}"
+                                                      IsChecked="{Binding FollowSystemAccentColor, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,2,0,0"
+                                          IsVisible="{Binding !FollowSystemAccentColor}">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.accent_color}"
+                                                   FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                        <ColorPicker Grid.Column="1"
+                                                     Name="AccentColorPicker"
+                                                     IsAlphaEnabled="False"
+                                                     IsAlphaVisible="False"
+                                                     Width="64"
+                                                     Height="32"
+                                                     VerticalAlignment="Center"
+                                                     HorizontalAlignment="Right"
+                                                     AutomationProperties.Name="{DynamicResource lang.kitopia.accent_color}"
+                                                     ToolTip.Tip="{DynamicResource lang.kitopia.accent_color}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Right: Live launcher appearance preview (flat canvas, single floating launcher shadow) -->
+                        <Border Grid.Column="1" CornerRadius="12" Padding="18"
+                                Background="{DynamicResource KitopiaPopoverCanvasBrush}">
+                            <Border.Transitions>
+                                <Transitions>
+                                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                                </Transitions>
+                            </Border.Transitions>
+                            <StackPanel Spacing="12" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.preview_label}"
+                                           FontSize="12" FontWeight="Medium"
+                                           Foreground="{DynamicResource SemiColorText2}" />
+                                <Border CornerRadius="12" Padding="14,12"
+                                        Background="{DynamicResource KitopiaPopoverCardBrush}"
+                                        BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
+                                        BorderThickness="1"
+                                        BoxShadow="{DynamicResource KitopiaModalBoxShadow}">
+                                    <Border.Transitions>
+                                        <Transitions>
+                                            <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                                        </Transitions>
+                                    </Border.Transitions>
+                                    <StackPanel Spacing="10">
+                                        <!-- Simulated search input -->
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <controls:FontIcon Glyph="&#xf68f;" FontSize="16"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{DynamicResource lang.kitopia.onboarding.preview_search_placeholder}"
+                                                       FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SemiColorText2}" />
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
+                                                <controls:HotKeyShowItme Content="Alt" />
+                                                <controls:HotKeyShowItme Content="Space" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <Border Height="1" Background="{DynamicResource KitopiaCardBorderBrush}" />
+                                        <!-- Highlighted item -->
+                                        <Border CornerRadius="6" Padding="10,8"
+                                                Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                            <Grid ColumnDefinitions="28,*,Auto" ColumnSpacing="10">
+                                                <Border Width="28" Height="28" CornerRadius="6"
+                                                        Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                                    <controls:FontIcon Glyph="&#xf68d;" FontSize="14"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                       Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.capture_screen_area}"
+                                                               FontSize="12.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SemiColorText0}" />
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.onboarding.preview_item_subtitle}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource SemiColorText1}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="↵" FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                            </Grid>
+                                        </Border>
+                                        <!-- Second item -->
+                                        <Border CornerRadius="8" Padding="10,6">
+                                            <Grid ColumnDefinitions="28,*" ColumnSpacing="10">
+                                                <Border Width="28" Height="28" CornerRadius="6"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                    <controls:FontIcon Glyph="&#xf3ae;" FontSize="14"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                       Foreground="{DynamicResource SemiColorText1}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.file_preview}"
+                                                               FontSize="12.5" FontWeight="Medium"
+                                                               Foreground="{DynamicResource SemiColorText0}" />
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.onboarding.preview_file_subtitle}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource SemiColorText2}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <!-- Step 1: Hotkeys (checked on enter, dedicated conflict style, core + plugin hotkeys) -->
+                <StackPanel IsVisible="{Binding IsStep1}" Spacing="14">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_hotkeys_title}"
+                                       Theme="{DynamicResource KitopiaPageTitleText}" />
+                            <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_hotkeys_subtitle}"
+                                       Theme="{DynamicResource KitopiaPageSubtitleText}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Theme="{DynamicResource KitopiaStandardButton}"
+                                VerticalAlignment="Center" Height="32" Padding="12,0"
+                                Command="{Binding RefreshHotKeyStatusesCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <controls:FontIcon Glyph="&#xf191;" FontSize="14" />
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.recheck_hotkeys}" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Conflict summary banner -->
+                    <Border Classes="conflict-banner" IsVisible="{Binding HasHotKeyConflicts}">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                            <controls:FontIcon Glyph="&#xf89f;" FontSize="18" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="{Binding ConflictBannerText}"
+                                           FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_hotkeys_conflict_hint}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SemiColorText1}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Mouse hook master toggle -->
+                    <Border Theme="{DynamicResource KitopiaSection}" Padding="14,10" IsVisible="{Binding HasHotKeySupport}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.capture_mouse_input}"
+                                           FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemiColorText0}" />
+                                <TextBlock Text="{DynamicResource lang.kitopia.required_for_mouse_hotkeys}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource SemiColorText1}" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="1"
+                                          AutomationProperties.Name="{DynamicResource lang.kitopia.capture_mouse_input}"
+                                          IsChecked="{Binding MouseCapture, Mode=TwoWay}" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Core hotkeys (adaptive 1/2/3/4 columns via kitopia-cards) -->
+                    <TextBlock Text="{DynamicResource lang.kitopia.onboarding.core_hotkeys_header}"
+                               Theme="{DynamicResource SectionHeaderText}" />
+                    <ItemsControl ItemsSource="{Binding CoreHotKeys}"
+                                  Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Classes="kitopia-cards" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="pages:OnboardingHotKeyItem">
+                                <Border Classes="hotkey-row" Classes.conflict="{Binding IsConflict}">
+                                    <Grid RowDefinitions="*,Auto">
+                                        <Grid ColumnDefinitions="34,*,Auto" Margin="14,12" ColumnSpacing="10">
+                                            <Border Width="34" Height="34" CornerRadius="8" VerticalAlignment="Top"
+                                                    Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                                <controls:FontIcon Glyph="{Binding SignName, Converter={StaticResource HotKeySignNameToIconConverter}}"
+                                                                   FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource SemiColorText0}" />
+                                                <TextBlock FontSize="12" Foreground="{DynamicResource SemiColorText1}" TextWrapping="Wrap">
+                                                    <TextBlock.Text>
+                                                        <MultiBinding Converter="{StaticResource HotKeySignNameToDescriptionCtr}">
+                                                            <Binding Path="SignName" />
+                                                            <ReflectionBinding Source="{x:Static localization:Lang.Current}" Path="Keys" />
+                                                        </MultiBinding>
+                                                    </TextBlock.Text>
+                                                </TextBlock>
+                                                <TextBlock Text="{DynamicResource lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use}"
+                                                           IsVisible="{Binding IsConflict}"
+                                                           FontSize="12" FontWeight="Medium" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                <TextBlock Text="{Binding ScopeDescription}" FontSize="11.5"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource SemiColorText2}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Top">
+                                                <Border Classes="hotkey-conflict-badge" CornerRadius="4" Padding="6,2"
+                                                        IsVisible="{Binding IsConflict}"
+                                                        BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}"
+                                                        BorderThickness="1">
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                </Border>
+                                                <Border CornerRadius="4" Padding="6,2"
+                                                        IsVisible="{Binding IsAvailable}"
+                                                        Background="{DynamicResource KitopiaBadgeSuccessBackground}">
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Medium"
+                                                               Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                                </Border>
+                                                <Border CornerRadius="4" Padding="6,2"
+                                                        IsVisible="{Binding IsUnset}"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.not_set}" FontSize="11" FontWeight="Medium"
+                                                               Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                </Border>
+                                                <Border CornerRadius="4" Padding="6,2"
+                                                        IsVisible="{Binding ShowDisabledBadge}"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Medium"
+                                                               Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Grid.Row="1" Classes="hotkey-footer" ClipToBounds="True">
+                                            <StackPanel Spacing="8">
+                                                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4"
+                                                           VerticalAlignment="Center"
+                                                           IsEnabled="{Binding IsEnabled}">
+                                                    <controls:HotKeyShowItme Content="Ctrl" IsVisible="{Binding ShowCtrl}" />
+                                                    <controls:HotKeyShowItme Content="Win" IsVisible="{Binding ShowWin}" />
+                                                    <controls:HotKeyShowItme Content="Shift" IsVisible="{Binding ShowShift}" />
+                                                    <controls:HotKeyShowItme Content="Alt" IsVisible="{Binding ShowAlt}" />
+                                                    <controls:HotKeyShowItme Content="{Binding KeyName}" IsVisible="{Binding ShowKeyName}" />
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.no_hotkey_set}"
+                                                               IsVisible="{Binding IsUnset}"
+                                                               FontSize="12" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource SemiColorText3}" />
+                                                </WrapPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                                    <Button Classes="HotKeyEditBtn"
+                                                            IsVisible="{Binding !IsConflict}"
+                                                            Content="{DynamicResource lang.kitopia.modify}"
+                                                            Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).EditHotKeyCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Classes="HotKeyResetBtn"
+                                                            IsVisible="{Binding IsConflict}"
+                                                            Content="{DynamicResource lang.kitopia.set_again}"
+                                                            Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).EditHotKeyCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Classes="HotKeyDisableBtn"
+                                                            IsVisible="{Binding IsEnabled}"
+                                                            Content="{DynamicResource lang.kitopia.deactivate}"
+                                                            Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).ToggleHotKeyCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Classes="HotKeyEnableBtn"
+                                                            IsVisible="{Binding !IsEnabled}"
+                                                            Content="{DynamicResource lang.kitopia.enable}"
+                                                            Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).ToggleHotKeyCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Plugin & scenario hotkeys (auto-shown when KitopiaEx or other plugins register any) -->
+                    <StackPanel IsVisible="{Binding HasPluginHotKeys}" Spacing="8" Margin="0,4,0,0">
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.plugin_hotkeys_header}"
+                                   Theme="{DynamicResource SectionHeaderText}" />
+                        <ItemsControl ItemsSource="{Binding PluginHotKeys}"
+                                      Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Classes="kitopia-cards" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="pages:OnboardingHotKeyItem">
+                                    <Border Classes="hotkey-row" Classes.conflict="{Binding IsConflict}">
+                                        <Grid RowDefinitions="*,Auto">
+                                            <Grid ColumnDefinitions="*,Auto" Margin="14,12" ColumnSpacing="10">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource SemiColorText0}" />
+                                                    <TextBlock Text="{DynamicResource lang.kitopia.choose_another_hotkey_this_key_combination_is_already_in_use}"
+                                                               IsVisible="{Binding IsConflict}"
+                                                               FontSize="12" FontWeight="Medium" TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                    <TextBlock Text="{Binding ScopeDescription}" FontSize="11.5"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource SemiColorText2}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Top">
+                                                    <Border Classes="hotkey-conflict-badge" CornerRadius="4" Padding="6,2"
+                                                            IsVisible="{Binding IsConflict}"
+                                                            BorderBrush="{DynamicResource KitopiaBadgeDangerBorder}"
+                                                            BorderThickness="1">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                                                    </Border>
+                                                    <Border CornerRadius="4" Padding="6,2"
+                                                            IsVisible="{Binding IsAvailable}"
+                                                            Background="{DynamicResource KitopiaBadgeSuccessBackground}">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Medium"
+                                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                                    </Border>
+                                                    <Border CornerRadius="4" Padding="6,2"
+                                                            IsVisible="{Binding IsUnset}"
+                                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                        <TextBlock Text="{DynamicResource lang.kitopia.not_set}" FontSize="11" FontWeight="Medium"
+                                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                    </Border>
+                                                    <Border CornerRadius="4" Padding="6,2"
+                                                            IsVisible="{Binding ShowDisabledBadge}"
+                                                            Background="{DynamicResource KitopiaBadgeNeutralBackground}">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Medium"
+                                                                   Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Border Grid.Row="1" Classes="hotkey-footer" ClipToBounds="True">
+                                                <StackPanel Spacing="8">
+                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4"
+                                                               VerticalAlignment="Center"
+                                                               IsEnabled="{Binding IsEnabled}">
+                                                        <controls:HotKeyShowItme Content="Ctrl" IsVisible="{Binding ShowCtrl}" />
+                                                        <controls:HotKeyShowItme Content="Win" IsVisible="{Binding ShowWin}" />
+                                                        <controls:HotKeyShowItme Content="Shift" IsVisible="{Binding ShowShift}" />
+                                                        <controls:HotKeyShowItme Content="Alt" IsVisible="{Binding ShowAlt}" />
+                                                        <controls:HotKeyShowItme Content="{Binding KeyName}" IsVisible="{Binding ShowKeyName}" />
+                                                        <TextBlock Text="{DynamicResource lang.kitopia.no_hotkey_set}"
+                                                                   IsVisible="{Binding IsUnset}"
+                                                                   FontSize="12" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText3}" />
+                                                    </WrapPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                                        <Button Classes="HotKeyResetBtn" IsVisible="{Binding IsConflict}"
+                                                                Content="{DynamicResource lang.kitopia.set_again}"
+                                                                Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).EditHotKeyCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="HotKeyEditBtn" IsVisible="{Binding !IsConflict}"
+                                                                Content="{DynamicResource lang.kitopia.modify}"
+                                                                Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).EditHotKeyCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="HotKeyDisableBtn" IsVisible="{Binding IsEnabled}"
+                                                                Content="{DynamicResource lang.kitopia.deactivate}"
+                                                                Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).ToggleHotKeyCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Classes="HotKeyEnableBtn" IsVisible="{Binding !IsEnabled}"
+                                                                Content="{DynamicResource lang.kitopia.enable}"
+                                                                Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).ToggleHotKeyCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Step 2: System Integration & Indexing + Semantic Search Install Prompt -->
+                <StackPanel IsVisible="{Binding IsStep2}" MaxWidth="760" HorizontalAlignment="Stretch" Spacing="14">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_integration_title}"
+                                   Theme="{DynamicResource KitopiaPageTitleText}" />
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_integration_subtitle}"
+                                   Theme="{DynamicResource KitopiaPageSubtitleText}" />
+                    </StackPanel>
+
+                    <!-- Semantic search install prompt (flat group to avoid card-in-card) -->
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Border Width="32" Height="32" CornerRadius="6"
+                                    Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                <controls:FontIcon Glyph="&#xf83b;" FontSize="16"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.semantic_install_title}"
+                                           Theme="{DynamicResource SectionHeaderText}" />
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.semantic_install_subtitle}"
+                                           FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SemiColorText1}" />
+                            </StackPanel>
+                            <Border Grid.Column="2" CornerRadius="4" Padding="8,2" VerticalAlignment="Top"
+                                    IsVisible="{Binding !SemanticModelMissing}"
+                                    Background="{DynamicResource KitopiaBadgeSuccessBackground}">
+                                <TextBlock Text="{DynamicResource lang.kitopia.plugins.dependency_ready}"
+                                           FontSize="12" FontWeight="Medium"
+                                           Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                            </Border>
+                        </Grid>
+                        <Panel IsVisible="{Binding SemanticModelMissing}">
+                            <dependency:PluginDependencyView DataContext="{Binding SemanticDependency}" />
+                        </Panel>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+                            <TextBlock Text="{DynamicResource lang.kitopia.enable_local_semantic_search}"
+                                       FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SemiColorText1}" />
+                            <ToggleSwitch Grid.Column="1"
+                                          AutomationProperties.Name="{DynamicResource lang.kitopia.enable_local_semantic_search}"
+                                          IsChecked="{Binding EnableSemanticSearch, Mode=TwoWay}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- System integration options -->
+                    <Border Theme="{DynamicResource KitopiaSection}" Padding="16,12">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasAutoStartSupport}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.start_automatically}"
+                                               FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.may_be_blocked_by_antivirus_software}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SemiColorText1}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.start_automatically}"
+                                              IsChecked="{Binding AutoStart, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="20,0,0,0"
+                                  IsVisible="{Binding ShowPreferEarlyStartup}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.prefer_early_startup}"
+                                               FontSize="13" FontWeight="Medium"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.prefer_early_startup_description}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SemiColorText1}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.prefer_early_startup}"
+                                              IsChecked="{Binding PreferEarlyStartup, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasExplorerContextMenuSupport}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.check_companion_installation}"
+                                               FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SemiColorText1}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.check_companion_installation}"
+                                              IsChecked="{Binding CheckKitopiaCompanion, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasEverythingSupport}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.use_everything_to_index_documents}"
+                                               FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.required_for_document_indexing}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SemiColorText1}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.use_everything_to_index_documents}"
+                                              IsChecked="{Binding UseEverythingForIndexing, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{DynamicResource lang.kitopia.allow_clipboard_access}"
+                                               FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemiColorText0}" />
+                                    <TextBlock Text="{DynamicResource lang.kitopia.required_for_reading_clipboard_paths_and_saving_clipboard_images}"
+                                               FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SemiColorText1}" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              AutomationProperties.Name="{DynamicResource lang.kitopia.allow_clipboard_access}"
+                                              IsChecked="{Binding CanReadClipboard, Mode=TwoWay}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Step 3: Summary & Finish -->
+                <StackPanel IsVisible="{Binding IsStep3}" MaxWidth="760" HorizontalAlignment="Stretch" Spacing="16">
+                    <Border Classes="summary-hero" IsVisible="{Binding IsStep3}" HorizontalAlignment="Center" Margin="0,8,0,0">
+                        <Border.RenderTransform>
+                            <ScaleTransform />
+                        </Border.RenderTransform>
+                        <StackPanel Spacing="8" HorizontalAlignment="Center">
+                            <Border Width="52" Height="52" CornerRadius="26" HorizontalAlignment="Center"
+                                    Background="{DynamicResource KitopiaBadgeSuccessBackground}">
+                                <controls:FontIcon Glyph="&#xf294;" FontSize="26"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                            </Border>
+                            <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_done_title}"
+                                       Theme="{DynamicResource KitopiaPageTitleText}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_done_subtitle}"
+                                       Theme="{DynamicResource KitopiaPageSubtitleText}"
+                                       HorizontalAlignment="Center" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <UniformGrid Columns="2" ColumnSpacing="12" RowSpacing="12">
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="14,12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.summary_appearance}"
+                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                <TextBlock Text="{Binding SummaryLanguageText}" FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemiColorText0}" />
+                                <TextBlock Text="{Binding SummaryThemeText}" FontSize="12.5"
+                                           Foreground="{DynamicResource SemiColorText1}" />
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border Width="12" Height="12" CornerRadius="3"
+                                            Background="{DynamicResource KitopiaPrimaryBrush}"
+                                            BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
+                                            BorderThickness="1" />
+                                    <TextBlock Text="{Binding SummaryAccentColorText}" FontSize="12.5"
+                                               Foreground="{DynamicResource SemiColorText1}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="14,12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.summary_hotkeys}"
+                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                <TextBlock Text="{Binding SummaryHotKeyText}" FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemiColorText0}" TextWrapping="Wrap" />
+                                <Button Theme="{DynamicResource KitopiaLinkButton}" HorizontalAlignment="Left"
+                                        IsVisible="{Binding HasHotKeyConflicts}"
+                                        Content="{DynamicResource lang.kitopia.onboarding.resolve_conflicts_now}"
+                                        Command="{Binding JumpToHotKeysCommand}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="14,12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.summary_semantic}"
+                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                <TextBlock Text="{Binding SummarySemanticStatusText}" FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemiColorText0}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="14,12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.summary_tip_title}"
+                                           FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.summary_tip_body}"
+                                           FontSize="12.5" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SemiColorText1}" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <!-- Remaining conflicts inline preview -->
+                    <Border Classes="conflict-banner" IsVisible="{Binding HasHotKeyConflicts}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding ConflictBannerText}" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                            <ItemsControl ItemsSource="{Binding ConflictHotKeys}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="pages:OnboardingHotKeyItem">
+                                        <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                                            <TextBlock Text="{Binding DisplayName}" FontSize="12.5"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                            <Button Grid.Column="1" Classes="HotKeyResetBtn"
+                                                    Content="{DynamicResource lang.kitopia.set_again}"
+                                                    Command="{Binding $parent[UserControl].((pages:OnboardingPageViewModel)DataContext).EditHotKeyCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Panel>
+        </ScrollViewer>
+
+        <!-- Bottom action bar -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="0,1,0,0"
+                Padding="0,14,0,0" Margin="0,8,0,0">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <Button Theme="{DynamicResource KitopiaLinkButton}"
+                        IsVisible="{Binding IsNotLastStep}"
+                        IsEnabled="{Binding !IsCompleting}"
+                        Content="{DynamicResource lang.kitopia.onboarding.skip_and_use_defaults}"
+                        Command="{Binding SkipCommand}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <Button Theme="{DynamicResource KitopiaStandardButton}"
+                            MinHeight="32" Padding="16,0" CornerRadius="6"
+                            IsVisible="{Binding IsStep0Done}"
+                            IsEnabled="{Binding !IsCompleting}"
+                            Content="{DynamicResource lang.kitopia.onboarding.previous_step}"
+                            Command="{Binding PreviousStepCommand}" />
+                    <Button Theme="{DynamicResource SolidButton}" Classes="Primary"
+                            MinHeight="32" Padding="18,0" CornerRadius="6"
+                            IsVisible="{Binding IsNotLastStep}"
+                            IsEnabled="{Binding CanGoNext}"
+                            Content="{DynamicResource lang.kitopia.onboarding.next_step}"
+                            Command="{Binding NextStepCommand}" />
+                    <Button Theme="{DynamicResource SolidButton}" Classes="Primary"
+                            MinHeight="32" Padding="18,0" CornerRadius="6"
+                            IsVisible="{Binding IsLastStep}"
+                            IsEnabled="{Binding !IsCompleting}"
+                            Content="{DynamicResource lang.kitopia.onboarding.finish}"
+                            Command="{Binding CompleteCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -42,7 +42,7 @@ public enum ThemeEnum
 [ConfigName("lang.kitopia.kitopia_settings")]
 public class KitopiaConfig : ConfigBase
 {
-    internal const int CurrentSchemaVersion = 5;
+    internal const int CurrentSchemaVersion = 6;
 
     [JsonIgnore]
     public override int CurrentConfigVersion => CurrentSchemaVersion;
@@ -62,6 +62,7 @@ public class KitopiaConfig : ConfigBase
         const int selectionTranslationHotkeyVersion = 3;
         const int smallOcrVersion = 4;
         const int fullScreenDefaultVersion = 5;
+        const int firstRunSetupVersion = 6;
 
         if (ConfigVersion < smallOcrVersion)
         {
@@ -110,6 +111,12 @@ public class KitopiaConfig : ConfigBase
                 searchHotKey.AllowInFullScreen = false;
             if (!HasExplicitHotKeyProperty(root, nameof(selectionTranslationAutoHotKey), nameof(HotKeyModel.AllowInFullScreen)))
                 selectionTranslationAutoHotKey.AllowInFullScreen = false;
+        }
+
+        if (ConfigVersion < firstRunSetupVersion
+            && !root.TryGetProperty(nameof(hasCompletedFirstRunSetup), out _))
+        {
+            hasCompletedFirstRunSetup = true;
         }
     }
 
@@ -223,6 +230,8 @@ public class KitopiaConfig : ConfigBase
 
     // Empty means follow the operating system's UI language.
     public string language = string.Empty;
+
+    public bool hasCompletedFirstRunSetup = false;
 
     [ConfigField("lang.kitopia.use_system_accent_color", "lang.kitopia.use_the_accent_color_from_windows_personalization", 0xF2F6, ConfigFieldType.布尔)]
     public bool followSystemAccentColor = false;
