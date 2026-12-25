@@ -1400,8 +1400,9 @@ public sealed class MouseHotKeyTests
         public string? RequestedMessage { get; private set; }
         public bool RequestedEnableOnSave { get; private set; }
         public HotKeyModel? Modified { get; private set; }
+        public int ModifyCallCount { get; private set; }
         public bool ModifyResult { get; init; } = true;
-        public bool Modify(HotKeyModel model) { Modified = model; if (ModifyResult) Existing?.ApplySettings(model); return ModifyResult; }
+        public bool Modify(HotKeyModel model) { ModifyCallCount++; Modified = model; if (ModifyResult) Existing?.ApplySettings(model); return ModifyResult; }
         public void Init() => throw new NotSupportedException();
         public void StartHook() => throw new NotSupportedException();
         public bool Register(HotKeyModel model, Action<HotKeyModel> callback, bool initHotKey = true) => throw new NotSupportedException();
@@ -1985,19 +1986,28 @@ public sealed class MouseHotKeyTests
             var flyoutText = contentBlock.Text;
             Assert.IsFalse(string.IsNullOrWhiteSpace(flyoutText));
             Assert.AreEqual(flyoutText, window.FindControl<TextBlock>("ValidationMessage")!.Text);
+            Assert.AreEqual(1, recorder.ModifyCallCount);
 
-            // Missing process names for a scoped hotkey also opens the Flyout.
+            // Missing process names for a scoped hotkey also opens the Flyout without calling Modify.
+            flyout.Hide();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsFalse(flyout.IsOpen);
             window.FindControl<ComboBox>("ProcessScope")!.SelectedIndex = 1;
             saveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.IsTrue(flyout.IsOpen);
-            Assert.AreEqual(((TextBlock)flyout.Content!).Text, window.FindControl<TextBlock>("ValidationMessage")!.Text);
+            var expectedMissingProcess = Lang.Get("lang.kitopia.enter_at_least_one_process_name");
+            var missingProcessText = ((TextBlock)flyout.Content!).Text;
+            Assert.AreEqual(expectedMissingProcess, missingProcessText);
+            Assert.AreNotEqual(flyoutText, missingProcessText);
+            Assert.AreEqual(expectedMissingProcess, window.FindControl<TextBlock>("ValidationMessage")!.Text);
+            Assert.AreEqual(1, recorder.ModifyCallCount);
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
             Assert.IsFalse(flyout.IsOpen);
 
-            // Unset hotkey also shows the Flyout on Save.
+            // Unset hotkey also shows the Flyout on Save without calling Modify.
             var unsetWindow = new HotKeyEditorWindow(new HotKeyModel { Type = HotKeyType.Keyboard, SelectKey = EKey.未设置 });
             try
             {
@@ -2008,7 +2018,12 @@ public sealed class MouseHotKeyTests
                 var unsetFlyout = FlyoutBase.GetAttachedFlyout(unsetSave) as Flyout;
                 Assert.IsNotNull(unsetFlyout);
                 Assert.IsTrue(unsetFlyout.IsOpen);
-                Assert.AreEqual(((TextBlock)unsetFlyout.Content!).Text, unsetWindow.FindControl<TextBlock>("ValidationMessage")!.Text);
+                var expectedUnset = Lang.Get("lang.kitopia.enter_a_hotkey_first");
+                var unsetText = ((TextBlock)unsetFlyout.Content!).Text;
+                Assert.IsFalse(string.IsNullOrWhiteSpace(unsetText));
+                Assert.AreEqual(expectedUnset, unsetText);
+                Assert.AreEqual(expectedUnset, unsetWindow.FindControl<TextBlock>("ValidationMessage")!.Text);
+                Assert.AreEqual(1, recorder.ModifyCallCount);
                 unsetWindow.Close();
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(unsetFlyout.IsOpen);
