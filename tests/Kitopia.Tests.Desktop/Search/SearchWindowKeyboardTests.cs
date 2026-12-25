@@ -2103,9 +2103,28 @@ public sealed class SearchWindowKeyboardTests
                 window.UpdateLayout();
             }
 
+            void WaitForSearch()
+            {
+                var task = model.ActiveSearchTask;
+                if (!task.IsCompleted)
+                {
+                    var frame = new DispatcherFrame();
+                    using var timeout = DispatcherTimer.RunOnce(() => frame.Continue = false, TimeSpan.FromSeconds(5));
+                    task.ContinueWith(
+                        _ => Dispatcher.UIThread.Post(() => frame.Continue = false),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    Dispatcher.UIThread.PushFrame(frame);
+                }
+                Assert.IsTrue(task.IsCompleted, "Timed out waiting for background search to settle.");
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
             // Clearing from preview + short 1-char overtype must keep preview height across transient states.
             model.Search = "initial preview query";
-            Dispatcher.UIThread.RunJobs();
+            WaitForSearch();
             ShowPreview();
             var previewHeight = panel.Bounds.Height;
             Assert.AreEqual(window.MaxHeight, previewHeight, 1.0);
@@ -2122,8 +2141,7 @@ public sealed class SearchWindowKeyboardTests
             // Typing a 1-char non-semantic query keeps the held height instead of collapsing to the intermediate result.
             model.Search = "a";
             model.IsSemanticSearchPending = false;
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
+            WaitForSearch();
             Assert.AreEqual(previewHeight, panel.Bounds.Height, 1.0);
 
             // Cancelling the grace window by entering semantic search holds until semantic settles, then releases immediately.
@@ -2137,7 +2155,7 @@ public sealed class SearchWindowKeyboardTests
 
             // Clearing and stopping releases cleanly once the grace window elapses.
             model.Search = "second preview query";
-            Dispatcher.UIThread.RunJobs();
+            WaitForSearch();
             ShowPreview();
             model.Search = string.Empty;
             model.Items.Clear();
@@ -2150,7 +2168,7 @@ public sealed class SearchWindowKeyboardTests
 
             // Switching to Everything mode releases immediately without waiting for the grace window.
             model.Search = "third preview query";
-            Dispatcher.UIThread.RunJobs();
+            WaitForSearch();
             ShowPreview();
             model.Search = ">";
             model.Items.Clear();

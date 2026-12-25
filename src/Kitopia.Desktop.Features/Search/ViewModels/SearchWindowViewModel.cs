@@ -103,6 +103,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     private int _loadLastScheduled;
     private int _searchVersion;
     private CancellationTokenSource? _searchCancellation;
+    internal Task ActiveSearchTask { get; private set; } = Task.CompletedTask;
     private readonly Dictionary<string, SearchResultContext> _resultContexts = new(StringComparer.Ordinal);
 
 
@@ -789,7 +790,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 text => IndexService.MatchesPinyinText(text, originalValue));
             var transientEntries = new List<SearchEntry>(_lastTransientSearchEntries);
             var transientItems = new Dictionary<string, SearchViewItem>(_lastTransientSearchItems, StringComparer.Ordinal);
-            _ = Task.Run(async () =>
+            ActiveSearchTask = Task.Run(async () =>
             {
                 try
                 {

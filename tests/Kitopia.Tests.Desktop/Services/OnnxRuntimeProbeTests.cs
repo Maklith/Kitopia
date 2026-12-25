@@ -49,7 +49,20 @@ public sealed class OnnxRuntimeProbeTests
     {
         await _server.StopAsync();
         _server.Dispose();
-        Directory.Delete(_directory, recursive: true);
+        // Windows may retain the fixture DLL mapping briefly after the child process exits.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(_directory, recursive: true);
+                break;
+            }
+            catch (Exception exception) when (attempt < 20 &&
+                exception is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(50);
+            }
+        }
     }
 
     [TestMethod]
