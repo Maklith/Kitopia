@@ -66,6 +66,7 @@
       </Compile>
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="OpenCvSharp5.runtime.win" Version="5.0.0.20260806" />
+        <PackageReference Include="OpenCvSharp5.runtime.win" Version="5.1.0.20261220" />
+        <PackageReference Include="OpenCvSharp5.runtime.win-arm64" Version="5.1.0.20261220" />
     </ItemGroup>
 </Project>
