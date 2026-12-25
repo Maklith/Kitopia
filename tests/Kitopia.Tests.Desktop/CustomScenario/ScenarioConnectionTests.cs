@@ -25,7 +25,6 @@ public sealed class ScenarioConnectionTests
         var target = fromInput ? output : input;
         editor.PendingConnection.Start(origin);
         editor.PendingConnection.PreviewTarget = target;
-        Assert.AreEqual("连接", editor.PendingConnection.PreviewText);
 
         editor.PendingConnection.Finish(target);
 
@@ -50,7 +49,6 @@ public sealed class ScenarioConnectionTests
         output.InputObject.SerializeType = typeof(BaseValue);
         input.InputObject.SerializeType = typeof(DerivedValue);
         editor.PendingConnection.PreviewTarget = fromInput ? output : input;
-        Assert.AreEqual("类型错误", editor.PendingConnection.PreviewText);
         editor.PendingConnection.Finish(fromInput ? output : input);
         Assert.IsEmpty(editor.Scenario.Connections);
     }

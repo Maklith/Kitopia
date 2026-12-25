@@ -1171,7 +1171,9 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         Assert.IsFalse(item.IsTransferActive);
         Assert.IsFalse(item.CanUseLocalFile);
         Assert.AreEqual(0d, item.TransferSpeedBytesPerSecond);
-        StringAssert.Contains(viewModel.Conversations.Single().LastMessagePreview, item.StateText);
+        var lastPreview = viewModel.Conversations.Single().LastMessagePreview;
+        Assert.IsFalse(string.IsNullOrWhiteSpace(lastPreview));
+        StringAssert.Contains(lastPreview, item.FileName);
     }
 
     [TestMethod]

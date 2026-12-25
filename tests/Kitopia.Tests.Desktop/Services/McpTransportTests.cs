@@ -850,10 +850,10 @@ public sealed class McpTransportTests
             var capabilities = await Call("scenario_nodes", new { mode = "capabilities" });
             Assert.AreEqual(8, capabilities.GetProperty("graph").GetProperty("maxConditionDepth").GetInt32());
             Assert.AreEqual(10, capabilities.GetProperty("graph").GetProperty("fixedBranchMax").GetInt32());
-            var plan = await Call("scenario_nodes", new { mode = "plan", queries = new[] { "Condition", "builtin:Condition", "missing" } });
+            var plan = await Call("scenario_nodes", new { mode = "plan", queries = new[] { "Condition", "builtin:Condition", "nonexistent_node_query_xyz" } });
             Assert.AreEqual(1, plan.GetProperty("nodes").EnumerateObject().Count());
             Assert.AreEqual("builtin:Condition", plan.GetProperty("byTerm").GetProperty("Condition")[0].GetString());
-            Assert.AreEqual(0, plan.GetProperty("byTerm").GetProperty("missing").GetArrayLength());
+            Assert.AreEqual(0, plan.GetProperty("byTerm").GetProperty("nonexistent_node_query_xyz").GetArrayLength());
             StringAssert.Contains(plan.GetProperty("steps").GetString()!, "thenResult");
             Assert.IsTrue(JsonElement.DeepEquals(capabilities.GetProperty("entries"), plan.GetProperty("entries")));
             var version = plan.GetProperty("catalogVersion").GetString();

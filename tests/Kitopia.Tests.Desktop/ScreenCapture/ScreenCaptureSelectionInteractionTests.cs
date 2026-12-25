@@ -9,6 +9,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Controls.Capture;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -69,8 +70,10 @@ public sealed class ScreenCaptureSelectionInteractionTests
                     {
                         var action = (IAction)button.DataContext!;
                         var tipTexts = GetToolTipTexts(button);
-                        CollectionAssert.Contains(tipTexts, Lang.Get(action.Definition.Name));
-                        CollectionAssert.Contains(tipTexts, Lang.Get(action.Definition.Description));
+                        CollectionAssert.Contains(tipTexts, Lang.Get(action.Definition.Name),
+                            $"{language} {action.Definition.Id} name: [{string.Join(" | ", tipTexts)}]");
+                        CollectionAssert.Contains(tipTexts, Lang.Get(action.Definition.Description),
+                            $"{language} {action.Definition.Id} desc: [{string.Join(" | ", tipTexts)}]");
                     }
                     var saveButton = buttons.Single(button =>
                         ((IAction)button.DataContext!).Definition.Id == "kitopiaex/save-captured-image");
@@ -92,13 +95,27 @@ public sealed class ScreenCaptureSelectionInteractionTests
     private static string[] GetToolTipTexts(Control control)
     {
         var tip = ToolTip.GetTip(control);
-        return tip switch
+        if (tip is string text) return [text];
+        if (tip is not Control tipControl) return [];
+        var wasOpen = ToolTip.GetIsOpen(control);
+        if (!wasOpen)
         {
-            string text => [text],
-            Control tipControl => tipControl.GetVisualDescendants().OfType<TextBlock>()
-                .Select(block => block.Text ?? string.Empty).ToArray(),
-            _ => []
-        };
+            ToolTip.SetIsOpen(control, true);
+            Dispatcher.UIThread.RunJobs();
+        }
+        try
+        {
+            return tipControl.GetVisualDescendants().OfType<TextBlock>()
+                .Select(block => block.Text ?? string.Empty).ToArray();
+        }
+        finally
+        {
+            if (!wasOpen)
+            {
+                ToolTip.SetIsOpen(control, false);
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
     }
 
     [TestMethod]
@@ -232,7 +249,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
             ScreenCaptureInfo? selected = null;
             window.SetToSelectMode(info => selected = info);
             window.GetVisualDescendants().OfType<Button>()
-                .Single(button => Equals(ToolTip.GetTip(button), "复制到剪贴板"))
+                .Single(button => button.GetVisualDescendants().OfType<FontIcon>().Any(icon => icon.Glyph == "\uf295"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.AreEqual(new PluginCore.Rect(160, 140, 170, 80), selected?.RequestRect);
             return Task.CompletedTask;
@@ -310,7 +327,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
             var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
             var saveButton = window.GetVisualDescendants().OfType<Button>()
-                .Single(button => Equals(ToolTip.GetTip(button), "复制到剪贴板"));
+                .Single(button => button.GetVisualDescendants().OfType<FontIcon>().Any(icon => icon.Glyph == "\uf295"));
             saveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
             var result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));

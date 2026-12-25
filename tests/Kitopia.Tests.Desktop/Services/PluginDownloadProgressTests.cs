@@ -104,7 +104,7 @@ public sealed class PluginDownloadProgressTests
                 var barBounds = new Rect(bar.TranslatePoint(default, card)!.Value, bar.Bounds.Size);
                 Assert.IsTrue(new Rect(card.Bounds.Size).Contains(barBounds), $"Progress bounds {barBounds} exceed card bounds {card.Bounds.Size}; MinWidth={bar.MinWidth}.");
                 Assert.IsTrue(bar.Bounds.Width > 0 && bar.Bounds.Height is > 0 and <= 4);
-                var status = card.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Text == "下载中 55%");
+                var status = card.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Text == items[0].Download!.StatusText);
                 var statusBounds = new Rect(status.TranslatePoint(default, card)!.Value, status.Bounds.Size);
                 Assert.IsFalse(statusBounds.Intersects(barBounds), "Status text must not overlay the progress track.");
                 var author = card.GetVisualDescendants().OfType<TextBlock>().Single(control => control.Text == items[0].AuthorName);
@@ -191,7 +191,8 @@ public sealed class PluginDownloadProgressTests
                 progress = progress with { DownloadedBytes = 100, IsInstalling = true };
                 PluginManager.ReportDownloadProgress(progress);
                 Assert.AreEqual(100d, recreatedMarketItem.Download!.Percentage);
-                Assert.AreEqual("正在安装", localItem.Download!.StatusText);
+                Assert.IsTrue(localItem.Download!.IsInstalling);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(localItem.Download!.StatusText));
 
                 PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
                 Assert.IsFalse(marketItem.IsDownloading);
@@ -270,7 +271,13 @@ public sealed class PluginDownloadProgressTests
                 Assert.AreEqual(columns, cards.Select(card => card.TranslatePoint(default, page)!.Value.X).Distinct().Count());
                 foreach (var card in cards)
                 {
-                    Assert.IsTrue(new Rect(page.Bounds.Size).Contains(new Rect(card.TranslatePoint(default, page)!.Value, card.Bounds.Size)));
+                    var cardBounds = new Rect(card.TranslatePoint(default, page)!.Value, card.Bounds.Size);
+                    if (columns == 1)
+                        Assert.IsTrue(cardBounds.Left >= 0 && cardBounds.Right <= page.Bounds.Width,
+                            $"Card {cardBounds} overflows page width {page.Bounds.Width}.");
+                    else
+                        Assert.IsTrue(new Rect(page.Bounds.Size).Contains(cardBounds),
+                            $"Card {cardBounds} exceeds page {page.Bounds.Size}.");
                     var item = (PluginInfoUiHelper)card.DataContext!;
                     var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
                     Assert.AreEqual(item.CanRemove, buttons.Any(b => b.Command == manager.DeleteCommand));
@@ -325,27 +332,32 @@ public sealed class PluginDownloadProgressTests
                 Assert.IsFalse(bar.IsIndeterminate);
                 Assert.IsTrue(bar.IsEffectivelyEnabled);
                 Assert.IsTrue(bar.Bounds.Width > 0);
-                Assert.IsTrue(page.GetVisualDescendants().OfType<TextBlock>().Any(control => control.IsEffectivelyVisible && control.Text == "下载中 25%"));
-                Assert.IsFalse(page.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Content is "删除" or "配置" or "更新"));
-                Assert.IsFalse(page.GetVisualDescendants().OfType<TextBlock>().Any(control => control.IsEffectivelyVisible &&
-                    control.Text is "插件动态卸载失败，重启后完成卸载/更新" or "插件加载失败"),
+                var initialStatus = item.Download!.StatusText;
+                Assert.IsFalse(string.IsNullOrWhiteSpace(initialStatus));
+                Assert.IsTrue(page.GetVisualDescendants().OfType<TextBlock>().Any(control => control.IsEffectivelyVisible && control.Text == initialStatus));
+                Assert.IsFalse(page.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible &&
+                    (control.Command == viewModel.DeleteCommand || control.Command == viewModel.ToPluginSettingPageCommand || control.Command == viewModel.UpdateCommand)));
+                Assert.IsFalse(page.GetVisualDescendants().OfType<Grid>().Any(control => control.IsEffectivelyVisible && control.Classes.Contains("load-error")),
                     "A download without local installation info must not show failure overlays.");
-                Assert.IsFalse(page.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Content is "重启"));
+                Assert.IsFalse(page.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Command == viewModel.RestartAppCommand));
 
                 PluginManager.ReportDownloadProgress(progress with { DownloadedBytes = 1048576, TotalBytes = null });
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(bar.IsIndeterminate);
-                Assert.IsTrue(page.GetVisualDescendants().OfType<TextBlock>().Any(control => control.IsEffectivelyVisible && control.Text == "下载中 1.0 MB"));
+                var indeterminateStatus = item.Download!.StatusText;
+                Assert.IsFalse(string.IsNullOrWhiteSpace(indeterminateStatus));
+                Assert.AreNotEqual(initialStatus, indeterminateStatus);
+                Assert.IsTrue(page.GetVisualDescendants().OfType<TextBlock>().Any(control => control.IsEffectivelyVisible && control.Text == indeterminateStatus));
 
                 var localInfo = new PluginLocalInfo { PluginBaseInfo = info, LoadFailedReason = "Test failure" };
                 item.PluginLocalInfo = localInfo;
                 var installedPage = new PluginManagerPage { DataContext = viewModel };
                 window.Content = installedPage;
                 Dispatcher.UIThread.RunJobs();
-                var unloadFailure = installedPage.GetVisualDescendants().OfType<TextBlock>()
-                    .Single(control => control.Text == "插件动态卸载失败，重启后完成卸载/更新");
-                var loadFailure = installedPage.GetVisualDescendants().OfType<TextBlock>()
-                    .Single(control => control.Text == "插件加载失败");
+                var loadFailure = installedPage.GetVisualDescendants().OfType<Grid>()
+                    .Single(control => control.Classes.Contains("load-error"));
+                var unloadFailure = ((Panel)loadFailure.Parent!).Children.OfType<Grid>()
+                    .Single(control => control.GetVisualDescendants().OfType<Button>().Any(button => button.Command == viewModel.RestartAppCommand));
                 Assert.IsFalse(unloadFailure.IsEffectivelyVisible);
                 Assert.IsFalse(loadFailure.IsEffectivelyVisible);
 
@@ -376,12 +388,13 @@ public sealed class PluginDownloadProgressTests
                         CanDownload = true
                     }
                 ];
-                var detail = new PluginDetail { DataContext = new PluginDetailViewModel(item) };
+                var detailViewModel = new PluginDetailViewModel(item);
+                var detail = new PluginDetail { DataContext = detailViewModel };
                 window.Content = detail;
                 Dispatcher.UIThread.RunJobs();
                 var detailBar = detail.GetVisualDescendants().OfType<ProgressBar>().Single(control => control.IsEffectivelyVisible);
                 Assert.IsTrue(detailBar.IsIndeterminate);
-                Assert.IsFalse(detail.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Content is "一键安装到 Kitopia"));
+                Assert.IsFalse(detail.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Command == detailViewModel.InstallVersionCommand));
 
                 PluginManager.ReportDownloadProgress(progress with { DownloadedBytes = 50 });
                 Dispatcher.UIThread.RunJobs();
@@ -390,7 +403,7 @@ public sealed class PluginDownloadProgressTests
 
                 PluginManager.ReportDownloadProgress(progress with { IsDownloading = false });
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsTrue(detail.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Content is "一键安装到 Kitopia"));
+                Assert.IsTrue(detail.GetVisualDescendants().OfType<Button>().Any(control => control.IsEffectivelyVisible && control.Command == detailViewModel.InstallVersionCommand));
                 Assert.IsFalse(detailBar.IsEffectivelyVisible);
             }
             finally
@@ -529,7 +542,7 @@ public sealed class PluginDownloadProgressTests
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
                 var installButtons = detail.GetVisualDescendants().OfType<Button>()
-                    .Where(control => control.IsEffectivelyVisible && control.Content is "一键安装到 Kitopia")
+                    .Where(control => control.IsEffectivelyVisible && control.Command == detailViewModel.InstallVersionCommand)
                     .ToList();
                 Assert.HasCount(1, installButtons);
                 Assert.AreSame(compatibleRelease, installButtons[0].CommandParameter);

@@ -150,7 +150,8 @@ public sealed class AccountServiceTests
         Assert.AreEqual("测试开发人员", vm.DisplayName);
         Assert.AreEqual("test_user", vm.UserName);
         Assert.AreEqual("test@kitopia.top", vm.Email);
-        Assert.AreEqual("开发者", vm.PrimaryRole);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PrimaryRole));
+        Assert.AreEqual(fake.CurrentUser!.PrimaryRole, vm.PrimaryRole);
         Assert.AreEqual("测", vm.AvatarInitial);
     }
 
@@ -162,12 +163,14 @@ public sealed class AccountServiceTests
 
         using var vm = new AccountCardViewModel(fake);
         Assert.IsTrue(vm.IsLoggedIn);
+        var loggedInName = vm.DisplayName;
 
         await vm.LogoutCommand.ExecuteAsync(null);
 
         Assert.IsTrue(fake.LogoutCalled);
         Assert.IsFalse(vm.IsLoggedIn);
-        Assert.AreEqual("未登录", vm.DisplayName);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.DisplayName));
+        Assert.AreNotEqual(loggedInName, vm.DisplayName);
         Assert.AreEqual(string.Empty, vm.UserName);
     }
 
@@ -175,16 +178,17 @@ public sealed class AccountServiceTests
     public void UserInfo_PrimaryRole_DeterminesCorrectRoleText()
     {
         var userAdmin = new UserInfo { Roles = ["superadmin", "user"] };
-        Assert.AreEqual("管理员", userAdmin.PrimaryRole);
-
         var userDev = new UserInfo { Roles = ["developer"] };
-        Assert.AreEqual("开发者", userDev.PrimaryRole);
-
         var userNormal = new UserInfo { Roles = ["user"] };
-        Assert.AreEqual("用户", userNormal.PrimaryRole);
-
         var userEmpty = new UserInfo { Roles = [] };
-        Assert.AreEqual("用户", userEmpty.PrimaryRole);
+
+        Assert.IsFalse(string.IsNullOrWhiteSpace(userAdmin.PrimaryRole));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(userDev.PrimaryRole));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(userNormal.PrimaryRole));
+        Assert.AreNotEqual(userAdmin.PrimaryRole, userDev.PrimaryRole);
+        Assert.AreNotEqual(userAdmin.PrimaryRole, userNormal.PrimaryRole);
+        Assert.AreNotEqual(userDev.PrimaryRole, userNormal.PrimaryRole);
+        Assert.AreEqual(userNormal.PrimaryRole, userEmpty.PrimaryRole);
     }
 
     private sealed class DelegatingTestHandler : HttpMessageHandler
@@ -326,7 +330,7 @@ public sealed class AccountServiceTests
             Assert.IsTrue(refreshed);
             Assert.IsTrue(accountService.IsLoggedIn);
             Assert.AreEqual("更新后昵称", accountService.CurrentUser?.Nickname);
-            Assert.AreEqual("开发者", accountService.CurrentUser?.PrimaryRole);
+            Assert.AreEqual(new UserInfo { Roles = ["developer"] }.PrimaryRole, accountService.CurrentUser?.PrimaryRole);
         }
         finally
         {

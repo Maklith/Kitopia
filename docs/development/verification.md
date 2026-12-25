@@ -36,7 +36,7 @@ dotnet build "tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj" -c Debug
 ./tests/Kitopia.Tests.Core/bin/Debug/net10.0/Kitopia.Tests.Core.exe --results-directory artifacts/test-results --report-trx
 ./tests/Kitopia.Tests.Architecture/bin/Debug/net10.0/Kitopia.Tests.Architecture.exe --results-directory artifacts/test-results --report-trx
 ./tests/Kitopia.Build.ReleaseTests/bin/Debug/net10.0/Kitopia.Build.ReleaseTests.exe --results-directory artifacts/test-results --report-trx
-./tests/Kitopia.Tests.Desktop/bin/Debug/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --results-directory artifacts/test-results --report-trx --filter "TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg"
+./tests/Kitopia.Tests.Desktop/bin/Debug/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --results-directory artifacts/test-results --report-trx --filter "TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino"
 ./tests/Kitopia.Tests.Desktop/bin/Debug/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe --list-tests
 ./tests/Kitopia.Tests.Core/bin/Debug/net10.0/Kitopia.Tests.Core.exe --filter "FullyQualifiedName~KitopiaTest.DeviceCommunication.SharedProtocolFrameTests"
 ```

@@ -79,7 +79,9 @@ public sealed class ProcessUsageService : IProcessUsageService, IDisposable
     {
         var targets = processNames
             .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => Path.GetFileNameWithoutExtension(name))
+            .Select(name => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileNameWithoutExtension(name)
+                : Path.GetFileName(name))
             .Where(name => name.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();

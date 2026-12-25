@@ -71,10 +71,10 @@ public sealed class SuppressedNotificationTests
 
                 var button = window.FindControl<Button>("ClearAllButton")!;
                 var items = window.FindControl<ItemsControl>("NotificationItemsControl")!;
+                var rootGrid = (Grid)window.FindControl<Border>("NotificationCenterRoot")!.Child!;
                 Assert.AreEqual(2, items.ItemCount);
                 Assert.IsTrue(button.IsEffectivelyEnabled);
-                var header = window.GetVisualDescendants().OfType<TextBlock>()
-                    .Single(item => item.Text == "未读通知");
+                var header = ((Grid)button.Parent!).Children.OfType<TextBlock>().Single();
                 var buttonPosition = button.TranslatePoint(default, window)!.Value;
                 var headerPosition = header.TranslatePoint(default, window)!.Value;
                 Assert.IsTrue(headerPosition.X + header.Bounds.Width <= buttonPosition.X);
@@ -94,8 +94,7 @@ public sealed class SuppressedNotificationTests
                 Assert.IsTrue(first.IsCompletedSuccessfully);
                 Assert.IsTrue(second.IsCompletedSuccessfully);
                 Assert.IsFalse(opened);
-                Assert.IsTrue(window.GetVisualDescendants().OfType<TextBlock>()
-                    .Single(item => item.Text == "暂无未读通知").IsVisible);
+                Assert.IsTrue(rootGrid.Children.OfType<TextBlock>().Single(item => Grid.GetRow(item) == 1).IsVisible);
 
                 var next = Suppress(service, new ToastRequest { Header = "新消息", Text = "下一条消息" });
                 Dispatcher.UIThread.RunJobs();

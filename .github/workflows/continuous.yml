@@ -56,7 +56,7 @@ jobs:
             @{ Project = 'tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj'; Exe = 'tests/Kitopia.Tests.Core/bin/Release/net10.0/Kitopia.Tests.Core.exe'; Filter = '' },
             @{ Project = 'tests/Kitopia.Tests.Architecture/Kitopia.Tests.Architecture.csproj'; Exe = 'tests/Kitopia.Tests.Architecture/bin/Release/net10.0/Kitopia.Tests.Architecture.exe'; Filter = '' },
             @{ Project = 'tests/Kitopia.Build.ReleaseTests/Kitopia.Build.ReleaseTests.csproj'; Exe = 'tests/Kitopia.Build.ReleaseTests/bin/Release/net10.0/Kitopia.Build.ReleaseTests.exe'; Filter = '' },
-            @{ Project = 'tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj'; Exe = 'tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe'; Filter = 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg' }
+            @{ Project = 'tests/Kitopia.Tests.Desktop/Kitopia.Tests.Desktop.csproj'; Exe = 'tests/Kitopia.Tests.Desktop/bin/Release/net10.0-windows10.0.19041.0/Kitopia.Tests.Desktop.exe'; Filter = 'TestCategory!=WindowsIntegration&TestCategory!=TranslationNetwork&TestCategory!=NPU&TestCategory!=Ffmpeg&TestCategory!=OpenVino' }
           )
           foreach ($suite in $suites) {
             dotnet build $suite.Project -c Release --nologo

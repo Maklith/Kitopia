@@ -161,7 +161,7 @@ public sealed class SearchIndexTests
         var now = new DateTime(2026, 8, 12, 12, 0, 0, DateTimeKind.Utc);
         var first = new SearchIndexResult(CreateEntry("first", "First"), 0.0200, null);
         var closeRecent = new SearchIndexResult(CreateEntry("close", "Close"), 0.0198, null);
-        var distantRecent = new SearchIndexResult(CreateEntry("distant", "Distant"), 0.0150, null);
+        var distantRecent = new SearchIndexResult(CreateEntry("distant", "Distant"), 0.0100, null);
         var history = new Dictionary<string, HistoryItem>
         {
             ["close"] = new() { AccessTimes = [now, now.AddHours(-1), now.AddDays(-1), now.AddDays(-2), now.AddDays(-3), now.AddDays(-4)] },

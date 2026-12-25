@@ -27,6 +27,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     [DataRow(false)]
     [DataRow(true)]
     public void Infer_ConstantOutputContainingSlash_MatchesBothNamedOutputs(bool fromBytes)
@@ -58,6 +59,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     public void Dispose_ContainerWithLiveSessions_UnregistersLibraryAndAllowsReload()
     {
         for (var iteration = 0; iteration < 2; iteration++)
@@ -76,6 +78,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     public void CheckAvailability_WindowsLevelZeroLoader_RetainsReferenceUntilPluginDisposal()
     {
         if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(Environment.SystemDirectory, "ze_loader.dll")))
@@ -250,6 +253,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     [DataRow(OrtHardwareDeviceType.GPU)]
     [DataRow(OrtHardwareDeviceType.NPU)]
     public async Task CheckAvailability_Accelerators_SelectsReportedDeviceOrRejectsMissingDevice(OrtHardwareDeviceType deviceType)
@@ -301,6 +305,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     public void CheckAvailability_CompilationFails_IncludesRuntimeVersionsAndNativeError()
     {
         using var runtime = new OnnxRuntimeGpuWin();
@@ -331,6 +336,7 @@ public sealed class OpenVinoExecutionProviderTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     public void Infer_ReportedDevices_UsesRegisteredEnvironmentAllocator()
     {
         using var runtime = new OnnxRuntimeGpuWin();

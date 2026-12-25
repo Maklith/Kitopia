@@ -101,26 +101,19 @@ public sealed class LocalizationTests
     [TestMethod]
     public void SearchTypes_AllMembers_HaveTranslationsInEveryLanguage()
     {
-        var originalLanguage = Lang.Current.Language;
-        try
+        var lang = new Lang();
+        foreach (var language in lang.Languages)
         {
-            foreach (var language in Lang.Current.Languages)
+            lang.UseLanguage(language);
+            foreach (var value in Enum.GetValues<FileType>().Cast<Enum>()
+                         .Concat(Enum.GetValues<PluginCore.SearchWindow.InputData.InputType>().Cast<Enum>()))
             {
-                Lang.Current.UseLanguage(language);
-                foreach (var value in Enum.GetValues<FileType>().Cast<Enum>()
-                             .Concat(Enum.GetValues<PluginCore.SearchWindow.InputData.InputType>().Cast<Enum>()))
-                {
-                    var key = value.GetType().GetField(value.ToString())!
-                        .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
-                        .Cast<System.ComponentModel.DescriptionAttribute>().Single().Description;
-                    Assert.IsTrue(Lang.Current.Keys.Contains(key), $"{language}: {value}");
-                    Assert.AreNotEqual(key, Lang.Get(value), $"{language}: {value}");
-                }
+                var key = value.GetType().GetField(value.ToString())!
+                    .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+                    .Cast<System.ComponentModel.DescriptionAttribute>().Single().Description;
+                Assert.IsTrue(lang.Keys.Contains(key), $"{language}: {value}");
+                Assert.AreNotEqual(key, lang[key], $"{language}: {value}");
             }
-        }
-        finally
-        {
-            Lang.Current.UseLanguage(originalLanguage);
         }
     }
 
@@ -457,7 +450,8 @@ public sealed class LocalizationTests
                 CollectionAssert.AreEquivalent(fallback.Keys.ToArray(), dictionary.Keys.ToArray(), file);
                 foreach (var (key, value) in dictionary)
                 {
-                    Assert.IsTrue(Regex.IsMatch(key, @"^lang\.[a-z0-9_]+(?:\.[a-z0-9_]+)+$"), key);
+                    Assert.IsTrue(Regex.IsMatch(key,
+                        @"^lang\.(?:kitopia\.flow\.[a-zA-Z0-9_]+(?:\.[a-z0-9_]+)*|[a-z0-9_]+(?:\.[a-z0-9_]+)+)$"), key);
                     Assert.AreEqual(CompositeFormat.Parse(fallback[key]).MinimumArgumentCount, CompositeFormat.Parse(value).MinimumArgumentCount, key);
                 }
             }
@@ -469,8 +463,13 @@ public sealed class LocalizationTests
                      .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(segment => segment is "bin" or "obj")))
         {
             var source = File.ReadAllText(file);
-            foreach (Match match in Regex.Matches(source, @"\blang\.[a-z0-9_]+(?:\.[a-z0-9_]+)+"))
+            foreach (Match match in Regex.Matches(source, @"\blang\.(?:kitopia\.flow\.[a-zA-Z0-9_]+(?:\.[a-z0-9_]+)*|[a-z0-9_]+(?:\.[a-z0-9_]+)+)"))
+            {
+                if (match.Index + match.Length + 1 < source.Length
+                    && source[match.Index + match.Length] == '.'
+                    && source[match.Index + match.Length + 1] == '"') continue;
                 Assert.IsTrue(keys.Contains(match.Value), $"Missing key {match.Value}: {file}");
+            }
             Assert.IsFalse(Regex.IsMatch(source, @"\{DynamicResource ['\"" ]*Lang\.|Lang\.(?:Get|Format)\(\""[^\"" ]*\p{IsCJKUnifiedIdeographs}"), file);
         }
         foreach (var project in new[] { "plugins/KitopiaEx", "plugins/OnnxRuntime.CPU", "plugins/OnnxRuntime.Gpu.Win", "plugins/OnnxRuntime.OpenVino", "samples/HasDependencyPlugin", "samples/HasDependencyPluginBase" })

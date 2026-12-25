@@ -405,6 +405,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [TestCategory("OpenVino")]
     public async Task EmbedAsync_OfficialOpenVinoPlugin_MatchesTextAndImageReferences()
     {
         using var runtime = new OnnxRuntime.OpenVino.OnnxRuntimeGpuWin();

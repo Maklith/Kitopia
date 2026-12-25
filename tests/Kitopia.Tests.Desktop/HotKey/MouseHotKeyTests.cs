@@ -837,12 +837,12 @@ public sealed class MouseHotKeyTests
             Assert.IsFalse(model.IsEnabled);
             Assert.IsNull(recorder.Modified);
             StringAssert.Contains(control.ScopeDescription, "explorer");
-            StringAssert.Contains(control.ScopeDescription, "已停用");
+            var disabledScope = control.ScopeDescription;
             control.ToggleHotKey.Execute(null);
             Assert.IsTrue(model.IsEnabled);
             Assert.AreNotSame(model, recorder.Modified);
             Assert.AreEqual(model.UUID, recorder.Modified!.UUID);
-            Assert.IsFalse(control.ScopeDescription.Contains("已停用"));
+            Assert.AreNotEqual(disabledScope, control.ScopeDescription);
         }
         finally { ServiceManager.Services = originalServices; }
         return Task.CompletedTask;

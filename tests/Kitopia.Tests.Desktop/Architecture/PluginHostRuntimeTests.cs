@@ -246,9 +246,9 @@ public sealed class PluginHostRuntimeTests
 
         Assert.AreEqual("天", helper.PluginInitial);
         Assert.AreEqual("M", helper.AuthorInitial);
-        Assert.AreEqual("公开", helper.PublicationStatusText);
-        Assert.AreEqual("v1.0.0 · 8月28日", helper.VersionAndDateText);
-        Assert.AreEqual("6 下载", helper.DownloadCountText);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(helper.PublicationStatusText));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(helper.VersionAndDateText));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(helper.DownloadCountText));
         CollectionAssert.AreEqual(new[] { "Windows x64" }, (System.Collections.ICollection)helper.DisplayPlatforms);
     }
 
@@ -258,9 +258,10 @@ public sealed class PluginHostRuntimeTests
         var vm = new Kitopia.Desktop.Features.ViewModel.Pages.MarketPageViewModel();
         var currentRid = PluginNetworkService.GetCurrentRuntimeIdentifier();
         Assert.AreEqual(11, vm.PlatformOptions.Count);
-        Assert.AreEqual("全部平台", vm.PlatformOptions[0].Label);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PlatformOptions[0].Label));
         Assert.AreEqual("", vm.PlatformOptions[0].Value);
-        Assert.AreEqual($"当前设备 ({PluginInfoUiHelper.FormatPlatformName(currentRid)})", vm.PlatformOptions[1].Label);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PlatformOptions[1].Label));
+        StringAssert.Contains(vm.PlatformOptions[1].Label, PluginInfoUiHelper.FormatPlatformName(currentRid));
         Assert.AreEqual(currentRid, vm.PlatformOptions[1].Value);
         Assert.AreEqual("windows", vm.PlatformOptions[2].Value);
         Assert.AreEqual("osx", vm.PlatformOptions[3].Value);

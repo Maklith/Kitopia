@@ -333,7 +333,7 @@ public sealed class ConfigMangerServiceTests
             Assert.AreEqual(42, config.Value);
             Assert.AreEqual(backup, File.ReadAllText(path));
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Warning
-                && request.Text.Contains("备份")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
         }
         finally
         {
@@ -361,7 +361,7 @@ public sealed class ConfigMangerServiceTests
             Assert.AreEqual(7, config.Value);
             Assert.IsTrue(File.Exists(path));
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Warning
-                && request.Text.Contains("默认配置")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
         }
         finally
         {
@@ -387,7 +387,7 @@ public sealed class ConfigMangerServiceTests
                 useDefaultsOnInvalidJson: true, notifyWhenMissing: false);
             Assert.AreEqual(7, config.Value);
             Assert.IsTrue(File.Exists(path));
-            Assert.IsFalse(toast.Requests.Any(request => request.Text.Contains("默认配置")));
+            Assert.IsFalse(toast.Requests.Any(request => request.Text.Contains(key, StringComparison.Ordinal)));
         }
         finally
         {
@@ -455,7 +455,7 @@ public sealed class ConfigMangerServiceTests
             Assert.AreEqual("broken", File.ReadAllText(path));
             Assert.AreEqual(invalidBackup, File.ReadAllText(path + ".bak"));
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains("备份")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
         }
         finally
         {
@@ -484,7 +484,7 @@ public sealed class ConfigMangerServiceTests
             var config = (SampleConfig)ConfigManger.LoadConfig(key, new SampleConfig());
             Assert.AreEqual(42, config.Value);
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains("备份")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
             Assert.AreEqual(invalidBackup, File.ReadAllText(path + ".bak"));
         }
         finally
@@ -512,7 +512,7 @@ public sealed class ConfigMangerServiceTests
         {
             Assert.Throws<JsonException>(() => ConfigManger.LoadConfig(key, new SampleConfig()));
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains("备份")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
         }
         finally
         {
@@ -541,7 +541,7 @@ public sealed class ConfigMangerServiceTests
             Assert.ThrowsExactly<InvalidOperationException>(() => ConfigManger.Save(key));
             Assert.AreEqual(0, notifications);
             Assert.IsTrue(toast.Requests.Any(request => request.NotificationType == NotificationType.Error
-                && request.Text.Contains("保存")));
+                && request.Text.Contains(key, StringComparison.Ordinal) && request.Text.Length > key.Length + 1));
         }
         finally
         {

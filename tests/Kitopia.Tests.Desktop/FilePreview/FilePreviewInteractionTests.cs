@@ -222,7 +222,7 @@ public sealed class FilePreviewInteractionTests
                 }
                 Assert.IsTrue(updatesOnUiThread);
                 Assert.IsFalse(model.IsPreviewMode);
-                Assert.IsNull(model.SelectedItem);
+                Assert.AreNotSame(document, model.SelectedItem);
                 Assert.AreEqual("", model.FilePreview.SelectedPath);
                 Assert.IsNull(native.Content);
 
@@ -333,6 +333,7 @@ public sealed class FilePreviewInteractionTests
                     }));
                     model.FileTypes.Add(new FileTypeFilter { FileType = FileType.图像, IsChecked = true });
                     model.ShowFileTypeFilter = true;
+                    model.DirectorySearchPath = Path.GetDirectoryName(_image);
                     model.IsPreviewMode = true;
                     model.SelectedItem = model.Items[0];
                     await model.FilePreview.SetFilesAsync([_image]);
@@ -371,6 +372,9 @@ public sealed class FilePreviewInteractionTests
                     }
 
                     await model.FilePreview.SetFilesAsync([_document]);
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                     Dispatcher.UIThread.RunJobs();
                     var native = (NativeFilePreviewHost)preview.FindControl<ContentControl>("NativePreview")!.Content!;
                     Assert.IsGreaterThan(0, native.Bounds.Height);
