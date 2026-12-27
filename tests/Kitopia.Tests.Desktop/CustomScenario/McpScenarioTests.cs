@@ -51,6 +51,8 @@ public sealed class McpScenarioTests
         var details = JsonSerializer.Serialize(catalog.Describe(["builtin:Condition"]));
         StringAssert.Contains(details, "i1");
         StringAssert.Contains(details, "flow");
+        Assert.IsFalse(details.Contains("\"contractVersion\""));
+        Assert.IsFalse(details.Contains("\"since\""));
     }
 
     [TestMethod]

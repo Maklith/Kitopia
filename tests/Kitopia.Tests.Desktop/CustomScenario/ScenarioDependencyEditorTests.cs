@@ -35,22 +35,32 @@ public sealed class ScenarioDependencyEditorTests
                     PluginBaseInfo = new PluginBaseInfo { NameSign = "dependencyfixture", Version = "1.2.0" }
                 };
                 var sign = plugin.ToPlgString();
-                var method = new ScenarioMethod(ScenarioMethodType.PluginMethod) { PluginInfo = plugin };
+                var method = new ScenarioMethod(ScenarioMethodType.PluginMethod)
+                {
+                    PluginInfo = plugin, MethodId = "fixture.read"
+                };
                 var first = new ScenarioMethodNode { ScenarioMethod = method };
                 var second = new ScenarioMethodNode { ScenarioMethod = method };
                 scenario.Nodes.Add(first);
-                Assert.AreEqual("[1.2.0,2.0.0-0)", editor.Dependencies[sign]);
+                Assert.AreEqual("[0.0.0-0,)", editor.Dependencies[sign]);
+                Assert.IsTrue(PluginDependencyService.VersionInRange("3.0.0", editor.Dependencies[sign]));
                 scenario.Dependencies[sign] = "[1.1.0,3.0.0)";
                 scenario.AutoDependencyNames.Add(sign);
                 scenario.Dependencies["manual"] = "[2.0.0,)";
                 editor.Load(scenario);
-                Assert.AreEqual("[1.2.0,2.0.0-0)", editor.Dependencies[sign]);
-                Assert.IsFalse(editor.Dependencies.ContainsKey("manual"));
+                var range = editor.Dependencies[sign];
+                Assert.IsTrue(PluginDependencyService.VersionInRange("1.1.0", range));
+                Assert.AreEqual("[0.0.0-0,)", range, "A previous automatic range is not a manual constraint.");
+                Assert.IsTrue(PluginDependencyService.VersionInRange("1.0.0", range));
+                Assert.IsTrue(PluginDependencyService.VersionInRange("2.0.0-rc.1", range));
+                Assert.IsTrue(PluginDependencyService.VersionInRange("3.0.0", range));
+                Assert.AreEqual("[2.0.0,)", editor.Dependencies["manual"]);
                 scenario.Nodes.Add(second);
                 editor.DelNodeCommand.Execute(first);
-                Assert.AreEqual("[1.2.0,2.0.0-0)", editor.Dependencies[sign]);
+                Assert.AreEqual(range, editor.Dependencies[sign]);
                 editor.DelNodeCommand.Execute(second);
-                Assert.AreEqual("Kitopia", editor.Dependencies.Single().Key);
+                Assert.IsFalse(editor.Dependencies.ContainsKey(sign));
+                Assert.IsFalse(editor.Dependencies.ContainsKey("Kitopia"));
                 Assert.AreEqual("[1.1.0,3.0.0)", scenario.Dependencies[sign]);
                 Assert.AreEqual("[2.0.0,)", scenario.Dependencies["manual"]);
                 editor.IsPreview = true;
@@ -89,8 +99,9 @@ public sealed class ScenarioDependencyEditorTests
                 Assert.IsTrue(editor.IsModified);
                 Assert.AreEqual(2, list.ItemCount);
                 var labels = list.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToArray();
+                Assert.Contains("v3", labels);
                 Assert.Contains("dependencyfixture", labels);
-                Assert.Contains("[1.2.0,2.0.0-0)", labels);
+                Assert.Contains("[0.0.0-0,)", labels);
                 Assert.IsFalse(list.GetVisualParent()!.GetVisualDescendants().Any(control => control is TextBox or Button));
                 editor.InputValues.Add("input", new CustomScenarioValue(typeof(Uri), null!));
                 scenario.Values.Remove("stored");
@@ -142,8 +153,9 @@ public sealed class ScenarioDependencyEditorTests
                 original["Kitopia"] = "[0.0.0-0,)";
                 original["manual"] = "[2.0.0,)";
                 names.Add("Kitopia");
-                var range = editor.Dependencies.Single().Value;
-                Assert.AreNotEqual(original["Kitopia"], range);
+                var range = editor.Dependencies["Kitopia"];
+                Assert.AreEqual(original["Kitopia"], range);
+                Assert.AreEqual(original["manual"], editor.Dependencies["manual"]);
                 var invalid = new ScenarioMethodNode
                 {
                     ScenarioMethod = new ScenarioMethod(ScenarioMethodType.PluginMethod)
@@ -162,7 +174,7 @@ public sealed class ScenarioDependencyEditorTests
                 scenario.Nodes.Add(invalid);
                 editor.Connect(((ScenarioMethodNode)scenario.Nodes[0]).Output[0], invalid.Input[0], false);
                 Assert.HasCount(1, scenario.Connections);
-                Assert.HasCount(2, editor.Dependencies);
+                Assert.HasCount(4, editor.Dependencies);
                 editor.SaveCustomScenarioCommand.Execute(null);
                 Assert.IsFalse(File.Exists(path));
                 Assert.Contains(invalid, scenario.Nodes);
@@ -173,13 +185,18 @@ public sealed class ScenarioDependencyEditorTests
                 Assert.AreEqual("[0.0.0-0,)", original["Kitopia"]);
                 Assert.AreEqual("[2.0.0,)", original["manual"]);
                 editor.DelNodeCommand.Execute(invalid);
+                // A missing explicit requirement must still block a desktop save, just as in MCP.
+                editor.SaveCustomScenarioCommand.Execute(null);
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsFalse(File.Exists(path));
+                original.Remove("manual");
                 editor.SaveCustomScenarioCommand.Execute(null);
                 Assert.IsFalse(editor.IsModified);
-                using var saved = JsonSerializer.Deserialize<ScenarioModel>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
+                using var saved = CustomScenarioManger.ReadGraph(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(path))!.AsObject());
                 Assert.AreEqual(range, scenario.Dependencies.Single().Value);
                 Assert.AreEqual(range, saved.Dependencies["Kitopia"]);
                 Assert.HasCount(1, saved.Dependencies);
-                Assert.AreEqual("Kitopia", saved.AutoDependencyNames.Single());
+                Assert.IsEmpty(saved.AutoDependencyNames);
                 editor.IsPreview = true;
                 editor.Load(saved);
                 Assert.AreEqual(range, editor.Dependencies["Kitopia"]);

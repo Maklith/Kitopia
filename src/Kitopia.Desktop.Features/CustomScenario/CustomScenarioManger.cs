@@ -227,7 +227,7 @@ public class CustomScenarioManger
         {
             UnregisterAction(previous.Uuid);
             UnregisterExternalTriggers(previous.Uuid);
-            previous.UnRegisterHotKey();
+            if (!previous.IsOffline) previous.UnRegisterHotKey();
             previous.Dispose();
             CustomScenarios.Remove(previous);
         }
@@ -340,7 +340,7 @@ public class CustomScenarioManger
         foreach (var registration in ActionRegistrations.Values) registration.Token.Dispose();
         ActionRegistrations.Clear();
         foreach (var customScenario in CustomScenarios) {
-            customScenario.UnRegisterHotKey();
+            if (!customScenario.IsOffline) customScenario.UnRegisterHotKey();
             await customScenario.DisposeAsync();
         }
 
@@ -362,6 +362,13 @@ public class CustomScenarioManger
         {
             graph = root.Deserialize<CustomScenario>(ConfigManger.DefaultOptions) ?? throw new JsonException();
             if (graph.AutoDependencyNames is null) throw new JsonException(nameof(graph.AutoDependencyNames));
+            if (root["FormatVersion"]?.GetValue<int>() is 2 or ScenarioDependencies.CurrentFormat)
+            {
+                graph.Dependencies.Remove("Kitopia");
+                if (root["LegacyProductVersion"] is { } legacy) graph.Dependencies["Kitopia"] = legacy.GetValue<string>();
+                graph.CreatedWith = root["CreatedWith"]?.Deserialize<ScenarioOrigin>();
+                ScenarioDependencies.RestoreExplicitRanges(graph, root);
+            }
             graph.OnDeserialized();
             graph.IsRunning = false;
             foreach (var node in graph.Nodes) node.ConnectorInit();
@@ -391,6 +398,7 @@ public class CustomScenarioManger
 
     internal static void RegisterImported(CustomScenario graph)
     {
+        if (graph.IsOffline) throw new InvalidOperationException(graph.InitError);
         try
         {
             graph.InitHotKey();
@@ -408,13 +416,15 @@ public class CustomScenarioManger
         var uuid = Path.GetFileNameWithoutExtension(fileInfo.Name);
         if (CustomScenarios.Any(e => e.Uuid == uuid)) return;
         var name = uuid;
+        JsonObject? root = null;
         try
         {
-            var root = JsonNode.Parse(File.ReadAllText(fileInfo.FullName),
+            root = JsonNode.Parse(File.ReadAllText(fileInfo.FullName),
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
                 ?? throw new JsonException();
             name = root["Name"]?.GetValue<string>() ?? uuid;
             var graph = ReadGraph(root);
+            graph.RestoreLocalState();
             if (graph.VerifyGraph()) graph.InitHotKey();
             ReplaceScenarioInstance(graph);
         }
@@ -426,6 +436,22 @@ public class CustomScenarioManger
                 "lang.kitopia.messages.unable_to_load_scenario_file_value_the_file_may_be_corrupted", fileInfo.FullName) +
                 Environment.NewLine + error.Message;
             var failed = new CustomScenario { Name = name, Uuid = uuid, HasInit = false, InitError = message, IsActive = false };
+            // A corrupt or unsupported document remains a non-editable failure.
+            if (root != null && result != null && CanEditOffline(result))
+            {
+                try
+                {
+                    if (root["Uuid"]?.GetValue<string>() != uuid) throw new JsonException("Uuid");
+                    _ = new OfflineScenarioGraph(root);
+                    failed.Description = root["Description"]?.GetValue<string>() ?? "";
+                    failed.RestoreLocalState();
+                    failed.OfflineDocument = root;
+                }
+                catch (Exception invalid) when (invalid is JsonException or FormatException or InvalidOperationException or ArgumentException)
+                {
+                    Logger.Warning(invalid, "情景文件 {Path} 无法安全编辑", fileInfo.FullName);
+                }
+            }
             CustomScenarios.Add(failed);
             var actions = new List<NotificationAction>();
             if (result?.CanRepair == true)
@@ -439,7 +465,9 @@ public class CustomScenarioManger
                         if (!CustomScenarios.Contains(failed)) return;
                         try
                         {
-                            await result.RepairAsync();
+                            // The notification can outlive an offline edit or a plugin change.
+                            var current = failed.OfflineDocument is { } document ? ScenarioDependencies.Inspect(document) : result;
+                            if (!current.IsCompatible && !await current.RepairAsync()) return;
                             await Dispatcher.UIThread.InvokeAsync(() => Reload(failed));
                         }
                         catch (Exception exception)
@@ -463,8 +491,64 @@ public class CustomScenarioManger
         }
     }
 
+    internal static bool CanEditOffline(ScenarioCompatibility result) => !result.IsCompatible &&
+        result.Issues.All(issue => issue.Code is "MISSING" or "DISABLED" or "INCOMPATIBLE" or "INCOMPLETE" or
+            "NODE_MISSING" or "BINDING_FAILED" or "HOST_INCOMPATIBLE" or "STALE_PLUGIN");
+
+    // Only the explicit offline choice after verified download and failed strict preflight uses this path.
+    internal static CustomScenario ImportOfflineDraft(JsonObject root, ScenarioCompatibility compatibility,
+        CancellationToken cancellationToken = default)
+    {
+        if (!CanEditOffline(compatibility)) throw new ScenarioCompatibilityException(compatibility);
+        cancellationToken.ThrowIfCancellationRequested();
+        var document = root.DeepClone().AsObject();
+        var uuid = ScenarioMarketService.PrepareImport(document);
+        document.Remove("LastRun");
+        document.Remove("RunHotKey");
+        document.Remove("StopHotKey");
+        document.Remove("IsRunning");
+        _ = new OfflineScenarioGraph(document);
+        var scenario = new CustomScenario
+        {
+            Uuid = uuid, Name = document["Name"]!.GetValue<string>(), Description = document["Description"]?.GetValue<string>() ?? "",
+            HasInit = false, IsActive = false, InitError = compatibility.Message, OfflineDocument = document
+        };
+        try
+        {
+            var json = JsonSerializer.SerializeToUtf8Bytes(document, ConfigManger.DefaultOptions);
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
+            WriteDefinition(scenario, json);
+            CustomScenarios.Add(scenario);
+            return scenario;
+        }
+        catch
+        {
+            scenario.Dispose();
+            throw;
+        }
+    }
+
+    internal static void SaveOffline(CustomScenario scenario, JsonObject original, OfflineScenarioGraph draft)
+    {
+        if (!ReferenceEquals(scenario.OfflineDocument, original) || !CustomScenarios.Contains(scenario))
+            throw new IOException(Lang.Get("lang.kitopia.scenarios.file_changed"));
+        var root = draft.Root;
+        var name = root["Name"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(name)) throw new JsonException(Lang.Get("lang.kitopia.enter_a_scenario_name"));
+        if (root["Uuid"]?.GetValue<string>() != scenario.Uuid) throw new JsonException("Uuid");
+        var committed = root.DeepClone().AsObject();
+        // Preserve the original wire format and opaque values until a strict load can migrate them.
+        WriteDefinition(scenario, JsonSerializer.SerializeToUtf8Bytes(committed, ConfigManger.DefaultOptions), original);
+        scenario.OfflineDocument = committed;
+        scenario.Name = name;
+        scenario.Description = committed["Description"]?.GetValue<string>() ?? "";
+    }
+
     public static bool Save(CustomScenario scenario)
     {
+        if (scenario.IsOffline || !scenario.HasInit && scenario.Nodes.Count == 0 ||
+            CustomScenarios.Any(item => item.IsOffline && item.Uuid == scenario.Uuid)) return false;
         if (string.IsNullOrWhiteSpace(scenario.Name))
         {
             ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
@@ -478,15 +562,10 @@ public class CustomScenarioManger
                 (ScenarioExternalTrigger.IsReserved(trigger) &&
                  !ScenarioExternalTrigger.TryParse(trigger, out _)))) return false;
 
-        string? temporaryPath = null;
         var persisted = false;
         try
         {
-            var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
-            temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            var json = ScenarioDependencies.Serialize(scenario);
-            File.WriteAllBytes(temporaryPath, json);
-            File.Move(temporaryPath, path, true);
+            WriteDefinition(scenario, ScenarioDependencies.Serialize(scenario));
             persisted = true;
             if (!scenario.HasInit) scenario.VerifyGraph();
             var wasRegistered = CustomScenarios.Contains(scenario);
@@ -552,6 +631,24 @@ public class CustomScenarioManger
                 Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.Message), NotificationSeverity.Error);
             return false;
         }
+    }
+
+    private static void WriteDefinition(CustomScenario scenario, byte[] json, JsonObject? original = null)
+    {
+        var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temporaryPath, json);
+            if (original != null)
+            {
+                var current = JsonNode.Parse(File.ReadAllText(path),
+                    documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
+                if (!JsonNode.DeepEquals(original, current)) throw new IOException(Lang.Get("lang.kitopia.scenarios.file_changed"));
+            }
+            else if (!scenario.IsOffline) scenario.PersistLocalState();
+            File.Move(temporaryPath, path, overwrite: original != null || !scenario.IsOffline);
+        }
         finally
         {
             if (File.Exists(temporaryPath))
@@ -569,6 +666,7 @@ public class CustomScenarioManger
         // A delayed confirmation must not delete a replacement with the same UUID.
         if (!CustomScenarios.Contains(scenario)) return;
         File.Delete(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
+        scenario.DeleteLocalState();
         UnregisterScenario(scenario);
         await scenario.DisposeAsync();
     }
@@ -577,7 +675,7 @@ public class CustomScenarioManger
     {
         UnregisterAction(scenario.Uuid);
         UnregisterExternalTriggers(scenario.Uuid);
-        scenario.UnRegisterHotKey();
+        if (!scenario.IsOffline) scenario.UnRegisterHotKey();
         CustomScenarios.Remove(scenario);
         ConfigManger.Save();
     }
@@ -590,7 +688,7 @@ public class CustomScenarioManger
     public static async Task UnloadWhichUseThePluginAsync(string plugStr)
     {
         for (var i = CustomScenarios.Count - 1; i >= 0; i--)
-            if (CustomScenarios[i].IsUseThePlugin(plugStr))
+            if (!CustomScenarios[i].IsOffline && CustomScenarios[i].IsUseThePlugin(plugStr))
             {
                 var customScenario = CustomScenarios[i];
                 UnregisterAction(customScenario.Uuid);
@@ -603,7 +701,8 @@ public class CustomScenarioManger
 
     public static void Reload(CustomScenario scenario)
     {
-        if (!CustomScenarios.Contains(scenario)) return;
+        if (!CustomScenarios.Contains(scenario) || scenario.IsOffline &&
+            ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(scenario) == true) return;
         UnregisterScenario(scenario);
         scenario.Dispose();
         var configF = new FileInfo(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));

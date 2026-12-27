@@ -4,6 +4,8 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 
 public sealed class PluginManifest
 {
+    public int ManifestVersion { get; init; } = 1;
+    public string? SdkVersion { get; init; }
     public required string Name { get; init; }
     public required string NameSign { get; init; }
     public required string Version { get; init; }
@@ -17,6 +19,8 @@ public sealed class PluginManifest
 
     public PluginBaseInfo ToPluginBaseInfo() => new()
     {
+        ManifestVersion = ManifestVersion,
+        SdkVersion = SdkVersion,
         Name = Name,
         NameSign = NameSign,
         Version = Version,

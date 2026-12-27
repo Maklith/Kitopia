@@ -1,4 +1,3 @@
-using Avalonia.Controls.Notifications;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Irihi.Avalonia.Shared.Contracts;
@@ -54,7 +53,7 @@ public partial class PluginDetailViewModel : ObservableObject, IDialogContext
     [RelayCommand]
     private async Task InstallVersion(VersionDetail? versionDetail)
     {
-        if (versionDetail is null || PluginInfo is null || !versionDetail.CanDownloadOnCurrentPlatform) return;
+        if (versionDetail is null || PluginInfo is null || !versionDetail.CanInstallOnCurrentPlatform) return;
         var version = versionDetail.Version;
         if (string.IsNullOrWhiteSpace(version)) return;
 

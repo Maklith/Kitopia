@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(BaselineProject)' == ''">
+        <Version>1.7.0-rc.1</Version>
+        <AssemblyName>Fixture.Entry</AssemblyName>
+        <DefineConstants>$(DefineConstants);$(InvalidScenario)</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(BaselineProject)' == '' and '$(FixtureSdk)' == ''">
+        <ProjectReference Include="../../../src/Kitopia.Desktop.PluginSdk/Kitopia.Desktop.PluginSdk.csproj" />
+    </ItemGroup>
+    <Import Project="../../../src/Kitopia.Desktop.PluginSdk/build/PluginCore.targets"
+            Condition="'$(BaselineProject)' == '' and '$(FixtureSdk)' == ''" />
+    <ItemGroup>
+        <Compile Remove="ScenarioNodes.cs" Condition="'$(BaselineProject)' != ''" />
+        <ProjectReference Include="$(BaselineProject)" Condition="'$(BaselineProject)' != ''" />
+        <PackageReference Include="PluginCore" Version="$(FixtureSdk)" Condition="'$(FixtureSdk)' != ''" ExcludeAssets="runtime;native" />
+    </ItemGroup>
+</Project>

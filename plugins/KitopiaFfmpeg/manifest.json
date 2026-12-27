@@ -1,14 +1,9 @@
 {
   "Name": "Kitopia FFmpeg",
   "NameSign": "kitopiaffmpeg",
-  "Version": "1.0.1",
   "Description": "FFmpeg LGPL 媒体库和工具",
-  "Main": "KitopiaFfmpeg.dll",
   "SupportedPlatforms": [
     "win-x64",
     "win-arm64"
-  ],
-  "Dependencies": {
-    "Kitopia": "[1.5.0,2.0.0)"
-  }
+  ]
 }

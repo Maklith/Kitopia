@@ -32,6 +32,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <RuntimeHostConfigurationOption Include="Kitopia.IsolatedTestData" Value="true" />
         <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     </ItemGroup>
 
@@ -51,6 +52,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <None Update="Fixtures/Scenario-1.9.0.json" CopyToOutputDirectory="PreserveNewest" />
         <Compile Remove="Fixtures/**/*.cs" />
         <ProjectReference Include="Fixtures/PluginLifecycle/PluginLifecycle.csproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="Fixtures/PluginUnload/PluginUnload.csproj" ReferenceOutputAssembly="false" />

@@ -1,0 +1,345 @@
+{
+  "$id": "1",
+  "SchedulesEnabled": true,
+  "Dependencies": {
+    "$id": "2",
+    "Kitopia": "[1.9.0,2.0.0-0)"
+  },
+  "AutoDependencyNames": {
+    "$id": "3",
+    "$values": [
+      "Kitopia"
+    ]
+  },
+  "Uuid": "b3801002-9765-464f-8e47-7eb0c2e6b120",
+  "ActionSurfaces": 17,
+  "AutoCreatedInputNames": {
+    "$id": "4",
+    "$values": []
+  },
+  "Nodes": {
+    "$id": "5",
+    "$values": [
+      {
+        "$id": "6",
+        "$type": "ScenarioMethodNode",
+        "ScenarioMethod": {
+          "$id": "1",
+          "IsFromPlugin": false,
+          "Type": 11,
+          "ValueName": null,
+          "PluginInfo": null,
+          "Attribute": null,
+          "MethodAbsolutelyName": "Default",
+          "MethodTitle": "Default",
+          "DescriptionKey": null,
+          "_methodAbsolutelyName": null
+        },
+        "Input": {
+          "$id": "7",
+          "$values": []
+        },
+        "Output": {
+          "$id": "8",
+          "$values": [
+            {
+              "$id": "9",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "ShowType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.start",
+              "Source": {
+                "$ref": "6"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 1,
+              "IsActive": false
+            }
+          ]
+        },
+        "PinPreview": false,
+        "ShowAdvanced": false,
+        "Location": "0, 0",
+        "Title": "lang.kitopia.nodes.start",
+        "IsActive": false
+      },
+      {
+        "$id": "10",
+        "$type": "ScenarioMethodNode",
+        "ScenarioMethod": {
+          "$id": "1",
+          "IsFromPlugin": false,
+          "Type": 11,
+          "ValueName": null,
+          "PluginInfo": null,
+          "Attribute": null,
+          "MethodAbsolutelyName": "Default",
+          "MethodTitle": "Default",
+          "DescriptionKey": null,
+          "_methodAbsolutelyName": null
+        },
+        "Input": {
+          "$id": "11",
+          "$values": []
+        },
+        "Output": {
+          "$id": "12",
+          "$values": [
+            {
+              "$id": "13",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "ShowType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.start",
+              "Source": {
+                "$ref": "10"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 1,
+              "IsActive": false
+            }
+          ]
+        },
+        "PinPreview": false,
+        "ShowAdvanced": false,
+        "Location": "0, 230",
+        "Title": "lang.kitopia.nodes.repeat",
+        "IsActive": false
+      },
+      {
+        "$id": "14",
+        "$type": "ScenarioMethodNode",
+        "ScenarioMethod": {
+          "$id": "1",
+          "IsFromPlugin": false,
+          "Type": 0,
+          "ValueName": null,
+          "PluginInfo": null,
+          "MethodId": "host.search-apps",
+          "Attribute": {
+            "Name": "lang.kitopia.nodes.host.search_apps",
+            "Id": "host.search-apps",
+            "ParameterName": {
+              "$id": "1",
+              "query": "lang.kitopia.nodes.host.query",
+              "limit": "lang.kitopia.nodes.host.limit",
+              "Keys": "lang.kitopia.nodes.host.keys",
+              "Names": "lang.kitopia.nodes.host.names"
+            }
+          },
+          "MethodAbsolutelyName": "host.search-apps",
+          "MethodTitle": "lang.kitopia.nodes.host.search_apps",
+          "DescriptionKey": null,
+          "_methodAbsolutelyName": null
+        },
+        "Input": {
+          "$id": "15",
+          "$values": [
+            {
+              "$id": "16",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "ShowType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.stream_input",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 0,
+              "IsActive": false
+            },
+            {
+              "$id": "17",
+              "InputObject": {
+                "IsSelf": true,
+                "SerializeType": "System System.String",
+                "ShowType": "System System.String",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.nodes.host.query",
+              "BindingName": "query",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 0,
+              "IsActive": false
+            },
+            {
+              "$id": "18",
+              "InputObject": {
+                "IsSelf": true,
+                "SerializeType": "System System.Int32",
+                "ShowType": "System System.Int32",
+                "Value": "20"
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.nodes.host.limit",
+              "BindingName": "limit",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 0,
+              "IsActive": false
+            }
+          ]
+        },
+        "Output": {
+          "$id": "19",
+          "$values": [
+            {
+              "$id": "20",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "ShowType": "System PluginCore.CustomScenario.NodeConnectorClass",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 0,
+              "AutoUnboxPropertyName": "",
+              "Title": "lang.kitopia.stream_output",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 1,
+              "IsActive": false
+            },
+            {
+              "$id": "21",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System System.Collections.Generic.IReadOnlyList\u00601[System System.String]",
+                "ShowType": "System System.Collections.Generic.IReadOnlyList\u00601[System System.String]",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 1,
+              "AutoUnboxPropertyName": "Keys",
+              "Title": "lang.kitopia.nodes.host.keys",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 1,
+              "IsActive": false
+            },
+            {
+              "$id": "22",
+              "InputObject": {
+                "IsSelf": false,
+                "SerializeType": "System System.Collections.Generic.IReadOnlyList\u00601[System System.String]",
+                "ShowType": "System System.Collections.Generic.IReadOnlyList\u00601[System System.String]",
+                "Value": null
+              },
+              "OnlySelfInput": false,
+              "AutoUnboxIndex": 1,
+              "AutoUnboxPropertyName": "Names",
+              "Title": "lang.kitopia.nodes.host.names",
+              "Source": {
+                "$ref": "14"
+              },
+              "IsPluginInputConnector": false,
+              "Anchor": "0, 0",
+              "IsConnected": false,
+              "IsNotUsed": false,
+              "ConnectorType": 1,
+              "IsActive": false
+            }
+          ]
+        },
+        "PinPreview": false,
+        "ShowAdvanced": false,
+        "Location": "0, 0",
+        "Title": "lang.kitopia.nodes.host.search_apps",
+        "IsActive": false
+      }
+    ]
+  },
+  "Connections": {
+    "$id": "23",
+    "$values": []
+  },
+  "TempValue": {
+    "$id": "24"
+  },
+  "AutoTriggers": {
+    "$id": "25",
+    "$values": []
+  },
+  "Description": "",
+  "Tags": {
+    "$id": "26",
+    "$values": []
+  },
+  "IsRunning": false,
+  "LastRun": "0001-01-01T00:00:00",
+  "Name": "Compatibility 1.9.0",
+  "ExecutionManual": true,
+  "HasInit": true,
+  "InitError": null,
+  "InputValue": {
+    "$id": "27"
+  },
+  "IsHaveInputValue": false,
+  "Keys": {
+    "$id": "28",
+    "$values": []
+  },
+  "RunHotKey": null,
+  "StopHotKey": null,
+  "TickIntervalSecond": 5,
+  "Values": {
+    "$id": "29"
+  },
+  "InitHotKeyUiCommandCommand": {
+    "$id": "30"
+  },
+  "IsActive": false
+}

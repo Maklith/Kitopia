@@ -90,9 +90,15 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
-    public IReadOnlyDictionary<string, string> Dependencies => IsPreview
-        ? ScenarioDependencies.Resolve(Graph)
-        : ScenarioDependencies.Collect(Graph, InputValues.Values);
+    public IReadOnlyDictionary<string, string> Dependencies
+    {
+        get
+        {
+            var items = ScenarioDependencies.Resolve(Graph, IsPreview ? null : InputValues.Values);
+            items[Lang.Get("lang.kitopia.scenarios.format_label")] = $"v{ScenarioDependencies.CurrentFormat}";
+            return items;
+        }
+    }
     public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
     public ObservableCollection<ExternalTriggerRuleViewModel> ExternalTriggers { get; } = [];
     private bool _savingSchedules;
@@ -314,25 +320,45 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private bool PrepareManualRun()
     {
-        if (!CanEdit || !CanRunManually || Scenario.IsRunning || !SaveScenario()) return false;
-        IsModified = false;
-        OnPropertyChanged(nameof(IsSaveInLocal));
-        return true;
+        if (!CanEdit || !CanRunManually || Scenario.IsOffline || Scenario.IsRunning || Graph.IsRunning) return false;
+        if (!IsSaveInLocal || Graph != Scenario)
+        {
+            Graph.Name = Scenario.Name;
+            Graph.TickIntervalSecond = Scenario.TickIntervalSecond;
+            Graph.InputValue = CopyInputValues(InputValues);
+            Graph.IsHaveInputValue = InputValues.Count != 0;
+            Graph.AutoCreatedInputNames.Clear();
+            Graph.AutoCreatedInputNames.UnionWith(_autoCreatedInputNames);
+        }
+        if (Graph.VerifyGraph()) return true;
+        _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+            Lang.Get("lang.kitopia.scenarios"), Graph.InitError!, NotificationSeverity.Warning);
+        return false;
+    }
+
+    private async Task RunEditorGraphAsync(ScenarioModel graph, CancellationToken token,
+        Func<IReadOnlyDictionary<string, object?>, Task>? run = null)
+    {
+        // Drafts use exactly the registered action's input collection and cleanup, but are never
+        // visible to hotkeys, triggers, MCP or other graphs. A saved action must still be current.
+        var draft = graph != Scenario || !IsSaveInLocal;
+        var registry = draft ? new ActionRegistry(ServiceManager.Services) : ServiceManager.Services.GetRequiredService<ActionRegistry>();
+        using var registration = draft ? registry.Register(graph) : null;
+        await registry.RunScenarioManuallyAsync(graph, token, run);
     }
 
     [RelayCommand(CanExecute = nameof(CanRunManually))]
     private async Task VerifyNode(CancellationToken cancellationToken)
     {
         if (!PrepareManualRun()) return;
-        await ServiceManager.Services.GetRequiredService<ActionRegistry>()
-            .RunScenarioManuallyAsync(Scenario, cancellationToken);
+        await RunEditorGraphAsync(Graph, cancellationToken);
     }
 
     [RelayCommand(CanExecute = nameof(CanRunManually))]
     private async Task StartDebug(CancellationToken cancellationToken)
     {
         if (VerifyNodeCommand.IsRunning || !PrepareManualRun()) return;
-        var scenario = Scenario;
+        var scenario = Graph;
         var session = new ScenarioDebugger(async () =>
             await Dispatcher.UIThread.InvokeAsync(() => { DebugNode = null; }));
         if (!scenario.Nodes.Any(node => node.HasBreakpoint && !node.BreakpointDisabled)) session.Pause();
@@ -344,8 +370,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
         Task? run = null;
         try
         {
-            await ServiceManager.Services.GetRequiredService<ActionRegistry>().RunScenarioManuallyAsync(
-                scenario, cancellationToken, inputs => run = session.RunAsync(scenario, inputs, cancellationToken));
+            await RunEditorGraphAsync(scenario, cancellationToken,
+                inputs => run = session.RunAsync(scenario, inputs, cancellationToken));
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -398,7 +424,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private void StopCustomScenario()
     {
         if (IsDebugging) StartDebugCommand.Cancel();
-        else Scenario.Stop();
+        else Graph.Stop();
     }
 
     [RelayCommand]
@@ -727,7 +753,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private bool SaveScenario(bool cleanUnused = false)
     {
-        if (IsPreview) return false;
+        if (IsPreview || Graph.IsRunning || IsDebugging || VerifyNodeCommand.IsRunning) return false;
         foreach (var rule in Schedules) rule.Refresh();
         foreach (var rule in ExternalTriggers) rule.Refresh();
         var needsInputs = SchedulesEnabled && Schedules.Count > 0 && InputValues.Count > 0;
@@ -762,7 +788,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             Scenario.SchedulesEnabled = Schedules.Count == 0 || SchedulesEnabled;
             if (changed)
             {
-                // Keep the live trigger list untouched while editing. Runtime autosaves use the committed snapshot.
+                // Only an explicit save commits edited trigger rules.
                 Scenario.AutoTriggers = [.. original.Where(trigger => !IsEditorReservedTrigger(trigger)),
                     .. Schedules.Select(rule => rule.Trigger!), .. ExternalTriggers.Select(rule => rule.Trigger!)];
             }
@@ -881,6 +907,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     public void Load(ScenarioModel customScenario)
     {
+        if (customScenario.IsOffline) throw new InvalidOperationException(customScenario.InitError);
         _graphDraft?.Dispose();
         _graphDraft = null;
         Scenario = customScenario;
@@ -1070,7 +1097,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private void SynchronizeEntryPorts()
     {
         if (Graph.Nodes.FirstOrDefault() is not ScenarioMethodNode start) return;
-        // A registered scenario can still run and autosave while its entry ports are being edited.
+        // A registered scenario can still run while its entry ports are being edited.
         if (_graphDraft == null && IsSaveInLocal &&
             (start.Output.Count(port => port.BindingName != null) != InputValues.Count ||
              start.Output.Any(port => port.BindingName is { } name &&
@@ -1078,7 +1105,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
         {
             var draft = new ScenarioModel
             {
-                AutoTriggers = Scenario.AutoTriggers, Values = Scenario.Values, TempValue = Scenario.TempValue
+                Uuid = Scenario.Uuid, AutoTriggers = Scenario.AutoTriggers, Values = Scenario.Values, TempValue = Scenario.TempValue,
+                Dependencies = Scenario.Dependencies, AutoDependencyNames = Scenario.AutoDependencyNames
             };
             ScenarioGraph.CopyGraph(Scenario, draft, SplitConnection);
             foreach (var (original, copy) in Scenario.Nodes.Zip(draft.Nodes))
@@ -1145,6 +1173,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private void Window_Closed(object? sender, EventArgs e)
     {
         if (IsDebugging) StartDebugCommand.Cancel();
+        VerifyNodeCommand.Cancel();
         _graphDraft?.Dispose();
         if (_registry is not null) _registry.ActionsChanged -= ActionsChanged;
         Scenario.Values.CollectionChanged -= VariablesChanged;
@@ -1166,7 +1195,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         if (IsModified)
         {
             e.Cancel = true;
-            if (!IsDebugging) Scenario.Stop();
+            if (!IsDebugging) Graph.Stop();
             var request = new NoticeDialogRequest
             {
                 Title = Lang.Get("lang.kitopia.exit_without_saving"),

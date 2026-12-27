@@ -581,7 +581,7 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
         {
             if (VersionDetails is not { } details) return null;
 
-            return details
+            var timeline = details
                 .GroupBy(detail => detail.Id)
                 .Select(group =>
                 {
@@ -592,17 +592,14 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
                     var current = events.FirstOrDefault(detail => detail.IsCurrent) ?? events[0];
                     current.CreateTime = events.Min(detail => detail.CreateTime);
                     current.Events = events.Where(detail => detail.AuditEntryId.HasValue).ToList();
-                    if (!string.IsNullOrWhiteSpace(OnlinePluginInfo?.LastVersion))
-                    {
-                        current.IsCurrent = string.Equals(
-                            current.Version,
-                            OnlinePluginInfo.LastVersion,
-                            StringComparison.OrdinalIgnoreCase);
-                    }
                     return current;
                 })
                 .OrderByDescending(detail => detail, VersionDetailComparer.Instance)
                 .ToList();
+            var candidate = PluginNetworkService.SelectInstallCandidate(timeline);
+            foreach (var release in timeline)
+                release.IsRecommended = release == candidate && release.CurrentPlatformCompatibility?.SupportsHost == true;
+            return timeline;
         }
     }
 

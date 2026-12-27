@@ -257,6 +257,69 @@ public sealed class CronTriggerTests
     }
 
     [TestMethod]
+    public async Task Run_LegacyGraph_PersistsOnlyLocalStateAndNeverCommitsEdits()
+    {
+        var previous = ServiceManager.Services;
+        var configs = ConfigManger.Configs;
+        using var services = new ServiceCollection().AddSingleton<IPluginManger, PluginMangerService>()
+            .AddSingleton<IActionRegistry, ActionRegistry>()
+            .AddSingleton(DispatchProxy.Create<IHotKetImpl, ScenarioServices>()).BuildServiceProvider();
+        using var graph = ScenarioGraphEditing.Create();
+        var path = KitopiaPaths.GetCustomScenarioFilePath(graph.Uuid);
+        var state = Path.Combine(KitopiaPaths.GetScenarioDataDirectory(Guid.Parse(graph.Uuid)), "local.json");
+        ServiceManager.Services = services;
+        ConfigManger.Configs = new();
+        try
+        {
+            var key = new HotKeyModel { IsEnabled = true, IsSelectCtrl = true };
+            var root = JsonSerializer.SerializeToNode(graph, ConfigManger.DefaultOptions)!.AsObject();
+            root["RunHotKey"] = JsonSerializer.SerializeToNode(key);
+            root["LastRun"] = DateTime.UnixEpoch;
+            var original = JsonSerializer.SerializeToUtf8Bytes(root);
+            File.WriteAllBytes(path, original);
+            CustomScenarioManger.Load(new FileInfo(path));
+            var local = CustomScenarioManger.CustomScenarios.Single(item => item.Uuid == graph.Uuid);
+            Assert.AreEqual(DateTime.UnixEpoch, local.LastRun);
+            Assert.AreEqual(key.UUID, local.RunHotKey!.UUID);
+            local.Description = "uncommitted";
+            var saved = 0;
+            local.Saved += (_, _) => saved++;
+            var version = ScenarioDraft.Version(local);
+            await local.RunAsync();
+            Assert.AreEqual(version, ScenarioDraft.Version(local));
+            Assert.AreEqual(0, saved);
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+            Assert.IsTrue(File.Exists(state));
+            var last = local.LastRun;
+            Assert.IsGreaterThan(DateTime.UnixEpoch, last);
+            CustomScenarioManger.Reload(local);
+            local = CustomScenarioManger.CustomScenarios.Single(item => item.Uuid == graph.Uuid);
+            Assert.AreEqual(last, local.LastRun);
+            Assert.AreEqual(graph.Description, local.Description);
+            Assert.AreEqual(key.UUID, local.RunHotKey!.UUID);
+            Assert.IsTrue(local.RunHotKey.IsSelectCtrl);
+            Assert.IsTrue(CustomScenarioManger.Save(local));
+            using var savedFile = JsonDocument.Parse(File.ReadAllBytes(path));
+            Assert.AreEqual(3, savedFile.RootElement.GetProperty("FormatVersion").GetInt32());
+            foreach (var name in new[] { "LastRun", "RunHotKey", "StopHotKey", "IsRunning", "InitError", "HasInit" })
+                Assert.IsFalse(savedFile.RootElement.TryGetProperty(name, out _), name);
+            await CustomScenarioManger.RemoveAsync(local);
+            Assert.IsFalse(File.Exists(state));
+        }
+        finally
+        {
+            try
+            {
+                var local = CustomScenarioManger.CustomScenarios.SingleOrDefault(item => item.Uuid == graph.Uuid);
+                if (local is not null) await CustomScenarioManger.RemoveAsync(local);
+                File.Delete(path);
+                if (File.Exists(state)) File.Delete(state);
+            }
+            finally { ConfigManger.Configs = configs; ServiceManager.Services = previous; }
+        }
+    }
+
+    [TestMethod]
     public async Task SaveAndReload_UsesCommittedSchedulesOnly_ConsumesEachMinuteOnce()
     {
         using var graph = ScenarioGraphEditing.Create();

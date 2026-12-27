@@ -50,11 +50,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private ObservableCollection<ScenarioNodeBase> _nodes = new();
     private readonly HashSet<ScenarioNodeBase> _attachedNodes = new();
 
-    [JsonIgnore] [ObservableProperty] private bool _isRunning;
+    [property: JsonIgnore] [JsonIgnore] [ObservableProperty] private bool _isRunning;
 
     [JsonIgnore]
     public bool IsRemoteDebugging { get; internal set => SetProperty(ref field, value); }
 
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
     [JsonIgnore] [ObservableProperty] private DateTime _lastRun;
 
     [JsonIgnore] [ObservableProperty] private string _name = "情景";
@@ -65,8 +66,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     /// </summary>
     [JsonIgnore] [ObservableProperty] private bool _executionManual = true;
 
-    [JsonIgnore] [ObservableProperty] private bool _hasInit = true;
-    [JsonIgnore] [ObservableProperty] private string? _initError;
+    [property: JsonIgnore] [JsonIgnore] [ObservableProperty] private bool _hasInit = true;
+    [property: JsonIgnore] [JsonIgnore] [ObservableProperty] private string? _initError;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRunManually))]
     private ObservableDictionary<string, CustomScenarioValue> _inputValue = new();
@@ -77,9 +78,11 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     [JsonIgnore] [ObservableProperty] private ObservableCollection<string> _keys = new();
 
-    //ActiveHotKey
+    // Accept legacy inline bindings, but never share this machine's shortcuts with the graph.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
     [JsonIgnore] [ObservableProperty] private HotKeyModel? _runHotKey;
 
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
     [JsonIgnore] [ObservableProperty] private HotKeyModel? _stopHotKey;
     [JsonIgnore] [property: JsonIgnore] [ObservableProperty]
     private ObservableDictionary<string, CustomScenarioValue> _tempValue = new();
@@ -105,6 +108,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             scenario.SaveRuntimeChanges();
         });
     }
+
+    [JsonIgnore] internal ScenarioOrigin? CreatedWith { get; set; }
 
     public Dictionary<string, string> Dependencies { get; set; } = new(StringComparer.Ordinal);
 
@@ -302,12 +307,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 InputValue = inputs;
                 IsHaveInputValue = inputs.Count != 0;
                 AutoCreatedInputNames = autoCreatedInputNames;
-                // MCP submits its validated settings snapshot. The desktop editor uses the final graph.
-                if (!includeSettings)
-                {
-                    Dependencies = ScenarioDependencies.Collect(this);
-                    AutoDependencyNames = new(Dependencies.Keys, StringComparer.Ordinal);
-                }
+                // Never make the previous computed intersection the next manual requirement.
+                var resolved = ScenarioDependencies.Resolve(this);
+                AutoDependencyNames = resolved.Keys.Where(key => key != "Kitopia" && (!Dependencies.ContainsKey(key) ||
+                    AutoDependencyNames.Contains(key))).ToHashSet(StringComparer.Ordinal);
+                Dependencies = resolved.ToDictionary(pair => pair.Key, pair => AutoDependencyNames.Contains(pair.Key)
+                    ? pair.Value : Dependencies.GetValueOrDefault(pair.Key, pair.Value), StringComparer.Ordinal);
                 saved = CustomScenarioManger.Save(this);
                 return saved;
             }
@@ -462,7 +467,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         if (e.PropertyName is nameof(ScenarioNodeBase.BreakpointDisabled) or nameof(ConnectorItem.Preview) or nameof(ScenarioMethodNode.InvokeTime) or
             nameof(ScenarioMethodNode.HasAdvanced) or nameof(ConnectorItem.Anchor) or
             nameof(ScenarioNodeBase.Status) or nameof(ScenarioNodeBase.RunError) or nameof(ConnectorItem.IsNotUsed) or
-            nameof(Icon) or nameof(IsRunning) or nameof(IsRemoteDebugging) or nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
+            nameof(RunHotKey) or nameof(StopHotKey) or nameof(Icon) or nameof(IsRunning) or nameof(IsRemoteDebugging) or
+            nameof(LastRun) or nameof(HasInit) or nameof(InitError) or
             nameof(InputValue) or nameof(IsHaveInputValue) or nameof(CanRunManually)) return;
         if (s is CustomScenario) {
             WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
@@ -590,13 +596,16 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     private void SaveRuntimeChanges()
     {
-        if (_disposed || _savedTriggers == null || _savedSchedulesEnabled != SchedulesEnabled ||
-            !_savedTriggers.SequenceEqual(AutoTriggers)) return;
-        // The live graph can contain unsaved edits. Never wait for the UI while holding _runGate.
-        if ((_schedules.Length != 0 || _savedTriggers.Any(ScenarioExternalTrigger.IsReserved)) &&
-            ServiceManager.Services?.GetService<ITaskEditorOpenService>() is { } editor &&
-            (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess() || editor.IsEditing(this))) return;
-        CustomScenarioManger.Save(this);
+        lock (_runGate)
+        {
+            // Unregistered drafts (including MCP copies) never own the saved scenario's state.
+            if (_disposed || _savedTriggers is null) return;
+            try { PersistLocalState(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                Logger.Warning(e, "无法保存情景本机状态: {Scenario}", Name);
+            }
+        }
     }
 
     public void Run(bool realTime = false, bool onExit = false, params object[] inputValues) {
@@ -665,6 +674,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     internal bool VerifyGraph() {
+        if (IsOffline) return false;
         string? error = null;
         foreach (var trigger in AutoTriggers) {
             if (CustomScenarioGlobe.IsValidTrigger(trigger)) continue;

@@ -1,0 +1,9 @@
+{
+  "NameSign": "sdkfixture",
+  "Name": "SDK compatibility probe",
+  "Description": "Checks generated fields and plugin-owned metadata.",
+  "SupportedPlatforms": ["win-x64"],
+  "Dependencies": { "required": "[2.2,3.0)" },
+  "OptionalDependencies": { "optional": "1.2.*" },
+  "OptionalDependencyDescriptions": { "optional": "Optional feature" }
+}

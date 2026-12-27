@@ -8,6 +8,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Services;
@@ -33,6 +34,7 @@ internal class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        ServiceManager.Version = ConfigManger.Version.ToFullString();
         if (args.Length > 0 && args[0] == OnnxRuntimeProbe.CommandLineArgument)
         {
             if (args.Length != 6)

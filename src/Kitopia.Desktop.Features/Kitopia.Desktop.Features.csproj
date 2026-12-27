@@ -5,6 +5,8 @@
         <KitopiaRootCertificate>Assets/KitopiaRoot.der</KitopiaRootCertificate>
         <KitopiaRootCertificate Condition="'$(KITOPIA_RELEASE_ROOT)' != ''">$(KITOPIA_RELEASE_ROOT)</KitopiaRootCertificate>
         <AssemblyName>Kitopia.Desktop.Features</AssemblyName>
+        <InformationalVersion>$(KitopiaVersion)</InformationalVersion>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <RootNamespace>Kitopia.Desktop.Features</RootNamespace>
     </PropertyGroup>
     <PropertyGroup Condition="$(TargetFramework.Contains('-windows'))">

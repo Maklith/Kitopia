@@ -83,10 +83,17 @@
                                 <Border Grid.Row="2" Theme="{DynamicResource KitopiaCardFooter}">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                         <WrapPanel ItemSpacing="6" LineSpacing="6" VerticalAlignment="Center">
-                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.edit}" IsVisible="{Binding !!Nodes.Count}"
+                                            <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.edit}"
                                                     IsEnabled="{Binding !IsRemoteDebugging}"
                                                     Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).ToTaskEditPageCommand}"
-                                                    CommandParameter="{Binding}" />
+                                                    CommandParameter="{Binding}">
+                                                <Button.IsVisible>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                        <Binding Path="!!Nodes.Count" />
+                                                        <Binding Path="IsOffline" />
+                                                    </MultiBinding>
+                                                </Button.IsVisible>
+                                            </Button>
                                             <Button Classes="kitopia-action" Content="{DynamicResource lang.kitopia.retry}" IsVisible="{Binding !HasInit}"
                                                     Command="{Binding $parent[ItemsControl].((customScenario:CustomScenariosManagerPageViewModel)DataContext).RetryScenarioCommand}"
                                                     CommandParameter="{Binding}" />

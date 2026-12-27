@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PreserveCompilationReferences>true</PreserveCompilationReferences>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../../src/Kitopia.Desktop.PluginSdk/Kitopia.Desktop.PluginSdk.csproj" />
+        <Compile Include="../../../src/Kitopia.Desktop.Features/PluginHost/Runtime/AssemblyLoadContextH.cs" Link="AssemblyLoadContextH.cs" />
+    </ItemGroup>
+</Project>

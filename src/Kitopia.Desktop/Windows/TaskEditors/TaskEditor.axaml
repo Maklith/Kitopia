@@ -662,7 +662,7 @@
                             </StackPanel>
                         </Button>
                         <Button Theme="{DynamicResource KitopiaStandardButton}" Height="34" Padding="10,0"
-                                IsVisible="{Binding !Scenario.IsRunning}" Command="{Binding StartDebugCommand}"
+                                IsVisible="{Binding !Graph.IsRunning}" Command="{Binding StartDebugCommand}"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.editor.debug}"
                                 ToolTip.Tip="{DynamicResource lang.kitopia.editor.debug}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -673,7 +673,7 @@
                         <Button Classes="Primary" Height="34" CornerRadius="6" Padding="16,0"
                                 ToolTip.ShowOnDisabled="True" ToolTip.ShowDelay="100"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.run}"
-                                IsVisible="{Binding !Scenario.IsRunning}" Command="{Binding VerifyNodeCommand}">
+                                IsVisible="{Binding !Graph.IsRunning}" Command="{Binding VerifyNodeCommand}">
                             <Button.Styles>
                                 <Style Selector="Button:enabled">
                                     <Setter Property="ToolTip.Tip" Value="{DynamicResource 'lang.kitopia.run_test'}" />
@@ -690,7 +690,7 @@
                         <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Height="34" Padding="16,0"
                                 ToolTip.Tip="{DynamicResource lang.kitopia.stop_test}"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.stop}"
-                                IsVisible="{Binding Scenario.IsRunning}" Command="{Binding StopCustomScenarioCommand}">
+                                IsVisible="{Binding Graph.IsRunning}" Command="{Binding StopCustomScenarioCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <controls1:FontIcon FontFamily="{StaticResource FluentFont}" Glyph="&#xf72a;" FontSize="16" />
                                 <TextBlock Classes="toolbar-detail" Text="{DynamicResource lang.kitopia.stop}" VerticalAlignment="Center" />

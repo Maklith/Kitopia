@@ -27,7 +27,8 @@ namespace Kitopia.Desktop.Features.Services.Config;
 public class ConfigManger : IConfigService, IConfigProvider
 {
     private static ILogger Logger = LogManager.Logger.ForContext<ConfigManger>();
-    public static NuGetVersion Version = NuGetVersion.Parse(ServiceManager.Version);
+    public static NuGetVersion Version = NuGetVersion.Parse(typeof(ConfigManger).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
     public static string ApiUrl
     {
         get

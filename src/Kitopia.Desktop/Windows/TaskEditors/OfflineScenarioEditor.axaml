@@ -1,0 +1,87 @@
+<u:UrsaWindow xmlns="https://github.com/avaloniaui"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:u="https://irihi.tech/ursa"
+              xmlns:n="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
+              xmlns:graph="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
+              xmlns:vm="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
+              x:Class="Kitopia.Desktop.Windows.TaskEditors.OfflineScenarioEditor"
+              x:DataType="vm:OfflineScenarioEditorViewModel" Title="{DynamicResource lang.kitopia.scenario_editor}"
+              WindowStartupLocation="CenterScreen" Width="1180" Height="760" MinWidth="760" MinHeight="480">
+    <Grid Margin="18" RowDefinitions="Auto,*" RowSpacing="14">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+            <TextBlock Text="{DynamicResource lang.kitopia.offline}" VerticalAlignment="Center" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="1" Text="{DynamicResource lang.kitopia.scenarios.offline_help}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="Primary" Content="{DynamicResource lang.kitopia.save}" Command="{Binding SaveCommand}" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,320" ColumnSpacing="14">
+            <Border ClipToBounds="True" Background="{DynamicResource KitopiaPopoverCanvasBrush}" CornerRadius="8">
+                <n:NodifyEditor x:Name="Editor" Background="Transparent" ItemsSource="{Binding Graph.Nodes}"
+                                SelectedItem="{Binding SelectedNode, Mode=TwoWay}" Connections="{Binding Graph.Connections}">
+                    <n:NodifyEditor.ViewTranslateTransform>
+                        <TranslateTransform />
+                    </n:NodifyEditor.ViewTranslateTransform>
+                    <n:NodifyEditor.ConnectionTemplate>
+                        <DataTemplate x:DataType="graph:OfflineScenarioGraph+Edge">
+                            <n:Connection Source="{Binding Source.Anchor}" Target="{Binding Target.Anchor}" IsHitTestVisible="False" />
+                        </DataTemplate>
+                    </n:NodifyEditor.ConnectionTemplate>
+                    <n:NodifyEditor.ItemTemplate>
+                        <DataTemplate x:DataType="graph:OfflineScenarioGraph+Node">
+                            <n:Node Location="{Binding Location, Mode=TwoWay}" Input="{Binding Input}" Output="{Binding Output}" MinWidth="220">
+                                <n:Node.Header>
+                                    <StackPanel Margin="8" Spacing="3" MaxWidth="480">
+                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Provider}" IsVisible="{Binding CanReplace}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding MethodId}" IsVisible="{Binding CanReplace}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </n:Node.Header>
+                                <n:Node.InputConnectorTemplate>
+                                    <DataTemplate x:DataType="graph:OfflineScenarioGraph+Port">
+                                        <n:NodeInput Anchor="{Binding Anchor, Mode=TwoWay}" Header="{Binding Label}"
+                                                     ToolTip.Tip="{Binding TypeName}" ToolTip.ShowOnDisabled="True" IsEnabled="False" />
+                                    </DataTemplate>
+                                </n:Node.InputConnectorTemplate>
+                                <n:Node.OutputConnectorTemplate>
+                                    <DataTemplate x:DataType="graph:OfflineScenarioGraph+Port">
+                                        <n:NodeOutput Anchor="{Binding Anchor, Mode=TwoWay}" Header="{Binding Label}"
+                                                      ToolTip.Tip="{Binding TypeName}" ToolTip.ShowOnDisabled="True" IsEnabled="False" />
+                                    </DataTemplate>
+                                </n:Node.OutputConnectorTemplate>
+                            </n:Node>
+                        </DataTemplate>
+                    </n:NodifyEditor.ItemTemplate>
+                </n:NodifyEditor>
+            </Border>
+            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="8" Margin="0,0,8,0">
+                    <SelectableTextBlock Text="{Binding Status}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                    <SelectableTextBlock Text="{Binding Scenario.InitError}" TextWrapping="Wrap" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                    <TextBlock Text="{DynamicResource lang.kitopia.scenario_name}" />
+                    <TextBox Text="{Binding Name, Mode=TwoWay}" />
+                    <TextBlock Text="{DynamicResource lang.kitopia.description}" />
+                    <TextBox Text="{Binding Description, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="100" />
+                    <Separator Margin="0,6" />
+                    <ComboBox ItemsSource="{Binding Graph.Nodes}" SelectedItem="{Binding SelectedNode, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="graph:OfflineScenarioGraph+Node">
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <StackPanel IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="8">
+                        <TextBox Text="{Binding SelectedNode.Title, Mode=TwoWay}" />
+                        <TextBlock Text="{Binding SelectedNode.Location}" />
+                        <StackPanel IsVisible="{Binding SelectedNode.CanReplace}" Spacing="6">
+                            <TextBlock Text="{DynamicResource lang.kitopia.quick_menu.replace}" FontWeight="SemiBold" />
+                            <TextBox Text="{Binding Provider, Mode=TwoWay}" PlaceholderText="NameSign" />
+                            <TextBox Text="{Binding MethodId, Mode=TwoWay}" PlaceholderText="MethodId" />
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Command="{Binding ReplaceCommand}" Content="{DynamicResource lang.kitopia.quick_menu.replace}" />
+                        </StackPanel>
+                        <Button IsVisible="{Binding SelectedNode.CanDelete}" Theme="{DynamicResource KitopiaDangerSubtleButton}"
+                                Command="{Binding DeleteCommand}" Content="{DynamicResource lang.kitopia.delete_node}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</u:UrsaWindow>

@@ -102,7 +102,7 @@
                     <TextBlock Text="{Binding PluginInfo.DescriptionShort}" TextWrapping="Wrap" FontSize="13" />
                     <WrapPanel ItemSpacing="20" LineSpacing="6">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.latest_version}" />
+                            <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.version}" />
                             <TextBlock Grid.Column="1" Text="{Binding PluginInfo.Version}" FontSize="13" TextWrapping="Wrap" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -119,6 +119,13 @@
                                        IsVisible="{Binding PluginInfo.HasRatings}" />
                         </WrapPanel>
                     </WrapPanel>
+                    <StackPanel Spacing="4" IsVisible="{Binding PluginInfo.IsLocal}">
+                        <TextBlock Classes="meta" Text="{Binding PluginInfo.PluginBaseInfo.SdkVersion, StringFormat='Kitopia SDK {0}'}"
+                                   IsVisible="{Binding PluginInfo.PluginBaseInfo.SdkVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Classes="meta" Text="{Binding PluginInfo.PluginLocalInfo.LoadFailedReason}"
+                                   Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                                   IsVisible="{Binding PluginInfo.PluginLocalInfo.LoadFailed, FallbackValue=False, TargetNullValue=False}" />
+                    </StackPanel>
                     <ItemsControl ItemsSource="{Binding PluginInfo.DisplayPlatforms}" ItemsPanel="{StaticResource PlatformPanel}"
                                   ItemTemplate="{StaticResource PlatformLabel}" />
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsVisible="{Binding PluginInfo.HasTags}">
@@ -163,11 +170,11 @@
                                                                        Foreground="{DynamicResource KitopiaBadgeWarningForeground}" />
                                                             <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.rejected}" IsVisible="{Binding IsRejected}"
                                                                        Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
-                                                            <TextBlock Classes="meta" FontWeight="SemiBold" Text="{DynamicResource lang.kitopia.current_version}" IsVisible="{Binding IsCurrent}" />
+                                                            <TextBlock Classes="meta" FontWeight="SemiBold" Text="{DynamicResource lang.kitopia.editor.recommended}" IsVisible="{Binding IsRecommended}" />
                                                         </WrapPanel>
                                                         <TextBlock Classes="meta" Text="{Binding FormattedCreateTime}" />
                                                     </StackPanel>
-                                                    <Panel Grid.Column="1" VerticalAlignment="Top" IsVisible="{Binding CanDownloadOnCurrentPlatform}">
+                                                    <Panel Grid.Column="1" VerticalAlignment="Top" IsVisible="{Binding CanInstallOnCurrentPlatform}">
                                                         <Button Classes="Primary" Theme="{DynamicResource SolidButton}" Content="{DynamicResource lang.kitopia.install_in_kitopia}"
                                                                 IsVisible="{Binding !$parent[ItemsControl].((plugin:PluginDetailViewModel)DataContext).PluginInfo.IsDownloading}"
                                                                 Command="{Binding $parent[ItemsControl].((plugin:PluginDetailViewModel)DataContext).InstallVersionCommand}"
@@ -176,6 +183,7 @@
                                                 </Grid>
                                                 <ItemsControl ItemsSource="{Binding DisplayPlatforms}" ItemsPanel="{StaticResource PlatformPanel}"
                                                               ItemTemplate="{StaticResource PlatformLabel}" />
+                                                <TextBlock Classes="meta" Text="{Binding CompatibilityText}" IsVisible="{Binding CanDownloadOnCurrentPlatform}" />
                                                 <StackPanel Spacing="4" IsVisible="{Binding HasCandidateDetail}">
                                                     <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.published_release_notes}" />
                                                     <TextBlock Text="{Binding CurrentDetailDisplay}" FontSize="13" TextWrapping="Wrap" />

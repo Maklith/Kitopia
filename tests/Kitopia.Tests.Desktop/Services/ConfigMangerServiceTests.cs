@@ -59,7 +59,10 @@ public sealed class ConfigMangerServiceTests
             IConfigService service = new ConfigManger();
 
             Assert.AreSame(ConfigManger.Version, service.Version);
-            Assert.AreEqual(ServiceManager.Version, service.Version.ToFullString());
+            Assert.AreEqual(typeof(ConfigManger).Assembly.GetCustomAttributes(
+                typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion,
+                service.Version.ToFullString());
             Assert.AreEqual(ConfigManger.ApiUrl, service.ApiUrl);
             Assert.AreSame(ConfigManger.AllConfigs, service.Configs);
             Assert.AreSame(ConfigManger.Config, service.Config);

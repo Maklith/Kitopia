@@ -17,6 +17,7 @@ namespace KitopiaEx.CustomScenarioMethods;
 public enum VideoEncoder { H264, VP9 }
 
 [ScenarioMethodCategory("lang.kitopiaex.ffmpeg.category")]
+[RequiresPlugin("kitopiaffmpeg")]
 public sealed class AdvancedMediaNodes
 {
     private const string X = "x=lang.kitopiaex.ffmpeg.x";

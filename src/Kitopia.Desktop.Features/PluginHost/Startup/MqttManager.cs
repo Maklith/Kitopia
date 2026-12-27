@@ -238,11 +238,12 @@ public class MqttManager
                 });
                 break;
             }
-            // ... copy cases ...
+            case StartupAction.PluginAdd:
             case StartupAction.DownloadPlugin:
             {
-                var pluginSign = jObject["pluginSign"]?.ToString();
-                var version = jObject["pluginVersion"]?.ToString();
+                var pluginSign = jObject.GetValue("pluginSign", StringComparison.OrdinalIgnoreCase)?.ToString();
+                var version = jObject.GetValue("pluginVersion", StringComparison.OrdinalIgnoreCase)?.ToString()
+                    ?? jObject.GetValue("version", StringComparison.OrdinalIgnoreCase)?.ToString();
                 if (string.IsNullOrWhiteSpace(pluginSign))
                 {
                     pluginSign = values.FirstOrDefault();
@@ -259,27 +260,36 @@ public class MqttManager
                         break;
                     }
 
-                    version ??= onlinePluginInfo.LastVersion;
-                    if (string.IsNullOrWhiteSpace(version))
+                    var versions = await PluginNetworkService.GetAvailableVersionsAsync(onlinePluginInfo.NameSign);
+                    if (versions is null)
                     {
-                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.url_operation_failed"), Lang.Format("lang.kitopia.plugins.no_installable_version", onlinePluginInfo.Name), NotificationSeverity.Warning);
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.url_operation_failed"),
+                            Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", onlinePluginInfo.Name), NotificationSeverity.Warning);
                         break;
                     }
 
-                    var authorNameTask = PluginNetworkService.GetAuthorNameAsync(onlinePluginInfo.AuthorId);
-                    var platforms = onlinePluginInfo.AvailablePlatforms.Count > 0
-                        ? onlinePluginInfo.AvailablePlatforms
-                        : onlinePluginInfo.SupportSystems;
-                    var supportSystems = platforms.Count > 0
-                        ? string.Join(", ", platforms.Select(PluginInfoUiHelper.FormatPlatformName).Distinct())
-                        : Lang.Get("lang.kitopia.unknown");
-                    var authorName = await authorNameTask ?? Lang.Format("lang.kitopia.users.default_name", onlinePluginInfo.AuthorId);
+                    var candidate = PluginNetworkService.SelectInstallCandidate(versions, version);
+                    if (candidate is null)
+                    {
+                        var reason = string.IsNullOrWhiteSpace(version)
+                            ? Lang.Format("lang.kitopia.plugins.no_installable_version", onlinePluginInfo.Name)
+                            : versions.FirstOrDefault(item => item.Version == version && item.CanDownloadOnCurrentPlatform) is { } rejected
+                                ? $"{onlinePluginInfo.Name} v{version} · {rejected.CompatibilityText}"
+                                : Lang.Format("lang.kitopia.cannot_download_value_value_try_a_version_compatible_with_this_system", onlinePluginInfo.Name, version);
+                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.url_operation_failed"), reason, NotificationSeverity.Warning);
+                        break;
+                    }
+
+                    var supportSystems = string.Join(", ", candidate.AvailablePlatforms.Select(PluginInfoUiHelper.FormatPlatformName).Distinct());
+                    var authorName = await PluginNetworkService.GetAuthorNameAsync(onlinePluginInfo.AuthorId)
+                        ?? Lang.Format("lang.kitopia.users.default_name", onlinePluginInfo.AuthorId);
                     var request = new NoticeDialogRequest
                     {
                         Title = Lang.Format("lang.kitopia.plugins.install_title", onlinePluginInfo.Name),
                         Body = Lang.Format("lang.kitopia.plugins.install_details", onlinePluginInfo.NameSign,
                             onlinePluginInfo.DescriptionShort ?? onlinePluginInfo.Description ?? Lang.Get("lang.kitopia.no_summary"),
-                            version, supportSystems, authorName, onlinePluginInfo.DownloadCounts),
+                            candidate.Version, supportSystems, authorName, onlinePluginInfo.DownloadCounts)
+                            + Environment.NewLine + candidate.CompatibilityText,
                         Severity = NotificationSeverity.Info,
                         Actions =
                         [
@@ -287,7 +297,7 @@ public class MqttManager
                             {
                                 Label = Lang.Get("lang.kitopia.install"),
                                 IsPrimary = true,
-                                Callback = () => _ = InstallPluginFromUrlAsync(onlinePluginInfo, version)
+                                Callback = () => _ = InstallPluginFromUrlAsync(onlinePluginInfo, candidate.Version)
                             },
                             new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
                         ]
@@ -300,14 +310,15 @@ public class MqttManager
             case StartupAction.DownloadScenario:
             {
                 if (!long.TryParse(value, out var scenarioId) || scenarioId <= 0) break;
-                var version = jObject["version"]?.ToString();
+                var version = jObject.GetValue("version", StringComparison.OrdinalIgnoreCase)?.ToString();
+                if (string.IsNullOrWhiteSpace(version)) version = null;
                 try
                 {
                     var scenario = await ScenarioMarketService.GetScenarioAsync(scenarioId);
                     await ShowPluginInstallDialogAsync(new NoticeDialogRequest
                     {
                         Title = Lang.Format("lang.kitopia.scenarios.import_title", scenario.Name),
-                        Body = Lang.Format("lang.kitopia.messages.value_author_value_version_value", scenario.Description, scenario.Author, version ?? scenario.LastVersion ?? Lang.Get("lang.kitopia.latest_version")),
+                        Body = Lang.Format("lang.kitopia.messages.value_author_value_version_value", scenario.Description, scenario.Author, version ?? Lang.Get("lang.kitopia.scenarios.auto_version")),
                         CanLightDismiss = true,
                         Actions =
                         [
@@ -371,21 +382,6 @@ public class MqttManager
                     var info = PluginManager.GetPluginLocalInfoByPlgStr(value);
                     var installed = info != null;
                     notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_status"), Lang.Format(installed ? "lang.kitopia.plugins.installed" : "lang.kitopia.plugins.not_installed", value));
-                }
-                break;
-            case StartupAction.PluginAdd:
-                if (!string.IsNullOrEmpty(value))
-                {
-                    var onlineInfo = await PluginNetworkService.GetOnlinePluginInfo(value);
-                    if (onlineInfo != null)
-                    {
-                        await PluginManager.DownloadPluginAndEnable(onlineInfo.NameSign);
-                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.install_succeeded", value), NotificationSeverity.Success);
-                    }
-                    else
-                    {
-                        notifications?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation"), Lang.Format("lang.kitopia.plugins.not_found", value), NotificationSeverity.Warning);
-                    }
                 }
                 break;
             case StartupAction.PluginRemove:

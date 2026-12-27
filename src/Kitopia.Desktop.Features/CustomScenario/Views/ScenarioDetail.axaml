@@ -128,10 +128,14 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                 </StackPanel>
+                                <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenarios.repair_hint}"
+                                           IsVisible="{Binding Compatibility.CanRepair}" />
                                 <WrapPanel ItemSpacing="8" LineSpacing="6" HorizontalAlignment="Right">
                                     <Button Content="{DynamicResource lang.kitopia.cancel}" Theme="{DynamicResource KitopiaStandardButton}"
-                                            Command="{Binding ClearCompatibilityCommand}" IsEnabled="{Binding !IsCompatibilityBusy}" />
-                                    <Button Content="{DynamicResource lang.kitopia.scenario_compatibility_repair}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                            Command="{Binding ClearCompatibilityCommand}" />
+                                    <Button Content="{DynamicResource lang.kitopia.scenarios.offline_import}" Theme="{DynamicResource KitopiaStandardButton}"
+                                            Command="{Binding ImportOfflineCommand}" IsVisible="{Binding CanImportOffline}" />
+                                    <Button Content="{DynamicResource lang.kitopia.scenarios.repair_dependencies}" Classes="Primary" Theme="{DynamicResource SolidButton}"
                                             Command="{Binding RepairCompatibilityCommand}" IsVisible="{Binding CanRepairCompatibility}" />
                                 </WrapPanel>
                             </StackPanel>
@@ -149,6 +153,16 @@
                             <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.loading}" IsVisible="{Binding IsLoading}" Margin="14,10" />
                             <StackPanel IsVisible="{Binding !IsLoading}">
                                 <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.no_version_history}" IsVisible="{Binding !HasReleases}" Margin="14,10" />
+                                <StackPanel Margin="14,10" IsVisible="{Binding HasReleases}">
+                                    <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenarios.no_recommended_version}"
+                                               IsVisible="{Binding RecommendedRelease, Converter={x:Static ObjectConverters.IsNull}}" />
+                                    <WrapPanel ItemSpacing="8" LineSpacing="4" IsVisible="{Binding RecommendedRelease, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        <TextBlock Classes="heading" Text="{Binding RecommendedRelease.DisplayVersion}" />
+                                        <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenarios.recommended}" />
+                                        <Button Content="{DynamicResource lang.kitopia.import_into_kitopia}" Classes="Primary" Theme="{DynamicResource SolidButton}"
+                                                Command="{Binding ImportReleaseCommand}" CommandParameter="{Binding RecommendedRelease}" />
+                                    </WrapPanel>
+                                </StackPanel>
                                 <ItemsControl ItemsSource="{Binding Releases}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="model:ScenarioRelease">

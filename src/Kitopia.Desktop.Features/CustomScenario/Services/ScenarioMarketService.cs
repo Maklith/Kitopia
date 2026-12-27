@@ -11,6 +11,7 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
 using Kitopia.Feature.Localization;
+using NuGet.Versioning;
 
 namespace Kitopia.Desktop.Features.CustomScenario.Services;
 
@@ -34,11 +35,18 @@ public static class ScenarioMarketService
         return await SendAsync<ScenarioMarketItem>(request, cancellationToken, httpClient);
     }
 
-    public static async Task<List<ScenarioRelease>> GetReleasesAsync(long id, CancellationToken cancellationToken = default)
+    public static async Task<List<ScenarioRelease>> GetReleasesAsync(long id, CancellationToken cancellationToken = default,
+        HttpClient? httpClient = null)
     {
         using var request = CreateRequest(HttpMethod.Get, $"{id}/releases");
-        return await SendAsync<List<ScenarioRelease>>(request, cancellationToken);
+        return await SendAsync<List<ScenarioRelease>>(request, cancellationToken, httpClient);
     }
+
+    internal static ScenarioRelease? SelectRecommendedRelease(IEnumerable<ScenarioRelease> releases) =>
+        releases.Where(release => release.CanDownload &&
+            (release.IsPublished || release.IsPendingReview && release.IsArtifactPublished) &&
+            NuGetVersion.TryParse(release.Version, out _) && release.DependencySummary?.Matches == true)
+            .MaxBy(release => NuGetVersion.Parse(release.Version), VersionComparer.VersionRelease);
 
     public static async Task<ScenarioMarketItem> UploadAsync(CustomScenario scenario, bool isPublic,
         CancellationToken cancellationToken = default, string? version = null, string? detail = null,
@@ -247,6 +255,12 @@ public static class ScenarioMarketService
     public static async Task<CustomScenario> ImportAsync(long id, CancellationToken cancellationToken = default,
         string? version = null, DownloadManager? manager = null, HttpClient? httpClient = null)
     {
+        if (version is null)
+        {
+            var releases = await GetReleasesAsync(id, cancellationToken, httpClient);
+            version = SelectRecommendedRelease(releases)?.Version
+                ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.no_recommended_version"));
+        }
         var root = await DownloadScenarioAsync(id, version, httpClient ?? PluginNetworkService.HttpClient,
             manager ?? DesktopDownloads.Manager, cancellationToken);
         await ApplyMarketTagsAsync(root, id, httpClient, cancellationToken);
@@ -266,12 +280,12 @@ public static class ScenarioMarketService
             var compatibility = CheckGraph(graph);
             if (!compatibility.IsCompatible) throw new ScenarioCompatibilityException(compatibility);
             cancellationToken.ThrowIfCancellationRequested();
+            var json = ScenarioDependencies.Serialize(graph);
             Directory.CreateDirectory(KitopiaPaths.CustomScenariosDirectory);
             using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                using var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true });
-                root.WriteTo(writer);
+                file.Write(json);
             }
             cancellationToken.ThrowIfCancellationRequested();
             CustomScenarioManger.RegisterImported(graph);
@@ -297,18 +311,64 @@ public sealed class ScenarioMarketPage
 public sealed class ScenarioDependencySummary
 {
     public string Source { get; init; } = "unknown";
-    public Dictionary<string, string> Dependencies { get; init; } = [];
+    public Dictionary<string, string>? Dependencies { get; init; }
+    public Dictionary<string, string[]>? ScenarioNodes { get; init; }
     public bool RequiresMedia { get; init; }
+    public int? FormatVersion { get; init; }
+    public string? RuntimeVersion { get; init; }
 
-    private bool Declared => Source == "declared" && Dependencies?.ContainsKey("Kitopia") == true &&
-        (!RequiresMedia || Dependencies.ContainsKey("kitopiaffmpeg") && Dependencies.ContainsKey("kitopiaex"));
-    internal bool Matches => Declared && ScenarioDependencies.CheckVersions(Dependencies, RequiresMedia).Count == 0;
-    public string StatusText => Lang.Get(Source == "inferred" ? "lang.kitopia.scenarios.inferred" :
-        !Declared ? "lang.kitopia.scenarios.unknown" : Matches ? "lang.kitopia.scenarios.satisfied" :
+    private bool HasNodeCatalog => ScenarioNodes is not null && ScenarioNodes.All(pair =>
+        (pair.Key == "Kitopia" || Dependencies?.ContainsKey(pair.Key) == true) &&
+        pair.Value is { Length: > 0 } && !pair.Value.Any(string.IsNullOrWhiteSpace));
+    private bool Declared => Source == "declared" && Dependencies is not null && HasNodeCatalog &&
+        (FormatVersion is null or 1
+            ? RuntimeVersion is null && Dependencies.ContainsKey("Kitopia") &&
+              (!RequiresMedia || Dependencies.ContainsKey("kitopiaffmpeg") && Dependencies.ContainsKey("kitopiaex"))
+            : (FormatVersion == ScenarioDependencies.CurrentFormat && RuntimeVersion is null ||
+               FormatVersion == 2 && !string.IsNullOrWhiteSpace(RuntimeVersion)) &&
+              (!RequiresMedia || Dependencies.ContainsKey("kitopiaffmpeg")));
+
+    private IEnumerable<string> Problems(Dictionary<string, string[]>? nodes)
+    {
+        var versions = ScenarioDependencies.CheckVersions(Dependencies ?? [],
+            RequiresMedia && FormatVersion is null or 1 ? ScenarioDependencies.LegacyMediaRequirement : null,
+            FormatVersion, RuntimeVersion);
+        foreach (var issue in versions) yield return issue.Message;
+        if (nodes is null) yield break;
+        foreach (var (provider, ids) in nodes)
+        {
+            if (versions.Any(issue => issue.Name == provider)) continue;
+            var missing = ScenarioDependencies.MissingMethods(provider, ids);
+            if (missing.Length == 0) continue;
+            yield return Lang.Format(provider is "Kitopia" or PluginReleaseRules.HostBundledPluginNameSign
+                ? "lang.kitopia.scenarios.bundled_method" : "lang.kitopia.scenarios.missing_nodes",
+                provider, string.Join(", ", missing));
+        }
+    }
+
+    internal bool Matches => Declared && !Problems(ScenarioNodes).Any();
+    public string StatusText => Lang.Get(Source == "inferred" && HasNodeCatalog ? "lang.kitopia.scenarios.inferred" :
+        !Declared ? "lang.kitopia.scenarios.unknown" : !Problems(ScenarioNodes).Any() ? "lang.kitopia.scenarios.satisfied" :
         "lang.kitopia.scenarios.unsatisfied");
-    public string Details => Dependencies is not { Count: > 0 } ? "" : string.Join(Environment.NewLine,
-        Dependencies.Select(pair => $"{pair.Key}  {pair.Value}").Concat(
-            ScenarioDependencies.CheckVersions(Dependencies, RequiresMedia).Select(issue => issue.Message)));
+    public string Details
+    {
+        get
+        {
+            if (Source == "unknown") return string.Empty;
+            var lines = new List<string>();
+            if (FormatVersion is not null) lines.Add(Lang.Format("lang.kitopia.scenarios.format_version", FormatVersion));
+            if (FormatVersion == 2 && RuntimeVersion is not null)
+                lines.Add(Lang.Format("lang.kitopia.scenarios.runtime_version", RuntimeVersion));
+            if (Dependencies is not null)
+                foreach (var (name, range) in Dependencies) lines.Add($"{name}  {range}");
+            var nodes = HasNodeCatalog ? ScenarioNodes : null;
+            if (nodes is null) lines.Add(Lang.Get("lang.kitopia.scenarios.node_catalog_unknown"));
+            else
+                foreach (var (provider, ids) in nodes) lines.Add($"{provider}: {string.Join(", ", ids)}");
+            lines.AddRange(Problems(nodes));
+            return string.Join(Environment.NewLine, lines);
+        }
+    }
 }
 
 public sealed class ScenarioMarketItem
@@ -381,7 +441,8 @@ public sealed class ScenarioRelease
 {
     public ScenarioDependencySummary? DependencySummary { get; init; }
     public string DependencyStatus => DependencySummary?.StatusText ?? Lang.Get("lang.kitopia.scenarios.unknown");
-    public bool HasRequirements => DependencySummary?.Dependencies is { Count: > 0 };
+    public bool HasRequirements => DependencySummary is { Source: not "unknown" } and
+        ({ FormatVersion: not null } or { RuntimeVersion: not null } or { Dependencies.Count: > 0 } or { ScenarioNodes.Count: > 0 });
     public bool IsRecommended { get; internal set; }
     public bool IsArtifactPublished { get; init; }
     public long Id { get; init; }

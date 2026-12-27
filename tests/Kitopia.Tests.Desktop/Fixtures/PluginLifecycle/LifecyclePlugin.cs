@@ -62,7 +62,7 @@ public sealed class LifecyclePlugin(FixtureConfig config) : IPlugin
 public sealed class TopScenarioMethods
 {
     [ScenarioMethod("Top fixture method")]
-    [ScenarioMethod("Top fixture alias", Id = "top-alias")]
+    [ScenarioMethod("Top fixture alias", Id = "top-alias", Aliases = ["previous.top"])]
     public static void TopScenarioMethod(CancellationToken cancellationToken) { }
 
     [ScenarioMethod("lang.pluginlifecycle.typed_method", "input=lang.pluginlifecycle.input",

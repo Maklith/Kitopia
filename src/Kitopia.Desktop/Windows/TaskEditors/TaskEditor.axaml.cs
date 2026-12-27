@@ -183,15 +183,15 @@ public partial class TaskEditor : UrsaWindow
         }
 
         if (arrange || vm.IsPreview || bounds.Width > viewport.Bounds.Width || bounds.Height > viewport.Bounds.Height)
-            FitGraph(bounds.Inflate(32), viewport.Bounds.Size);
+            FitGraph(Editor, bounds.Inflate(32), viewport.Bounds.Size);
         return true;
     }
 
-    private void FitGraph(Rect extent, Size viewport)
+    internal static void FitGraph(NodifyEditor editor, Rect extent, Size viewport)
     {
-        Editor.Zoom = Math.Clamp(Math.Min(viewport.Width / extent.Width, viewport.Height / extent.Height), 0.1, 1);
-        Editor.ViewTranslateTransform.X = Editor.OffsetX = Math.Max(0, (viewport.Width / Editor.Zoom - extent.Width) / 2) - extent.X;
-        Editor.ViewTranslateTransform.Y = Editor.OffsetY = Math.Max(0, (viewport.Height / Editor.Zoom - extent.Height) / 2) - extent.Y;
+        editor.Zoom = Math.Clamp(Math.Min(viewport.Width / extent.Width, viewport.Height / extent.Height), 0.1, 1);
+        editor.ViewTranslateTransform.X = editor.OffsetX = Math.Max(0, (viewport.Width / editor.Zoom - extent.Width) / 2) - extent.X;
+        editor.ViewTranslateTransform.Y = editor.OffsetY = Math.Max(0, (viewport.Height / editor.Zoom - extent.Height) / 2) - extent.Y;
     }
 
     private void Editor_KeyDown(object? sender, KeyEventArgs e)

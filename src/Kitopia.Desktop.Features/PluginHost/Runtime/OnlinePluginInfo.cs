@@ -1,3 +1,5 @@
+using Kitopia.Feature.Localization;
+using Newtonsoft.Json;
 using PluginCore;
 
 namespace Kitopia.Desktop.Features.Services.Plugin;
@@ -23,6 +25,21 @@ public sealed class PluginTag
     public string Name { get; set; } = string.Empty;
 }
 
+public sealed class PluginPlatformCompatibility
+{
+    public string Source { get; set; } = "unknown";
+    public int ManifestVersion { get; set; }
+    public string? SdkVersion { get; set; }
+    public Dictionary<string, string> Dependencies { get; set; } = [];
+    public Dictionary<string, string> OptionalDependencies { get; set; } = [];
+    public string[]? ScenarioNodes { get; init; }
+
+    [JsonIgnore]
+    public bool? SupportsHost => Source is "declared" or "legacy"
+        ? PluginDependencyService.SupportsHost(ManifestVersion, SdkVersion, Dependencies)
+        : null;
+}
+
 public sealed class VersionDetail
 {
     public int Id { get; set; }
@@ -41,6 +58,43 @@ public sealed class VersionDetail
     public bool CanDownload { get; set; }
     public bool CanDownloadOnCurrentPlatform =>
         CanDownload && PluginNetworkService.SupportsCurrentPlatform(AvailablePlatforms);
+    [JsonProperty("compatibilityByPlatform")]
+    public Dictionary<string, PluginPlatformCompatibility>? CompatibilityByPlatform { get; set; }
+
+    internal PluginPlatformCompatibility? GetCompatibility(string runtimeIdentifier) =>
+        PluginNetworkService.NormalizePlatformIdentifier(runtimeIdentifier) is { } rid
+            ? CompatibilityByPlatform?.GetValueOrDefault(rid)
+            : null;
+
+    [JsonIgnore]
+    public PluginPlatformCompatibility? CurrentPlatformCompatibility =>
+        GetCompatibility(PluginNetworkService.GetCurrentRuntimeIdentifier());
+
+    // Unknown metadata permits an explicit install; the signed package still has to pass host checks.
+    [JsonIgnore]
+    public bool CanInstallOnCurrentPlatform => CanDownloadOnCurrentPlatform && CurrentPlatformCompatibility?.SupportsHost != false;
+
+    [JsonIgnore]
+    public bool IsRecommended { get; internal set; }
+
+    [JsonIgnore]
+    public string CompatibilityText
+    {
+        get
+        {
+            if (!CanDownloadOnCurrentPlatform) return string.Empty;
+            var summary = CurrentPlatformCompatibility;
+            if (summary?.SupportsHost is not bool supported)
+                return Lang.Get("lang.kitopia.plugins.compatibility_unknown");
+
+            var requirement = summary.ManifestVersion >= 2
+                ? $"Kitopia SDK {summary.SdkVersion ?? Lang.Get("lang.kitopia.unknown")}"
+                : $"Kitopia {summary.Dependencies.GetValueOrDefault("Kitopia") ?? "*"}";
+            return Lang.Format(supported ? "lang.kitopia.plugins.host_requirement"
+                : "lang.kitopia.plugins.host_incompatible", requirement);
+        }
+    }
+
     public bool CanEdit { get; set; }
     public bool CanWithdraw { get; set; }
     public bool CanCancelReview { get; set; }

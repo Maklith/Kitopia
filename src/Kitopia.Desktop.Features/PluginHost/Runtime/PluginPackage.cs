@@ -17,7 +17,7 @@ internal sealed class PluginPackage : IDisposable
     {
         _stagingDirectory = stagingDirectory;
         Info = PluginDiscoveryService.ReadPlugin(stagingDirectory);
-        if (!Info.IsPlatformCompatible)
+        if (!Info.IsCompatible)
             throw new InvalidOperationException(Info.LoadFailedReason ??
                 PluginDiscoveryService.CreateUnsupportedPlatformMessage(Info.SupportedPlatforms));
         if (Info.ToPlgString() != expectedSign ||

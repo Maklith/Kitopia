@@ -1,4 +1,8 @@
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Feature.Localization;
+using PluginCore;
 using NuGet.Versioning;
 using Serilog;
 using JsonSerializer = System.Text.Json.JsonSerializer;
@@ -103,7 +107,8 @@ public class PluginDiscoveryService
 
     internal static PluginLocalInfo ReadPlugin(string directory)
     {
-        var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(Path.Combine(directory, "manifest.json")))
+        var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(Path.Combine(directory, "manifest.json")),
+            new System.Text.Json.JsonSerializerOptions { AllowDuplicateProperties = false })
                        ?? throw new InvalidDataException("插件清单为空。");
         ValidatePluginSign(manifest.NameSign);
         if (!NuGetVersion.TryParse(manifest.Version, out _))
@@ -112,7 +117,6 @@ public class PluginDiscoveryService
         var main = Path.GetFullPath(Path.Combine(root, manifest.Main));
         if (!main.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(main))
             throw new InvalidDataException($"插件入口无效：{manifest.Main}");
-        _ = System.Reflection.AssemblyName.GetAssemblyName(main);
         if (manifest.Dependencies is null) throw new InvalidDataException("插件依赖不能为空。");
         if (manifest.OptionalDependencies is null) throw new InvalidDataException("插件可选依赖不能为空。");
         if (manifest.OptionalDependencies.Keys.Any(manifest.Dependencies.ContainsKey))
@@ -136,13 +140,19 @@ public class PluginDiscoveryService
             if (!VersionRange.TryParse(range, out _))
                 throw new InvalidDataException($"插件 {manifest.NameSign} 的依赖 {dependency} 版本范围无效：{requirement}。请使用 NuGet 语法，例如 [1.0.0,2.0.0)。");
         }
+        if (manifest.ManifestVersion == 2 &&
+            (!manifest.Dependencies.Remove("Kitopia", out var guard) || guard != "[0.0.0]" ||
+             manifest.SupportedPlatforms is not { Count: > 0 }))
+            throw new InvalidDataException("Invalid v2 manifest: missing legacy guard or platforms.");
+        var hostError = InspectHostRequirements(main, manifest);
         var supportedPlatforms = (manifest.SupportedPlatforms ?? [])
             .Select(PluginNetworkService.NormalizePlatformIdentifier)
             .Where(static item => !string.IsNullOrWhiteSpace(item))
             .Select(static item => item!)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var isPlatformCompatible = PluginNetworkService.SupportsCurrentPlatform(supportedPlatforms, allowEmpty: true);
+        var isPlatformCompatible = PluginNetworkService.SupportsCurrentPlatform(supportedPlatforms,
+            allowEmpty: manifest.ManifestVersion == 1);
 
         return new PluginLocalInfo
         {
@@ -151,11 +161,44 @@ public class PluginDiscoveryService
             FullPath = main,
             SupportedPlatforms = supportedPlatforms,
             IsPlatformCompatible = isPlatformCompatible,
-            LoadFailed = !isPlatformCompatible,
+            HostCompatibilityError = hostError,
+            LoadFailed = !isPlatformCompatible || hostError is not null,
             LoadFailedReason = isPlatformCompatible
-                ? null
+                ? hostError
                 : CreateUnsupportedPlatformMessage(supportedPlatforms)
         };
+    }
+
+    private static string? InspectHostRequirements(string main, PluginManifest manifest)
+    {
+        // Read metadata only. Never load unverified plugin code into the default context.
+        using var file = File.OpenRead(main);
+        using var pe = new PEReader(file);
+        var metadata = pe.GetMetadataReader();
+        if (!metadata.IsAssembly) throw new BadImageFormatException(main);
+        if (!PluginDependencyService.SupportsHost(manifest.ManifestVersion, manifest.SdkVersion, manifest.Dependencies))
+            return manifest.ManifestVersion switch
+            {
+                1 when manifest.SdkVersion is null => Lang.Format("lang.kitopia.plugins.host_range",
+                    ConfigManger.Version, manifest.Dependencies["Kitopia"]),
+                2 => Lang.Format("lang.kitopia.plugins.sdk_range", ServiceManager.SdkVersion, manifest.SdkVersion ?? "-"),
+                _ => Lang.Format("lang.kitopia.plugins.manifest_version", manifest.ManifestVersion)
+            };
+
+        // A legacy product range cannot establish ABI compatibility. Detect removed SDK types
+        // (including IToastService and ToastRequest) before running even the plugin initializer.
+        var sdk = typeof(IPlugin).Assembly;
+        foreach (var handle in metadata.TypeReferences)
+        {
+            var type = metadata.GetTypeReference(handle);
+            if (type.ResolutionScope.Kind != HandleKind.AssemblyReference) continue;
+            var reference = metadata.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope);
+            if (!metadata.StringComparer.Equals(reference.Name, "PluginCore")) continue;
+            var name = metadata.GetString(type.Namespace) + "." + metadata.GetString(type.Name);
+            if (sdk.GetType(name) is null)
+                return Lang.Format("lang.kitopia.plugins.sdk_type_missing", ServiceManager.SdkVersion, name);
+        }
+        return null;
     }
 
     internal static string CreateUnsupportedPlatformMessage(IReadOnlyList<string> supportedPlatforms)

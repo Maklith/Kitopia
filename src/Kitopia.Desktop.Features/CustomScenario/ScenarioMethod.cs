@@ -55,6 +55,8 @@ public partial class ScenarioMethod
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MethodId { get; set; }
 
+    internal ScenarioMethodAttribute? PreviousAttribute { get; set; }
+
     [JsonConverter(typeof(ScenarioMethodAttributeJsonCtr))]
     public ScenarioMethodAttribute Attribute { get; set; }
 
@@ -176,6 +178,9 @@ public partial class ScenarioMethod
         return string.IsNullOrWhiteSpace(attribute?.Id) ? attribute?.Name : attribute.Id;
     }
 
+    internal static bool MatchesId(ScenarioMethodAttribute attribute, string id) =>
+        GetMethodId(attribute) == id || attribute.Aliases.Contains(id, StringComparer.Ordinal);
+
     internal static bool TryGetReturnValueType(Type returnType, out Type valueType)
     {
         if (returnType == typeof(void) || returnType == typeof(Task) || returnType == typeof(ValueTask))
@@ -194,6 +199,35 @@ public partial class ScenarioMethod
 
         valueType = returnType;
         return true;
+    }
+
+    internal ConnectorItem CreateInput(ScenarioMethodNode node, ParameterInfo parameter)
+    {
+        var self = parameter.IsDefined(typeof(SelfInput));
+        var defaultValue = parameter.HasDefaultValue ? parameter.DefaultValue : null;
+        var custom = parameter.GetCustomAttribute<CustomNodeInputType>();
+        var connector = new ConnectorItem
+        {
+            Source = node,
+            BindingName = parameter.Name,
+            IsAdvanced = self && parameter.HasDefaultValue && parameter.Position >= 3 &&
+                parameter.Name != "outputDirectory" && !Equals(defaultValue, ""),
+            InputObject = new CustomScenarioValue
+            {
+                SerializeType = parameter.ParameterType,
+                ShowType = custom?.Type ?? (HasLocalItemInputs && parameter.Position == 0
+                    ? typeof(SearchViewItem) : parameter.ParameterType),
+                IsSelf = self,
+                Value = defaultValue
+            },
+            Title = Attribute.GetParameterName(parameter.Name ?? Lang.Format("lang.kitopia.messages.parameter_value", parameter.Position + 1))
+        };
+        if (custom is not null)
+        {
+            connector.IsPluginInputConnector = true;
+            connector.PluginInputConnector = (INodeInputConnector)ServiceProvider.GetRequiredService(custom.Type);
+        }
+        return connector;
     }
 
     public ScenarioMethodNode GenerateNode()
@@ -224,19 +258,11 @@ public partial class ScenarioMethod
                 Title = "lang.kitopia.stream_input"
             });
             var autoUnboxIndex = 0;
-            for (var index = 0;
-                 index < Method.GetParameters()
-                     .Length;
-                 index++)
+            foreach (var parameterInfo in Method.GetParameters())
             {
-                var parameterInfo = Method.GetParameters()[index];
                 if (parameterInfo.ParameterType == typeof(CancellationToken) ||
                     Nullable.GetUnderlyingType(parameterInfo.ParameterType) == typeof(CancellationToken)) continue;
                 if (HasLocalItemInputs && parameterInfo.ParameterType == typeof(object[])) continue;
-                var IsSelf = parameterInfo.GetCustomAttributes(typeof(SelfInput))
-                    .Any();
-                var defaultValue = parameterInfo.HasDefaultValue ? parameterInfo.DefaultValue : null;
-
                 if (parameterInfo.ParameterType.GetCustomAttribute(typeof(AutoUnbox)) is not null)
                 {
                     autoUnboxIndex++;
@@ -250,8 +276,8 @@ public partial class ScenarioMethod
                             InputObject = new CustomScenarioValue
                             {
                                 SerializeType = memberInfo.PropertyType,
-                                IsSelf = IsSelf,
-                                Value = defaultValue
+                                IsSelf = parameterInfo.IsDefined(typeof(SelfInput)),
+                                Value = parameterInfo.HasDefaultValue ? parameterInfo.DefaultValue : null
                             },
 
                             AutoUnboxIndex = autoUnboxIndex,
@@ -260,39 +286,7 @@ public partial class ScenarioMethod
                         });
                     }
                 }
-                else
-                {
-                    var connectorItem = new ConnectorItem
-                    {
-                        Source = pointItem,
-                        BindingName = parameterInfo.Name,
-                        IsAdvanced = IsSelf && parameterInfo.HasDefaultValue && index >= 3 &&
-                            parameterInfo.Name != "outputDirectory" && !Equals(defaultValue, ""),
-                        InputObject = new CustomScenarioValue
-                        {
-                            SerializeType = parameterInfo.ParameterType,
-                            ShowType = HasLocalItemInputs && index == 0 ? typeof(SearchViewItem) : parameterInfo.ParameterType,
-                            IsSelf = IsSelf,
-                            Value = defaultValue
-                        },
-
-
-                        Title = Attribute.GetParameterName(parameterInfo.Name ?? Lang.Format("lang.kitopia.messages.parameter_value", index + 1))
-                    };
-                    if (parameterInfo.GetCustomAttribute<CustomNodeInputType>() is not null
-                        and var customNodeInputType)
-                    {
-                        connectorItem.IsPluginInputConnector = true;
-                        connectorItem.InputObject.IsSelf = parameterInfo.GetCustomAttribute<SelfInput>() is not null;
-                        connectorItem.InputObject.ShowType =customNodeInputType.Type ;
-                        connectorItem.PluginInputConnector =
-                            (INodeInputConnector)ServiceProvider.GetRequiredService(customNodeInputType.Type);
-                    }
-
-                    inpItems.Add(connectorItem);
-                }
-
-                //Log.Debug($"参数{index}:类型为{parameterInfo.ParameterType}");
+                else inpItems.Add(CreateInput(pointItem, parameterInfo));
             }
 
             ObservableCollection<ConnectorItem> outItems = new();

@@ -11,6 +11,7 @@ using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Microsoft.Extensions.DependencyInjection;
 using CustomScenarioModel = Kitopia.Desktop.Features.CustomScenario.CustomScenario;
+using Kitopia.Desktop.Windows.TaskEditors;
 using TaskEditor = Kitopia.Desktop.Windows.TaskEditors.TaskEditor;
 
 #endregion
@@ -21,10 +22,19 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
 {
     private readonly Dictionary<string, TaskEditor> _previews = new();
 
+    private static Window? FindEditor(CustomScenarioModel scenario, bool modifiedOnly) =>
+        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Windows
+            .FirstOrDefault(window => window.DataContext switch
+            {
+                TaskEditorViewModel { IsPreview: false } editor => editor.Scenario.Uuid == scenario.Uuid &&
+                    (!modifiedOnly || editor.IsModified),
+                OfflineScenarioEditorViewModel offline => offline.Scenario.Uuid == scenario.Uuid &&
+                    (!modifiedOnly || offline.IsModified),
+                _ => false
+            });
+
     public bool IsEditing(CustomScenarioModel scenario, bool modifiedOnly = false) =>
-        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
-        desktop.Windows.OfType<TaskEditor>().Any(window => window.DataContext is TaskEditorViewModel editor &&
-            !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid && (!modifiedOnly || editor.IsModified));
+        FindEditor(scenario, modifiedOnly) != null;
 
     public void Preview(string draftId, Func<CustomScenarioModel> snapshot, bool open) =>
         Preview(draftId, snapshot, open, arrange: false);
@@ -70,9 +80,7 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
         {
             // A queued open can outlive the permission prompt and target the live debug graph.
             if (scenario.IsRemoteDebugging) return;
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
-                desktop.Windows.OfType<TaskEditor>().FirstOrDefault(window =>
-                    window.DataContext is TaskEditorViewModel editor && !editor.IsPreview && editor.Scenario.Uuid == scenario.Uuid) is { } existing)
+            if (FindEditor(scenario, false) is { } existing)
             {
                 if (existing.WindowState == WindowState.Minimized)
                     existing.WindowState = WindowState.Normal;
@@ -80,6 +88,12 @@ public class TaskEditorOpenService(IServiceProvider services) : ITaskEditorOpenS
                 return;
             }
 
+            if (scenario.IsOffline)
+            {
+                new OfflineScenarioEditor { DataContext = new OfflineScenarioEditorViewModel(scenario) }.Show();
+                return;
+            }
+            if (scenario.Nodes.Count == 0) return;
             var taskEditor = services.GetRequiredService<TaskEditor>();
             taskEditor.LoadTask(scenario);
             taskEditor.Show();

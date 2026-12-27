@@ -9,6 +9,7 @@ using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
+using NuGet.Versioning;
 using PluginCore;
 using Serilog;
 
@@ -381,22 +382,37 @@ public class PluginNetworkService
             : currentRuntimeIdentifier;
 
         string? latest = null;
+        string? legacyLatest = null;
+        var hasCompatibilityData = false;
         foreach (var item in versions)
         {
-            if (!item.CanDownload ||
-                string.IsNullOrWhiteSpace(item.Version) ||
-                !SupportsRuntimeIdentifier(item.AvailablePlatforms, rid))
+            if (!item.CanDownload || !SupportsRuntimeIdentifier(item.AvailablePlatforms, rid) ||
+                !NuGetVersion.TryParse(item.Version, out _)) continue;
+
+            // Only old servers omit this field altogether. An explicit unknown is for manual verification.
+            if (item.CompatibilityByPlatform is null)
             {
+                if (legacyLatest is null || PluginDependencyService.IsVersionNewer(item.Version, legacyLatest))
+                    legacyLatest = item.Version;
                 continue;
             }
 
-            if (latest is null || PluginDependencyService.IsVersionNewer(item.Version, latest))
-            {
+            hasCompatibilityData = true;
+            if (item.GetCompatibility(rid)?.SupportsHost == true &&
+                (latest is null || PluginDependencyService.IsVersionNewer(item.Version, latest)))
                 latest = item.Version;
-            }
         }
 
-        return latest;
+        return hasCompatibilityData ? latest : legacyLatest;
+    }
+
+    internal static VersionDetail? SelectInstallCandidate(IReadOnlyList<VersionDetail> versions, string? requestedVersion = null)
+    {
+        var version = string.IsNullOrWhiteSpace(requestedVersion)
+            ? SelectLatestCompatibleVersion(versions)
+            : requestedVersion;
+        return version is null ? null : versions.FirstOrDefault(item =>
+            string.Equals(item.Version, version, StringComparison.Ordinal) && item.CanInstallOnCurrentPlatform);
     }
 
     public static Task<List<VersionDetail>?> GetAvailableVersionsAsync(

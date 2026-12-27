@@ -529,7 +529,8 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         return ids.Distinct(StringComparer.Ordinal).Select(id =>
         {
             var item = Find(id.Contains(':') ? id : "plugin:kitopiaex:" + id);
-            return new { id, name = item.DisplayName, description = item.Detail, naming = NamingHint(item.Node), ports = Ports(item.Node, true) };
+            return new { id, name = item.DisplayName, description = item.Detail, naming = NamingHint(item.Node),
+                ports = Ports(item.Node, true) };
         }).ToArray();
     }
 

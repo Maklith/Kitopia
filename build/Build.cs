@@ -1,14 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using Fallout.Common;
 using Fallout.Common.CI.GitHubActions;
 using Fallout.Common.IO;
@@ -144,7 +147,7 @@ partial class Build : FalloutBuild
         _ => PluginApiKey
     };
 
-    internal bool ShouldUploadPlugin(string nameSign, string version, string apiKey, params string[] targetPlatforms)
+    internal bool ShouldUploadPlugin(string nameSign, string version, string apiKey, string sdkRange, params string[] targetPlatforms)
     {
         using var client = CreatePluginHttpClient();
         if (IsLocalPluginPublish)
@@ -204,6 +207,16 @@ partial class Build : FalloutBuild
                     .Select(item => item!)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rid in targetPlatforms.Where(existingPlatforms.Contains))
+            {
+                var key = hasManagedVersion ? "latestReleaseCompatibilityByPlatform" : "compatibilityByPlatform";
+                if (!data.TryGetProperty(key, out var summaries) || summaries.ValueKind != JsonValueKind.Object ||
+                    !summaries.TryGetProperty(rid, out var summary) || summary.ValueKind != JsonValueKind.Object ||
+                    !summary.TryGetProperty("manifestVersion", out var format) || format.GetInt32() != 2 ||
+                    !summary.TryGetProperty("sdkVersion", out var remoteRange) || remoteRange.GetString() != sdkRange)
+                    throw new InvalidOperationException(
+                        $"{nameSign} {version} ({rid}) SDK contract changed or unknown; verify backfill or bump the plugin version.");
+            }
             var missingPlatforms = targetPlatforms
                 .Where(target => !existingPlatforms.Contains(target))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -222,32 +235,71 @@ partial class Build : FalloutBuild
         return true;
     }
 
-    internal static void StampPublishedManifestPlatforms(AbsolutePath manifestPath, IReadOnlyList<string> supportedPlatforms)
+    // Publication preflight runs before restore. Check the prediction against the resolved
+    // compile reference in the output of both bundled and standalone plugin builds.
+    private string OfficialSdkRange
     {
-        if (supportedPlatforms is not { Count: > 0 } || !File.Exists(manifestPath))
-            return;
+        get
+        {
+            var project = RootDirectory / "src" / "Kitopia.Desktop.PluginSdk" / "Kitopia.Desktop.PluginSdk.csproj";
+            var sdk = NuGetVersion.Parse(XDocument.Load(project)
+                .Descendants("PropertyGroup").Elements("Version").Single().Value);
+            return $"[{sdk.ToNormalizedString()},{sdk.Major + 1}.0.0-0)";
+        }
+    }
 
-        var node = JsonNode.Parse(File.ReadAllText(manifestPath))?.AsObject()
+    internal sealed record PluginContract(string NameSign, string Version, string Main, string SdkRange);
+
+    internal static PluginContract ReadPluginContract(string projectPath, string nameSign, string sdkRange)
+    {
+        var properties = XDocument.Load(projectPath).Descendants("PropertyGroup").Elements().ToArray();
+        var version = properties.SingleOrDefault(p => p.Name == "Version")?.Value.Trim();
+        if (!NuGetVersion.TryParse(version, out _))
+            throw new InvalidDataException($"{projectPath} must define its own Version.");
+        var assembly = properties.SingleOrDefault(p => p.Name == "AssemblyName")?.Value.Trim()
+                       ?? Path.GetFileNameWithoutExtension(projectPath);
+        var manifestPath = Path.Combine(Path.GetDirectoryName(projectPath)!, "manifest.json");
+        using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath), new() { AllowDuplicateProperties = false });
+        var template = manifest.RootElement;
+        if (template.GetProperty("NameSign").GetString() != nameSign ||
+            template.TryGetProperty("ManifestVersion", out _) || template.TryGetProperty("Version", out _) ||
+            template.TryGetProperty("Main", out _) || template.TryGetProperty("SdkVersion", out _) ||
+            template.TryGetProperty("ScenarioNodes", out _) ||
+            template.TryGetProperty("Dependencies", out var dependencies) && dependencies.TryGetProperty("Kitopia", out _))
+            throw new InvalidDataException($"{manifestPath}: expected NameSign={nameSign} and no SDK-generated fields.");
+        return new PluginContract(nameSign, version, assembly + ".dll", sdkRange);
+    }
+
+    internal static void StampPublishedManifestPlatforms(string manifestPath, PluginContract contract,
+        IReadOnlyList<string> supportedPlatforms)
+    {
+        var node = JsonNode.Parse(File.ReadAllText(manifestPath), documentOptions: new() { AllowDuplicateProperties = false })?.AsObject()
                    ?? throw new InvalidDataException($"Invalid manifest JSON: {manifestPath}");
+        var entry = Path.Combine(Path.GetDirectoryName(manifestPath)!, contract.Main);
+        if (node["NameSign"]?.GetValue<string>() != contract.NameSign || node["ManifestVersion"]?.GetValue<int>() != 2 ||
+            node["Version"]?.GetValue<string>() != contract.Version || node["Main"]?.GetValue<string>() != contract.Main ||
+            node["Dependencies"]?["Kitopia"]?.GetValue<string>() != "[0.0.0]" ||
+            node["SdkVersion"]?.GetValue<string>() != contract.SdkRange || !File.Exists(entry) ||
+            AssemblyName.GetAssemblyName(entry).Name != Path.GetFileNameWithoutExtension(contract.Main) ||
+            FileVersionInfo.GetVersionInfo(entry).ProductVersion?.Split('+')[0] != contract.Version.Split('+')[0])
+            throw new InvalidDataException($"{manifestPath}: generated manifest or entry assembly does not match {contract}.");
+        if (node["ScenarioNodes"] is not JsonArray { Count: <= 4096 } nodes)
+            throw new InvalidDataException($"{manifestPath}: missing or oversized ScenarioNodes.");
+        string previous = null;
+        foreach (var item in nodes)
+        {
+            var id = item?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 256 || id != id.Trim() || id.Any(char.IsControl) ||
+                string.CompareOrdinal(previous, id) >= 0)
+                throw new InvalidDataException($"{manifestPath}: invalid or unsorted ScenarioNodes entry '{id}'.");
+            previous = id;
+        }
+        if (supportedPlatforms is not { Count: > 0 }) return;
         var array = new JsonArray();
         foreach (var platform in supportedPlatforms)
             array.Add(platform);
         node["SupportedPlatforms"] = array;
         File.WriteAllText(manifestPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-    }
-
-    internal void ValidatePluginManifestVersion(AbsolutePath projectPath, string nameSign, string version)
-    {
-        var manifestPath = Path.Combine(Path.GetDirectoryName(projectPath.ToString())!, "manifest.json");
-        using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath));
-        var manifestName = manifest.RootElement.GetProperty("NameSign").GetString();
-        var manifestVersion = manifest.RootElement.GetProperty("Version").GetString();
-        if (!string.Equals(manifestName, nameSign, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(manifestVersion, version, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"{manifestPath} must declare NameSign={nameSign} and Version={version}.");
-        }
     }
 
     private HttpClient CreatePluginHttpClient()
@@ -266,16 +318,14 @@ partial class Build : FalloutBuild
             ? uploadTargets
             : [string.IsNullOrWhiteSpace(runtime) ? "win-x64" : runtime];
         var targetSlug = uploadTargets is { Count: > 1 } ? "any" : targets[0];
-        var version = project.GetProperty("Version");
-        if (string.IsNullOrWhiteSpace(version))
-            throw new InvalidOperationException($"{project} must define its own Version.");
-        ValidatePluginManifestVersion(project.Path, nameSign, version);
+        var contract = ReadPluginContract(project.Path, nameSign, OfficialSdkRange);
+        var version = contract.Version;
         if (!IsLocalPluginPublish && string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException($"No API key configured for {nameSign}.");
         var shouldUpload = true;
         try
         {
-            if (!ShouldUploadPlugin(nameSign, version, apiKey, targets.ToArray())) return;
+            if (!ShouldUploadPlugin(nameSign, version, apiKey, contract.SdkRange, targets.ToArray())) return;
         }
         catch (Exception exception) when (IsLocalPluginPublish &&
             exception is HttpRequestException { StatusCode: null } or OperationCanceledException)
@@ -287,7 +337,7 @@ partial class Build : FalloutBuild
 
         var output = ArtifactsDirectory / "plugins" / nameSign / targetSlug;
         output.DeleteDirectory();
-        PublishPlugin(project.Path, runtime, output, targets);
+        PublishPlugin(project.Path, runtime, output, contract, targets);
         if (prepareOutput is not null) await prepareOutput(output);
         RemoveSymbolsAndDocs(output);
 

@@ -115,8 +115,12 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         if (_disposed || !allowed) throw new McpException("ACCESS_DENIED");
     }
 
-    private static Scenario Saved(string id) => CustomScenarioManger.CustomScenarios.FirstOrDefault(s => s.Uuid == id)
-        ?? throw new McpException("SCENARIO_NOT_FOUND");
+    private static Scenario Saved(string id) => CustomScenarioManger.CustomScenarios.FirstOrDefault(s => s.Uuid == id) switch
+    {
+        null => throw new McpException("SCENARIO_NOT_FOUND"),
+        { IsOffline: true } => throw new McpException("OFFLINE_DRAFT: repair and reload in the desktop editor"),
+        var scenario => scenario
+    };
 
     private ScenarioDraft Draft(string id, int? expected = null)
     {

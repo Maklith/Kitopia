@@ -37,7 +37,9 @@ public static class KitopiaPaths
 
     private static string BuildAppRoot()
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var localAppData = AppContext.TryGetSwitch("Kitopia.IsolatedTestData", out var isolated) && isolated
+            ? Path.Combine(Path.GetTempPath(), $"kitopia-tests-{Environment.ProcessId}")
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(localAppData))
         {
             localAppData = AppDomain.CurrentDomain.BaseDirectory;

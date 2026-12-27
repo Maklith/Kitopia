@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -9,6 +10,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
+using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.UI.UiControls.Plugin;
@@ -45,10 +47,22 @@ public sealed class PluginDependencyTests
                 .GetField("EnablePlugins", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
             var installedField = typeof(PluginManager).GetField("AllPluginInfos", BindingFlags.NonPublic | BindingFlags.Static)!;
             var previousInstalled = installedField.GetValue(null);
-            enabled.Add("kitopiaffmpeg", plugin);
-            installedField.SetValue(null, new[] { installed });
+            var extension = new PluginLocalInfo
+            {
+                PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex", Version = "1.9.1" }
+            };
+            installedField.SetValue(null, new[] { installed, extension });
             try
             {
+                var dependencies = new Dictionary<string, string> { ["kitopiaffmpeg"] = "*" };
+                var service = ScenarioDependencies.LegacyMediaRequirement;
+                var issues = ScenarioDependencies.CheckVersions(dependencies, service);
+                Assert.AreEqual("DISABLED", issues.Single().Code);
+                Assert.IsNotNull(issues.Single().AdditionalRange);
+                var repair = new ScenarioRepair(new ScenarioCompatibility(dependencies, issues) { AdditionalRequirement = service });
+                enabled.Add("kitopiaffmpeg", plugin);
+                var incomplete = Assert.ThrowsExactly<ScenarioCompatibilityException>(repair.ValidateApplied);
+                Assert.AreEqual("INCOMPLETE", incomplete.Compatibility.Issues.Single().Code);
                 using var owner = new PluginInfoUiHelper { PluginBaseInfo = new PluginBaseInfo
                 {
                     NameSign = "kitopiaex", OptionalDependencies = new() { ["kitopiaffmpeg"] = "[1.0.0,2.0.0)" }
@@ -62,6 +76,24 @@ public sealed class PluginDependencyTests
                 foreach (var file in new[] { "avutil-61.dll", "swresample-7.dll", "swscale-10.dll", "avcodec-63.dll",
                              "avformat-63.dll", "avfilter-12.dll", "avdevice-63.dll", "ffmpeg.exe", "ffprobe.exe" })
                     File.WriteAllText(Path.Combine(directory, file), "fixture");
+                repair.ValidateApplied();
+                // The v1 media requirement is satisfied at inspection time. A different plugin
+                // must not be allowed to replace it transitively with an incompatible release.
+                var legacy = ScenarioDependencies.Inspect(JsonNode.Parse("""
+                    {"Dependencies":{"missing-plugin":"*","kitopiaffmpeg":"*"},"Nodes":[
+                      {"ScenarioMethod":{"MethodId":"ffmpeg.compress_images","PluginInfo":{"PluginBaseInfo":{"NameSign":"kitopiaex"}}}}]}
+                    """)!.AsObject());
+                Assert.IsTrue(legacy.CanRepair);
+                Assert.IsFalse(legacy.Issues.Any(issue => issue.Name == service.Name));
+                var indirect = new ScenarioRepair(legacy);
+                var ranges = indirect.InitialRanges(service.Name);
+                ranges["missing-plugin"] = "[2.0.0,)";
+                Assert.IsNull(PluginDependencyService.SelectDependencyVersion(["1.0.0", "2.0.0"], ranges.Values));
+                var original = installed.PluginBaseInfo;
+                installed.PluginBaseInfo = original with { Version = "2.0.0" };
+                var incompatible = Assert.ThrowsExactly<ScenarioCompatibilityException>(indirect.ValidateApplied);
+                Assert.AreEqual("INCOMPATIBLE", incompatible.Compatibility.Issues.Single(issue => issue.Name == service.Name).Code);
+                installed.PluginBaseInfo = original;
                 item.Refresh();
                 Assert.IsTrue(item.IsAvailable);
                 Assert.IsFalse(item.InstallCommand.CanExecute(null));

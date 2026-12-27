@@ -25,6 +25,18 @@ public class PluginDependencyService
                SatisfiesDependency(parsedVersion, parsedRange);
     }
 
+    // Only the v1 dictionary uses the product version. In v2 the old-reader guard is
+    // validated and removed at the file boundary, never treated as a plugin dependency.
+    internal static bool SupportsHost(int manifestVersion, string? sdkVersion,
+        IReadOnlyDictionary<string, string> dependencies) => manifestVersion switch
+    {
+        1 => sdkVersion is null && (!dependencies.TryGetValue("Kitopia", out var range) ||
+            VersionInRange(ConfigManger.Version.ToFullString(), range)),
+        2 => VersionRange.TryParse(sdkVersion, out var sdk) && sdk.HasLowerBound && sdk.HasUpperBound &&
+            !sdk.IsFloating && SatisfiesDependency(NuGetVersion.Parse(ServiceManager.SdkVersion), sdk),
+        _ => false
+    };
+
     public static bool IsVersionNewer(string candidate, string current)
     {
         return NuGetVersion.TryParse(candidate, out var candidateVersion) &&

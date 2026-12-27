@@ -13,6 +13,8 @@ public partial class PluginLocalInfo : ObservableObject
     [JsonIgnore] public string Path { set; get; }
     [JsonIgnore] public IReadOnlyList<string> SupportedPlatforms { set; get; } = [];
     [JsonIgnore] public bool IsPlatformCompatible { set; get; } = true;
+    [JsonIgnore] public string? HostCompatibilityError { get; init; }
+    [JsonIgnore] public bool IsCompatible => IsPlatformCompatible && HostCompatibilityError is null;
     public bool IsEnabled => ServiceManager.Services is { } services &&
                              services.GetService<ICustomScenarioPluginIntegration>()?
                                  .IsPluginEnabled(PluginBaseInfo.NameSign) == true;

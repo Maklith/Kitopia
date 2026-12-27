@@ -89,7 +89,7 @@ public static class PluginManager
                 }
             }
             return true;
-        }, refreshScenarios: false);
+        }, refreshScenarios: static () => false);
     }
 
     public static PluginLocalInfo? GetPluginLocalInfoByPlgStr(string plgStr)
@@ -153,7 +153,11 @@ public static class PluginManager
     public static Task<bool> EnablePluginAsync(string pluginSign, CancellationToken cancellationToken = default) =>
         RunOperationAsync(() => ApplyAsync(pluginSign, null, true, cancellationToken));
 
-    private static async Task<bool> RunOperationAsync(Func<Task<bool>> operation, bool refreshScenarios = true)
+    internal static Task<bool> RepairScenarioAsync(ScenarioRepair repair, CancellationToken cancellationToken) =>
+        RunOperationAsync(() => ApplyAsync(string.Empty, null, true, cancellationToken, repair),
+            refreshScenarios: () => repair.Applying);
+
+    private static async Task<bool> RunOperationAsync(Func<Task<bool>> operation, Func<bool>? refreshScenarios = null)
     {
         if (!Dispatcher.UIThread.CheckAccess())
             return await Dispatcher.UIThread.InvokeAsync(() => RunOperationAsync(operation, refreshScenarios));
@@ -180,14 +184,28 @@ public static class PluginManager
                     ReportDownloadProgress(progress with { IsDownloading = false });
                 foreach (var info in AllPluginInfos) info.NotifyStatusChanged();
                 WeakReferenceMessenger.Default.Send(new PluginsReloaded());
-                if (refreshScenarios) CustomScenarioManger.ReCheck(true);
-                if (refreshScenarios && !semanticWasAvailable && EmbeddingGemmaModelPackage.IsComplete())
-                    HostServices?.GetService<IIndexMaintenanceService>()?.QueueBackgroundIndexing();
+                if (refreshScenarios?.Invoke() != false)
+                {
+                    CustomScenarioManger.ReCheck(true);
+                    if (!semanticWasAvailable && EmbeddingGemmaModelPackage.IsComplete())
+                        HostServices?.GetService<IIndexMaintenanceService>()?.QueueBackgroundIndexing();
+                }
             }
             catch (Exception exception) { Logger.Error(exception, "刷新插件界面或情景失败"); }
             finally { _operationInProgress = false; }
         }
     }
+
+    private static bool SameContract(PluginLocalInfo current, PluginLocalInfo info) =>
+        current.ToPlgString() == info.ToPlgString() && current.PluginBaseInfo.Main == info.PluginBaseInfo.Main &&
+        current.PluginBaseInfo.Version == info.PluginBaseInfo.Version &&
+        current.PluginBaseInfo.ManifestVersion == info.PluginBaseInfo.ManifestVersion &&
+        current.PluginBaseInfo.SdkVersion == info.PluginBaseInfo.SdkVersion &&
+        current.HostCompatibilityError == info.HostCompatibilityError &&
+        current.PluginBaseInfo.Dependencies.SequenceEqual(info.PluginBaseInfo.Dependencies) &&
+        (current.PluginBaseInfo.OptionalDependencies ?? []).SequenceEqual(info.PluginBaseInfo.OptionalDependencies ?? []) &&
+        current.IsPlatformCompatible == info.IsPlatformCompatible &&
+        current.SupportedPlatforms.SequenceEqual(info.SupportedPlatforms, StringComparer.Ordinal);
 
     private static void RefreshInstalled(bool handleRemovals = false)
     {
@@ -197,9 +215,7 @@ public static class PluginManager
         {
             var info = discovered[index];
             if (old.TryGetValue(info.ToPlgString(), out var current) && current.FullPath == info.FullPath &&
-                current.PluginBaseInfo.Version == info.PluginBaseInfo.Version &&
-                current.IsPlatformCompatible == info.IsPlatformCompatible &&
-                current.SupportedPlatforms.SequenceEqual(info.SupportedPlatforms, StringComparer.Ordinal))
+                SameContract(current, info))
                 discovered[index] = current;
             discovered[index].UnloadFailed = PendingUnloads.TryGetValue(info.ToPlgString(), out var pending) &&
                                              (!pending.Succeeded || pending.Context.IsAlive);
@@ -212,7 +228,7 @@ public static class PluginManager
     {
         var name = info.ToPlgString();
         if (EnablePlugins.ContainsKey(name)) return;
-        if (!info.IsPlatformCompatible)
+        if (!info.IsCompatible)
         {
             info.LoadFailed = true;
             info.LoadFailedReason ??= PluginDiscoveryService.CreateUnsupportedPlatformMessage(info.SupportedPlatforms);
@@ -252,8 +268,9 @@ public static class PluginManager
     internal static void ValidateDependencies(PluginLocalInfo info, IEnumerable<PluginLocalInfo> available,
         IEnumerable<string> enabled)
     {
+        if (info.HostCompatibilityError is { } error) throw new InvalidOperationException(error);
         var (valid, errors) = PluginDependencyService.CheckDependencies(
-            available.Where(static item => item.IsPlatformCompatible).Select(item => item.PluginBaseInfo),
+            available.Where(static item => item.IsCompatible).Select(item => item.PluginBaseInfo),
             info.PluginBaseInfo.Dependencies,
             enabled);
         if (!valid) throw new InvalidOperationException($"插件 {info.PluginBaseInfo.Name} 依赖检查失败：" +
@@ -304,31 +321,35 @@ public static class PluginManager
         return sorted;
     }
 
-    private static async Task<bool> PrepareDependenciesAsync(PluginLocalInfo root,
+    private static async Task<bool> PrepareDependenciesAsync(PluginLocalInfo? root,
         Dictionary<string, PluginLocalInfo> candidates, List<PluginPackage> packages,
         Dictionary<string, Dictionary<string, string>> requirements, HashSet<string> visited,
-        HashSet<string> visiting, CancellationToken cancellationToken)
+        HashSet<string> visiting, CancellationToken cancellationToken, ScenarioRepair? repair)
     {
-        var name = root.ToPlgString();
+        // A scenario is a single root with several requirements, not a sequence of plugin transactions.
+        var name = root?.ToPlgString() ?? string.Empty;
+        var dependencies = root is null ? repair!.Scenario.Dependencies : root.PluginBaseInfo.Dependencies;
         if (visiting.Contains(name)) throw new InvalidOperationException($"插件依赖存在循环：{name}");
         if (visited.Contains(name)) return false;
         visiting.Add(name);
-        foreach (var (dependency, range) in root.PluginBaseInfo.Dependencies)
+        foreach (var (dependency, range) in dependencies)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (dependency == "Kitopia") continue;
             if (visiting.Contains(dependency)) throw new InvalidOperationException($"插件依赖存在循环：{dependency}");
             if (!requirements.TryGetValue(dependency, out var ranges))
-                requirements[dependency] = ranges = new Dictionary<string, string>();
+                requirements[dependency] = ranges = repair?.InitialRanges(dependency) ?? [];
             ranges[name] = range;
+            var forcePackage = repair is not null &&
+                await repair.NeedsReplacementAsync(dependency, ranges.Values, cancellationToken);
             if (!candidates.TryGetValue(dependency, out var info) ||
-                !info.IsPlatformCompatible ||
+                !info.IsCompatible || forcePackage && ReferenceEquals(info, GetPluginLocalInfoByPlgStr(dependency)) ||
                 ranges.Values.Any(required => !PluginDependencyService.VersionInRange(info.PluginBaseInfo.Version, required)))
             {
                 var staged = packages.FirstOrDefault(package => package.Info.ToPlgString() == dependency);
                 var installed = AllPluginInfos.FirstOrDefault(item =>
-                    item.ToPlgString() == dependency && item.IsPlatformCompatible);
-                if (staged is not null && installed is not null &&
+                    item.ToPlgString() == dependency && item.IsCompatible);
+                if (!forcePackage && staged is not null && installed is not null &&
                     ranges.Values.All(required => PluginDependencyService.VersionInRange(
                         installed.PluginBaseInfo.Version, required)))
                 {
@@ -337,14 +358,24 @@ public static class PluginManager
                     packages.Remove(staged);
                     return true;
                 }
-                var versions = await PluginNetworkService.GetVersionDetailsAsync(dependency, null, cancellationToken);
-                var version = PluginDependencyService.SelectDependencyVersion(
-                    versions?.Where(item => item.CanDownloadOnCurrentPlatform &&
-                        (installed is null || PluginDependencyService.IsVersionNewer(
-                            item.Version, installed.PluginBaseInfo.Version)))
-                        .Select(item => item.Version) ?? [], ranges.Values.ToArray());
+                if (repair is not null && PluginReleaseRules.IsHostBundled(dependency) &&
+                    !PluginReleaseRules.IsBundledPluginUpdateAllowed(dependency))
+                    throw new InvalidOperationException(Lang.Format("lang.kitopia.scenarios.bundled_extension",
+                        installed?.PluginBaseInfo.Version ?? "-", range));
+                var versions = repair is not null
+                    ? await repair.GetReleasesAsync(dependency, cancellationToken)
+                    : await PluginNetworkService.GetAvailableVersionsAsync(dependency, cancellationToken) ?? [];
+                var version = repair is not null
+                    ? repair.SelectVersion(dependency, versions, ranges.Values)
+                    : PluginDependencyService.SelectDependencyVersion(
+                        versions.Where(item => item.CanInstallOnCurrentPlatform &&
+                            (item.CompatibilityByPlatform is null || item.CurrentPlatformCompatibility?.SupportsHost == true) &&
+                            (installed is null || PluginDependencyService.IsVersionNewer(
+                                item.Version, installed.PluginBaseInfo.Version)))
+                            .Select(item => item.Version), ranges.Values.ToArray());
                 if (version is null)
-                    throw new InvalidOperationException($"找不到依赖 {dependency} 同时满足 {string.Join("、", ranges.Values)} 的可用更新版本。");
+                    throw new InvalidOperationException(Lang.Format("lang.kitopia.plugins.no_compatible_dependency",
+                        dependency, string.Join(" & ", ranges.Values)));
                 var package = await DownloadPackageAsync(dependency, version, cancellationToken);
                 packages.Add(package);
                 candidates[dependency] = package.Info;
@@ -356,15 +387,15 @@ public static class PluginManager
                 return true;
             }
             if (await PrepareDependenciesAsync(info, candidates, packages, requirements, visited, visiting,
-                    cancellationToken)) return true;
+                    cancellationToken, repair)) return true;
         }
         visiting.Remove(name);
-        visited.Add(name);
+        if (root is not null) visited.Add(name);
         return false;
     }
 
     private static async Task<bool> ApplyAsync(string name, PluginPackage? replacement, bool enable,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ScenarioRepair? repair = null)
     {
         var packages = new List<PluginPackage>();
         if (replacement is not null) packages.Add(replacement);
@@ -376,33 +407,38 @@ public static class PluginManager
         string? updateDirectory = null;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             RefreshInstalled();
+            var installedBefore = AllPluginInfos;
             if (replacement is not null)
                 updateDirectory = GetPluginLocalInfoByPlgStr(name)?.Path ?? KitopiaPaths.GetPluginDirectory(name);
-            else if (GetPluginLocalInfoByPlgStr(name) is { IsPlatformCompatible: false } incompatible)
+            else if (GetPluginLocalInfoByPlgStr(name) is { IsCompatible: false } incompatible)
                 throw new InvalidOperationException(incompatible.LoadFailedReason ??
                     PluginDiscoveryService.CreateUnsupportedPlatformMessage(incompatible.SupportedPlatforms));
-            var candidates = AllPluginInfos.Where(static info => info.IsPlatformCompatible)
+            var candidates = AllPluginInfos.Where(static info => info.IsCompatible)
                 .ToDictionary(info => info.ToPlgString());
             if (replacement is not null) candidates[name] = replacement.Info;
-            if (!candidates.TryGetValue(name, out var root)) throw new InvalidOperationException($"插件 {name} 未安装。");
+            if (!candidates.TryGetValue(name, out var root) && repair is null)
+                throw new InvalidOperationException($"插件 {name} 未安装。");
             HashSet<string> closure;
             var seenSelections = new HashSet<string>();
             while (true)
             {
+                // A same-version reinstall changes the selection from the installed copy to a staged one.
                 var selection = string.Join("|", candidates.OrderBy(item => item.Key)
-                    .Select(item => $"{item.Key}={item.Value.PluginBaseInfo.Version}"));
+                    .Select(item => $"{item.Key}={item.Value.PluginBaseInfo.Version}")) + ":" +
+                    string.Join("|", packages.Select(package => package.Info.ToPlgString()).Order());
                 if (!seenSelections.Add(selection))
                     throw new InvalidOperationException("插件依赖版本选择无法收敛。");
                 closure = new HashSet<string>();
                 var changed = await PrepareDependenciesAsync(root, candidates, packages,
                     new Dictionary<string, Dictionary<string, string>>(), closure, new HashSet<string>(),
-                    cancellationToken);
+                    cancellationToken, repair);
                 if (!changed) break;
             }
             foreach (var package in packages.Where(package => !closure.Contains(package.Info.ToPlgString())).ToArray())
             {
-                if (AllPluginInfos.FirstOrDefault(info => info.IsPlatformCompatible && info.ToPlgString() == package.Info.ToPlgString()) is { } installed)
+                if (AllPluginInfos.FirstOrDefault(info => info.IsCompatible && info.ToPlgString() == package.Info.ToPlgString()) is { } installed)
                     candidates[package.Info.ToPlgString()] = installed;
                 else
                     candidates.Remove(package.Info.ToPlgString());
@@ -425,6 +461,30 @@ public static class PluginManager
                     if (runningBefore.Contains(dependent.ToPlgString())) affected.Add(dependent);
             var stopOrder = PluginDependencyService.TopologicalSort(affected.ToList());
             stopOrder.Reverse();
+            if (repair is not null)
+            {
+                var desiredSigns = desiredBefore.Select(item => item.NameSign).ToHashSet();
+                var changes = repair.DescribeChanges(order, installedBefore, runningBefore, desiredSigns, affected, closure);
+                if (changes.Count == 0)
+                {
+                    repair.ValidateApplied();
+                    return true;
+                }
+                if (!await ScenarioRepair.ConfirmAsync(changes, cancellationToken)) return false;
+
+                // Keep the same staged packages and ordering. Never resolve a different version after consent.
+                // RefreshInstalled retains object identity only for unchanged local plugin contracts.
+                RefreshInstalled();
+                if (installedBefore.Count != AllPluginInfos.Count || installedBefore.Except(AllPluginInfos).Any() ||
+                    !runningBefore.SetEquals(EnablePlugins.Keys) || !desiredBefore.SequenceEqual(ConfigManger.Config.EnabledPluginInfos) ||
+                    candidates.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != candidates.Count ||
+                    packages.Any(package => !SameContract(package.Info, PluginDiscoveryService.ReadPlugin(package.Info.Path)) ||
+                        GetPluginLocalInfoByPlgStr(package.Info.ToPlgString()) is null &&
+                        Directory.Exists(KitopiaPaths.GetPluginDirectory(package.Info.ToPlgString()))))
+                    throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
+                cancellationToken.ThrowIfCancellationRequested();
+                repair.Applying = true;
+            }
             foreach (var dependent in stopOrder)
             {
                 stopped.Add(dependent);
@@ -444,6 +504,7 @@ public static class PluginManager
                     throw new InvalidOperationException(Lang.Format("lang.kitopia.messages.plugin_value_is_still_loaded_restart_to_update_it", old.PluginBaseInfo.Name));
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 foreach (var package in packages)
@@ -459,11 +520,16 @@ public static class PluginManager
             foreach (var candidate in order)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (EnablePlugins.ContainsKey(candidate.ToPlgString())) continue;
                 var installed = GetPluginLocalInfoByPlgStr(candidate.ToPlgString())!;
+                if (repair is not null && (installed is null || !SameContract(candidate, installed)))
+                    throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
+                if (EnablePlugins.ContainsKey(candidate.ToPlgString())) continue;
                 await EnableOneAsync(installed);
                 started.Add(installed);
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            // Services and native resources can only be checked after enablement, while rollback is still possible.
+            repair?.ValidateApplied();
             var desired = desiredBefore.Select(info => info.NameSign).ToHashSet();
             if (enable) desired.UnionWith(closure);
             ConfigManger.Config.EnabledPluginInfos.Clear();
@@ -474,7 +540,7 @@ public static class PluginManager
             foreach (var package in packages) package.Complete();
             return true;
         }
-        catch
+        catch when (repair is null || repair.Applying)
         {
             for (var index = started.Count - 1; index >= 0; index--) await UnloadCoreAsync(started[index]);
             for (var index = packages.Count - 1; index >= 0; index--)
@@ -520,14 +586,15 @@ public static class PluginManager
         cancellationToken.ThrowIfCancellationRequested();
         RefreshInstalled();
         string[] ranges = additionalRange is null ? [versionRange] : [versionRange, additionalRange];
-        if (!reinstall && GetPluginLocalInfoByPlgStr(pluginSign) is { IsPlatformCompatible: true } installed &&
+        if (!reinstall && GetPluginLocalInfoByPlgStr(pluginSign) is { IsCompatible: true } installed &&
             ranges.All(range => PluginDependencyService.VersionInRange(installed.PluginBaseInfo.Version, range)))
             return await ApplyAsync(pluginSign, null, true, cancellationToken);
 
-        var versions = await PluginNetworkService.GetVersionDetailsAsync(pluginSign, null, cancellationToken);
+        var versions = await PluginNetworkService.GetAvailableVersionsAsync(pluginSign, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var version = PluginDependencyService.SelectDependencyVersion(versions?
-            .Where(item => item.CanDownloadOnCurrentPlatform)
+            .Where(item => item.CanInstallOnCurrentPlatform &&
+                           (item.CompatibilityByPlatform is null || item.CurrentPlatformCompatibility?.SupportsHost == true))
             .Select(item => item.Version) ?? [], ranges);
         if (version is null)
             throw new InvalidOperationException(Lang.Format("lang.kitopia.plugins.no_compatible_dependency", pluginSign, string.Join(" & ", ranges)));
@@ -557,8 +624,10 @@ public static class PluginManager
         };
         ReportDownloadProgress(new PluginDownloadProgress(info, targetVersion));
         var online = await PluginNetworkService.GetOnlinePluginInfo(pluginSign, cancellationToken);
-        targetVersion ??= await PluginNetworkService.GetLatestVersionAsync(pluginSign, cancellationToken);
-        if (string.IsNullOrWhiteSpace(targetVersion)) return false;
+        var versions = await PluginNetworkService.GetAvailableVersionsAsync(pluginSign, cancellationToken);
+        if (versions is null || PluginNetworkService.SelectInstallCandidate(versions, targetVersion) is not { } selected)
+            return false;
+        targetVersion = selected.Version;
         if (online is not null) info = online.ToPluginBaseInfo();
         ReportDownloadProgress(new PluginDownloadProgress(info, targetVersion));
         var package = await DownloadPackageAsync(pluginSign, targetVersion, cancellationToken);

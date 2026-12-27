@@ -40,10 +40,12 @@ internal sealed class ScenarioDraft
 
     internal static Scenario Copy(Scenario source)
     {
-        // Do not copy hotkeys: even an unregistered CustomScenario listens for HotKeyChanged and can autosave.
+        if (source.IsOffline) throw new McpException("OFFLINE_DRAFT");
+        // A draft must never acquire the original scenario's local hotkey bindings.
         var graph = new Scenario
         {
             Uuid = source.Uuid, Name = source.Name, Description = source.Description, SchedulesEnabled = source.SchedulesEnabled,
+            CreatedWith = source.CreatedWith,
             Dependencies = new(source.Dependencies, StringComparer.Ordinal), AutoDependencyNames = [.. source.AutoDependencyNames],
             ActionSurfaces = source.ActionSurfaces, IsHaveInputValue = source.IsHaveInputValue,
             AutoTriggers = [.. source.AutoTriggers], TickIntervalSecond = source.TickIntervalSecond,
@@ -147,6 +149,7 @@ internal sealed class ScenarioDraft
             graph = includeGraph ? Describe(graph, nodes, 0, 30, compact: true) : null,
             planId = errors.Count == 0 && compatibility.IsCompatible ? planId : null,
             valid = errors.Count == 0 && compatibility.IsCompatible, graphValid = errors.Count == 0,
+            formatVersion = ScenarioDependencies.CurrentFormat,
             dependencies = compatibility.Dependencies, dependencyIssues = compatibility.Issues,
             layoutValid = warnings.Count == executionCount, layoutBasis = "estimated", warnings,
             execution = "not_tested", nodes = nodes.Count, edges = graph.Connections.Count, errors = errors.Take(30) };

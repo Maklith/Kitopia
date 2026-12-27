@@ -350,17 +350,49 @@ public sealed class PluginPackageTests
         finally { Directory.Delete(root, true); }
     }
 
+    [TestMethod]
+    [DataRow(2, "[2.0.0,3.0.0-0)", true)]
+    [DataRow(2, "[1.0.0,2.0.0)", false)]
+    [DataRow(2, "*", false)]
+    [DataRow(2, null, false)]
+    [DataRow(3, "[2.0.0,3.0.0-0)", false)]
+    [DataRow(1, "[2.0.0,3.0.0-0)", false)]
+    public void Package_ChecksActualSdkBeforeActivation(int format, string? sdk, bool accepted)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            PreparePackage(root.FullName, new() { ["Kitopia"] = "[0.0.0]" },
+                supportedPlatforms: [PluginNetworkService.GetCurrentRuntimeIdentifier()], format: format, sdk: sdk);
+            var info = PluginDiscoveryService.ReadPlugin(root.FullName);
+            Assert.AreEqual(accepted, info.IsCompatible);
+            if (accepted)
+            {
+                Assert.IsEmpty(info.PluginBaseInfo.Dependencies);
+                using var package = new PluginPackage(root.FullName, "test", "1.0.0");
+            }
+            else
+            {
+                Assert.IsNotNull(info.HostCompatibilityError);
+                Assert.ThrowsExactly<InvalidOperationException>(() => new PluginPackage(root.FullName, "test", "1.0.0"));
+            }
+        }
+        finally { if (Directory.Exists(root.FullName)) Directory.Delete(root.FullName, true); }
+    }
+
     private static void PreparePackage(
         string directory,
         Dictionary<string, string>? dependencies = null,
         string nameSign = "test",
-        IReadOnlyList<string>? supportedPlatforms = null)
+        IReadOnlyList<string>? supportedPlatforms = null, int format = 1, string? sdk = null)
     {
         Directory.CreateDirectory(directory);
         File.Copy(Path.Combine(AppContext.BaseDirectory, "PluginFixture", "PluginLifecycle.dll"), Path.Combine(directory, "entry.dll"));
         File.WriteAllText(Path.Combine(directory, "manifest.json"), JsonSerializer.Serialize(new PluginManifest
         {
             Name = nameSign,
+            ManifestVersion = format,
+            SdkVersion = sdk,
             NameSign = nameSign,
             Version = "1.0.0",
             Description = "Test",

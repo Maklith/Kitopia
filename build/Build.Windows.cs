@@ -55,10 +55,11 @@ partial class Build
             .SetProperty("Platform", platformTarget)
             .SetProperty("PlatformTarget", platformTarget));
 
-        PublishPlugin(RootDirectory / "plugins" / "KitopiaEx" / "KitopiaEx.csproj", runtime,
-            output / "plugins" / "kitopiaex");
-        PublishPlugin(RootDirectory / "plugins" / "OnnxRuntime.CPU" / "OnnxRuntime.CPU.csproj", runtime,
-            output / "plugins" / "kitopiaonnxruntimecpu");
+        foreach (var (projectName, nameSign) in new[] { ("KitopiaEx", "kitopiaex"), ("OnnxRuntime.CPU", "kitopiaonnxruntimecpu") })
+        {
+            var project = RootDirectory / "plugins" / projectName / (projectName + ".csproj");
+            PublishPlugin(project, runtime, output / "plugins" / nameSign, ReadPluginContract(project, nameSign, OfficialSdkRange));
+        }
 
         RemoveSymbolsAndDocs(output);
         var archive = RootDirectory / $"Kitopia{AvaloniaProject.GetProperty("Version")}_{runtime}.zip";
@@ -68,7 +69,8 @@ partial class Build
         UploadReleaseAsset(archive);
     }
 
-    void PublishPlugin(AbsolutePath project, string runtime, AbsolutePath output, IReadOnlyList<string> supportedPlatforms = null)
+    void PublishPlugin(AbsolutePath project, string runtime, AbsolutePath output, PluginContract contract,
+        IReadOnlyList<string> supportedPlatforms = null)
     {
         var platformTarget = GetPluginPlatformTarget(runtime);
         DotNetPublish(c => c
@@ -82,7 +84,7 @@ partial class Build
             .SetProperty("PlatformTarget", platformTarget)
             .SetProperty("PublishTrimmed", false));
         StampPublishedManifestPlatforms(
-            output / "manifest.json",
+            output / "manifest.json", contract,
             supportedPlatforms ?? (string.IsNullOrWhiteSpace(runtime) ? null : [runtime]));
     }
 

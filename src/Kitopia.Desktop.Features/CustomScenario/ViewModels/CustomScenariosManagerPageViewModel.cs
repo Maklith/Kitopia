@@ -42,7 +42,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private async Task RunCustomScenario(Scenario scenario, CancellationToken cancellationToken)
     {
-        if (!scenario.CanRunManually) return;
+        if (scenario.IsOffline || !scenario.CanRunManually) return;
         await ServiceManager.Services.GetRequiredService<ActionRegistry>()
             .RunScenarioManuallyAsync(scenario, cancellationToken);
     }
@@ -70,6 +70,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private async Task UploadScenario(Scenario scenario)
     {
+        if (scenario.IsOffline) return;
         var account = ServiceManager.Services.GetRequiredService<IAccountService>();
         var dialogWindow = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
         if (!account.IsLoggedIn)

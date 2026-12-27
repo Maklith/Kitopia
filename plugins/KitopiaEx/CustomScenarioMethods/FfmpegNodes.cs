@@ -20,6 +20,7 @@ namespace KitopiaEx.CustomScenarioMethods;
 public enum AudioFormat { M4A, MP3, WAV, FLAC, Opus }
 
 [ScenarioMethodCategory("lang.kitopiaex.ffmpeg.category")]
+[RequiresPlugin("kitopiaffmpeg")]
 public sealed class FfmpegNodes
 {
     internal const string Input = "inputPath=lang.kitopiaex.ffmpeg.input";

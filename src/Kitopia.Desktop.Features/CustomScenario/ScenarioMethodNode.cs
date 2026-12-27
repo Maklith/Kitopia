@@ -213,30 +213,44 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
-        if (ScenarioMethod is not { Method: not null, Attribute: not null }) return;
+        if (ScenarioMethod is not { Type: ScenarioMethodType.PluginMethod }) return;
         var method = ScenarioMethod.Method;
-        var previous = ScenarioMethod.Attribute;
-        var current = method.GetCustomAttributes<ScenarioMethodAttribute>()
-            .FirstOrDefault(attribute => ScenarioMethod.GetMethodId(attribute) == ScenarioMethod.MethodId);
-        if (current is null) return;
-        ScenarioMethod.Attribute = current;
+        var current = ScenarioMethod.Attribute;
+        var previous = ScenarioMethod.PreviousAttribute ?? current;
 
         var methodInfo = $"{method.DeclaringType?.FullName}.{method.Name} (ID: {ScenarioMethod.MethodId ?? "<none>"})";
         void Invalid(string detail) => throw new CustomScenarioLoadFromJsonException(
             CustomScenarioLoadFromJsonFailedType.方法未找到, ScenarioMethod.PluginInfo?.ToPlgString() ?? "Kitopia",
             $"{methodInfo}: {detail}");
 
+        void ValidatePorts(ObservableCollection<ConnectorItem> ports, ConnectorType direction)
+        {
+            if (ports is null || ports.Count == 0) Invalid($"缺少 {direction} 端口");
+            for (var i = 0; i < ports!.Count; i++)
+            {
+                var port = ports[i];
+                if (port?.InputObject?.SerializeType is null || port.Source != this || port.ConnectorType != direction ||
+                    (port.InputObject.SerializeType == typeof(NodeConnectorClass)) != (i == 0) ||
+                    (port.InputObject.ShowType == typeof(NodeConnectorClass)) != (i == 0) ||
+                    (port.AutoUnboxIndex == 0) != string.IsNullOrEmpty(port.AutoUnboxPropertyName) ||
+                    i == 0 && (port.AutoUnboxIndex != 0 || port.BindingName is not null) ||
+                    direction == ConnectorType.Output && port.BindingName is not null ||
+                    port.IsPluginInputConnector && (i == 0 || direction != ConnectorType.Input || port.AutoUnboxIndex != 0))
+                    Invalid($"{direction} 端口 {i} 无效");
+            }
+        }
+        ValidatePorts(Input, ConnectorType.Input);
+        ValidatePorts(Output, ConnectorType.Output);
+
         // Upgrade default display metadata without replacing connectors or user-defined labels.
         if (Title == previous.Name) Title = current.Name;
-        if (Input.Count > 0 && Input[0].Title == "流输入") Input[0].Title = "lang.kitopia.stream_input";
-        if (Output.Count > 0 && Output[0].Title == "流输出") Output[0].Title = "lang.kitopia.stream_output";
-        if (Input.Count == 0 || Input[0].InputObject.SerializeType != typeof(NodeConnectorClass))
-            Invalid("缺少或错误的流输入端口");
-        if (Output.Count == 0 || Output[0].InputObject.SerializeType != typeof(NodeConnectorClass))
-            Invalid("缺少或错误的流输出端口");
+        if (Input[0].Title == "流输入") Input[0].Title = "lang.kitopia.stream_input";
+        if (Output[0].Title == "流输出") Output[0].Title = "lang.kitopia.stream_output";
 
         var index = 1;
-        foreach (var parameter in method.GetParameters())
+        var autoUnboxIndex = 0;
+        var parameters = method.GetParameters();
+        foreach (var parameter in parameters)
         {
             if (parameter.ParameterType == typeof(CancellationToken) ||
                 Nullable.GetUnderlyingType(parameter.ParameterType) == typeof(CancellationToken)) continue;
@@ -245,22 +259,12 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             {
                 if (!parameter.HasDefaultValue || parameter.ParameterType.GetCustomAttribute<AutoUnbox>() is not null)
                     Invalid($"输入参数 {parameter.Name} 缺失");
-                Input.Add(new ConnectorItem
-                {
-                    Source = this,
-                    Title = current.GetParameterName(parameter.Name),
-                    InputObject = new CustomScenarioValue
-                    {
-                        SerializeType = parameter.ParameterType,
-                        IsSelf = parameter.IsDefined(typeof(SelfInput)),
-                        Value = parameter.DefaultValue
-                    }
-                });
+                Input.Add(ScenarioMethod.CreateInput(this, parameter));
             }
             if (parameter.ParameterType.GetCustomAttribute<AutoUnbox>() is not null)
             {
                 var group = Input[index].AutoUnboxIndex;
-                if (group == 0) Invalid($"输入参数 {parameter.Name} 的自动展开端口缺失");
+                if (group != ++autoUnboxIndex) Invalid($"输入参数 {parameter.Name} 的自动展开端口缺失");
                 var properties = parameter.ParameterType.GetProperties()
                     .Where(property => property.GetCustomAttribute<AutoUnboxProperty>() is not null)
                     .ToArray();
@@ -271,7 +275,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 foreach (var connector in connectors)
                 {
                     var property = properties.FirstOrDefault(item => item.Name == connector.AutoUnboxPropertyName);
-                    if (property is null || connector.InputObject.SerializeType != property.PropertyType)
+                    if (property is null || connector.BindingName is not null || connector.InputObject.SerializeType != property.PropertyType)
                         Invalid($"输入参数 {parameter.Name} 的自动展开属性 {connector.AutoUnboxPropertyName} 类型不匹配");
                     UpgradeParameter(connector, connector.AutoUnboxPropertyName);
                 }
@@ -282,11 +286,30 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             else
             {
                 var connector = Input[index++];
-                if (connector.AutoUnboxIndex != 0 ||
-                    !parameter.ParameterType.IsAssignableFrom(connector.InputObject.SerializeType))
+                if (connector.AutoUnboxIndex != 0 || parameter.ParameterType != connector.InputObject.SerializeType)
                     Invalid($"输入参数 {parameter.Name} 类型不兼容，已保存类型为 {connector.InputObject.SerializeType.FullName}");
-                connector.BindingName ??= parameter.Name;
-                UpgradeParameter(connector, parameter.Name);
+                var savedName = connector.BindingName;
+                if (savedName is null)
+                {
+                    // Legacy labels can confirm an unchanged input, never supply an alias.
+                    if (connector.Title != previous.GetParameterName(parameter.Name))
+                        Invalid($"无法确认输入参数 {parameter.Name} 的绑定");
+                }
+                else if (savedName != parameter.Name)
+                {
+                    // Invocation is positional. An alias cannot move a port or steal another parameter's name.
+                    bool ClaimsAlias(ParameterInfo candidate) => candidate.GetCustomAttributes<ScenarioInputAliasAttribute>(false)
+                        .Any(alias => alias.Name == savedName);
+                    if (string.IsNullOrWhiteSpace(savedName) || !ClaimsAlias(parameter) ||
+                        parameters.Any(other => other != parameter && (other.Name == savedName || ClaimsAlias(other))))
+                        Invalid($"输入参数 {parameter.Name} 绑定不匹配: {savedName}");
+                }
+                var custom = parameter.GetCustomAttribute<CustomNodeInputType>();
+                if (connector.IsPluginInputConnector != (custom is not null) ||
+                    custom is not null && connector.InputObject.ShowType != custom.Type)
+                    Invalid($"输入参数 {parameter.Name} 的自定义端口不匹配");
+                connector.BindingName = parameter.Name;
+                UpgradeParameter(connector, parameter.Name, savedName);
                 if (ScenarioMethod.HasLocalItemInputs && index == 2)
                 {
                     connector.InputObject.ShowType = typeof(SearchViewItem);
@@ -296,8 +319,14 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
         }
 
-        if (Output.Count == 1 && ScenarioMethod.TryGetReturnValueType(method.ReturnType, out var returnType) &&
-            returnType.GetCustomAttribute<AutoUnbox>() is null)
+        if (index != Input.Count && (!ScenarioMethod.HasLocalItemInputs ||
+            Input.Skip(index).Any(port => port.AutoUnboxIndex != 0 || port.IsPluginInputConnector)))
+            Invalid("存在多余或无效的输入端口");
+
+        // The original image-save nodes returned void. Other missing outputs are not a migration.
+        if (Output.Count == 1 && ScenarioMethod.PluginInfo?.PluginBaseInfo.NameSign is (null or "kitopiaex") &&
+            ScenarioMethod.MethodId is ("保存图片到文件" or "保存图片到指定位置" or "保存图片到指定位置并打开保存目录") &&
+            ScenarioMethod.TryGetReturnValueType(method.ReturnType, out var returnType) && returnType == typeof(string))
             Output.Add(new ConnectorItem
             {
                 Source = this,
@@ -336,7 +365,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 savedOutputs = Output.Skip(1).ToArray();
             }
             if (savedOutputs.Length != properties.Length ||
-                savedOutputs.Any(connector => string.IsNullOrWhiteSpace(connector.AutoUnboxPropertyName)))
+                savedOutputs.Any(connector => connector.AutoUnboxIndex != autoUnboxIndex + 1 ||
+                    string.IsNullOrWhiteSpace(connector.AutoUnboxPropertyName)))
                 Invalid("返回值的自动展开属性数量不匹配");
             foreach (var connector in savedOutputs)
             {
@@ -349,7 +379,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         }
         else
         {
-            if (savedOutputs.Length != 1)
+            if (savedOutputs.Length != 1 || savedOutputs[0].AutoUnboxIndex != 0)
                 Invalid("普通返回值端口数量不匹配");
             if (savedOutputs[0].InputObject.SerializeType != savedReturnType)
                 Invalid($"返回类型不匹配，当前类型为 {savedReturnType.FullName}，已保存类型为 {savedOutputs[0].InputObject.SerializeType.FullName}");
@@ -358,11 +388,14 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         foreach (var connector in Output.Skip(1))
             UpgradeParameter(connector, string.IsNullOrEmpty(connector.AutoUnboxPropertyName)
                 ? "return" : connector.AutoUnboxPropertyName);
-        void UpgradeParameter(ConnectorItem connector, string? name)
+        ScenarioMethod.PreviousAttribute = null;
+
+        void UpgradeParameter(ConnectorItem connector, string? name, string? savedName = null)
         {
-            if (name is not null && current.ParameterName?.TryGetValue(name, out var key) == true &&
-                key.StartsWith("lang.", StringComparison.Ordinal) && connector.Title == previous.GetParameterName(name))
-                connector.Title = key;
+            if (name is null || connector.Title != previous.GetParameterName(savedName ?? name)) return;
+            var label = current.GetParameterName(name);
+            if (savedName is not null && savedName != name || label.StartsWith("lang.", StringComparison.Ordinal))
+                connector.Title = label;
         }
     }
 

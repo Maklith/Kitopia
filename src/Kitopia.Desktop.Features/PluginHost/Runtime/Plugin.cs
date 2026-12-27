@@ -284,68 +284,41 @@ public class Plugin
 
     public MethodInfo? GetMethod(string methodAbsolutelyName, string? methodId = null)
     {
+        // Mixed and top-level categories can live outside the plugin's own subtree.
+        IEnumerable<ScenarioMethod> Registered(ScenarioMethodCategoryGroup group)
+        {
+            foreach (var node in group.Methods.Values)
+                if (node.ScenarioMethod is { Method: not null } method && ReferenceEquals(method.PluginInfo, PluginInfo))
+                    yield return method;
+            foreach (var child in group.Childrens.Values)
+            foreach (var method in Registered(child))
+                yield return method;
+        }
+
+        var methods = Registered(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup);
+        if (methodId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(methodId)) return null;
+            var matches = methods.Where(method => ScenarioMethod.MatchesId(method.Attribute, methodId)).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0].Method : null;
+        }
+
+        // Only pre-ID files use the CLR signature. Compare registered names, never resolve types from JSON.
         if (string.IsNullOrWhiteSpace(methodAbsolutelyName)) return null;
-
-        var strings = methodAbsolutelyName.Split("#");
-        if (strings.Length != 3) return null;
-
-        var split = strings[2].Split("|");
-        if (split.Length == 0 || string.IsNullOrWhiteSpace(split[0])) return null;
-
-        var declaringType = GetType(strings[1]);
-        if (declaringType is null) return null;
-
-        var typeJsonConverter = new TypeJsonConverter();
-        List<Type> stringsList;
-        try
+        var saved = methodAbsolutelyName.Split('|');
+        if (saved.Length < 2) return null;
+        bool MatchesSignature(ScenarioMethod method)
         {
-            var typeNames = split.Select(name => name.Contains('`')
-                    ? name.Replace("[", ",").Replace("]", "").Split(',')
-                    : new[] { name })
-                .ToList();
-            stringsList = typeNames[1..].Select(e =>
-            {
-                var index = 0;
-                return typeJsonConverter.ParseType(e, ref index);
-            }).ToList();
-        }
-        catch (Exception exception)
-        {
-            Logger.Warning(exception, "无法解析插件方法签名 {Method}", methodAbsolutelyName);
-            return null;
+            var signature = method._methodAbsolutelyName ?? method.MethodAbsolutelyName;
+            if (!signature.StartsWith(saved[0] + "|", StringComparison.Ordinal)) return false;
+            var current = signature.Split('|');
+            return current.Length >= saved.Length && current[^1] == saved[^1] &&
+                   current.AsSpan(0, saved.Length - 1).SequenceEqual(saved.AsSpan(0, saved.Length - 1)) &&
+                   method.Method.GetParameters().Skip(saved.Length - 2).SkipLast(1).All(parameter => parameter.HasDefaultValue);
         }
 
-        bool MatchesParameters(MethodInfo method)
-        {
-            var parameterInfos = method.GetParameters();
-            if (parameterInfos.Length < stringsList.Count || stringsList.Count == 0) return false;
-
-            // New optional data inputs may be inserted before the existing cancellation parameter.
-            for (var index = 0; index < stringsList.Count - 1; index++)
-            {
-                var parameterInfo = parameterInfos[index];
-                if (parameterInfo.ParameterType != stringsList[index]) return false;
-            }
-            return parameterInfos[^1].ParameterType == stringsList[^1] &&
-                   parameterInfos.Skip(stringsList.Count - 1).SkipLast(1).All(parameter => parameter.HasDefaultValue);
-        }
-
-        if (!string.IsNullOrWhiteSpace(methodId))
-        {
-            var compatibleMethods = declaringType.GetMethods()
-                .Where(MatchesParameters)
-                .Where(x => x.GetCustomAttributes<ScenarioMethodAttribute>()
-                    .Any(attribute => string.Equals(ScenarioMethod.GetMethodId(attribute), methodId,
-                        StringComparison.Ordinal)))
-                .Take(2)
-                .ToArray();
-            return compatibleMethods.Length == 1 ? compatibleMethods[0] : null;
-        }
-
-        // MethodId was not persisted by older scenario files; only those files may fall back to the method name.
-        return declaringType.GetMethods()
-            .FirstOrDefault(x => x.Name == split[0] && MatchesParameters(x) &&
-                                 x.IsDefined(typeof(ScenarioMethodAttribute), true));
+        var legacy = methods.Where(MatchesSignature).Select(method => method.Method).Distinct().Take(2).ToArray();
+        return legacy.Length == 1 ? legacy[0] : null;
     }
 
 

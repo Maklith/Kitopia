@@ -64,6 +64,9 @@ jobs:
             dotnet restore $project --nologo
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Verify PluginCore API and binary compatibility
+        shell: pwsh
+        run: ./scripts/test-plugin-sdk-compatibility.ps1 -AllowDownload
       - name: Run core, architecture and release tests
         shell: pwsh
         run: |

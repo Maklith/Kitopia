@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.PluginHost.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -17,6 +18,7 @@ using Kitopia.Desktop.Pages;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
+using PluginCore.CustomScenario;
 using PluginCore.CustomScenario.Attribute.ConfigField;
 
 namespace KitopiaTest.Architecture;
@@ -221,6 +223,45 @@ public sealed class PluginLifecycleTests
         return weak;
     }
 
+    private static void VerifyFloatingDependency(string name, int sourceFormat)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var methods = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens["LifecycleFixture"].Methods;
+        graph.Nodes.Add((ScenarioMethodNode)methods.Values.Single(n => n.ScenarioMethod.MethodId == "top-alias").Copy());
+        graph.Dependencies[name] = "1.0.*";
+        var legacy = JsonSerializer.SerializeToNode(graph, ConfigManger.DefaultOptions)!.AsObject();
+        if (sourceFormat == 2)
+        {
+            legacy["FormatVersion"] = 2;
+            legacy["RuntimeVersion"] = "[1.0.0,1.1.0)";
+            legacy["Dependencies"]!["Kitopia"] = "[0.0.0]";
+        }
+        var uuid = ScenarioMarketService.PrepareImport(legacy);
+        Assert.IsTrue(ScenarioDependencies.Inspect(legacy).IsCompatible);
+        var imported = ScenarioMarketService.ImportVerified(legacy, uuid, default);
+        try
+        {
+            Assert.IsTrue(ScenarioDependencies.Check(imported).IsCompatible);
+            var firstWrite = JsonNode.Parse(File.ReadAllBytes(KitopiaPaths.GetCustomScenarioFilePath(uuid)))!.AsObject();
+            Assert.AreEqual(3, firstWrite["FormatVersion"]!.GetValue<int>());
+            Assert.IsFalse(firstWrite.ContainsKey("RuntimeVersion"));
+            Assert.AreEqual(uuid, firstWrite["Uuid"]!.GetValue<string>());
+            Assert.AreEqual("[0.0.0]", firstWrite["Dependencies"]!["Kitopia"]!.GetValue<string>());
+            using (var firstOpen = CustomScenarioManger.ReadGraph(firstWrite))
+                Assert.IsTrue(ScenarioDependencies.Check(firstOpen).IsCompatible);
+            Assert.IsTrue(CustomScenarioManger.Save(imported));
+            var saved = JsonNode.Parse(File.ReadAllBytes(KitopiaPaths.GetCustomScenarioFilePath(uuid)))!.AsObject();
+            using var reopened = CustomScenarioManger.ReadGraph(saved);
+            var range = ScenarioDependencies.Check(reopened).Dependencies[name];
+            Assert.IsTrue(PluginDependencyService.VersionInRange("1.0.2", range));
+            Assert.IsFalse(PluginDependencyService.VersionInRange("1.1.0", range));
+            Assert.IsFalse(PluginDependencyService.VersionInRange("1.0.2-beta", range));
+        }
+        // Keep the import registered for the plugin unload below. RemoveAsync would
+        // explicitly save all plugin settings, defeating the no-save assertion.
+        finally { File.Delete(KitopiaPaths.GetCustomScenarioFilePath(uuid)); }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task ExerciseLifecycleAsync(string failureStage)
     {
@@ -289,6 +330,21 @@ public sealed class PluginLifecycleTests
                         Assert.AreEqual(node.ScenarioMethod.MethodId, restored.ScenarioMethod.MethodId);
                         Assert.AreEqual("TopScenarioMethod", restored.ScenarioMethod.Method.Name);
                     }
+                    var stable = JsonSerializer.SerializeToNode(top.Values.Single(n => n.ScenarioMethod.MethodId == "top-alias"),
+                        ConfigManger.DefaultOptions)!;
+                    var binding = stable["ScenarioMethod"]!;
+                    Assert.IsFalse(binding.AsObject().ContainsKey("ContractVersion"));
+                    binding["MethodId"] = "previous.top";
+                    binding["MethodAbsolutelyName"] = "former.namespace#FormerMethod|obsolete";
+                    binding["ContractVersion"] = 99;
+                    var upgraded = stable.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions)!;
+                    Assert.AreEqual("top-alias", upgraded.ScenarioMethod.MethodId);
+                    var rewritten = JsonSerializer.SerializeToNode(upgraded, ConfigManger.DefaultOptions)!;
+                    Assert.IsFalse(rewritten["ScenarioMethod"]!.AsObject().ContainsKey("ContractVersion"));
+                    binding["MethodId"] = "unknown.method";
+                    binding["MethodAbsolutelyName"] = direct.ScenarioMethod.MethodAbsolutelyName;
+                    Assert.ThrowsExactly<CustomScenarioLoadFromJsonException>(() =>
+                        stable.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions));
                     var typed = top.Values.Single(node => node.Title == "lang.pluginlifecycle.typed_method");
                     using (var graph = ScenarioGraphEditing.Create())
                     {
@@ -310,6 +366,22 @@ public sealed class PluginLifecycleTests
                     var legacyMethod = legacyNode["ScenarioMethod"]!;
                     var legacySignature = string.Join('|', typed.ScenarioMethod.MethodAbsolutelyName.Split('|')
                         .Where((_, index) => index != 3));
+                    // A stable ID permits a trailing optional input, never a renamed binding or a missing required input.
+                    var legacyInputs = legacyNode["Input"]!["$values"]!.AsArray();
+                    legacyInputs.RemoveAt(3);
+                    var extended = legacyNode.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions)!;
+                    Assert.AreEqual(23, extended.Input[2].InputObject.Value);
+                    Assert.AreEqual("offset", extended.Input[3].BindingName);
+                    Assert.AreEqual(0, extended.Input[3].InputObject.Value);
+                    var count = legacyInputs[2]!;
+                    count["BindingName"] = "offset";
+                    Assert.ThrowsExactly<CustomScenarioLoadFromJsonException>(() =>
+                        legacyNode.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions));
+                    count["BindingName"] = "count";
+                    legacyInputs.RemoveAt(2);
+                    Assert.ThrowsExactly<CustomScenarioLoadFromJsonException>(() =>
+                        legacyNode.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions));
+                    legacyInputs.Add(count);
                     legacyMethod["MethodAbsolutelyName"] = legacySignature;
                     Assert.AreEqual(typed.ScenarioMethod.Method, PluginManager.GetEnablePlugins()[name]
                         .GetMethod(legacySignature, typed.ScenarioMethod.MethodId));
@@ -319,8 +391,6 @@ public sealed class PluginLifecycleTests
                     legacyMethod["Attribute"]!["ParameterName"]!["input"] = "Fixture input";
                     legacyMethod["Attribute"]!["ParameterName"]!["count"] = "Old count";
                     legacyMethod["Attribute"]!["ParameterName"]!["return"] = "Old result";
-                    var legacyInputs = legacyNode["Input"]!["$values"]!;
-                    legacyInputs.AsArray().RemoveAt(3);
                     var legacyOutputs = legacyNode["Output"]!["$values"]!;
                     legacyInputs[0]!["Title"] = "流输入";
                     legacyInputs[1]!["Title"] = "Fixture input";
@@ -376,6 +446,11 @@ public sealed class PluginLifecycleTests
                     Assert.IsTrue(triggerScenario.IsUseThePlugin(name));
                     CustomScenarioManger.CustomScenarios.Add(triggerScenario);
                 });
+                if (failureStage == "")
+                {
+                    VerifyFloatingDependency(name, 1);
+                    VerifyFloatingDependency(name, 2);
+                }
                 Assert.IsTrue(ConfigManger.AllConfigs.ContainsKey(key));
             }
             var unloaded = await PluginManager.UnloadCoreAsync(info);

@@ -169,7 +169,9 @@ public sealed class ScenarioPersistenceTests
         using var draft = ScenarioGraphEditing.Create();
         var editedNodes = draft.Nodes;
         var path = KitopiaPaths.GetCustomScenarioFilePath(original.Uuid);
-        original.Dependencies["manual"] = "[2.0.0,)";
+        original.Dependencies["unused"] = "[2.0.0,)";
+        original.AutoDependencyNames.Add("unused");
+        original.Dependencies["Kitopia"] = "[1.0.0,2.0.0)";
         original.Saved += (_, _) => throw new IOException("Test notification failure");
         try
         {
@@ -179,8 +181,8 @@ public sealed class ScenarioPersistenceTests
             Assert.IsEmpty(draft.Nodes);
             Assert.AreEqual("Kitopia", original.Dependencies.Single().Key);
             using var saved = JsonDocument.Parse(File.ReadAllBytes(path));
-            Assert.AreEqual(original.Dependencies["Kitopia"],
-                saved.RootElement.GetProperty("Dependencies").GetProperty("Kitopia").GetString());
+            Assert.AreEqual(original.Dependencies["Kitopia"], saved.RootElement.GetProperty("LegacyProductVersion").GetString());
+            Assert.AreEqual("[0.0.0]", saved.RootElement.GetProperty("Dependencies").GetProperty("Kitopia").GetString());
         }
         finally
         {

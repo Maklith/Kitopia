@@ -15,6 +15,7 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Windows.TaskEditors;
 using Kitopia.Feature.Localization;
+using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.CustomScenario;
 
@@ -410,8 +411,13 @@ public sealed class ScenarioDebuggerTests
                 var watch = panel.FindControl<ItemsControl>("DebugValues")!;
                 bool Visible(string text) => watch.GetVisualDescendants().OfType<TextBlock>()
                     .Any(t => t.Text == text && t.IsEffectivelyVisible);
+                editor.IsModified = true;
                 var run = editor.StartDebugCommand.ExecuteAsync(null);
                 Assert.AreSame(node, await stops.Reader.ReadAsync(timeout.Token));
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsFalse(File.Exists(KitopiaPaths.GetCustomScenarioFilePath(graph.Uuid)));
+                Assert.IsFalse(CustomScenarioManger.CustomScenarios.Contains(graph));
+                Assert.IsNull(services.GetRequiredService<IActionRegistry>().Find(graph.Definition.Id));
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(inspect.IsEffectivelyVisible);
                 Assert.IsTrue(watch.IsEffectivelyVisible);

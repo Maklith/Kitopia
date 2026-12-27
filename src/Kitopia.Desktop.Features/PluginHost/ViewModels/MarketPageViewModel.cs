@@ -474,18 +474,22 @@ public partial class MarketPageViewModel : ObservableObject
             return;
         }
 
-        var versionOptions = versions
-            .Where(version => !string.IsNullOrWhiteSpace(version.Version) &&
-                              version.CanDownloadOnCurrentPlatform)
-            .Select(version => version.Version)
-            .Distinct(StringComparer.Ordinal)
+        var candidate = PluginNetworkService.SelectInstallCandidate(versions);
+        var choices = versions
+            .Where(version => !string.IsNullOrWhiteSpace(version.Version) && version.CanInstallOnCurrentPlatform)
+            .DistinctBy(version => version.Version, StringComparer.Ordinal)
+            .OrderByDescending(version => version == candidate)
             .ToList();
 
-        if (versionOptions.Count == 0)
+        if (choices.Count == 0)
         {
-            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.cannot_retrieve_available_versions"), Lang.Format("lang.kitopia.unable_to_retrieve_versions_for_plugin_value", plugin.Name), NotificationSeverity.Warning);
+            var reason = versions.FirstOrDefault(version => version.CanDownloadOnCurrentPlatform)?.CompatibilityText;
+            await ForegroundNotification.NotifyAsync(Lang.Get("lang.kitopia.plugin_installation_failed"),
+                reason ?? Lang.Format("lang.kitopia.plugins.no_installable_version", plugin.Name), NotificationSeverity.Warning);
             return;
         }
+
+        var versionOptions = choices.Select(version => $"{version.Version} · {version.CompatibilityText}").ToList();
 
         var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
         if (owner is null || ServiceManager.Services.GetService<IPromptService>() is not { } prompt)
@@ -496,7 +500,7 @@ public partial class MarketPageViewModel : ObservableObject
         var selectedVersion = await prompt.SelectOptionAsync(owner, new SelectionPromptRequest
         {
             Title = Lang.Format("lang.kitopia.download_value", plugin.Name),
-            Body = Lang.Get("lang.kitopia.select_a_version_system_compatibility_will_be_checked_before_downloading"),
+            Body = Lang.Get("lang.kitopia.plugins.choose_version"),
             FieldLabel = Lang.Get("lang.kitopia.version"),
             Options = versionOptions,
             InitialOption = versionOptions[0],
@@ -504,10 +508,9 @@ public partial class MarketPageViewModel : ObservableObject
             CancelLabel = Lang.Get("lang.kitopia.cancel"),
             Severity = NotificationSeverity.Info
         });
-        if (!string.IsNullOrWhiteSpace(selectedVersion))
-        {
-            await DownloadSelectedVersionAsync(plugin, selectedVersion);
-        }
+        var selectedIndex = versionOptions.IndexOf(selectedVersion);
+        if (selectedIndex >= 0)
+            await DownloadSelectedVersionAsync(plugin, choices[selectedIndex].Version);
     }
 
     private static async Task DownloadSelectedVersionAsync(OnlinePluginInfo plugin, string version)

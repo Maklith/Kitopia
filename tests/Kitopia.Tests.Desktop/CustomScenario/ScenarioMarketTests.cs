@@ -107,6 +107,11 @@ public sealed class ScenarioMarketTests
             scenario.AutoTriggers.Add("Kitopia_SoftwareStarted");
             scenario.AutoTriggers.Add("cron:* * * * *");
             var root = JsonNode.Parse(JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions))!.AsObject();
+            foreach (var property in new[] { "RunHotKey", "StopHotKey", "LastRun" }) Assert.IsFalse(root.ContainsKey(property));
+            // Legacy authors could include their local state. The importer must still strip it.
+            root["RunHotKey"] = JsonSerializer.SerializeToNode(scenario.RunHotKey);
+            root["StopHotKey"] = JsonSerializer.SerializeToNode(scenario.StopHotKey);
+            root["LastRun"] = scenario.LastRun;
             var nodes = root["Nodes"]!.ToJsonString();
             var uuid = ScenarioMarketService.PrepareImport(root);
             Assert.IsTrue(Guid.TryParse(uuid, out _));

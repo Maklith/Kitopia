@@ -340,13 +340,16 @@ public sealed class PluginHostRuntimeTests
     }
 
     [TestMethod]
-    public void BuiltInPluginManifests_RestrictKitopiaVersionRange_AndMatchProjectVersions()
+    public void BuiltInPluginManifests_RestrictSdkRange_BlockLegacyClients_AndMatchProjectVersions()
     {
         var root = FindRepositoryRoot();
         var props = XDocument.Load(Path.Combine(root, "KitopiaVersion.props"));
         var kitopiaVersionText = props.Descendants("KitopiaVersion").Single().Value.Trim();
         var kitopiaVersion = NuGetVersion.Parse(kitopiaVersionText);
-        var nextMajorVersion = new NuGetVersion(kitopiaVersion.Major + 1, 0, 0).ToNormalizedString();
+        Assert.AreEqual(kitopiaVersion, ConfigManger.Version);
+        var sdk = NuGetVersion.Parse(ServiceManager.SdkVersion);
+        Assert.AreEqual(2, sdk.Major);
+        var nextMajorVersion = new NuGetVersion(sdk.Major + 1, 0, 0).ToNormalizedString();
 
         var manifestPaths = Directory.EnumerateDirectories(Path.Combine(root, "plugins"))
             .Select(dir => Path.Combine(dir, "manifest.json"))
@@ -356,37 +359,43 @@ public sealed class PluginHostRuntimeTests
 
         Assert.HasCount(6, manifestPaths);
 
-        var discoveredSigns = new HashSet<string>(StringComparer.Ordinal);
+        var projects = new Dictionary<string, (string Version, string Main)>(StringComparer.Ordinal);
         foreach (var manifestPath in manifestPaths)
         {
-            var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(manifestPath))
-                           ?? throw new InvalidDataException($"Failed to parse {manifestPath}");
-            discoveredSigns.Add(manifest.NameSign);
-
-            Assert.IsNotNull(manifest.Dependencies, manifestPath);
-            Assert.IsTrue(manifest.Dependencies.TryGetValue("Kitopia", out var kitopiaRange),
-                $"{manifestPath} must declare Dependencies[\"Kitopia\"].");
-            Assert.IsTrue(VersionRange.TryParse(kitopiaRange, out var parsedRange),
-                $"{manifestPath} declares invalid NuGet range '{kitopiaRange}'.");
-            Assert.IsTrue(parsedRange.HasLowerBound && parsedRange.HasUpperBound,
-                $"{manifestPath} must bound both minimum and maximum Kitopia versions instead of '{kitopiaRange}'.");
-            Assert.IsFalse(parsedRange.IsFloating,
-                $"{manifestPath} must not use a floating wildcard range '{kitopiaRange}'.");
-            Assert.IsTrue(PluginDependencyService.VersionInRange(kitopiaVersion.ToNormalizedString(), kitopiaRange),
-                $"{manifestPath} range '{kitopiaRange}' must accept current KitopiaVersion {kitopiaVersionText}.");
-            Assert.IsFalse(PluginDependencyService.VersionInRange("1.4.4", kitopiaRange),
-                $"{manifestPath} range '{kitopiaRange}' must reject pre-1.5.0 host versions.");
-            Assert.IsFalse(PluginDependencyService.VersionInRange(nextMajorVersion, kitopiaRange),
-                $"{manifestPath} range '{kitopiaRange}' must reject next major version {nextMajorVersion}.");
-
+            using var template = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            var manifest = template.RootElement;
+            foreach (var key in new[] { "Version", "Main", "ManifestVersion", "SdkVersion", "ScenarioNodes" })
+                Assert.IsFalse(manifest.TryGetProperty(key, out _), $"{manifestPath} must leave {key} to PluginCore.");
+            Assert.IsFalse(manifest.TryGetProperty("Dependencies", out var dependencies) &&
+                           dependencies.TryGetProperty("Kitopia", out _), manifestPath);
             var projectPath = Directory.EnumerateFiles(Path.GetDirectoryName(manifestPath)!, "*.csproj").Single();
-            var projectVersion = XDocument.Load(projectPath).Descendants("Version").FirstOrDefault()?.Value.Trim();
-            if (!string.IsNullOrEmpty(projectVersion))
-            {
-                Assert.AreEqual(projectVersion, manifest.Version,
-                    $"{manifestPath} Version must match {projectPath} <Version>.");
-            }
+            var project = XDocument.Load(projectPath);
+            Assert.IsTrue(project.Descendants("Import").Any(element =>
+                ((string?)element.Attribute("Project"))?.EndsWith("/PluginCore.targets", StringComparison.Ordinal) == true), projectPath);
+            var version = project.Descendants("Version").Single().Value.Trim();
+            Assert.IsTrue(NuGetVersion.TryParse(version, out _), projectPath);
+            var assemblyName = project.Descendants("AssemblyName").SingleOrDefault()?.Value ?? Path.GetFileNameWithoutExtension(projectPath);
+            projects.Add(manifest.GetProperty("NameSign").GetString()!, (version, assemblyName + ".dll"));
         }
+
+        // This assembly references official plugins: inspect their actual build output, not a source template.
+        using var output = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "manifest.json")));
+        var generated = output.RootElement.Deserialize<PluginManifest>()!;
+        var expected = projects[generated.NameSign];
+        Assert.AreEqual(expected.Version, generated.Version);
+        Assert.AreEqual(expected.Main, generated.Main);
+        Assert.AreEqual(2, generated.ManifestVersion);
+        Assert.AreEqual("[0.0.0]", generated.Dependencies["Kitopia"]);
+        Assert.IsFalse(PluginDependencyService.VersionInRange(kitopiaVersionText, generated.Dependencies["Kitopia"]));
+        var nodes = output.RootElement.GetProperty("ScenarioNodes").Deserialize<string[]>()!;
+        CollectionAssert.AreEqual(nodes.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), nodes);
+        if (generated.NameSign == "kitopiaex") CollectionAssert.Contains(nodes, "dictionary.keys");
+        else Assert.IsEmpty(nodes);
+        Assert.AreEqual($"[{sdk.ToNormalizedString()},{nextMajorVersion}-0)", generated.SdkVersion);
+        Assert.IsTrue(PluginDependencyService.SupportsHost(generated.ManifestVersion, generated.SdkVersion, generated.Dependencies));
+        Assert.IsFalse(PluginDependencyService.VersionInRange(nextMajorVersion + "-rc.1", generated.SdkVersion));
+        Assert.IsFalse(PluginDependencyService.VersionInRange(nextMajorVersion, generated.SdkVersion));
+        Assert.IsFalse(PluginDependencyService.VersionInRange("1.4.4", generated.SdkVersion));
 
         CollectionAssert.AreEquivalent(
             new[]
@@ -398,7 +407,7 @@ public sealed class PluginHostRuntimeTests
                 "kitopiaonnxruntimecuda",
                 "kitopiaonnxruntimeopenvino"
             },
-            discoveredSigns.ToArray());
+            projects.Keys.ToArray());
     }
 
     private static string FindRepositoryRoot()
