@@ -258,11 +258,7 @@ public sealed class OnnxRuntimeProbeTests
         var path = Path.Combine(_directory, device + ".pid");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!File.Exists(path)) await Task.Delay(20, deadline.Token);
-        while (true)
-        {
-            var text = await File.ReadAllTextAsync(path, deadline.Token);
-            if (int.TryParse(text, out var pid)) return Process.GetProcessById(pid);
-            await Task.Delay(20, deadline.Token);
-        }
+        var pid = int.Parse(await File.ReadAllTextAsync(path, deadline.Token));
+        return Process.GetProcessById(pid);
     }
 }

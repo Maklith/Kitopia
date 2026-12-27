@@ -34,8 +34,13 @@ public sealed class ProbeSession : LegacySession, IInferenceSession
     public bool? CheckAvailability()
     {
         var directory = Path.GetDirectoryName(Environment.GetCommandLineArgs()[2])!;
-        File.WriteAllText(Path.Combine(directory, Device + ".pid"), Environment.ProcessId.ToString());
-        File.AppendAllLines(Path.Combine(directory, Device + ".runs"), [Environment.ProcessId.ToString()]);
+        var pid = Environment.ProcessId.ToString();
+        File.AppendAllLines(Path.Combine(directory, Device + ".runs"), [pid]);
+        // The parent may cancel the probe as soon as the PID becomes visible.
+        var ready = Path.Combine(directory, Device + ".pid");
+        var pending = ready + "." + pid;
+        File.WriteAllText(pending, pid);
+        File.Move(pending, ready, overwrite: true);
         Console.WriteLine("Native stdout is independent of the probe result.");
         Console.Error.WriteLine("Native stderr is independent of the probe result.");
         var outcome = Device == "cache" ? File.ReadAllText(Path.Combine(directory, "outcome.txt")) : Device;

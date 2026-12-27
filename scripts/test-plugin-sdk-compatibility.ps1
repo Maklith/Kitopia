@@ -161,3 +161,6 @@ public sealed class BoundaryNodes
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }
+
+# GitHub Actions propagates LASTEXITCODE, including the final expected build rejection.
+exit 0
