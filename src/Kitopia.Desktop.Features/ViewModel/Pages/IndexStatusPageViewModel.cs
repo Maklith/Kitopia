@@ -50,6 +50,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
             ((IndexStatusPageViewModel)recipient).OnPropertyChanged(nameof(SemanticModelMissing)));
     }
 
+    public bool CanRefreshApplications => _maintenanceService.CanRefreshApplications;
     public bool IsIndexingActive => _operationCancellation is not null || Status.IsRebuilding;
     public PluginDependencyViewModel SemanticDependency { get; } = new(
         PluginReleaseRules.HostBundledSemanticSearchPluginNameSign, "[1.0.0,2.0.0)",
@@ -106,6 +107,27 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenManagedIndexSettings() => _navigationService.Navigate("settings/field/managedIndexDirectories");
+
+    [RelayCommand(CanExecute = nameof(CanRefreshApplications))]
+    private async Task RefreshApplicationsAsync()
+    {
+        if (!CanRefreshApplications) return;
+        if (RefreshApplicationsCommand.ExecutionTask is { IsCompleted: false } pending)
+        {
+            await pending;
+            return;
+        }
+
+        try
+        {
+            await _maintenanceService.RefreshApplicationsAsync();
+        }
+        catch (Exception exception)
+        {
+            await _notifications.NotifyAsync(Lang.Get("lang.kitopia.refresh_application_index_failed"),
+                exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanToggleIndexing))]
     private Task ToggleIndexingAsync()

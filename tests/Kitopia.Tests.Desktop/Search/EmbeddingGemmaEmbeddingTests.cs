@@ -630,6 +630,94 @@ public sealed class EmbeddingGemmaEmbeddingTests
 
     [TestMethod]
     [TestCategory("ModelInference")]
+    public async Task ApplicationRename_InvalidatesStagedTextAndReplacesOnlyChangedInputs()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-app-text-").FullName;
+        var index = new IndexService();
+        var embedding = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        embedding.SetValue(index, new Lazy<EmbeddingGemmaEmbeddingService?>(() => _service));
+        ConfigManger.Config.enableSemanticSearch = true;
+        var token = CancellationToken.None;
+        var entry = new SearchEntry { OnlyKey = "app:tool", DisplayName = "First", FileType = FileType.应用程序 };
+        try
+        {
+            await index.SynchronizeApplicationsAsync([entry]);
+            await index.RebuildAsync(IndexRebuildScope.Documents);
+            var query = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
+            query[0] = 1;
+            var first = (await store.SearchTextAsync(_service.ModelId, query, 1, token)).Single();
+            Assert.IsNotNull(first.EntryFingerprint);
+            var keys = await index.SynchronizeApplicationsAsync([entry with { DisplayName = "Second" }]);
+            Assert.IsEmpty(await index.SearchAsync("calendar planner", 10, token, []));
+            await index.IndexApplicationChangesAsync(keys, token);
+            var second = (await store.SearchTextAsync(_service.ModelId, query, 1, token)).Single();
+            Assert.IsNotNull(second.EntryFingerprint);
+            Assert.AreNotEqual(first.EntryFingerprint, second.EntryFingerprint);
+            Assert.AreNotEqual(first.Score, second.Score);
+            Assert.IsTrue(await store.HasTextVectorAsync(entry.OnlyKey, _service.ModelId, token, second.EntryFingerprint));
+            Assert.IsFalse(await store.HasTextVectorAsync(entry.OnlyKey, _service.ModelId, token, first.EntryFingerprint));
+            Assert.AreEqual(entry.OnlyKey, (await index.SearchAsync("calendar planner", 10, token, [])).Single().Source.OnlyKey);
+            Assert.IsEmpty(await index.SynchronizeApplicationsAsync([entry with { DisplayName = "Second", Arguments = "--changed" }]));
+        }
+        finally
+        {
+            embedding.SetValue(index, null);
+            index.Dispose();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("ModelInference")]
+    public async Task FileChanges_IndexOnlyChangedDocumentsAndReuseMovedChunks()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-moved-document-").FullName;
+        var index = new IndexService();
+        var embedding = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        embedding.SetValue(index, new Lazy<EmbeddingGemmaEmbeddingService?>(() => _service));
+        ConfigManger.Config.enableSemanticSearch = true;
+        var token = CancellationToken.None;
+        try
+        {
+            var unchanged = Path.Combine(directory, "untouched.md");
+            var original = Path.Combine(directory, "memo.md");
+            var moved = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "after")).FullName, "memo.md");
+            await File.WriteAllTextAsync(unchanged, "not part of this update");
+            await File.WriteAllTextAsync(original, "first version");
+            await index.SynchronizeFilesAsync([unchanged, original], IndexSource.Manual);
+            await index.ApplyFileChangesAsync([original], [], token);
+            var first = await store.GetFileStateAsync(original, IndexFileKind.Document, token);
+            Assert.IsNotNull(first);
+            var timestamp = File.GetLastWriteTimeUtc(original);
+            await File.WriteAllTextAsync(original, "other version");
+            File.SetLastWriteTimeUtc(original, timestamp);
+            await index.ApplyFileChangesAsync([original], [], token);
+            var updated = await store.GetFileStateAsync(original, IndexFileKind.Document, token);
+            Assert.IsNotNull(updated);
+            Assert.AreNotEqual(first.ContentHash, updated.ContentHash);
+            File.Move(original, moved);
+            await index.ApplyFileChangesAsync([moved], [original], token);
+            Assert.AreEqual(updated with { Path = moved }, await store.GetFileStateAsync(moved, IndexFileKind.Document, token));
+            Assert.IsNull(await store.GetFileStateAsync(unchanged, IndexFileKind.Document, token));
+            Assert.AreEqual(1, index.GetStatus().TotalFileItems);
+            Assert.IsFalse(store.ContainsManagedFilePath(original));
+        }
+        finally
+        {
+            embedding.SetValue(index, null);
+            index.Dispose();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("ModelInference")]
     [DataRow(false)]
     [DataRow(true)]
     public async Task IndexFileVectorsAsync_ImageIndex_UsesOnlyImageVectors(bool force)
@@ -688,7 +776,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
         Directory.CreateDirectory(directory);
         using var probe = new SchedulingSession();
         PluginOverall.OnnxRuntimes["EG2-Test"]["EG2-Test-CPU"] = () => probe;
-        using var index = new IndexService();
+        var index = new IndexService();
         var embeddingField = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
         try
         {
@@ -727,6 +815,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
         finally
         {
             embeddingField.SetValue(index, null);
+            index.Dispose();
             SqliteConnection.ClearAllPools();
             Directory.Delete(directory, recursive: true);
         }
@@ -757,7 +846,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
             sessionCreations++;
             return probe;
         };
-        using var index = new IndexService();
+        var index = new IndexService();
         var embeddingField = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Task<IReadOnlyList<float[]>>? indexingInference = null;
         try
@@ -800,10 +889,17 @@ public sealed class EmbeddingGemmaEmbeddingTests
         finally
         {
             resume.Set();
-            if (indexingInference is not null) await indexingInference;
-            embeddingField.SetValue(index, null);
-            SqliteConnection.ClearAllPools();
-            Directory.Delete(directory, recursive: true);
+            try
+            {
+                if (indexingInference is not null) await indexingInference;
+            }
+            finally
+            {
+                embeddingField.SetValue(index, null);
+                index.Dispose();
+                SqliteConnection.ClearAllPools();
+                Directory.Delete(directory, recursive: true);
+            }
         }
     }
 

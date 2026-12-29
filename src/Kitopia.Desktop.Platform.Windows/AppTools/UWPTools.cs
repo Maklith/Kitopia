@@ -1,6 +1,5 @@
 using System.Xml.Linq;
 using Kitopia.Desktop.Features.Search;
-using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using PluginCore;
@@ -14,37 +13,35 @@ internal static class UwpTools
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext(typeof(UwpTools));
 
-    internal static void GetAll(IIndexService index)
+    internal static Dictionary<string, List<SearchEntry>> GetAll(
+        IReadOnlyDictionary<string, List<SearchEntry>> previous, CancellationToken cancellationToken)
     {
-        IEnumerable<Package> packages;
-        try
+        var result = new Dictionary<string, List<SearchEntry>>(StringComparer.OrdinalIgnoreCase);
+        var packages = new PackageManager().FindPackagesForUser(string.Empty);
+        foreach (var family in packages.Where(package => !package.IsFramework && !package.IsResourcePackage)
+                     .GroupBy(package => package.Id.FamilyName, StringComparer.OrdinalIgnoreCase))
         {
-            packages = new PackageManager().FindPackagesForUser(string.Empty);
-        }
-        catch (Exception exception)
-        {
-            Logger.Error(exception, "枚举当前用户的已安装应用包失败");
-            return;
-        }
-
-        foreach (var package in packages)
-        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ConfigManger.Config.ignoreItems.Contains(family.Key)) continue;
             try
             {
-                IndexPackage(package, index);
+                var entries = new List<SearchEntry>();
+                foreach (var package in family)
+                    IndexPackage(package, entries, cancellationToken);
+                if (entries.Count > 0) result.Add(family.Key, entries);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                Logger.Warning(exception, "索引应用包 {PackageFamilyName} 失败", package.Id.FamilyName);
+                if (previous.TryGetValue(family.Key, out var cached)) result.Add(family.Key, cached);
+                Logger.Warning(exception, "索引应用包 {PackageFamilyName} 失败", family.Key);
             }
         }
+
+        return result;
     }
 
-    private static void IndexPackage(Package package, IIndexService index)
+    private static void IndexPackage(Package package, List<SearchEntry> entries, CancellationToken cancellationToken)
     {
-        if (package.IsFramework || package.IsResourcePackage)
-            return;
-
         var packageFamilyName = package.Id.FamilyName;
         IReadOnlyDictionary<string, string?> iconPaths;
         try
@@ -59,40 +56,25 @@ internal static class UwpTools
 
         foreach (var app in package.GetAppListEntries())
         {
-            try
+            cancellationToken.ThrowIfCancellationRequested();
+            var appUserModelId = app.AppUserModelId;
+            if (string.IsNullOrWhiteSpace(appUserModelId) || ConfigManger.Config.ignoreItems.Contains(appUserModelId))
+                continue;
+
+            var displayName = app.DisplayInfo.DisplayName;
+            if (string.IsNullOrWhiteSpace(displayName))
+                displayName = package.DisplayName;
+            if (string.IsNullOrWhiteSpace(displayName))
+                continue;
+
+            iconPaths.TryGetValue(GetApplicationId(appUserModelId), out var iconPath);
+            entries.Add(new SearchEntry
             {
-                var appUserModelId = app.AppUserModelId;
-                if (string.IsNullOrWhiteSpace(appUserModelId))
-                    continue;
-
-                if (ConfigManger.Config.ignoreItems.Contains(appUserModelId) ||
-                    ConfigManger.Config.ignoreItems.Contains(packageFamilyName))
-                {
-                    Logger.Debug("忽略索引:{AppUserModelId}", appUserModelId);
-                    continue;
-                }
-
-                var displayName = app.DisplayInfo.DisplayName;
-                if (string.IsNullOrWhiteSpace(displayName))
-                    displayName = package.DisplayName;
-                if (string.IsNullOrWhiteSpace(displayName))
-                    continue;
-
-                var applicationId = GetApplicationId(appUserModelId);
-                iconPaths.TryGetValue(applicationId, out var iconPath);
-
-                index.TryAdd(new SearchEntry
-                {
-                    DisplayName = displayName,
-                    OnlyKey = appUserModelId,
-                    FileType = FileType.UWP应用,
-                    IconPath = iconPath
-                });
-            }
-            catch (Exception exception)
-            {
-                Logger.Warning(exception, "索引应用包 {PackageFamilyName} 中的一个启动项失败", packageFamilyName);
-            }
+                DisplayName = displayName,
+                OnlyKey = appUserModelId,
+                FileType = FileType.UWP应用,
+                IconPath = iconPath
+            });
         }
     }
 

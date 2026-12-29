@@ -237,6 +237,8 @@
   "lang.kitopia.clear_all": "Clear all",
   "lang.kitopia.clear_unread_notifications": "Clear unread notifications",
   "lang.kitopia.clear": "Clear",
+  "lang.kitopia.refresh_application_index": "Refresh app index",
+  "lang.kitopia.refresh_application_index_failed": "Failed to refresh the app index",
   "lang.kitopia.rebuild_file_index": "Rebuild file index",
   "lang.kitopia.reset_and_rebuild_file_index": "Reset and rebuild file index",
   "lang.kitopia.editor.arrange": "Auto arrange",

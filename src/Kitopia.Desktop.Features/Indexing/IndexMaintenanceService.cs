@@ -23,10 +23,17 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
     private readonly SemaphoreSlim _everythingRefreshGate = new(1, 1);
     private readonly SemaphoreSlim _managedRefreshGate = new(1, 1);
     private readonly object _backgroundIndexingLock = new();
-    private int _reloading;
+    private readonly ManagedFileMonitor? _files;
+    private Task _applicationWatcher = Task.CompletedTask;
+    private Task _fileWatcher = Task.CompletedTask;
+    private Task? _initialization;
+    private Task? _applicationRefresh;
     private CancellationTokenSource? _backgroundIndexingCancellation;
     private Task? _backgroundIndexingTask;
     private bool _backgroundIndexingRequested;
+    private HashSet<string>? _rescanHints;
+    private readonly HashSet<string> _changedApplications = new(IndexService.EntryKeyComparer);
+    private readonly HashSet<string> _changedPaths = new(IndexService.EntryKeyComparer);
 
     public IndexMaintenanceService(IIndexService index, IConfigService config, IApplicationIndexer? applications = null,
         IEverythingService? everything = null, IDesktopLifetime? lifetime = null)
@@ -36,30 +43,79 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         _applications = applications;
         _config = config;
         _everything = everything;
+        if (_stopping.CanBeCanceled) _files = new ManagedFileMonitor();
     }
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    public Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        // Keep first-use search responsive: applications and pinyin are ready before the
-        // potentially long Everything, document, image, and OCR passes are queued.
-        if (_applications is not null) await Task.Run(ReloadApplications, cancellationToken);
-        await Task.Run(() => RefreshWindowOpenEntries(rebuildPinyin: false), cancellationToken);
-        // AppIndexer inserts the application batch through TryAdd, which does not rebuild by
-        // itself. Publish that batch before the managed-file and semantic indexing passes begin.
-        await _index.RebuildPinyinSearcherAsync(cancellationToken);
-        await RefreshManagedFilesAsync(cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        QueueBackgroundIndexing();
+        lock (_backgroundIndexingLock)
+        {
+            _stopping.ThrowIfCancellationRequested();
+            return _initialization ??= Task.Run(async () =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
+                var token = linked.Token;
+                token.ThrowIfCancellationRequested();
+                if (_applications is not null)
+                {
+                    if (_stopping.CanBeCanceled) _applicationWatcher = _applications.WatchAsync(PublishApplicationsAsync, _stopping);
+                    try { await RefreshApplicationsAsync(token); }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        Logger.Warning(error, "Application index refresh failed.");
+                    }
+                }
+                RefreshWindowOpenEntries(rebuildPinyin: false);
+                await _index.RebuildPinyinSearcherAsync(token);
+                if (_files is not null) _fileWatcher = _files.WatchAsync(QueueFileChanges, _stopping);
+                await RefreshManagedFilesAsync(token);
+                token.ThrowIfCancellationRequested();
+                QueueBackgroundIndexing();
+            }, cancellationToken);
+        }
     }
 
-    public async Task RefreshEverythingFilesAsync(CancellationToken cancellationToken = default)
+    public bool CanRefreshApplications => _applications is not null;
+
+    public Task RefreshApplicationsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_applications is null) throw new NotSupportedException();
+        lock (_backgroundIndexingLock)
+        {
+            _stopping.ThrowIfCancellationRequested();
+            if (_applicationRefresh is { IsCompleted: false }) return _applicationRefresh.WaitAsync(cancellationToken);
+            return _applicationRefresh = Task.Run(async () =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
+                await _applications.RefreshAsync(PublishApplicationsAsync, linked.Token);
+            }, cancellationToken);
+        }
+    }
+
+    private async Task PublishApplicationsAsync(IEnumerable<SearchEntry> entries, CancellationToken token)
+    {
+        var keys = await _index.SynchronizeApplicationsAsync(entries, token);
+        if (keys.Count == 0 || !_config.Config.enableSemanticSearch) return;
+        lock (_backgroundIndexingLock)
+        {
+            // Startup schedules an incremental pass over all entries after discovery.
+            if (_stopping.IsCancellationRequested || _initialization is { IsCompleted: false }) return;
+            _changedApplications.UnionWith(keys);
+            if (_backgroundIndexingTask is null) StartWorker();
+        }
+    }
+
+    public Task RefreshEverythingFilesAsync(CancellationToken cancellationToken = default) =>
+        RefreshEverythingFilesAsync(true, cancellationToken);
+
+    private async Task RefreshEverythingFilesAsync(bool allowStart, CancellationToken cancellationToken)
     {
         await _everythingRefreshGate.WaitAsync(cancellationToken);
         try
         {
             if (!_config.Config.useEverythingForIndexing)
             {
-                await SynchronizeEverythingFilesAsync([], cancellationToken);
+                await _index.SynchronizeFilesAsync([], IndexSource.EverythingManaged, cancellationToken);
                 return;
             }
 
@@ -71,6 +127,8 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
 
             if (!_everything.IsAvailable(cancellationToken))
             {
+                // Periodic reconciliation must not launch another program or repeatedly request consent.
+                if (!allowStart) return;
                 if (_config.Config.autoStartEverything) _everything.AutoStart(_index);
                 for (var attempt = 0; attempt < 12 && !_everything.IsAvailable(cancellationToken); attempt++)
                 {
@@ -87,9 +145,8 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
             try
             {
                 await Task.Run(
-                    () => SynchronizeEverythingFilesAsync(
-                        EnumerateFilteredEverythingFiles(_everything, cancellationToken),
-                        cancellationToken),
+                    () => _index.SynchronizeFilesAsync(EnumerateFilteredEverythingFiles(_everything, cancellationToken),
+                        IndexSource.EverythingManaged, cancellationToken),
                     cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -107,30 +164,43 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         }
     }
 
-    private async Task SynchronizeEverythingFilesAsync(IEnumerable<string> paths, CancellationToken cancellationToken)
-    {
-        if (await _index.SynchronizeFilesAsync(paths, IndexSource.EverythingManaged, cancellationToken))
-        {
-            await _index.RebuildPinyinSearcherAsync(cancellationToken);
-        }
-    }
+    public Task RefreshManagedFilesAsync(CancellationToken cancellationToken = default) =>
+        RefreshManagedFilesAsync(null, cancellationToken);
 
-    public async Task RefreshManagedFilesAsync(CancellationToken cancellationToken = default)
+    private async Task RefreshManagedFilesAsync(HashSet<string>? hints, CancellationToken cancellationToken)
     {
         await _managedRefreshGate.WaitAsync(cancellationToken);
         try
         {
             var config = _config.Config;
-            var changed = await Task.Run(
-                () => _index.SynchronizeFilesAsync(
-                    ManagedFileDiscovery.Enumerate(config, cancellationToken),
-                    IndexSource.Manual,
-                    cancellationToken),
-                cancellationToken);
-            if (changed)
+            await Task.Run(() =>
             {
-                await _index.RebuildPinyinSearcherAsync(cancellationToken);
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_initialization is not null && !_stopping.IsCancellationRequested) _files?.UpdateRoots(config);
+                var paths = ManagedFileDiscovery.Enumerate(config, cancellationToken);
+                if (hints is { Count: > 0 })
+                {
+                    var directories = hints.Where(Path.EndsInDirectorySeparator).ToArray();
+                    paths = paths.Where(path =>
+                    {
+                        // Directory moves may not raise child events. Retain busy files' previous membership.
+                        if (hints.Contains(path)) return _index.TryGetValue(path, out _);
+                        if (!directories.Any(root => IndexService.IsSameOrDescendantPath(path, root))) return true;
+                        try
+                        {
+                            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                            return true;
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                        {
+                            hints.Add(path);
+                            _files?.Retry(path);
+                            return _index.TryGetValue(path, out _);
+                        }
+                    });
+                }
+                return _index.SynchronizeFilesAsync(paths, IndexSource.Manual, cancellationToken);
+            }, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -276,25 +346,16 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         return changed;
     }
 
-    private void ReloadApplications()
+    private async Task ApplyChangesAsync(string[] paths, CancellationToken token)
     {
-        if (Interlocked.Exchange(ref _reloading, 1) != 0)
-        {
-            return;
-        }
-
+        await _managedRefreshGate.WaitAsync(token);
         try
         {
-            _applications!.Refresh(_index);
+            var (upserts, deleted, excluded) = ManagedFileDiscovery.ClassifyChanges(_config.Config, paths, token);
+            if (upserts.Count != 0 || deleted.Count != 0 || excluded.Count != 0)
+                await _index.ApplyFileChangesAsync(upserts, deleted, token, excluded);
         }
-        catch (Exception exception)
-        {
-            Logger.Warning(exception, "Application index refresh failed.");
-        }
-        finally
-        {
-            Volatile.Write(ref _reloading, 0);
-        }
+        finally { _managedRefreshGate.Release(); }
     }
 
     public async Task StopBackgroundIndexingAsync()
@@ -305,6 +366,10 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         {
             cancellation = _backgroundIndexingCancellation;
             task = _backgroundIndexingTask;
+            _backgroundIndexingRequested = false;
+            _rescanHints = null;
+            _changedApplications.Clear();
+            _changedPaths.Clear();
         }
 
         try
@@ -315,10 +380,26 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         {
             // The background task finished after its state was read.
         }
-        if (task is null)
+        if (_stopping.IsCancellationRequested)
         {
+            // A manual file refresh stops one pass, not the subscriptions. Only shutdown drains them.
+            try { await (_initialization ?? Task.CompletedTask); }
+            catch (Exception error) { Logger.Debug(error, "Index initialization stopped."); }
+            try
+            {
+                await Task.WhenAll(_applicationWatcher, _fileWatcher, _applicationRefresh ?? Task.CompletedTask,
+                    task ?? Task.CompletedTask);
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                await _managedRefreshGate.WaitAsync();
+                try { _files?.Dispose(); }
+                finally { _managedRefreshGate.Release(); }
+            }
             return;
         }
+        if (task is null) return;
 
         try
         {
@@ -330,22 +411,37 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         }
     }
 
-    public void QueueBackgroundIndexing()
+    public void QueueBackgroundIndexing() => QueueFileChanges([], null);
+
+    private void QueueFileChanges(IReadOnlyCollection<string> paths, HashSet<string>? rescanHints)
     {
         lock (_backgroundIndexingLock)
         {
-            // Shutdown cancels the lifetime before it takes this same gate to drain the active pass.
             if (_stopping.IsCancellationRequested) return;
-            if (_backgroundIndexingTask is { IsCompleted: false })
+            if (rescanHints is not null)
             {
-                _backgroundIndexingRequested = true;
-                return;
+                if (_rescanHints is not null) rescanHints.UnionWith(_rescanHints.Where(Path.EndsInDirectorySeparator));
+                // A file may have reopened while its earlier ready notification was still queued.
+                _changedPaths.ExceptWith(rescanHints);
+                _rescanHints = rescanHints;
             }
-
-            var cancellation = new CancellationTokenSource();
-            _backgroundIndexingCancellation = cancellation;
-            _backgroundIndexingTask = Task.Run(() => RunBackgroundIndexingAsync(cancellation));
+            foreach (var path in paths)
+            {
+                _rescanHints?.Remove(path);
+                _changedPaths.Remove(path);
+                if (_changedPaths.Count < ManagedFileMonitor.Capacity) _changedPaths.Add(path);
+                else _rescanHints ??= new HashSet<string>(IndexService.EntryKeyComparer);
+            }
+            _backgroundIndexingRequested |= paths.Count == 0 || _rescanHints is not null;
+            if (_backgroundIndexingTask is null) StartWorker();
         }
+    }
+
+    private void StartWorker()
+    {
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+        _backgroundIndexingCancellation = cancellation;
+        _backgroundIndexingTask = Task.Run(() => RunBackgroundIndexingAsync(cancellation));
     }
 
     private async Task RunBackgroundIndexingAsync(CancellationTokenSource cancellation)
@@ -354,17 +450,32 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         {
             while (true)
             {
-                await RefreshEverythingFilesAsync(cancellation.Token);
-                await _index.IndexIncrementalAsync(IndexRebuildScope.Files, cancellation.Token);
+                bool background;
+                HashSet<string>? hints;
+                string[] paths, applications;
                 lock (_backgroundIndexingLock)
                 {
-                    if (!_backgroundIndexingRequested)
-                    {
-                        _backgroundIndexingCancellation = null;
-                        _backgroundIndexingTask = null;
-                        break;
-                    }
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (!_backgroundIndexingRequested && _changedPaths.Count == 0 && _changedApplications.Count == 0) break;
+                    background = _backgroundIndexingRequested;
+                    hints = _rescanHints;
+                    paths = _changedPaths.ToArray();
+                    applications = _changedApplications.ToArray();
+                    _changedPaths.Clear();
+                    _changedApplications.Clear();
                     _backgroundIndexingRequested = false;
+                    _rescanHints = null;
+                }
+                if (paths.Length > 0) await ApplyChangesAsync(paths, cancellation.Token);
+                if (hints is not null) await RefreshManagedFilesAsync(hints, cancellation.Token);
+                if (background)
+                {
+                    await RefreshEverythingFilesAsync(hints is null, cancellation.Token);
+                    await _index.IndexIncrementalAsync(IndexRebuildScope.Files, cancellation.Token, hints);
+                }
+                else if (applications.Length != 0)
+                {
+                    await _index.IndexApplicationChangesAsync(applications, cancellation.Token);
                 }
             }
         }
@@ -380,12 +491,11 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         {
             lock (_backgroundIndexingLock)
             {
-                if (ReferenceEquals(_backgroundIndexingCancellation, cancellation))
-                {
-                    _backgroundIndexingCancellation = null;
-                    _backgroundIndexingTask = null;
-                    _backgroundIndexingRequested = false;
-                }
+                _backgroundIndexingCancellation = null;
+                _backgroundIndexingTask = null;
+                // Preserve changes received while the previous pass was stopping or failing.
+                if (!_stopping.IsCancellationRequested && (_backgroundIndexingRequested || _changedPaths.Count > 0 || _changedApplications.Count > 0))
+                    StartWorker();
             }
 
             cancellation.Dispose();

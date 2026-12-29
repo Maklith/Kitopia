@@ -294,6 +294,8 @@ internal partial class IconTools
                 case FileType.None:
                     break;
                 case FileType.应用程序:
+                    GetIcon(string.IsNullOrWhiteSpace(t.IconPath) ? t.OnlyKey : t.IconPath, t);
+                    break;
                 case FileType.Word文档:
                 case FileType.PPT文档:
                 case FileType.Excel文档:

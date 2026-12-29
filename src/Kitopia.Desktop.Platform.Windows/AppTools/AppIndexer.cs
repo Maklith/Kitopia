@@ -1,30 +1,43 @@
-#region
-
-using Kitopia.Feature.Localization;
 using System.Text;
-using System.Text.RegularExpressions;
+using Kitopia.Desktop.Abstractions.Shell;
+using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
-using Kitopia.Desktop.Features.Services.Interfaces;
-using Kitopia.Desktop.Features.Utils;
-using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Platform.Windows.Everything;
-using Kitopia.Desktop.Features.Search;
-using Kitopia.Desktop.Features.Indexing;
-using PluginCore;
+using Kitopia.Feature.Localization;
 using PluginCore.Notifications;
 using Serilog;
 using Vanara.PInvoke;
 using Vanara.Windows.Shell;
 using File = System.IO.File;
 
-#endregion
-
 namespace Kitopia.Desktop.Platform.Windows.AppTools;
 
-public sealed class AppIndexer(INotificationService notifications) : IApplicationIndexer
+public sealed class AppIndexer : IApplicationIndexer
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext(typeof(AppIndexer));
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly INotificationService _notifications;
+    private readonly bool _includeSystemApps;
+    private readonly StartMenu[] _menus;
+    private readonly HashSet<string> _reportedInvalid = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, List<SearchEntry>> _packages = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, SearchEntry> _controlPanel = new(StringComparer.OrdinalIgnoreCase);
+
+    public AppIndexer(INotificationService notifications) : this(notifications,
+        [Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolderOption.DoNotVerify),
+         Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify)], true)
+    {
+    }
+
+    internal AppIndexer(INotificationService notifications, IEnumerable<string> roots, bool includeSystemApps)
+    {
+        _notifications = notifications;
+        _includeSystemApps = includeSystemApps;
+        _menus = roots.Where(root => !string.IsNullOrWhiteSpace(root)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(root => new StartMenu(root)).ToArray();
+    }
 
     internal static void AutoStartEverything(IIndexService index, IDesktopShell shell, INotificationService notifications)
     {
@@ -107,46 +120,96 @@ public sealed class AppIndexer(INotificationService notifications) : IApplicatio
         }
     }
 
-    public void Refresh(IIndexService index)
+    public Task RefreshAsync(Func<IEnumerable<SearchEntry>, CancellationToken, Task> publish, CancellationToken cancellationToken) =>
+        RunExclusiveAsync(() => RefreshAsync(publish, null, cancellationToken), cancellationToken);
+
+    public async Task WatchAsync(Func<IEnumerable<SearchEntry>, CancellationToken, Task> publish, CancellationToken cancellationToken)
     {
-        index.RemoveWhere((key, entry) =>
+        using var watch = new ApplicationWatch(_menus, _includeSystemApps);
+        // Take the gate before yielding so a following initial refresh cannot outrun subscription.
+        await RunExclusiveAsync(() =>
         {
-            return entry.FileType switch
+            watch.Start();
+            return Task.CompletedTask;
+        }, cancellationToken).ConfigureAwait(false);
+        while (true)
+        {
+            var changes = await watch.NextAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                FileType.文件 or FileType.Excel文档 or FileType.Word文档 or FileType.PDF文档 or FileType.PPT文档 =>
-                    !File.Exists(entry.OnlyKey),
-                FileType.文件夹 =>
-                    !Directory.Exists(entry.OnlyKey),
-                _ => false
-            };
-        });
+                await RunExclusiveAsync(() => RefreshAsync(publish, changes, cancellationToken), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                Logger.Warning(exception, "自动更新应用索引失败，将在下次校准时重试");
+            }
+        }
+    }
 
-        // Notification callbacks may outlive a refresh; only act on the paths shown in this prompt.
-        var invalidShortcuts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        Logger.Debug("索引全部软件及收藏项目");
-
-
-        UwpTools.GetAll(index);
-        Logger.Debug("索引全部软件及收藏项目UWP");
-        ControlPanelTools.GetAll(index);
-
-
-        foreach (var folder in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs })
+    private async Task RunExclusiveAsync(Func<Task> action, CancellationToken cancellationToken)
+    {
+        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            var root = Environment.GetFolderPath(folder);
-            if (string.IsNullOrEmpty(root)) continue;
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                if (Path.GetExtension(file).ToLowerInvariant() is ".lnk" or ".url" or ".appref-ms")
-                    IndexItem(index, file, invalidShortcuts);
+            await Task.Run(action, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
+    private async Task RefreshAsync(Func<IEnumerable<SearchEntry>, CancellationToken, Task> publish,
+        ApplicationWatch.Batch? changes, CancellationToken cancellationToken)
+    {
+        if (_includeSystemApps && (changes is null || changes.Packages))
+        {
+            try
+            {
+                _packages = UwpTools.GetAll(_packages, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Logger.Warning(exception, "枚举当前用户的已安装应用包失败，保留现有索引");
+            }
         }
 
+        if (_includeSystemApps && changes is null)
+        {
+            try
+            {
+                _controlPanel = ControlPanelTools.GetAll(_controlPanel, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Logger.Warning(exception, "枚举控制面板项失败，保留现有索引");
+            }
+        }
+
+        var invalidShortcuts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var menu in _menus)
+        {
+            List<string>? paths = null;
+            if (changes is not null && !changes.Paths.TryGetValue(menu, out paths)) continue;
+            menu.Refresh(paths, invalidShortcuts, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var entries = _packages.Values.SelectMany(items => items).Concat(_controlPanel.Values)
+            .Concat(_menus.SelectMany(menu => menu.Entries)).DistinctBy(entry => entry.OnlyKey, StringComparer.OrdinalIgnoreCase);
+        await publish(entries, cancellationToken);
+
+        // Notification callbacks may outlive a refresh; only act on the paths shown in this prompt.
+        invalidShortcuts.ExceptWith(_reportedInvalid);
         if (invalidShortcuts.Count != 0)
         {
+            _reportedInvalid.UnionWith(invalidShortcuts);
             var c = new StringBuilder("检测到多个无效的快捷方式\n需要Kitopia帮你清理吗?(该功能每个错误快捷方式只提示一次)\n以下为无效的快捷方式列表:\n");
             foreach (var s in invalidShortcuts) c.AppendLine(s);
 
             Logger.Debug(c.ToString());
-            _ = notifications.NotifyAsync(new NotificationMessage
+            _ = _notifications.NotifyAsync(new NotificationMessage
             {
                 Title = Lang.Get("lang.kitopia.kitopia_suggestion"),
                 Body = c.ToString(),
@@ -165,7 +228,8 @@ public sealed class AppIndexer(INotificationService notifications) : IApplicatio
                                 Logger.Debug($"删除无效快捷方式:{s}");
                                 try
                                 {
-                                    File.Delete(s);
+                                    StartMenu.ReadShortcut(s, out var stillMissing);
+                                    if (stillMissing) File.Delete(s);
                                 }
                                 catch (Exception)
                                 {
@@ -193,202 +257,6 @@ public sealed class AppIndexer(INotificationService notifications) : IApplicatio
                     }
                 ]
             });
-        }
-    }
-
-    private static void IndexItem(ISearchEntryIndex index, string file, HashSet<string> invalidShortcuts)
-    {
-
-        try
-        {
-            var localizedName = file.Split("\\")
-                .Last();
-
-            var lastIndexOf = localizedName.LastIndexOf(".", StringComparison.Ordinal);
-            if (lastIndexOf != -1) localizedName = localizedName.Remove(lastIndexOf);
-
-
-            if (Path.HasExtension(file))
-            {
-                var fileInfo = new FileInfo(file);
-                switch (fileInfo.Extension)
-                {
-                    case ".lnk":
-                    {
-                        var shellItem = new ShellLink(file);
-                        localizedName = shellItem.Name;
-                        var targetPath = shellItem.ShortTargetPath;
-                        if (string.IsNullOrWhiteSpace(localizedName))
-                        {
-                            return;
-                        }
-
-                        if (IsWindowsInstallerShortcut(file, targetPath))
-                        {
-                            if (ConfigManger.Config.ignoreItems.Contains(file) ||
-                                (!string.IsNullOrWhiteSpace(targetPath) &&
-                                 ConfigManger.Config.ignoreItems.Contains(targetPath)))
-                            {
-                                Logger.Debug($"忽略索引:{file}");
-                                return;
-                            }
-
-                            index.TryAdd(new SearchEntry
-                            {
-                                DisplayName = localizedName,
-                                OnlyKey = file,
-                                FileType = FileType.应用程序
-                            });
-                            break;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(targetPath))
-                        {
-                            return;
-                        }
-
-                        var refFileInfo = new FileInfo(targetPath);
-                        var fullName = refFileInfo.FullName;
-                        if (ConfigManger.Config.ignoreItems.Contains(fullName))
-                        {
-                            Logger.Debug($"忽略索引:{fullName}");
-                            return;
-                        }
-
-                        if (refFileInfo.Exists)
-                        {
-                            if (index.ContainsKey(fullName)) return;
-                        }
-                        else
-                        {
-                            Logger.Debug($"无效索引:\n{file}\n目标位置:{fullName}");
-                            if (!ConfigManger.Config.errorLnk.Contains(file)) invalidShortcuts.Add(file);
-
-                            return;
-                        }
-
-
-                        var extension = refFileInfo.Extension;
-                        if (extension != ".url" && extension != ".txt" && extension != ".chm" &&
-                            !refFileInfo.Name.Contains("powershell.exe") && !refFileInfo.Name.Contains("cmd.exe") &&
-                            extension != ".pdf" && extension != ".bat" &&
-                            !fileInfo.Name.Contains("install") &&
-                            !fileInfo.Name.Contains("安装") && !fileInfo.Name.Contains("卸载"))
-                        {
-                            {
-                                index.TryAdd(new SearchEntry
-                                {
-                                    DisplayName = localizedName,
-                                    OnlyKey = fullName, Arguments = shellItem.Arguments,
-                                    FileType = FileType.应用程序,
-                                    StartDirectory = shellItem.WorkingDirectory,
-                                    LaunchPath = file
-                                });
-                            }
-
-                        }
-
-                        break;
-                    }
-                    case ".url":
-                    {
-                        var url = "";
-                        var relFile = "";
-                        var fileContent = File.ReadAllText(file);
-                        var pattern = @"URL=(.*)";
-                        var match = Regex.Match(fileContent, pattern,
-                            RegexOptions.NonBacktracking);
-                        if (match.Success)
-                            url = match.Groups[1]
-                                .Value.Replace("\r", "");
-
-                        var onlyKey = url;
-                        if (index.ContainsKey(onlyKey)) return;
-
-                        if (ConfigManger.Config.ignoreItems.Contains(onlyKey))
-                        {
-                            Logger.Debug($"忽略索引:{onlyKey}");
-                            return;
-                        }
-
-                        var pattern2 = @"IconFile=(.*)";
-                        var match2 =
-                            Regex.Match(fileContent, pattern2, RegexOptions.NonBacktracking);
-                        if (match2.Success)
-                            relFile = match2.Groups[1]
-                                .Value.Replace("\r", "");
-
-                        if (string.IsNullOrWhiteSpace(relFile)) return;
-
-                        {
-                            index.TryAdd(new SearchEntry
-                            {
-                                DisplayName = localizedName,
-                                OnlyKey = onlyKey,
-                                IconPath = relFile,
-                                FileType = FileType.URL
-                            });
-                        }
-
-
-                        break;
-                    }
-                    default:
-                        if (File.Exists(file))
-                        {
-                            if (ConfigManger.Config.ignoreItems.Contains(file)) return;
-
-                            var fileType = FileType.文件;
-                            switch (fileInfo.Extension)
-                            {
-                                case ".exe":
-                                    fileType = FileType.应用程序;
-                                    break;
-                                case ".pdf":
-                                    fileType = FileType.PDF文档;
-                                    break;
-                                case ".doc":
-                                case ".docx":
-                                    fileType = FileType.Word文档;
-                                    break;
-                                case ".xls":
-                                case ".xlsx":
-                                    fileType = FileType.Excel文档;
-                                    break;
-                                case ".ppt":
-                                case ".pptx":
-                                    fileType = FileType.PPT文档;
-                                    break;
-                            }
-
-                            index.TryAdd(new SearchEntry
-                            {
-                                DisplayName = localizedName,
-                                FileType = fileType,
-                                OnlyKey = file
-                            });
-                        }
-
-                        break;
-                }
-            }
-            else
-            {
-                if (!Directory.Exists(file)) return;
-                if (ConfigManger.Config.ignoreItems.Contains(file)) return;
-
-                index.TryAdd(new SearchEntry
-                {
-                    DisplayName = file.Split(Path.DirectorySeparatorChar)
-                        .Last(),
-                    FileType = FileType.文件夹,
-                    OnlyKey = file
-                });
-            }
-        }
-        catch (Exception e)
-        {
-            Logger.Error(e, $"索引失败:{file}");
         }
     }
 

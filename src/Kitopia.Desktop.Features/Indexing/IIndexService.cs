@@ -29,7 +29,9 @@ public interface IIndexService : ISearchEntryIndex, IIndexQuery
 
     int RemoveWhere(Func<string, SearchEntry, bool> predicate);
 
-    void Synchronize(IEnumerable<SearchEntry> entries, IndexSource source = IndexSource.Application);
+    Task<IReadOnlyList<string>> SynchronizeApplicationsAsync(IEnumerable<SearchEntry> entries, CancellationToken cancellationToken = default);
+
+    Task IndexApplicationChangesAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
 
     /// <summary>
     /// Streams a managed-file discovery pass into the persistent manifest. The enumerable is
@@ -40,11 +42,15 @@ public interface IIndexService : ISearchEntryIndex, IIndexQuery
         IndexSource source,
         CancellationToken cancellationToken = default);
 
+    Task ApplyFileChangesAsync(IReadOnlyCollection<string> upserts, IReadOnlyCollection<string> deleted,
+        CancellationToken cancellationToken, IReadOnlyCollection<string>? excluded = null);
+
     void RebuildPinyinSearcher();
 
     Task RebuildPinyinSearcherAsync(CancellationToken cancellationToken = default);
 
-    Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
+    Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? deferredFiles = null);
 
     Task RebuildAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
 
@@ -89,7 +95,9 @@ public interface IIndexQuery
 /// <summary>Optional platform source for applications and shortcuts.</summary>
 public interface IApplicationIndexer
 {
-    void Refresh(IIndexService index);
+    Task RefreshAsync(Func<IEnumerable<SearchEntry>, CancellationToken, Task> publish, CancellationToken cancellationToken);
+
+    Task WatchAsync(Func<IEnumerable<SearchEntry>, CancellationToken, Task> publish, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -98,6 +106,10 @@ public interface IApplicationIndexer
 public interface IIndexMaintenanceService
 {
     Task InitializeAsync(CancellationToken cancellationToken = default);
+
+    bool CanRefreshApplications { get; }
+
+    Task RefreshApplicationsAsync(CancellationToken cancellationToken = default);
 
     Task RefreshEverythingFilesAsync(CancellationToken cancellationToken = default);
 

@@ -137,6 +137,8 @@
                                     Command="{Binding OpenManagedIndexSettingsCommand}" />
                             <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.everything_settings}"
                                     Command="{Binding OpenEverythingSettingsCommand}" />
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.refresh_application_index}"
+                                    IsVisible="{Binding CanRefreshApplications}" Command="{Binding RefreshApplicationsCommand}" />
                             <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.cancel_indexing}"
                                     Command="{Binding CancelIndexingCommand}" />
                             <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.rebuild_file_index}"

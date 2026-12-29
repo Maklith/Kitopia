@@ -422,6 +422,8 @@
   "lang.kitopia.clear": "清空",
   "lang.kitopia.reset_and_rebuild": "清空并重建",
   "lang.kitopia.reset_the_file_index": "清空全部文件索引？",
+  "lang.kitopia.refresh_application_index": "刷新应用索引",
+  "lang.kitopia.refresh_application_index_failed": "刷新应用索引失败",
   "lang.kitopia.rebuild_file_index": "重建文件索引",
   "lang.kitopia.reset_and_rebuild_file_index": "清空文件索引并重建",
   "lang.kitopia.editor.arrange": "自动整理",

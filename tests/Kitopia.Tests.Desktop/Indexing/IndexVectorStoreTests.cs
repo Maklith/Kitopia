@@ -268,6 +268,138 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    public async Task ApplyFileChangesAsync_FirstBatchAndReopen_KeepActivePathsAndVersionNoOps()
+    {
+        var token = CancellationToken.None;
+        var database = Path.Combine(_directory, "index.db");
+        var missing = Path.Combine(_directory, "missing-vec0");
+        _store = new IndexVectorStore(database, missing);
+        var first = Path.Combine(_directory, "first.txt");
+        var second = Path.Combine(_directory, "second.png");
+        Assert.IsFalse(await _store.ApplyFileChangesAsync([], [first], token));
+        Assert.AreEqual(0L, _store.ManagedFileSourceVersion);
+        Assert.IsTrue(await _store.ApplyFileChangesAsync([first, first], [], token));
+        Assert.AreEqual(1L, _store.ManagedFileSourceVersion);
+        CollectionAssert.AreEqual(new[] { first }, _store.ReadManagedFilePathsSnapshot(token));
+
+        _store = new IndexVectorStore(database, missing);
+        Assert.IsTrue(await _store.ApplyFileChangesAsync([second], [], token));
+        Assert.IsFalse(await _store.ApplyFileChangesAsync([first, second], [first], token));
+        Assert.IsFalse(await _store.ApplyFileChangesAsync([], [], token));
+        Assert.AreEqual(1L, _store.ManagedFileSourceVersion);
+        Assert.AreEqual((2, 1, 1), await _store.GetManagedFileCountsAsync(token));
+        CollectionAssert.AreEquivalent(new[] { first, second }, _store.ReadManagedFilePathsSnapshot(token));
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [first, second], NoProtectedKeys, token));
+    }
+
+    [TestMethod]
+    public async Task ApplyFileChangesAsync_ReplacementWinsAndDeletionOnlyRemovesWatchedSources()
+    {
+        var token = CancellationToken.None;
+        var removed = Path.Combine(_directory, "removed.txt");
+        var replaced = Path.Combine(_directory, "replaced.txt");
+        var shared = Path.Combine(_directory, "shared.txt");
+        var added = Path.Combine(_directory, "added.txt");
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [removed, replaced, shared], NoProtectedKeys, token);
+        await _store.SynchronizeFileSourceAsync(IndexSource.EverythingManaged, [removed, replaced, shared], NoProtectedKeys, token);
+        await _store.SynchronizeFileSourceAsync(IndexSource.Document, [shared], NoProtectedKeys, token);
+        var version = _store.ManagedFileSourceVersion;
+        var deleted = new[] { removed, replaced, shared };
+        if (OperatingSystem.IsWindows()) deleted = deleted.Select(path => path.ToUpperInvariant()).ToArray();
+
+        var lostMembership = new HashSet<string>();
+        Assert.IsTrue(await _store.ApplyFileChangesAsync([replaced, added], deleted, token, lostMembership));
+        CollectionAssert.AreEqual(new[] { deleted[0] }, lostMembership.ToArray());
+        Assert.AreEqual(version + 1, _store.ManagedFileSourceVersion);
+        Assert.IsFalse(await _store.ApplyFileChangesAsync([replaced, added], deleted, token));
+        Assert.AreEqual(version + 1, _store.ManagedFileSourceVersion);
+        CollectionAssert.AreEquivalent(new[] { replaced, shared, added }, await ReadPathsAsync());
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [replaced, added], NoProtectedKeys, token));
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.EverythingManaged, [replaced], NoProtectedKeys, token));
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.Document, [shared], NoProtectedKeys, token));
+    }
+
+    [TestMethod]
+    public async Task ApplyFileChangesAsync_ExcludedPathsOnlyLoseManualMembership()
+    {
+        var token = CancellationToken.None;
+        var manual = Path.Combine(_directory, "manual.md");
+        var shared = Path.Combine(_directory, "shared.md");
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [manual, shared], NoProtectedKeys, token);
+        await _store.SynchronizeFileSourceAsync(IndexSource.EverythingManaged, [shared], NoProtectedKeys, token);
+        var removed = new HashSet<string>();
+        Assert.IsTrue(await _store.ApplyFileChangesAsync([], [], token, removed, [manual, shared]));
+        CollectionAssert.AreEqual(new[] { manual }, removed.ToArray());
+        CollectionAssert.AreEqual(new[] { shared }, await ReadPathsAsync());
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [], NoProtectedKeys, token));
+        Assert.IsFalse(await _store.SynchronizeFileSourceAsync(IndexSource.EverythingManaged, [shared], NoProtectedKeys, token));
+    }
+
+    [TestMethod]
+    public async Task ApplyFileChangesAsync_MovedDocument_PreservesChunksAndFingerprintUntilCleanup()
+    {
+        var token = CancellationToken.None;
+        var old = new FileIndexState(Path.Combine(_directory, "report.txt"), IndexFileKind.Document, 1, 2, "hash", false, null);
+        var moved = old with { Path = Path.Combine(_directory, "moved", "report.txt") };
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [old.Path], NoProtectedKeys, token);
+        await _store.UpsertTextChunksAsync(old.Path, "eg2", [new float[768], new float[768]], token, state: old);
+
+        Assert.IsTrue(await _store.ApplyFileChangesAsync([moved.Path], [old.Path], token));
+        Assert.IsFalse(_store.ContainsManagedFilePath(old.Path));
+        Assert.AreEqual(old, await _store.GetFileStateAsync(old.Path, old.Kind, token));
+        Assert.IsTrue(await _store.TryCopyDocumentTextForContentHashAsync(moved, "eg2", token));
+        _store.DeleteIfUnreferenced(old.Path, token);
+        Assert.IsNull(await _store.GetFileStateAsync(old.Path, old.Kind, token));
+        Assert.AreEqual(moved, await _store.GetFileStateAsync(moved.Path, moved.Kind, token));
+        await AssertStoredTextVectorsAsync(2);
+    }
+
+    [TestMethod]
+    public async Task ApplyFileChangesAsync_InsertFails_RollsBackDeletionAndVersion()
+    {
+        var token = CancellationToken.None;
+        var old = Path.Combine(_directory, "old.txt");
+        var added = Path.Combine(_directory, "added.txt");
+        await _store.SynchronizeFileSourceAsync(IndexSource.EverythingManaged, [old], NoProtectedKeys, token);
+        var version = _store.ManagedFileSourceVersion;
+        await using var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}");
+        await db.OpenAsync();
+        await ExecuteAsync(db, """
+            CREATE TRIGGER reject_source BEFORE INSERT ON index_file_sources
+            BEGIN SELECT RAISE(ABORT, 'source rejected'); END;
+            """);
+        var error = await Assert.ThrowsExactlyAsync<SqliteException>(() => _store.ApplyFileChangesAsync([added], [old], token));
+        StringAssert.Contains(error.Message, "source rejected");
+        Assert.AreEqual(version, _store.ManagedFileSourceVersion);
+        CollectionAssert.AreEqual(new[] { old }, _store.ReadManagedFilePathsSnapshot(token));
+    }
+
+    [TestMethod]
+    public async Task ApplyFileChangesAsync_DuringScan_WaitsForPublicationAndHonorsCancellation()
+    {
+        var token = CancellationToken.None;
+        using var cancellation = new CancellationTokenSource();
+        var scanned = Path.Combine(_directory, "scanned.txt");
+        var added = Path.Combine(_directory, "added.txt");
+        Task<bool>? pending = null;
+        Task<bool>? canceled = null;
+        IEnumerable<string> Scan()
+        {
+            yield return scanned;
+            pending = _store.ApplyFileChangesAsync([added], [], token);
+            canceled = _store.ApplyFileChangesAsync([], [scanned], cancellation.Token);
+            Assert.IsFalse(pending.IsCompleted);
+            cancellation.Cancel();
+        }
+
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, Scan(), NoProtectedKeys, token);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => canceled!);
+        Assert.IsTrue(await pending!);
+        Assert.AreEqual(2L, _store.ManagedFileSourceVersion);
+        CollectionAssert.AreEquivalent(new[] { scanned, added }, _store.ReadManagedFilePathsSnapshot(token));
+    }
+
+    [TestMethod]
     public async Task SynchronizeFileSourceAsync_StreamsChangesAndDeletesOnlyRemovedPaths()
     {
         var first = Path.Combine(_directory, "first.txt");

@@ -176,12 +176,10 @@ internal sealed class IndexVectorStore
                     await InsertFileSourceStagingBatchAsync(connection, source, batch, cancellationToken);
                 }
 
-                var generation = Math.Max(DateTime.UtcNow.Ticks, _fileSourceGeneration + 1);
-                _fileSourceGeneration = generation;
                 var changed = await CompleteFileSourceScanAsync(
                     connection,
                     source,
-                    generation,
+                    NextFileSourceGeneration(),
                     protectedKeys,
                     cancellationToken);
                 if (changed)
@@ -189,6 +187,108 @@ internal sealed class IndexVectorStore
                     Interlocked.Increment(ref _managedFileSourceVersion);
                 }
 
+                return changed;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        finally
+        {
+            _fileSourceSyncGate.Release();
+        }
+    }
+
+    private long NextFileSourceGeneration() =>
+        _fileSourceGeneration = Math.Max(DateTime.UtcNow.Ticks, _fileSourceGeneration + 1);
+
+    internal async Task<bool> ApplyFileChangesAsync(
+        IReadOnlyCollection<string> upserts,
+        IReadOnlyCollection<string> deleted,
+        CancellationToken cancellationToken,
+        HashSet<string>? removedPaths = null,
+        IReadOnlyCollection<string>? excluded = null)
+    {
+        ArgumentNullException.ThrowIfNull(upserts);
+        ArgumentNullException.ThrowIfNull(deleted);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (upserts.Count == 0 && deleted.Count == 0 && excluded is not { Count: > 0 }) return false;
+
+        var resetGeneration = Volatile.Read(ref _fileSourceResetGeneration);
+        await _fileSourceSyncGate.WaitAsync(cancellationToken);
+        try
+        {
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (resetGeneration != Volatile.Read(ref _fileSourceResetGeneration)) return false;
+
+                await using var connection = await OpenAsync(cancellationToken, loadVector: false);
+                using var transaction = connection.BeginTransaction();
+                var changed = false;
+                if (deleted.Count > 0 || excluded is { Count: > 0 })
+                {
+                    await using var delete = connection.CreateCommand();
+                    delete.Transaction = transaction;
+                    delete.CommandText = $"""
+                        DELETE FROM {FileSourceTable}
+                        WHERE (source = {(int)IndexSource.Manual} OR ($missing AND source = {(int)IndexSource.EverythingManaged}))
+                          AND path = $path{FilePathCollation}
+                          AND scan_generation = (SELECT generation FROM {FileSourceScanTable}
+                                                 WHERE source = {FileSourceTable}.source);
+                        """;
+                    var missing = delete.Parameters.Add("$missing", SqliteType.Integer);
+                    var pathParameter = delete.Parameters.Add("$path", SqliteType.Text);
+                    await using var remaining = connection.CreateCommand();
+                    remaining.Transaction = transaction;
+                    remaining.CommandText = ManagedPathQuery;
+                    var remainingPath = remaining.Parameters.Add("$path", SqliteType.Text);
+                    // A link excluded by manual discovery may still have an independent Everything source.
+                    var exclusions = excluded?.ToHashSet(FilePathComparer);
+                    foreach (var path in deleted.Concat(excluded ?? []).Except(upserts, FilePathComparer))
+                    {
+                        missing.Value = exclusions?.Contains(path) != true;
+                        pathParameter.Value = path;
+                        if (await delete.ExecuteNonQueryAsync(cancellationToken) == 0) continue;
+                        changed = true;
+                        if (removedPaths is null) continue;
+                        remainingPath.Value = path;
+                        if (await remaining.ExecuteScalarAsync(cancellationToken) is null) removedPaths.Add(path);
+                    }
+                }
+
+                if (upserts.Count > 0)
+                {
+                    await using var upsert = connection.CreateCommand();
+                    upsert.Transaction = transaction;
+                    upsert.Parameters.AddWithValue("$source", (int)IndexSource.Manual);
+                    upsert.CommandText = $"SELECT generation FROM {FileSourceScanTable} WHERE source = $source;";
+                    if (await upsert.ExecuteScalarAsync(cancellationToken) is not long generation)
+                    {
+                        generation = NextFileSourceGeneration();
+                        await ExecuteInTransactionAsync(connection, transaction,
+                            $"INSERT INTO {FileSourceScanTable}(source, generation) VALUES($source, $generation);",
+                            cancellationToken, ("$source", (int)IndexSource.Manual), ("$generation", generation));
+                    }
+
+                    upsert.CommandText = $"""
+                        INSERT INTO {FileSourceTable}(source, path, scan_generation) VALUES($source, $path, $generation)
+                        ON CONFLICT(source, path) DO UPDATE SET scan_generation = excluded.scan_generation, path = excluded.path
+                        WHERE scan_generation <> excluded.scan_generation OR path COLLATE BINARY <> excluded.path;
+                        """;
+                    upsert.Parameters.AddWithValue("$generation", generation);
+                    var pathParameter = upsert.Parameters.Add("$path", SqliteType.Text);
+                    foreach (var path in upserts)
+                    {
+                        pathParameter.Value = path;
+                        changed |= await upsert.ExecuteNonQueryAsync(cancellationToken) > 0;
+                    }
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                transaction.Commit();
+                if (changed) Interlocked.Increment(ref _managedFileSourceVersion);
                 return changed;
             }
             finally
@@ -332,6 +432,14 @@ internal sealed class IndexVectorStore
         }
     }
 
+    private static readonly string ManagedPathQuery = $"""
+        SELECT 1 FROM {FileSourceTable} AS file
+        INNER JOIN {FileSourceScanTable} AS scan
+            ON scan.source = file.source AND scan.generation = file.scan_generation
+        WHERE file.path = $path{FilePathCollation}
+        LIMIT 1;
+        """;
+
     public async Task<bool> ContainsManagedFilePathAsync(
         string path,
         CancellationToken cancellationToken)
@@ -341,15 +449,7 @@ internal sealed class IndexVectorStore
         {
             await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT 1
-                FROM {FileSourceTable} AS file
-                INNER JOIN {FileSourceScanTable} AS scan
-                    ON scan.source = file.source
-                   AND scan.generation = file.scan_generation
-                WHERE file.path = $path{FilePathCollation}
-                LIMIT 1;
-                """;
+            command.CommandText = ManagedPathQuery;
             command.Parameters.AddWithValue("$path", path);
             return await command.ExecuteScalarAsync(cancellationToken) is not null;
         }
@@ -366,15 +466,7 @@ internal sealed class IndexVectorStore
         {
             using var connection = OpenAsync(CancellationToken.None, loadVector: false).GetAwaiter().GetResult();
             using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT 1
-                FROM {FileSourceTable} AS file
-                INNER JOIN {FileSourceScanTable} AS scan
-                    ON scan.source = file.source
-                   AND scan.generation = file.scan_generation
-                WHERE file.path = $path{FilePathCollation}
-                LIMIT 1;
-                """;
+            command.CommandText = ManagedPathQuery;
             command.Parameters.AddWithValue("$path", path);
             return command.ExecuteScalar() is not null;
         }
@@ -434,8 +526,8 @@ internal sealed class IndexVectorStore
     }
 
     public Task UpsertTextAsync(string key, string modelId, float[] vector, CancellationToken cancellationToken,
-        FileIndexState? state = null) =>
-        UpsertVectorAsync(TextVectorTable, TextMetadataTable, key, null, modelId, vector, TextContentKind.Entry, cancellationToken, state);
+        FileIndexState? state = null, string? entryFingerprint = null) =>
+        UpsertVectorAsync(TextVectorTable, TextMetadataTable, key, entryFingerprint, modelId, vector, TextContentKind.Entry, cancellationToken, state);
 
     public async Task UpsertTextChunksAsync(
         string key, string modelId, IReadOnlyList<float[]> vectors, CancellationToken cancellationToken,
@@ -554,8 +646,9 @@ internal sealed class IndexVectorStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public Task<bool> HasTextVectorAsync(string key, string modelId, CancellationToken cancellationToken) =>
-        HasVectorAsync(TextMetadataTable, "key", key, modelId, cancellationToken);
+    public Task<bool> HasTextVectorAsync(string key, string modelId, CancellationToken cancellationToken,
+        string? entryFingerprint = null) =>
+        HasVectorAsync(TextMetadataTable, "key", key, modelId, cancellationToken, entryFingerprint);
 
     public Task<bool> HasImageVectorAsync(string path, string modelId, CancellationToken cancellationToken) =>
         HasVectorAsync(ImageMetadataTable, "path", path, modelId, cancellationToken);
@@ -606,7 +699,8 @@ internal sealed class IndexVectorStore
         string keyColumn,
         string key,
         string modelId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? entryFingerprint = null)
     {
         await _gate.WaitAsync(cancellationToken);
         try
@@ -614,7 +708,12 @@ internal sealed class IndexVectorStore
             await using var connection = await OpenAsync(cancellationToken);
             if (!_vectorAvailable) return false;
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT 1 FROM {metadataTable} WHERE {keyColumn} = $key AND model_id = $modelId;";
+            command.CommandText = $"SELECT 1 FROM {metadataTable} WHERE {keyColumn} = $key AND model_id = $modelId";
+            if (entryFingerprint is not null)
+            {
+                command.CommandText += " AND entry_fingerprint = $fingerprint";
+                command.Parameters.AddWithValue("$fingerprint", entryFingerprint);
+            }
             command.Parameters.AddWithValue("$key", key);
             command.Parameters.AddWithValue("$modelId", modelId);
             return await command.ExecuteScalarAsync(cancellationToken) is not null;
@@ -829,15 +928,7 @@ internal sealed class IndexVectorStore
             using (var managed = connection.CreateCommand())
             {
                 managed.Transaction = transaction;
-                managed.CommandText = $"""
-                    SELECT 1
-                    FROM {FileSourceTable} AS file
-                    INNER JOIN {FileSourceScanTable} AS scan
-                        ON scan.source = file.source
-                       AND scan.generation = file.scan_generation
-                    WHERE file.path = $path{FilePathCollation}
-                    LIMIT 1;
-                    """;
+                managed.CommandText = ManagedPathQuery;
                 managed.Parameters.AddWithValue("$path", key);
                 if (managed.ExecuteScalar() is not null)
                 {
@@ -904,7 +995,7 @@ internal sealed class IndexVectorStore
         public ValueTask DisposeAsync() => connection.DisposeAsync();
 
         internal async Task StageAsync(string key, string modelId, IReadOnlyList<float[]> vectors,
-            TextContentKind? kind, FileIndexState? state, CancellationToken token)
+            TextContentKind? kind, FileIndexState? state, CancellationToken token, string? entryFingerprint = null)
         {
             ArgumentOutOfRangeException.ThrowIfZero(vectors.Count);
             var channel = kind is null ? 1 : 0;
@@ -919,7 +1010,8 @@ internal sealed class IndexVectorStore
                     INSERT INTO temp.index_rebuild_vectors(key, chunk_index, model_id, embedding, content_kind, fingerprint, channel)
                     VALUES ($key, $chunk, $model, $embedding, $kind, $fingerprint, $channel);
                     """, token, ("$key", key), ("$chunk", i), ("$model", modelId), ("$embedding", ToBlob(vectors[i])),
-                    ("$kind", kind is null ? DBNull.Value : (int)kind), ("$fingerprint", (object?)state?.ImageFingerprint ?? DBNull.Value),
+                    ("$kind", kind is null ? DBNull.Value : (int)kind),
+                    ("$fingerprint", (object?)(kind is null ? state?.ImageFingerprint : entryFingerprint) ?? DBNull.Value),
                     ("$channel", channel));
             }
             if (state is not null) await WriteFileStateAsync(connection, transaction, state, token, staging: true);
@@ -960,8 +1052,8 @@ internal sealed class IndexVectorStore
                         CREATE TEMP TABLE index_rebuild_offset AS SELECT coalesce(max(vector_rowid), 0) AS base FROM {TextMetadataTable};
                         INSERT INTO {TextVectorTable}(rowid, model_id, embedding)
                             SELECT v.rowid + base, model_id, embedding FROM temp.index_rebuild_vectors v, temp.index_rebuild_offset WHERE channel = 0;
-                        INSERT INTO {TextMetadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, updated_at)
-                            SELECT key, chunk_index, model_id, length(embedding)/4, v.rowid + base, content_kind, unixepoch()
+                        INSERT INTO {TextMetadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, entry_fingerprint, updated_at)
+                            SELECT key, chunk_index, model_id, length(embedding)/4, v.rowid + base, content_kind, fingerprint, unixepoch()
                             FROM temp.index_rebuild_vectors v, temp.index_rebuild_offset WHERE channel = 0;
                         DROP TABLE temp.index_rebuild_offset;
                         """, token);
@@ -1162,8 +1254,9 @@ internal sealed class IndexVectorStore
             await using var connection = await OpenAsync(cancellationToken);
             if (!_vectorAvailable) return [];
             await using var command = connection.CreateCommand();
+            var fingerprint = metadataTable == TextMetadataTable ? "metadata.entry_fingerprint" : "NULL";
             var nearestQuery = $"""
-                SELECT metadata.{keyColumn}, vectors.distance
+                SELECT metadata.{keyColumn}, vectors.distance, {fingerprint}
                 FROM {vectorTable} AS vectors
                 INNER JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
                 WHERE vectors.embedding MATCH $queryVector
@@ -1186,7 +1279,7 @@ internal sealed class IndexVectorStore
                 // vec0 bounds k. If many chunks from one file fill that budget, group
                 // an exact scan instead so other matching files cannot be crowded out.
                 command.CommandText = fullScan ? $"""
-                    SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance
+                    SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance, {fingerprint}
                     FROM {vectorTable} AS vectors
                     INNER JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
                     WHERE vectors.model_id = $modelId AND metadata.dimensions = $dimensions
@@ -1205,7 +1298,7 @@ internal sealed class IndexVectorStore
                         rowsRead++;
                         var key = reader.GetString(0);
                         if (!keys.Add(key)) continue;
-                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1)));
+                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
                         if (matches.Count == maximumResults) break;
                     }
                 }
@@ -1291,7 +1384,7 @@ internal sealed class IndexVectorStore
                         PRIMARY KEY(key, chunk_index)
                     );
                     """, cancellationToken);
-                await EnsureTextContentKindColumnAsync(connection, cancellationToken);
+                await EnsureTextColumnAsync(connection, "content_kind", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
                 if (_vectorAvailable) await EnsureTextChunksAsync(connection, cancellationToken);
                 await ExecuteAsync(connection, $"""
                     CREATE TABLE IF NOT EXISTS {ImageMetadataTable} (
@@ -1348,6 +1441,8 @@ internal sealed class IndexVectorStore
                     }
                     await EnsureCaseInsensitiveTableAsync(connection, FileStateTable, cancellationToken);
                 }
+                // Older chunk/collation migrations recreate the metadata table. Add the optional stamp last.
+                await EnsureTextColumnAsync(connection, "entry_fingerprint", "TEXT", cancellationToken);
                 // OCR is no longer indexed; retain the image/document vectors and file fingerprints.
                 if (_vectorAvailable)
                 {
@@ -1791,15 +1886,17 @@ internal sealed class IndexVectorStore
         else
         {
             command.CommandText = $"""
-                INSERT INTO {metadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, updated_at)
-                VALUES($key, $chunkIndex, $modelId, $dimensions, $vectorRowId, $contentKind, unixepoch())
+                INSERT INTO {metadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, entry_fingerprint, updated_at)
+                VALUES($key, $chunkIndex, $modelId, $dimensions, $vectorRowId, $contentKind, $fingerprint, unixepoch())
                 ON CONFLICT(key, chunk_index) DO UPDATE SET
                     model_id = excluded.model_id,
                     dimensions = excluded.dimensions,
                     vector_rowid = excluded.vector_rowid,
                     content_kind = excluded.content_kind,
+                    entry_fingerprint = excluded.entry_fingerprint,
                     updated_at = excluded.updated_at;
                 """;
+            command.Parameters.AddWithValue("$fingerprint", (object?)fingerprint ?? DBNull.Value);
             command.Parameters.AddWithValue("$contentKind", (int)(textContentKind ?? TextContentKind.Entry));
             command.Parameters.AddWithValue("$chunkIndex", chunkIndex);
         }
@@ -1838,7 +1935,8 @@ internal sealed class IndexVectorStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task EnsureTextContentKindColumnAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    private static async Task EnsureTextColumnAsync(SqliteConnection connection, string column, string declaration,
+        CancellationToken cancellationToken)
     {
         var exists = false;
         await using var command = connection.CreateCommand();
@@ -1847,7 +1945,7 @@ internal sealed class IndexVectorStore
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                if (!string.Equals(reader.GetString(1), "content_kind", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) continue;
                 exists = true;
                 break;
             }
@@ -1855,7 +1953,7 @@ internal sealed class IndexVectorStore
 
         if (exists) return;
         await ExecuteAsync(connection,
-            $"ALTER TABLE {TextMetadataTable} ADD COLUMN content_kind INTEGER NOT NULL DEFAULT 0;",
+            $"ALTER TABLE {TextMetadataTable} ADD COLUMN {column} {declaration};",
             cancellationToken);
     }
 
@@ -2004,7 +2102,7 @@ internal sealed class IndexVectorStore
     private static byte[] ToBlob(ReadOnlySpan<float> values) => MemoryMarshal.AsBytes(values).ToArray();
 }
 
-internal sealed record VectorMatch(string Key, double Score);
+internal sealed record VectorMatch(string Key, double Score, string? EntryFingerprint = null);
 
 internal sealed record FileIndexState(
     string Path,

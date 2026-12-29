@@ -18,6 +18,7 @@ using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
+using PluginCore.Notifications;
 
 namespace KitopiaTest.Search;
 
@@ -652,8 +653,75 @@ public sealed class SemanticSearchStatusTests
         Assert.IsFalse(page.IsIndexingActive);
     }
 
+    [TestMethod]
+    public async Task IndexStatus_RefreshApplicationsUnsupported_DisablesCommandAndSkipsMaintenance()
+    {
+        var maintenance = DispatchProxy.Create<IIndexMaintenanceService, SearchServiceProxy>();
+        var notifications = DispatchProxy.Create<INotificationService, SearchServiceProxy>();
+        using var page = new IndexStatusPageViewModel(DispatchProxy.Create<IIndexService, SearchServiceProxy>(),
+            maintenance, DispatchProxy.Create<INavigationService, SearchServiceProxy>(), notifications);
+
+        Assert.IsFalse(page.CanRefreshApplications);
+        Assert.IsFalse(page.RefreshApplicationsCommand.CanExecute(null));
+        await page.RefreshApplicationsCommand.ExecuteAsync(null);
+        Assert.IsEmpty(((SearchServiceProxy)maintenance).IndexWrites);
+        Assert.IsEmpty(((SearchServiceProxy)notifications).Notifications);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexStatus_RefreshApplications_DeduplicatesWithoutInterruptingFileIndexing(bool fail)
+    {
+        var index = DispatchProxy.Create<IIndexService, SearchServiceProxy>();
+        var maintenance = DispatchProxy.Create<IIndexMaintenanceService, SearchServiceProxy>();
+        var proxy = (SearchServiceProxy)maintenance;
+        var refresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.ApplicationRefresh = refresh.Task;
+        var notifications = DispatchProxy.Create<INotificationService, SearchServiceProxy>();
+        using var page = new IndexStatusPageViewModel(index, maintenance,
+            DispatchProxy.Create<INavigationService, SearchServiceProxy>(), notifications)
+        {
+            Status = IndexStatusSnapshot.Empty with { IsRebuilding = true, LastError = "file error" }
+        };
+        var command = page.RefreshApplicationsCommand;
+        Assert.IsTrue(page.CanRefreshApplications);
+        Assert.IsTrue(command.CanExecute(null));
+        var first = command.ExecuteAsync(null);
+        try
+        {
+            Assert.IsFalse(command.CanExecute(null));
+            var duplicate = command.ExecuteAsync(null);
+            Assert.IsFalse(command.CanExecute(null));
+            Assert.IsTrue(page.CancelIndexingCommand.CanExecute(null));
+            if (fail) refresh.SetException(new InvalidOperationException("app error"));
+            else refresh.SetResult();
+            await Task.WhenAll(first, duplicate).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            refresh.TrySetCanceled();
+        }
+
+        Assert.IsTrue(command.CanExecute(null));
+        CollectionAssert.AreEqual(new[] { nameof(IIndexMaintenanceService.RefreshApplicationsAsync) }, proxy.IndexWrites);
+        Assert.IsFalse(((SearchServiceProxy)index).IndexCancelled);
+        Assert.IsEmpty(((SearchServiceProxy)index).IndexWrites);
+        Assert.AreEqual("file error", page.LatestErrorText);
+        var messages = ((SearchServiceProxy)notifications).Notifications;
+        if (fail)
+        {
+            Assert.AreEqual((Lang.Get("lang.kitopia.refresh_application_index_failed"), "app error", NotificationSeverity.Error),
+                messages.Single());
+        }
+        else Assert.IsEmpty(messages);
+    }
+
     private class SearchServiceProxy : DispatchProxy
     {
+        public Task? ApplicationRefresh { get; set; }
+        public bool IndexCancelled { get; private set; }
+        public List<(string Title, string Body, NotificationSeverity Severity)> Notifications { get; } = [];
         public List<string> IndexWrites { get; } = [];
         public IReadOnlyList<SearchIndexResult> PinyinResults { get; set; } =
         [new(new SearchEntry { OnlyKey = "https://example.com", DisplayName = "Lexical result", FileType = FileType.URL }, 1, null)];
@@ -669,11 +737,21 @@ public sealed class SemanticSearchStatusTests
             switch (targetMethod!.Name)
             {
                 case nameof(IIndexService.GetStatus): return IndexStatusSnapshot.Empty;
-                case "add_StatusChanged" or "remove_StatusChanged" or nameof(IIndexService.CancelIndexing):
+                case "add_StatusChanged" or "remove_StatusChanged":
                 case nameof(IAppToolService.LoadIcon): return null;
+                case nameof(IIndexService.CancelIndexing):
+                    IndexCancelled = true;
+                    return null;
+                case "get_" + nameof(IIndexMaintenanceService.CanRefreshApplications): return ApplicationRefresh is not null;
+                case nameof(IIndexMaintenanceService.RefreshApplicationsAsync):
+                    IndexWrites.Add(targetMethod.Name);
+                    return ApplicationRefresh ?? throw new NotSupportedException();
+                case nameof(INotificationService.NotifyAsync):
+                    Notifications.Add(((string)args![0]!, (string)args[1]!, (NotificationSeverity)args[2]!));
+                    return Task.CompletedTask;
                 case nameof(IIndexMaintenanceService.StopBackgroundIndexingAsync):
                 case nameof(IIndexMaintenanceService.RefreshManagedFilesAsync):
-                case nameof(IIndexMaintenanceService.RefreshEverythingFilesAsync): return Task.CompletedTask;
+                case nameof(IIndexMaintenanceService.RefreshEverythingFilesAsync):
                 case nameof(IIndexService.ResetAsync) or nameof(IIndexService.RebuildAsync) or nameof(IIndexService.IndexIncrementalAsync):
                     IndexWrites.Add(targetMethod.Name);
                     return Task.CompletedTask;

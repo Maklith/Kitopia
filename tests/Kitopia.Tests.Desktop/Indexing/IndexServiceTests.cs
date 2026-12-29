@@ -32,6 +32,100 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
+    public async Task Synchronize_ApplicationChanges_ProtectPluginKeysAndSkipIdenticalRefreshes()
+    {
+        using var index = new IndexService();
+        var plugin = new SearchEntry { DisplayName = "Plugin", OnlyKey = "plugin:item" };
+        var application = new SearchEntry { DisplayName = "Calculator", OnlyKey = "app:calc" };
+        index.TryAdd(plugin, IndexSource.Plugin);
+        var added = await index.SynchronizeApplicationsAsync([application, plugin with { DisplayName = "Collision" }]);
+        CollectionAssert.AreEqual(new[] { application.OnlyKey }, added.ToArray());
+        var version = typeof(IndexService).GetField("_pinyinRebuildVersion", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var published = (int)version.GetValue(index)!;
+        Assert.IsEmpty(await index.SynchronizeApplicationsAsync([application]));
+        Assert.AreEqual(published, version.GetValue(index));
+        var renamed = await index.SynchronizeApplicationsAsync([application with { DisplayName = "Updated", Arguments = "--new" }]);
+        CollectionAssert.AreEqual(new[] { application.OnlyKey }, renamed.ToArray());
+        Assert.AreEqual(published + 1, version.GetValue(index));
+        Assert.IsTrue(index.TryGetValue(application.OnlyKey, out var changed));
+        Assert.AreEqual("--new", changed.Arguments);
+        Assert.IsEmpty(await index.SynchronizeApplicationsAsync([changed with { Arguments = "--other", IconPath = "other.ico" }]));
+        await index.SynchronizeApplicationsAsync([]);
+        Assert.IsFalse(index.ContainsKey(application.OnlyKey));
+        Assert.IsTrue(index.TryGetValue(plugin.OnlyKey, out var kept));
+        Assert.AreEqual(plugin, kept);
+        await index.StatusPublication;
+    }
+
+    [TestMethod]
+    public async Task ApplicationRefresh_WaitsForStagedRebuildAndHonorsCancellation()
+    {
+        using var index = new IndexService();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        index.SetForegroundPause(true);
+        var rebuild = index.RebuildAsync(IndexRebuildScope.All, timeout.Token);
+        var entry = new SearchEntry { OnlyKey = "app:late", DisplayName = "Late" };
+        var refresh = index.SynchronizeApplicationsAsync([entry], timeout.Token);
+        try
+        {
+            Assert.IsTrue(index.GetStatus().IsRebuilding);
+            Assert.IsFalse(refresh.IsCompleted);
+            Assert.IsFalse(index.ContainsKey(entry.OnlyKey));
+            using var cancellation = new CancellationTokenSource();
+            var canceled = index.SynchronizeApplicationsAsync([], cancellation.Token);
+            cancellation.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => canceled);
+        }
+        finally
+        {
+            index.SetForegroundPause(false);
+            await Task.WhenAll(rebuild, refresh).WaitAsync(timeout.Token);
+        }
+        Assert.IsTrue(index.ContainsKey(entry.OnlyKey));
+    }
+
+    [TestMethod]
+    public async Task FileChanges_WarmSnapshotReflectsNewAndDeletedFilesWithoutReindexingApplications()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-live-files-").FullName;
+        var index = new IndexService();
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        ConfigManger.Config.enableSemanticSearch = false;
+        try
+        {
+            var first = Path.Combine(directory, "coffee.md");
+            var second = Path.Combine(directory, "tea.jpg");
+            var moved = Path.Combine(directory, "morning.md");
+            await File.WriteAllTextAsync(first, "initial");
+            await File.WriteAllTextAsync(second, "test");
+            await index.SynchronizeFilesAsync([first], IndexSource.Manual);
+            File.Move(first, moved);
+            await index.ApplyFileChangesAsync([moved, second], [first], CancellationToken.None);
+            await index.StatusPublication;
+            Assert.AreEqual(2, index.GetStatus().TotalEntries);
+            Assert.AreEqual(1, index.GetStatus().DocumentEntries);
+            Assert.AreEqual(1, index.GetStatus().ImageEntries);
+            var version = store.ManagedFileSourceVersion;
+            await File.WriteAllTextAsync(moved, "changed");
+            await index.ApplyFileChangesAsync([moved], [], CancellationToken.None);
+            Assert.AreEqual(version, store.ManagedFileSourceVersion);
+            await File.WriteAllTextAsync(first, "no longer in manifest");
+            var gate = (SemaphoreSlim)typeof(IndexVectorStore).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await gate.WaitAsync(timeout.Token);
+            try
+            {
+                Assert.IsEmpty(index.SearchPinyin("coffee", 10, timeout.Token));
+                Assert.AreEqual(moved, index.SearchPinyin("morning", 10, timeout.Token).Single().Source.OnlyKey);
+                Assert.AreEqual(second, index.SearchPinyin("tea", 10, timeout.Token).Single().Source.OnlyKey);
+            }
+            finally { gate.Release(); }
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
+    }
+
+    [TestMethod]
     public async Task Dispose_CancelsAndDrainsPendingStatusReadsWhileStoreIsBusy()
     {
         using var index = new IndexService();

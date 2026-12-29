@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Search.Semantic;
 using Kitopia.Desktop.Features.Services.Config;
@@ -26,7 +27,7 @@ public sealed class IndexService : IIndexService, IDisposable
     private const uint HasDigitFlag = 1u << 30;
     private const uint ComplexCharsFlag = 1u << 31;
     private static readonly ILogger Logger = LogManager.Logger.ForContext<IndexService>();
-    private static readonly StringComparer EntryKeyComparer =
+    internal static readonly StringComparer EntryKeyComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -285,11 +286,20 @@ public sealed class IndexService : IIndexService, IDisposable
         return keys.Count;
     }
 
-    public void Synchronize(IEnumerable<SearchEntry> entries, IndexSource source = IndexSource.Application)
+    public async Task<IReadOnlyList<string>> SynchronizeApplicationsAsync(IEnumerable<SearchEntry> entries,
+        CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(entries);
+        // Never change the entry generation between a rebuild's snapshot and its atomic publication.
+        await _rebuildGate.WaitAsync(cancellationToken);
+        try { return PublishApplications(entries); }
+        finally { _rebuildGate.Release(); }
+    }
+
+    private List<string> PublishApplications(IEnumerable<SearchEntry> entries)
+    {
+        var semanticChanges = new List<string>();
         var ignoredPaths = GetIgnoredPathSnapshot();
-        var incomingByKey = new Dictionary<string, SearchEntry>(StringComparer.Ordinal);
+        var incomingByKey = new Dictionary<string, SearchEntry>(EntryKeyComparer);
         foreach (var entry in entries)
         {
             if (IsIgnoredPath(entry.OnlyKey, ignoredPaths))
@@ -304,7 +314,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var changed = false;
         lock (_entriesLock)
         {
-            removed = _entries.Where(pair => pair.Value.Source == source && !incomingByKey.ContainsKey(pair.Key))
+            removed = _entries.Where(pair => pair.Value.Source == IndexSource.Application && !incomingByKey.ContainsKey(pair.Key))
                 .Select(pair => pair.Key)
                 .ToList();
             foreach (var key in removed)
@@ -315,14 +325,16 @@ public sealed class IndexService : IIndexService, IDisposable
 
             foreach (var (key, entry) in incomingByKey)
             {
+                // An application refresh does not own plugin or explicitly registered file keys.
                 if (_entries.TryGetValue(key, out var existing)
-                    && existing.Source == source
-                    && existing.Entry.Equals(entry))
+                    && (existing.Source != IndexSource.Application || existing.Entry.Equals(entry)))
                 {
                     continue;
                 }
 
-                _entries[key] = new IndexedEntry(entry, source);
+                if (existing is null || CreateTextContent(existing.Entry) != CreateTextContent(entry))
+                    semanticChanges.Add(key);
+                _entries[key] = new IndexedEntry(entry, IndexSource.Application);
                 changed = true;
             }
 
@@ -342,6 +354,7 @@ public sealed class IndexService : IIndexService, IDisposable
             RebuildPinyinSearcher();
             PublishStatus();
         }
+        return semanticChanges;
     }
 
     public async Task<bool> SynchronizeFilesAsync(
@@ -350,20 +363,27 @@ public sealed class IndexService : IIndexService, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        var ignoredPaths = GetIgnoredPathSnapshot();
-        HashSet<string> protectedKeys;
-        lock (_entriesLock)
+        // Reconciliation is another manifest publisher, just like a settled watcher batch.
+        bool changed;
+        await _rebuildGate.WaitAsync(cancellationToken);
+        try
         {
-            protectedKeys = _entries.Keys
-                .Where(path => !IsIgnoredPath(path, ignoredPaths))
-                .ToHashSet(EntryKeyComparer);
-        }
+            var ignoredPaths = GetIgnoredPathSnapshot();
+            HashSet<string> protectedKeys;
+            lock (_entriesLock)
+            {
+                protectedKeys = _entries.Keys
+                    .Where(path => !IsIgnoredPath(path, ignoredPaths))
+                    .ToHashSet(EntryKeyComparer);
+            }
 
-        var changed = await _store.SynchronizeFileSourceAsync(
-            source,
-            paths.Where(path => !IsIgnoredPath(path, ignoredPaths)),
-            protectedKeys,
-            cancellationToken);
+            changed = await _store.SynchronizeFileSourceAsync(
+                source,
+                paths.Where(path => !IsIgnoredPath(path, ignoredPaths)),
+                protectedKeys,
+                cancellationToken);
+        }
+        finally { _rebuildGate.Release(); }
         if (changed)
         {
             PublishStatus();
@@ -382,6 +402,83 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         return changed;
+    }
+
+    public async Task ApplyFileChangesAsync(IReadOnlyCollection<string> upserts, IReadOnlyCollection<string> deleted,
+        CancellationToken cancellationToken, IReadOnlyCollection<string>? excluded = null)
+    {
+        var removed = new HashSet<string>(EntryKeyComparer);
+        // Defer manifest changes while a manual rebuild is staging its replacement generation.
+        await _rebuildGate.WaitAsync(cancellationToken);
+        try
+        {
+            var version = _store.ManagedFileSourceVersion;
+            if (await _store.ApplyFileChangesAsync(upserts, deleted, cancellationToken, removed, excluded))
+            {
+                UpdateManagedSnapshot(version, upserts, removed);
+                PublishStatus();
+            }
+        }
+        finally { _rebuildGate.Release(); }
+
+        try
+        {
+            if (upserts.Count > 0 && ConfigManger.Config?.enableSemanticSearch == true)
+                await RunIndexingAsync(IndexRebuildScope.Files, false, cancellationToken, upserts);
+        }
+        finally
+        {
+            // A rename can reuse the old chunks by hash. Retire them only after the new path was processed.
+            if (removed.Count > 0) DeleteVectorsInBackground(removed);
+        }
+    }
+
+    private void UpdateManagedSnapshot(long previousVersion, IReadOnlyCollection<string> upserts,
+        HashSet<string> removed)
+    {
+        CandidateSnapshot current;
+        var version = previousVersion + 1;
+        lock (_entriesLock)
+        {
+            // A concurrent full scan owns publication if it advanced the manifest as well.
+            if (_managedFilesSnapshot is null || !ReferenceEquals(_managedFilesStore, _store) ||
+                _managedFilesVersion != previousVersion || _store.ManagedFileSourceVersion != version) return;
+            current = _managedFilesSnapshot;
+        }
+
+        var additions = upserts.ToHashSet(EntryKeyComparer);
+        bool Touched(string path) => removed.Contains(path) || additions.Contains(path);
+        var count = current.Count - current.Paths.Count(Touched) + additions.Count;
+        var documents = current.Documents;
+        var images = current.Images;
+        var candidates = new SearchCandidate[count];
+        var paths = new string[count];
+        var next = 0;
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (Touched(current.Paths[i]))
+            {
+                if (IsSupportedDocument(Path.GetExtension(current.Paths[i]))) documents--;
+                else if (HasSupportedImageExtension(current.Paths[i])) images--;
+                continue;
+            }
+            paths[next] = current.Paths[i];
+            candidates[next++] = current.Candidates[i];
+        }
+        foreach (var path in additions)
+        {
+            if (!TryGetManagedFileDisplayName(path, out var name)) return;
+            paths[next] = path;
+            candidates[next++] = BuildSearchCandidate(name);
+            if (IsSupportedDocument(Path.GetExtension(path))) documents++;
+            else if (HasSupportedImageExtension(path)) images++;
+        }
+        lock (_entriesLock)
+        {
+            if (_store.ManagedFileSourceVersion != version) return;
+            _managedFilesSnapshot = new CandidateSnapshot(candidates, paths, documents: documents, images: images);
+            _managedFilesVersion = version;
+        }
     }
 
     public void RebuildPinyinSearcher()
@@ -539,8 +636,12 @@ public sealed class IndexService : IIndexService, IDisposable
             }
 
             if (!TryGetValue(group.Key, out var entry)) continue;
-            // Use the strongest semantic channel per file before adding lexical matches.
-            var score = group.Max(match => Math.Max(0d, match.Score) / (60 + match.Rank + 1));
+            // A shortcut can be renamed while its replacement embedding is queued or a query is running.
+            var matches = group.Where(match => match.EntryFingerprint is null ||
+                match.EntryFingerprint == EntryFingerprint(entry));
+            var score = matches.Select(match => Math.Max(0d, match.Score) / (60 + match.Rank + 1))
+                .DefaultIfEmpty(-1d).Max();
+            if (score < 0) continue;
             if (merged.TryGetValue(group.Key, out var existing))
             {
                 merged[group.Key] = existing with { Weight = existing.Weight + score };
@@ -976,6 +1077,8 @@ public sealed class IndexService : IIndexService, IDisposable
             var candidates = new SearchCandidate[count];
             var candidatePaths = new string[count];
             var validCount = 0;
+            var documents = 0;
+            var images = 0;
             for (var index = 0; index < count; index++)
             {
                 if ((index & 255) == 0)
@@ -988,6 +1091,8 @@ public sealed class IndexService : IIndexService, IDisposable
                 {
                     candidates[validCount] = BuildSearchCandidate(displayName);
                     candidatePaths[validCount] = path;
+                    if (IsSupportedDocument(Path.GetExtension(path))) documents++;
+                    else if (HasSupportedImageExtension(path)) images++;
                     validCount++;
                 }
             }
@@ -1000,7 +1105,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
             var snapshot = validCount == 0
                 ? CandidateSnapshot.Empty
-                : new CandidateSnapshot(candidates, candidatePaths);
+                : new CandidateSnapshot(candidates, candidatePaths, documents: documents, images: images);
             lock (_entriesLock)
             {
                 if (ReferenceEquals(_store, store) && store.ManagedFileSourceVersion == version)
@@ -1640,8 +1745,12 @@ public sealed class IndexService : IIndexService, IDisposable
         return -1;
     }
 
-    public Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default) =>
-        RunIndexingAsync(scope, rebuild: false, cancellationToken);
+    public Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? deferredFiles = null) =>
+        RunIndexingAsync(scope, rebuild: false, cancellationToken, deferredFiles: deferredFiles);
+
+    public Task IndexApplicationChangesAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken) =>
+        RunIndexingAsync(IndexRebuildScope.Documents, false, cancellationToken, applicationKeys: keys);
 
     public Task RebuildAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default) =>
         RunIndexingAsync(scope, rebuild: true, cancellationToken);
@@ -1695,7 +1804,10 @@ public sealed class IndexService : IIndexService, IDisposable
     private async Task RunIndexingAsync(
         IndexRebuildScope scope,
         bool rebuild,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? changedPaths = null,
+        IReadOnlyCollection<string>? applicationKeys = null,
+        IReadOnlySet<string>? deferredFiles = null)
     {
         await _rebuildGate.WaitAsync(cancellationToken);
         var indexDocuments = scope is IndexRebuildScope.All or IndexRebuildScope.Documents or IndexRebuildScope.Files;
@@ -1735,13 +1847,32 @@ public sealed class IndexService : IIndexService, IDisposable
                 return;
             }
 
+            if (applicationKeys is not null)
+            {
+                var applications = new List<SearchEntry>(applicationKeys.Count);
+                var ignoredPaths = GetIgnoredPathSnapshot();
+                foreach (var key in applicationKeys)
+                {
+                    if (IsIgnoredPath(key, ignoredPaths) || (IsSupportedDocument(Path.GetExtension(key)) &&
+                        await _store.ContainsManagedFilePathAsync(key, operationToken))) continue;
+                    lock (_entriesLock)
+                    {
+                        if (_entries.TryGetValue(key, out var item) && item.Source == IndexSource.Application)
+                            applications.Add(item.Entry);
+                    }
+                }
+                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index" });
+                await IndexGenericTextEntriesAsync(applications, null, operationToken);
+                return;
+            }
+
             // Incremental work commits per file. A rebuild publishes all requested channels together.
             var sourceVersion = _store.ManagedFileSourceVersion;
             var entriesVersion = Volatile.Read(ref _entriesVersion);
             var ignored = rebuild ? GetIgnoredPathSnapshot() : null;
             await using var staging = rebuild ? await _store.BeginRebuildAsync(operationToken) : null;
-            var (files, complete) = await IndexFileVectorsAsync(indexDocuments, indexImages, staging, operationToken);
-            if (rebuild && !complete) return;
+            var (files, complete) = await IndexFileVectorsAsync(indexDocuments, indexImages, staging, operationToken, changedPaths, deferredFiles);
+            if (changedPaths is not null || (rebuild && !complete)) return;
             if (indexDocuments)
             {
                 await WaitIfPausedAsync(operationToken);
@@ -1897,6 +2028,7 @@ public sealed class IndexService : IIndexService, IDisposable
     private async Task<FileIndexState?> PrepareImageIndexAsync(
         string fullPath,
         bool force,
+        bool verifyContent,
         CancellationToken cancellationToken)
     {
         if (!TryGetEmbeddingService(out var imageEmbeddingService))
@@ -1909,7 +2041,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var existing = force ? null : await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
         var imageIsCurrent = !force && await _store.HasImageVectorAsync(
             fullPath, imageEmbeddingService.ModelId, cancellationToken);
-        var metadataMatches = FileStateMatches(existing, fingerprint);
+        var metadataMatches = !verifyContent && FileStateMatches(existing, fingerprint);
         if (!force && metadataMatches && imageIsCurrent)
         {
             return null;
@@ -2020,7 +2152,8 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     private async Task<(List<(string Path, IndexFileKind Kind)> Files, bool Complete)> IndexFileVectorsAsync(
-        bool indexDocuments, bool indexImages, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken)
+        bool indexDocuments, bool indexImages, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? changedPaths, IReadOnlySet<string>? deferredFiles)
     {
         UpdateStatus(status => status with
         {
@@ -2031,8 +2164,9 @@ public sealed class IndexService : IIndexService, IDisposable
         });
         var fileItems = new List<(string Path, IndexFileKind Kind)>();
         var complete = true;
-        await foreach (var item in EnumerateIndexableFilePathsAsync(indexDocuments, indexImages, cancellationToken))
+        await foreach (var item in EnumerateIndexableFilePathsAsync(indexDocuments, indexImages, changedPaths, cancellationToken))
         {
+            if (deferredFiles?.Contains(item.Path) == true) continue;
             await WaitIfPausedAsync(cancellationToken);
             fileItems.Add(item);
         }
@@ -2069,7 +2203,8 @@ public sealed class IndexService : IIndexService, IDisposable
                 });
                 if (!await RunPausableStepAsync(async token =>
                 {
-                    if (!await IndexDocumentVectorAsync(path, staging, documentEmbeddingService, token)) complete = false;
+                    if (!await IndexDocumentVectorAsync(path, staging, documentEmbeddingService, changedPaths is not null, token))
+                        complete = false;
                 }, cancellationToken, semantic: true)) return (fileItems, false);
 
                 MarkCompleted();
@@ -2092,7 +2227,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 FileIndexState? workItem = null;
                 if (!await RunPausableStepAsync(async token =>
                 {
-                    workItem = await PrepareImageIndexAsync(path, staging is not null, token);
+                    workItem = await PrepareImageIndexAsync(path, staging is not null, changedPaths is not null, token);
                 }, cancellationToken, semantic: true)) return (fileItems, false);
                 if (workItem is null)
                 {
@@ -2222,7 +2357,7 @@ public sealed class IndexService : IIndexService, IDisposable
             };
             var matches = await Task.WhenAll(tasks);
             return matches.Select(group => (IReadOnlyList<RankedVectorMatch>)group
-                .Select((match, index) => new RankedVectorMatch(match.Key, match.Score, index)).ToArray()).ToArray();
+                .Select((match, index) => new RankedVectorMatch(match.Key, match.Score, index, match.EntryFingerprint)).ToArray()).ToArray();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -2240,13 +2375,14 @@ public sealed class IndexService : IIndexService, IDisposable
         {
             if (!await RunPausableStepAsync(async token =>
             {
-                var pending = new List<string>(batch.Length);
+                var pending = new List<(string Key, string Fingerprint)>(batch.Length);
                 var contents = new List<string>(batch.Length);
                 foreach (var item in batch)
                 {
-                    if (staging is not null || !await _store.HasTextVectorAsync(item.OnlyKey, embeddingService.ModelId, token))
+                    var fingerprint = EntryFingerprint(item);
+                    if (staging is not null || !await _store.HasTextVectorAsync(item.OnlyKey, embeddingService.ModelId, token, fingerprint))
                     {
-                        pending.Add(item.OnlyKey);
+                        pending.Add((item.OnlyKey, fingerprint));
                         contents.Add(EmbeddingGemmaEmbeddingService.FormatDocument(CreateTextContent(item), item.DisplayName));
                     }
                 }
@@ -2256,8 +2392,11 @@ public sealed class IndexService : IIndexService, IDisposable
                     contents, EmbeddingGemmaEmbeddingService.MetadataMaximumTokens, token);
                 for (var index = 0; index < pending.Count; index++)
                 {
-                    if (staging is null) await _store.UpsertTextAsync(pending[index], embeddingService.ModelId, vectors[index], token);
-                    else await staging.StageAsync(pending[index], embeddingService.ModelId, [vectors[index]], TextContentKind.Entry, null, token);
+                    var (key, fingerprint) = pending[index];
+                    if (staging is null)
+                        await _store.UpsertTextAsync(key, embeddingService.ModelId, vectors[index], token, entryFingerprint: fingerprint);
+                    else
+                        await staging.StageAsync(key, embeddingService.ModelId, [vectors[index]], TextContentKind.Entry, null, token, fingerprint);
                 }
             }, cancellationToken, semantic: true)) return false;
         }
@@ -2268,6 +2407,7 @@ public sealed class IndexService : IIndexService, IDisposable
         string path,
         IndexVectorStore.Rebuild? staging,
         EmbeddingGemmaEmbeddingService embeddingService,
+        bool verifyContent,
         CancellationToken cancellationToken)
     {
         var force = staging is not null;
@@ -2277,7 +2417,8 @@ public sealed class IndexService : IIndexService, IDisposable
             if (file is null) return false;
             var state = await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
             var vectorExists = await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken);
-            var metadataMatches = !force && FileStateMatches(state, file);
+            // A watcher can report a same-size replacement with the original timestamp preserved.
+            var metadataMatches = !force && !verifyContent && FileStateMatches(state, file);
             if (metadataMatches && vectorExists) return true;
             var contentHash = metadataMatches
                 ? state!.ContentHash
@@ -2450,19 +2591,20 @@ public sealed class IndexService : IIndexService, IDisposable
     private async Task<(int Total, int Applications, int Documents, int Images)> GetEntryCountsAsync(
         CancellationToken cancellationToken)
     {
-        var managed = await _store.GetManagedFileCountsAsync(cancellationToken);
-        var managedPaths = new HashSet<string>(EntryKeyComparer);
-        await foreach (var path in _store.EnumerateManagedFilePathsAsync(cancellationToken))
-        {
-            managedPaths.Add(path);
-        }
-
-        var ignoredPaths = GetIgnoredPathSnapshot();
+        // Don't rescan the entire file manifest for a single shortcut or file edit.
+        CandidateSnapshot? snapshot;
         lock (_entriesLock)
         {
-            var applications = 0;
-            var explicitDocuments = 0;
-            var explicitImages = 0;
+            snapshot = ReferenceEquals(_managedFilesStore, _store) && _managedFilesVersion == _store.ManagedFileSourceVersion
+                ? _managedFilesSnapshot : null;
+        }
+        var managed = snapshot is null ? await _store.GetManagedFileCountsAsync(cancellationToken)
+            : (Total: snapshot.Count, snapshot.Documents, snapshot.Images);
+        var explicitFiles = new List<IndexedEntry>();
+        var ignoredPaths = GetIgnoredPathSnapshot();
+        var applications = 0;
+        lock (_entriesLock)
+        {
             foreach (var indexed in _entries.Values)
             {
                 if (IsIgnoredPath(indexed.Entry.OnlyKey, ignoredPaths))
@@ -2476,38 +2618,37 @@ public sealed class IndexService : IIndexService, IDisposable
                     continue;
                 }
 
-                if (indexed.Source == IndexSource.Image
-                    && HasSupportedImageExtension(indexed.Entry.OnlyKey)
-                    && !managedPaths.Contains(indexed.Entry.OnlyKey))
-                {
-                    explicitImages++;
-                }
-                else if (indexed.Source is IndexSource.Document or IndexSource.Manual
-                         && IsSupportedDocument(Path.GetExtension(indexed.Entry.OnlyKey))
-                         && !managedPaths.Contains(indexed.Entry.OnlyKey))
-                {
-                    explicitDocuments++;
-                }
+                explicitFiles.Add(indexed);
             }
-
-            return (
-                applications + managed.Total + explicitDocuments + explicitImages,
-                applications,
-                managed.Documents + explicitDocuments,
-                managed.Images + explicitImages);
         }
+        var explicitDocuments = 0;
+        var explicitImages = 0;
+        foreach (var indexed in explicitFiles)
+        {
+            var path = indexed.Entry.OnlyKey;
+            if (await _store.ContainsManagedFilePathAsync(path, cancellationToken)) continue;
+            if (indexed.Source == IndexSource.Image && HasSupportedImageExtension(path)) explicitImages++;
+            else if (indexed.Source is IndexSource.Document or IndexSource.Manual && IsSupportedDocument(Path.GetExtension(path)))
+                explicitDocuments++;
+        }
+        return (applications + managed.Total + explicitDocuments + explicitImages, applications,
+            managed.Documents + explicitDocuments, managed.Images + explicitImages);
     }
 
     private async IAsyncEnumerable<(string Path, IndexFileKind Kind)> EnumerateIndexableFilePathsAsync(
         bool includeDocuments,
         bool includeImages,
+        IReadOnlyCollection<string>? changedPaths,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var ignoredPaths = GetIgnoredPathSnapshot();
-        await foreach (var path in _store.EnumerateManagedFilePathsAsync(cancellationToken))
+        var paths = changedPaths is null ? _store.EnumerateManagedFilePathsAsync(cancellationToken)
+            : changedPaths.ToAsyncEnumerable();
+        await foreach (var path in paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsIgnoredPath(path, ignoredPaths))
+            if (IsIgnoredPath(path, ignoredPaths) || (changedPaths is not null &&
+                !await _store.ContainsManagedFilePathAsync(path, cancellationToken)))
             {
                 continue;
             }
@@ -2522,6 +2663,7 @@ public sealed class IndexService : IIndexService, IDisposable
             }
         }
 
+        if (changedPaths is not null) yield break;
         List<IndexedEntry> explicitFileEntries;
         lock (_entriesLock)
         {
@@ -2599,7 +2741,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 path,
                 FileMode.Open,
                 FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
+                FileShare.Read | FileShare.Delete,
                 64 * 1024,
                 useAsync: true);
             return Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
@@ -2795,7 +2937,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private static bool IsSameOrDescendantPath(string path, string root)
+    internal static bool IsSameOrDescendantPath(string path, string root)
     {
         if (EntryKeyComparer.Equals(path, root))
         {
@@ -2871,6 +3013,9 @@ public sealed class IndexService : IIndexService, IDisposable
         return TryCreateFileEntry(path, out entry);
     }
 
+    private static string EntryFingerprint(SearchEntry entry) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CreateTextContent(entry))));
+
     private static string CreateTextContent(SearchEntry entry) => string.Join('\n', entry.DisplayName, entry.FileType, entry.OnlyKey);
 
     private static string CreateFileTextContent(string path) =>
@@ -2940,7 +3085,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private sealed record IndexedEntry(SearchEntry Entry, IndexSource Source);
     private sealed record FileFingerprint(long Length, long LastWriteUtcTicks);
-    private sealed record RankedVectorMatch(string Key, double Score, int Rank);
+    private sealed record RankedVectorMatch(string Key, double Score, int Rank, string? EntryFingerprint);
     private sealed class CjkPinyinData(string[] full, uint fullMask, uint firstMask)
     {
         public string[] Full { get; } = full;
@@ -2959,8 +3104,10 @@ public sealed class IndexService : IIndexService, IDisposable
     private sealed class CandidateSnapshot(
         SearchCandidate[] candidates,
         string[] paths,
-        SearchEntry[]? explicitEntries = null)
+        SearchEntry[]? explicitEntries = null, int documents = 0, int images = 0)
     {
+        public int Documents { get; } = documents;
+        public int Images { get; } = images;
         public static readonly CandidateSnapshot Empty = new([], []);
 
         public SearchCandidate[] Candidates { get; } = candidates;
