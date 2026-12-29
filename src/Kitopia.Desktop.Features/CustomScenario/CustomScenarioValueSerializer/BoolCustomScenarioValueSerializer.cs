@@ -8,11 +8,12 @@ public class BoolCustomScenarioValueSerializer : ICustomScenarioValueSerializer
     {
         if (value is null) return false.ToString();
 
-        return value.ToString();
+        return value.ToString() ?? throw new InvalidCastException();
     }
 
     public object? Deserialize(string? value)
     {
+        ArgumentNullException.ThrowIfNull(value);
         return bool.Parse(value);
     }
 }

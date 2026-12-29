@@ -21,7 +21,8 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
     private readonly IDeviceCommunicationSettings? _settings;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly object _replaySync = new();
-    private readonly Dictionary<(string SenderId, Guid MessageId), DateTimeOffset> _receivedMessages = [];
+    // A null timestamp reserves the ID until the pending publish succeeds or fails.
+    private readonly Dictionary<(string SenderId, Guid MessageId), DateTimeOffset?> _receivedMessages = [];
     private readonly ConcurrentDictionary<Guid, (string DeviceId, TaskCompletionSource Completion)> _pending = new();
     private CancellationTokenSource? _lifetime;
     private CancellationToken _lifetimeToken = new(true);
@@ -221,43 +222,40 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
             return null;
         }
 
-        if (!TryRememberMessage(device.Id, messageId, DateTimeOffset.UtcNow))
+        var key = (device.Id, messageId);
+        if (!TryReserveMessage(key, DateTimeOffset.UtcNow))
         {
             DeviceCommunicationDiagnostics.Debug(LogCategory, "Ignored a repeated Bluetooth chat message.");
             return null;
         }
 
-        await _incomingMessageSink.PublishAsync(
-            new TextChatMessage(device.Id, text),
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _incomingMessageSink.PublishAsync(
+                new TextChatMessage(device.Id, text),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_replaySync) _receivedMessages.Remove(key);
+            throw;
+        }
+
+        lock (_replaySync) _receivedMessages[key] = DateTimeOffset.UtcNow;
         return BluetoothTextMessageCodec.Encrypt("receipt", localIdentity, device.Id, receiptFor: messageId);
     }
 
-    private bool TryRememberMessage(string senderId, Guid messageId, DateTimeOffset now)
+    private bool TryReserveMessage((string SenderId, Guid MessageId) key, DateTimeOffset now)
     {
         lock (_replaySync)
         {
-            foreach (var stale in _receivedMessages
-                         .Where(pair => now - pair.Value > ReplayLifetime)
-                         .Select(pair => pair.Key)
-                         .ToArray())
+            foreach (var (id, publishedAt) in _receivedMessages)
             {
-                _receivedMessages.Remove(stale);
+                if (publishedAt is { } completed && now - completed > ReplayLifetime)
+                    _receivedMessages.Remove(id);
             }
 
-            var key = (senderId, messageId);
-            if (_receivedMessages.ContainsKey(key))
-            {
-                return false;
-            }
-
-            if (_receivedMessages.Count >= MaximumRememberedMessages)
-            {
-                return false;
-            }
-
-            _receivedMessages.Add(key, now);
-            return true;
+            return _receivedMessages.Count < MaximumRememberedMessages && _receivedMessages.TryAdd(key, null);
         }
     }
 }

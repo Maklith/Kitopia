@@ -137,7 +137,7 @@ public class PluginDiscoveryService
                     : new VersionRange(minimum, true, upper, false).ToNormalizedString();
                 dependencies[dependency] = range;
             }
-            if (!VersionRange.TryParse(range, out _))
+            if (string.IsNullOrEmpty(range) || !VersionRange.TryParse(range, out _))
                 throw new InvalidDataException($"插件 {manifest.NameSign} 的依赖 {dependency} 版本范围无效：{requirement}。请使用 NuGet 语法，例如 [1.0.0,2.0.0)。");
         }
         if (manifest.ManifestVersion == 2 &&

@@ -416,6 +416,8 @@ public sealed class TaskEditorLayoutTests
             using var original = model.Scenario;
             var editor = new TaskEditor { DataContext = model, WindowState = WindowState.Normal };
             using var services = new ServiceCollection().AddSingleton(editor)
+                .AddSingleton<IPluginManger, Kitopia.Desktop.Features.PluginHost.Services.PluginMangerService>()
+                .AddSingleton<IActionRegistry, ActionRegistry>()
                 .AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>().BuildServiceProvider();
             ServiceManager.Services = services;
             try
@@ -459,13 +461,38 @@ public sealed class TaskEditorLayoutTests
                 Assert.IsTrue(editor.IsVisible);
                 Assert.AreSame(scenario, model.Scenario);
                 Assert.AreEqual(NodeStatus.Error, branch.Status);
-                model.DisconnectConnectorCommand.Execute(branch.Input[0]);
+                var editedBranch = (ScenarioMethodNode)model.Graph.Nodes[2];
+                Assert.AreNotSame(branch, editedBranch);
+                model.DisconnectConnectorCommand.Execute(editedBranch.Input[0]);
                 Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(model.Graph.HasInit, model.Graph.InitError);
+                Assert.IsFalse(scenario.HasInit);
+                Assert.IsTrue(error.IsEffectivelyVisible);
+                Assert.IsTrue(branch.Input[0].IsConnected);
+                model.SaveCustomScenarioCommand.Execute(null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(model.IsModified);
                 Assert.IsTrue(scenario.HasInit, scenario.InitError);
                 Assert.IsFalse(error.IsEffectivelyVisible);
                 Assert.IsTrue(ActionFor(scenario, "run").IsEffectivelyVisible);
                 Assert.IsTrue(ActionFor(scenario, "upload").IsEffectivelyVisible);
                 Assert.IsFalse(ActionFor(scenario, "retry").IsEffectivelyVisible);
+
+                // Saving the inverse edit must also refresh availability on the registered graph.
+                var invalid = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+                model.Graph.Nodes.Add(invalid);
+                var draftStart = (ScenarioMethodNode)model.Graph.Nodes[0];
+                Assert.IsTrue(TaskEditorViewModel.TryConnect(model.Graph, draftStart.Output[0], invalid.Input[0], null));
+                Assert.IsFalse(model.Graph.VerifyGraph());
+                Assert.IsTrue(scenario.HasInit);
+                model.SaveCustomScenarioCommand.Execute(null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(model.IsModified);
+                Assert.HasCount(3, scenario.Nodes);
+                Assert.IsFalse(scenario.HasInit);
+                Assert.IsNotNull(scenario.InitError);
+                Assert.IsFalse(ActionFor(scenario, "run").IsEffectivelyVisible);
+                Assert.IsTrue(ActionFor(scenario, "retry").IsEffectivelyVisible);
             }
             finally
             {
@@ -484,6 +511,7 @@ public sealed class TaskEditorLayoutTests
                     CustomScenarioManger.CustomScenarios.Remove(placeholder);
                     placeholder.Dispose();
                     scenario.Dispose();
+                    File.Delete(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
                 }
             }
             return Task.CompletedTask;
@@ -591,7 +619,7 @@ public sealed class TaskEditorLayoutTests
             var start = (ScenarioMethodNode)graph.Nodes[0];
             var next = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
             graph.Nodes.Add(next);
-            editor.Connect(start.Output[0], next.Input[0], false);
+            Assert.IsTrue(TaskEditorViewModel.TryConnect(graph, start.Output[0], next.Input[0], null));
             start.Location = new Point(2100, 100);
             graph.Nodes[1].Location = new Point(100, 100);
             next.Location = new Point(100, 900);
@@ -968,7 +996,7 @@ public sealed class TaskEditorLayoutTests
                 var paths = new Dictionary<string, ConnectorItem>();
                 foreach (var binding in new[] { "filePath", "directory", "outputPath", "files" })
                 {
-                    var entry = catalog.FilteredNodes.Single(item => item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                    var entry = catalog.FilteredNodes.Single(item => item.Node.ScenarioMethod is { Type: ScenarioMethodType.Default } &&
                         item.Node.Input.Single().BindingName == binding);
                     catalog.ConfirmSelect(entry);
                     var node = (ScenarioMethodNode)model.Scenario.Nodes.Last();
@@ -1140,7 +1168,7 @@ public sealed class TaskEditorLayoutTests
                 rule.Kind = ExternalTriggerRuleViewModel.TriggerKind.Process;
                 Check("path", "processName", "pid", "executable");
                 var search = new TaskNodeSearchViewModel(concat.Input[3], model, default);
-                var result = search.FilteredNodes.Single(n => n.Node.ScenarioMethod.Type == ScenarioMethodType.TriggerContext);
+                var result = search.FilteredNodes.Single(n => n.Node.ScenarioMethod is { Type: ScenarioMethodType.TriggerContext });
                 Assert.IsTrue(result.Ports.Any(p => p.BindingName == "processName"));
                 Assert.IsFalse(result.Ports.Any(p => p.BindingName == "path"));
                 model.AddScheduleCommand.Execute(null);
@@ -1193,7 +1221,7 @@ public sealed class TaskEditorLayoutTests
                 var start = (ScenarioMethodNode)model.Scenario.Nodes[0];
                 var advanced = start.Output.Single(port => port.InputObject.SerializeType == typeof(nint));
                 var library = new TaskNodeSearchViewModel(null, model, default);
-                var integer = library.FilteredNodes.Single(item => item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                var integer = library.FilteredNodes.Single(item => item.Node.ScenarioMethod is { Type: ScenarioMethodType.Default } &&
                     item.Node.Output.Single().InputObject.SerializeType == typeof(int));
                 library.ConfirmSelect(integer);
                 var source = (ScenarioMethodNode)model.Scenario.Nodes.Last();
@@ -1287,18 +1315,24 @@ public sealed class TaskEditorLayoutTests
 
                     Assert.AreEqual(theme, window.ActualThemeVariant);
                     var actions = sidebar.GetVisualDescendants().OfType<TaskEditorValueToScenarioMethodNode>()
-                        .Where(action => action.IsEffectivelyVisible).ToArray();
+                        .Where(action => action.IsEffectivelyVisible)
+                        .Select(action =>
+                        {
+                            var methodNode = action.Node as ScenarioMethodNode;
+                            Assert.IsNotNull(methodNode);
+                            Assert.IsNotNull(methodNode.ScenarioMethod);
+                            return (Action: action, methodNode.ScenarioMethod.Type);
+                        }).ToArray();
                     CollectionAssert.AreEquivalent(new[]
                     {
                         ScenarioMethodType.InputVariableGet,
                         ScenarioMethodType.VariableGet, ScenarioMethodType.VariableSet,
                         ScenarioMethodType.TempVariableGet, ScenarioMethodType.TempVariableSet
-                    }, actions.Select(a => ((ScenarioMethodNode)a.Node).ScenarioMethod.Type).ToArray());
-                    foreach (var action in actions)
+                    }, actions.Select(a => a.Type).ToArray());
+                    foreach (var (action, type) in actions)
                     {
                         var node = action.GetVisualDescendants().OfType<Node>().Single();
                         Assert.AreSame(action.Node, node.DataContext);
-                        var type = ((ScenarioMethodNode)action.Node).ScenarioMethod.Type;
                         var set = type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet;
                         var label = node.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("value-action"));
                         Assert.AreEqual(Lang.Get(set ? "lang.kitopia.editor.set" : "lang.kitopia.get"), label.Text);
@@ -1345,7 +1379,7 @@ public sealed class TaskEditorLayoutTests
             {
                 var catalog = new TaskNodeSearchViewModel(null, model, default);
                 var stringEntry = catalog.FilteredNodes.First(item =>
-                    item.Node.ScenarioMethod.Type == ScenarioMethodType.Default &&
+                    item.Node.ScenarioMethod is { Type: ScenarioMethodType.Default } &&
                     item.Node.Input.Count == 1 &&
                     item.Node.Input[0].InputObject.ShowType == typeof(string) &&
                     !item.Node.Input[0].OnlySelfInput);
@@ -1354,7 +1388,7 @@ public sealed class TaskEditorLayoutTests
                 plainNode.Location = new Point(320, 40);
 
                 var searchEntry = catalog.FilteredNodes.First(item =>
-                    item.Node.ScenarioMethod.Type == ScenarioMethodType.OpenRunLocalProject);
+                    item.Node.ScenarioMethod is { Type: ScenarioMethodType.OpenRunLocalProject });
                 catalog.ConfirmSelect(searchEntry);
                 var searchNode = (ScenarioMethodNode)model.Graph.Nodes.Last();
                 searchNode.Location = new Point(320, 220);

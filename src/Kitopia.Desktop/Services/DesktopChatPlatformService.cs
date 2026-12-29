@@ -28,7 +28,7 @@ public sealed class DesktopChatPlatformService : IChatPlatformService
         var owner = MainWindow;
         if (owner is null) return null;
 
-        var textBox = new TextBox { Watermark = Lang.Get("lang.kitopia.custom_name"), Text = initialValue ?? string.Empty };
+        var textBox = new TextBox { PlaceholderText = Lang.Get("lang.kitopia.custom_name"), Text = initialValue ?? string.Empty };
         string? result = null;
         var okButton = new Button { Content = Lang.Get("lang.kitopia.ok") };
         var cancelButton = new Button { Content = Lang.Get("lang.kitopia.cancel") };

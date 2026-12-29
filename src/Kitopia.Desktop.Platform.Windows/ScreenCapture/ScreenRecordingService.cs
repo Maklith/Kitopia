@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Microsoft.Extensions.DependencyInjection;
-using OpenCvSharp;
 using PluginCore;
 using PluginCore.Media;
 using Vanara.PInvoke;
@@ -121,29 +120,40 @@ public sealed class ScreenRecordingService : IScreenRecordingService
 
             try { await videoTask.ConfigureAwait(false); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-            catch (Exception exception)
+            catch (TimeoutException) { throw; }
+            catch (Exception exception) { captureFailure = exception; }
+            finally
             {
-                captureFailure = exception;
+                // Only the capture worker creates audioTask and writes frames. Join it before taking ownership.
                 clock.Stop();
                 recording.Cancel();
+                if (audioTask is not null)
+                {
+                    try { await audioTask.ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (recording.IsCancellationRequested) { }
+                    catch (Exception exception) { audioFailure = exception; }
+                }
             }
             if (!cancellationToken.IsCancellationRequested && captureFailure is null)
                 throw new InvalidOperationException("Screen capture stopped unexpectedly.");
-            recording.Cancel();
             if (firstFrame || encoder is null)
-                throw new InvalidOperationException("No screen frames were captured.");
-            while (nextFrameAt < clock.Elapsed)
+                throw new InvalidOperationException("No screen frames were captured.", captureFailure);
+
+            // Stop ends capture, not encoding. Bound the entire catch-up loop independently of individual writes.
+            using var finish = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            try
             {
-                encoder.WriteRepeatedFrame(CancellationToken.None);
-                nextFrameAt += frameInterval;
+                while (nextFrameAt < clock.Elapsed)
+                {
+                    encoder.WriteRepeatedFrame(finish.Token);
+                    nextFrameAt += frameInterval;
+                }
+                await encoder.FinishAsync(finish.Token, includeAudio: audioFailure is null).ConfigureAwait(false);
             }
-            if (audioTask is not null)
+            catch (OperationCanceledException exception) when (finish.IsCancellationRequested)
             {
-                try { await audioTask.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (recording.IsCancellationRequested) { }
-                catch (Exception exception) { audioFailure = exception; }
+                throw new TimeoutException("Screen recording did not finish in time.", exception);
             }
-            await encoder.FinishAsync(CancellationToken.None, includeAudio: audioFailure is null).ConfigureAwait(false);
             if (!recordingStarted && File.Exists(settings.OutputPath))
             {
                 recordingStarted = true;
@@ -157,22 +167,15 @@ public sealed class ScreenRecordingService : IScreenRecordingService
         }
         finally
         {
-            recording.Cancel();
-            if (encoder is not null) await encoder.DisposeAsync().ConfigureAwait(false);
             try
             {
-                if (audioTask is not null) await audioTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception) { }
-            try
-            {
-                if (audioPath is not null && File.Exists(audioPath)) File.Delete(audioPath);
+                if (encoder is not null) await encoder.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
                 foreach (var handle in affinityApplied)
                     User32.SetWindowDisplayAffinity(handle, User32.WindowDisplayAffinity.WDA_NONE);
+                if (audioPath is not null && File.Exists(audioPath)) File.Delete(audioPath);
             }
         }
     }

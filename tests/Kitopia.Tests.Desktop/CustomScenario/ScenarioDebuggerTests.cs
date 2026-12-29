@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Windows.TaskEditors;
@@ -55,6 +56,7 @@ public sealed class ScenarioDebuggerTests
         ServiceManager.Services = services;
         try
         {
+            var version = ScenarioDraft.Version(graph);
             var run = session.RunAsync(graph, new Dictionary<string, object?>(), timeout.Token);
             Assert.IsNull(graph.Debugger, "The editor's caller must not inherit its debug session.");
             Assert.AreSame(source, await stops.Reader.ReadAsync(timeout.Token));
@@ -67,8 +69,11 @@ public sealed class ScenarioDebuggerTests
             Assert.AreEqual(42, assign.Input[1].RuntimeValue);
             Assert.AreNotEqual(NodeStatus.Running, assign.Status);
             Assert.AreEqual(0, graph.Values["result"].Value);
-            var before = session.Watch(false)!;
-            var prior = before.Groups.Single(g => g.Title == Lang.Format("lang.kitopia.editor.debug_previous", Lang.Get(source.Title)));
+            var before = session.Watch(false);
+            Assert.IsNotNull(before);
+            Assert.IsNotNull(source.Title);
+            var previousTitle = Lang.Format("lang.kitopia.editor.debug_previous", Lang.Get(source.Title));
+            var prior = before.Groups.Single(g => g.Title == previousTitle);
             Assert.AreEqual("42", prior.Values.Single().Preview.Summary);
             Assert.AreEqual("42", before.Port(assign.Input[1]).Preview.Summary);
             Assert.AreEqual("42", before.Port(source.Output[1]).Preview.Summary);
@@ -86,14 +91,19 @@ public sealed class ScenarioDebuggerTests
             var change = session.Watch(false)!.Groups.Single(g => g.Title == Lang.Get("lang.kitopia.editor.debug_changes")).Values.Single();
             Assert.AreEqual("result", change.Name);
             Assert.AreEqual("0 → 42", change.Change);
-            Assert.AreEqual(42, graph.Values["result"].Value);
+            Assert.AreEqual(42, graph.RunValues["result"].Value);
+            Assert.AreEqual(0, graph.Values["result"].Value);
             session.Resume(ScenarioDebugAction.Continue);
             await run.WaitAsync(timeout.Token);
             Assert.IsFalse(session.IsPaused);
 
+            Assert.AreEqual(version, ScenarioDraft.Version(graph));
+            Assert.AreSame(graph.Values, graph.RunValues);
             graph.Values["source"].Value = 57;
             await graph.RunAsync(cancellationToken: timeout.Token);
-            Assert.AreEqual(57, graph.Values["result"].Value);
+            Assert.AreEqual(57, assign.Input[1].RuntimeValue);
+            Assert.AreEqual(NodeStatus.Verified, assign.Status);
+            Assert.AreEqual(0, graph.Values["result"].Value);
             Assert.IsFalse(stops.Reader.TryRead(out _));
         }
         finally
@@ -440,8 +450,10 @@ public sealed class ScenarioDebuggerTests
                 Assert.IsTrue(node.BreakpointDisabled);
                 enabled.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 Assert.IsFalse(node.BreakpointDisabled);
+                Assert.IsNotNull(editor.DebugWatch);
+                var watchedValue = editor.DebugWatch.Port(node.Input[2]);
                 var row = watch.GetVisualDescendants().OfType<ToggleButton>().Single(button =>
-                    button.Name == "ValueRow" && button.DataContext == editor.DebugWatch!.Port(node.Input[2]));
+                    button.Name == "ValueRow" && ReferenceEquals(button.DataContext, watchedValue));
                 Assert.AreEqual(true, row.IsChecked);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(watch.GetVisualDescendants().OfType<NodePreviewTip>().Any(t => t.IsEffectivelyVisible && t.Expanded && t.Snapshot?.CopyText == "33"));
@@ -485,6 +497,7 @@ public sealed class ScenarioDebuggerTests
                 Assert.AreSame(assign, await stops.Reader.ReadAsync(timeout.Token));
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(true, reveal.IsChecked);
+                Assert.IsNotNull(node.Title);
                 Assert.IsTrue(Visible(Lang.Format("lang.kitopia.editor.debug_previous", Lang.Get(node.Title))));
                 Assert.AreEqual("42", editor.DebugWatch!.Groups[0].Values.Single().Preview.Summary);
                 editor.ResumeDebugCommand.Execute(ScenarioDebugAction.Continue);

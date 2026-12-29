@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Config;
@@ -41,6 +42,34 @@ public sealed class ConfigMangerServiceTests
         Assert.IsFalse(document.RootElement.TryGetProperty(nameof(config.everythingIndexIncludePatterns), out _));
         var restored = JsonSerializer.Deserialize<KitopiaConfig>(saved, ConfigManger.DefaultOptions)!;
         CollectionAssert.AreEqual(config.everythingIndexIncludePatterns.ToArray(), restored.everythingIndexIncludePatterns.ToArray());
+    }
+
+    [TestMethod]
+    public void Init_WithoutHotKeyImplementation_LoadsConfigurationAndSkipsMouseHook()
+    {
+        var services = ServiceManager.Services;
+        var configs = ConfigManger.Configs;
+        var language = Lang.Current.Language;
+        var path = KitopiaPaths.GetConfigFilePath(nameof(KitopiaConfig));
+        var existed = File.Exists(path);
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        try
+        {
+            ServiceManager.Services = provider;
+            ConfigManger.Configs = new();
+            ConfigManger.Init();
+            var config = ConfigManger.Config;
+            Assert.IsNotNull(config);
+            config.OnConfigChanged(config, nameof(KitopiaConfig.mouseCapture), true);
+        }
+        finally
+        {
+            ServiceManager.Services = services;
+            ConfigManger.RemoveConfig(nameof(KitopiaConfig));
+            ConfigManger.Configs = configs;
+            Lang.Current.UseLanguage(language);
+            if (!existed) File.Delete(path);
+        }
     }
 
     [TestMethod]
@@ -542,6 +571,7 @@ public sealed class ConfigMangerServiceTests
         try
         {
             Assert.ThrowsExactly<InvalidOperationException>(() => ConfigManger.Save(key));
+            Assert.IsFalse(new ConfigManger().TrySave(key));
             Assert.AreEqual(0, notifications);
             Assert.IsTrue(toast.Requests.Any(request => request.Severity == PluginCore.Notifications.NotificationSeverity.Error
                 && request.Body.Contains(key, StringComparison.Ordinal) && request.Body.Length > key.Length + 1));
@@ -551,6 +581,38 @@ public sealed class ConfigMangerServiceTests
             WeakReferenceMessenger.Default.UnregisterAll(recipient);
             ServiceManager.Services = previousServices;
             ConfigManger.RemoveConfig(key);
+        }
+    }
+
+    [TestMethod]
+    public async Task Save_PostCommitObserverFailures_DoNotReportWriteFailure()
+    {
+        var key = "test-config-" + Guid.NewGuid().ToString("N");
+        var path = KitopiaPaths.GetConfigFilePath(key);
+        var config = new FailingAfterSaveConfig { Name = key, Value = 7 };
+        ConfigManger.Configs.Add(key, config);
+        var recipient = new object();
+        var notifications = 0;
+        WeakReferenceMessenger.Default.Register<string, string>(recipient, "ConfigSave", (_, _) =>
+        {
+            notifications++;
+            throw new InvalidOperationException("observer failure");
+        });
+        try
+        {
+            Assert.IsTrue(new ConfigManger().TrySave(key));
+            Assert.AreEqual(7, JsonSerializer.Deserialize<SampleConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!.Value);
+            config.Value = 8;
+            await ConfigManger.SaveAsync(key);
+            Assert.AreEqual(8, JsonSerializer.Deserialize<SampleConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!.Value);
+            Assert.AreEqual(2, notifications);
+        }
+        finally
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(recipient);
+            ConfigManger.RemoveConfig(key);
+            File.Delete(path);
+            File.Delete(path + ".bak");
         }
     }
 
@@ -571,6 +633,7 @@ public sealed class ConfigMangerServiceTests
             config.Value = 8;
             ConfigManger.Save(key);
             Assert.AreEqual(first, File.ReadAllText(path + ".bak"));
+            Assert.IsTrue(new ConfigManger().TrySave(key));
             ConfigManger.Save(key);
             Assert.AreEqual(first, File.ReadAllText(path + ".bak"));
             Assert.AreEqual(2, notifications);
@@ -599,6 +662,7 @@ public sealed class ConfigMangerServiceTests
             const string future = "{\"ConfigVersion\":1,\"Value\":42}";
             File.WriteAllText(path, future);
             ConfigManger.LoadConfig(key, new SampleConfig());
+            Assert.IsFalse(new ConfigManger().TrySave(key));
             ConfigManger.Save(key);
             await ConfigManger.SaveAsync(key);
             ConfigManger.Save();
@@ -608,6 +672,7 @@ public sealed class ConfigMangerServiceTests
             ConfigManger.RemoveConfig(key);
             File.WriteAllText(path, "broken");
             ConfigManger.LoadConfig(key, new SampleConfig(), useDefaultsOnInvalidJson: true);
+            Assert.IsFalse(new ConfigManger().TrySave(key));
             ConfigManger.Save(key);
             await ConfigManger.SaveAsync(key);
             ConfigManger.Save();
@@ -786,6 +851,11 @@ public sealed class ConfigMangerServiceTests
     public sealed class FailingSaveConfig : SampleConfig
     {
         public override void BeforeSave() => throw new InvalidOperationException("save failure");
+    }
+
+    public sealed class FailingAfterSaveConfig : SampleConfig
+    {
+        public override void AfterSave() => throw new InvalidOperationException("post-commit failure");
     }
 
     public sealed class CapturingSaveConfig : SampleConfig

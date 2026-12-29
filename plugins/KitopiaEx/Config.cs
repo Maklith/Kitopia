@@ -9,7 +9,7 @@ namespace KitopiaEx;
 [ConfigName("lang.kitopiaex.kitopiaex_settings")]
 public class Config : ConfigBase
 {
-    public static Config INSTANCE;
+    public static Config? INSTANCE;
     [ConfigFieldCategory("lang.kitopiaex.translate", 0xF834)]
     [ConfigField<TargetTranslateLang>("lang.kitopiaex.default_target_language", "lang.kitopiaex.choose_the_default_target_language_for_translation", 0xF45B)]
     public TargetTranslateLang DefaultLanguage = TargetTranslateLang.简体中文;

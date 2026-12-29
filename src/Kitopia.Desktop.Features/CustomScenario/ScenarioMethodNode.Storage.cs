@@ -6,7 +6,7 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 
 public partial class ScenarioMethodNode
 {
-    private async Task AccessStoredValueAsync(ScenarioRunInputs inputs, CancellationToken token)
+    private async Task AccessStoredValueAsync(ScenarioMethodType operation, ScenarioRunInputs inputs, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var key = Input[1].RuntimeValue as string;
@@ -16,13 +16,13 @@ public partial class ScenarioMethodNode
         // Never use a supplied scenario ID or a user-entered key as a path component.
         var directory = KitopiaPaths.GetScenarioDataDirectory(id);
         var path = Path.Combine(directory, Convert.ToHexString(Encoding.UTF8.GetBytes(key)) + ".txt");
-        if (ScenarioMethod.Type == ScenarioMethodType.ReadValue)
+        if (operation == ScenarioMethodType.ReadValue)
         {
             var exists = File.Exists(path);
             Output[1].InputObject.Value = exists;
             Output[2].InputObject.Value = exists ? await File.ReadAllTextAsync(path, token).ConfigureAwait(false) : "";
         }
-        else if (ScenarioMethod.Type == ScenarioMethodType.DeleteValue)
+        else if (operation == ScenarioMethodType.DeleteValue)
         {
             if (Directory.Exists(directory)) File.Delete(path);
         }

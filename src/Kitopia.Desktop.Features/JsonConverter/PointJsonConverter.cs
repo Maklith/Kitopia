@@ -8,8 +8,7 @@ public class PointJsonConverter : JsonConverter<Point>
 {
     public override Point Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var typeName = (string)reader.GetString();
-        return Point.Parse(typeName);
+        return Point.Parse(reader.GetString() ?? throw new JsonException());
     }
 
     public override void Write(Utf8JsonWriter writer, Point value, JsonSerializerOptions options)

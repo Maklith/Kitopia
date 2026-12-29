@@ -14,7 +14,8 @@ public class InferenceSessionManager : IInferenceSessionManager
         var onnxModelInfoWrapper = PluginOverall.OnnxModelInfos.SelectMany(e => e.Value)
             .FirstOrDefault(e => e.Model.SignName == modelSignName);
         if (onnxModelInfoWrapper is null)
-            return null;
+            throw new InvalidOperationException(Lang.Format(
+                "lang.kitopia.messages.model_value_is_missing_download_it_first", modelSignName));
         var target = ConfigManger.Config.OnnxTargetDevices.ContainsKey(onnxModelInfoWrapper.Model.SignName)
             ? ConfigManger.Config.OnnxTargetDevices[onnxModelInfoWrapper.Model.SignName]
             : "CPU";

@@ -36,11 +36,10 @@ internal sealed class ScenarioDebugger(Func<Task>? onPauseCanceled = null)
         internal static bool IsScalar(object? value) => value is null or string or decimal or System.Numerics.BigInteger
             or DateTime or DateTimeOffset or TimeSpan or Enum or Avalonia.Media.Color || value.GetType().IsPrimitive;
 
-        internal void Complete(ScenarioMethodNode node)
+        internal void Complete(ScenarioMethodNode node, int bodyPorts)
         {
             (Prior, Last) = (Last, Prior);
             Last.Clear();
-            var bodyPorts = node.ScenarioMethod.BodyPorts;
             var skippedBody = bodyPorts > 1 && node.Output[bodyPorts - 1].RuntimeValue is not int;
             foreach (var port in node.Output)
             {
@@ -87,13 +86,13 @@ internal sealed class ScenarioDebugger(Func<Task>? onPauseCanceled = null)
         if (node is not ScenarioMethodNode method) return;
         foreach (var port in method.Output)
             if (port.HidePreview && port.RuntimeValue is { } value) _protected.TryAdd(value, this);
+        if (method.ScenarioMethod is not { } write) return;
         var history = _history.GetOrCreateValue(frame);
-        history.Complete(method);
-        var write = method.ScenarioMethod;
-        if (write.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
+        history.Complete(method, write.BodyPorts);
+        if (write.ValueName is { } name && write.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
         {
-            var variables = write.Type == ScenarioMethodType.VariableSet ? frame.Values : frame.TempValue;
-            if (variables.TryGetValue(write.ValueName, out var variable))
+            var variables = write.Type == ScenarioMethodType.VariableSet ? frame.RunValues : frame.RunTempValue;
+            if (variables.TryGetValue(name, out var variable))
             {
                 var first = history.BeforeWrites.TryGetValue(variable, out var earlier) ? earlier.Before : previous;
                 history.BeforeWrites[variable] = (first, method);

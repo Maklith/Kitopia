@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using KitopiaEx.Actions;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
+using PluginCore.Localization;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
@@ -30,16 +31,19 @@ public sealed class SaveImageToFile : IAction
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            Kitopia.ServiceProvider.GetRequiredService<IImageTool>()
-                .SaveImageAndOpenTheFolder(ActionInputs.Image(context), GetSavePath());
+            var image = ActionInputs.Image(context);
+            var path = GetSavePath();
+            if (!Host.Services.GetRequiredService<IImageTool>().SaveImageAndOpenTheFolder(image, path))
+                throw new IOException(Lang.Format("lang.kitopiaex.messages.unable_to_save_the_capture_to_value", path));
             return ValueTask.CompletedTask;
         }
         finally { GC.KeepAlive(context); }
     }
 
-    internal static string DefaultDirectory => string.IsNullOrWhiteSpace(Config.INSTANCE?.ImageSaveDirectory)
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
-        : Config.INSTANCE.ImageSaveDirectory;
+    internal static string DefaultDirectory => Config.INSTANCE?.ImageSaveDirectory is { } directory &&
+        !string.IsNullOrWhiteSpace(directory)
+        ? directory
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
     internal static string GetSavePath()
     {

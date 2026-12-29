@@ -28,7 +28,7 @@ public static class ScenarioGraphEditing
             node.Output.Add(new ConnectorItem
             {
                 Source = node, ConnectorType = ConnectorType.Output, Title = "lang.kitopia.start",
-                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!)
+                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null)
             });
             graph.Nodes.Add(node);
         }
@@ -169,6 +169,7 @@ public static class ScenarioGraphEditing
                     if (!port.InputObject.IsSelf || port.IsConnected || !operation.TryGetProperty("value", out var value))
                         throw new ArgumentException("Expected a value for an editable, disconnected input.");
                     var node = (ScenarioMethodNode)port.Source;
+                    if (node.ScenarioMethod is null) throw new ArgumentException("Invalid node type.");
                     var literal = Literal(port.InputObject.SerializeType, value);
                     // Binding another saved scenario would reveal its input definitions without read approval.
                     if (node.ScenarioMethod.HasLocalItemInputs && node.Input.IndexOf(port) == 1 &&
@@ -258,7 +259,7 @@ public static class ScenarioGraphEditing
                 if (input || temporary) throw new ArgumentException("Only stored variables accept initial values.");
                 initial = Literal(type, value);
             }
-            declarations.Add(name, new CustomScenarioValue(type, initial!));
+            declarations.Add(name, new CustomScenarioValue(type, initial));
         }
         else if (input && graph.AutoCreatedInputNames.Contains(name) || !declarations.Remove(name))
             throw new ArgumentException("Unknown declaration or automatic input. Change entries to remove automatic inputs.");
@@ -335,7 +336,7 @@ public static class ScenarioGraphEditing
         var flowSources = new HashSet<ConnectorItem>();
         for (var i = 0; i < graph.Nodes.Count; i++)
         {
-            if (graph.Nodes[i] is KnotNodeViewModel knot) ports.Add(knot.Connector);
+            if (graph.Nodes[i] is KnotNodeViewModel { Connector: { } connector }) ports.Add(connector);
             else if (graph.Nodes[i] is ScenarioMethodNode node)
             {
                 ports.UnionWith(node.Input);

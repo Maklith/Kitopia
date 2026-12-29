@@ -54,11 +54,29 @@ internal static class KitopiaActions
         Inputs = inputs
     };
 
-    private abstract class BuiltInAction(ActionDefinition definition, IServiceProvider? services) : IAction
+    internal abstract class BuiltInAction(ActionDefinition definition, IServiceProvider? services) : IAction
     {
         public ActionDefinition Definition { get; } = definition;
 
-        public virtual ActionAvailability GetAvailability(ActionContext context) => ActionAvailability.Available;
+        internal bool SupportsPlatform(ActionContext context)
+        {
+            var registrations = (services ?? ServiceManager.Services)?.GetService<IServiceProviderIsService>();
+            bool Has<T>() => registrations?.IsService(typeof(T)) == true;
+            return Definition.Id switch
+            {
+                "kitopia/hotkey" => Has<IHotKetImpl>(),
+                "kitopia/window-switcher" or "kitopia/window-topmost" => Has<IWindowTool>(),
+                "kitopia/mouse-quick" => Has<IMouseQuickWindowService>() && Has<IExplorerContextMenuService>(),
+                "kitopia/ocr" when context.GetValue<ScreenCaptureResult>("capture").Source is not null => true,
+                "kitopia/screenshot" or "kitopia/ocr" => Has<IScreenCaptureManager>() && Has<IScreenCaptureWindow>(),
+                "kitopia/lan-file-share" => Has<ILanFileShareWindow>(),
+                _ => true
+            };
+        }
+
+        public virtual ActionAvailability GetAvailability(ActionContext context) => SupportsPlatform(context)
+            ? ActionAvailability.Available
+            : ActionAvailability.Unavailable(Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform"));
 
         public virtual IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
         {
@@ -69,15 +87,14 @@ internal static class KitopiaActions
             var idQuery = context.Query;
             var matchesId = idQuery is { } value && value.Contains('/') &&
                             Definition.Id.Contains(value, StringComparison.OrdinalIgnoreCase);
-            return context.MatchesQuery(name) || matchesId
+            return (context.MatchesQuery(name) || matchesId) && SupportsPlatform(context)
                 ? [new ActionSuggestion(Definition.Name, context.Values, Definition.Description, Definition.IconSymbol)]
                 : [];
         }
 
         public abstract ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default);
 
-        protected IServiceProvider Services => services ?? ServiceManager.Services
-            ?? throw new InvalidOperationException("应用服务尚未初始化。");
+        protected IServiceProvider Services => services ?? ServiceManager.RequiredServices;
 
         protected static IReadOnlyList<string> GetFiles(ActionContext context) =>
             context.GetValue<IReadOnlyList<string>>("files") ??
@@ -150,6 +167,8 @@ internal static class KitopiaActions
     {
         public override ActionAvailability GetAvailability(ActionContext context)
         {
+            var availability = base.GetAvailability(context);
+            if (!availability.IsAvailable) return availability;
             var ocr = Services.GetService<PluginCore.IOcrService>();
             return ocr is { IsAvailable: true }
                 ? ActionAvailability.Available

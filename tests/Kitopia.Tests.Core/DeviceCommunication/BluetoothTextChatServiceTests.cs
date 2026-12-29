@@ -55,6 +55,56 @@ public sealed class BluetoothTextChatServiceTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Receive_PublishCanceledOrFailed_SameIdCanRetryOnce(bool cancel)
+    {
+        var sender = BluetoothTextMessageCodecTests.CreateIdentity();
+        var recipient = BluetoothTextMessageCodecTests.CreateIdentity();
+        using var discovery = BluetoothDiscoveryTests.CreateDiscovery(recipient);
+        var transport = new Transport();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new Sink { PublishGate = blocked.Task };
+        var service = new BluetoothTextChatService(transport, discovery,
+            new BluetoothDiscoveryTests.IdentityStore(recipient), sink);
+        await service.StartAsync();
+        try
+        {
+            discovery.UpsertBluetoothDevice(BluetoothDiscoveryTests.CreateAnnouncement(sender));
+            var receive = transport.Receive!;
+            var id = Guid.NewGuid();
+            var payload = BluetoothTextMessageCodec.Encrypt("retry", sender, recipient.PublicKey, messageId: id);
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var first = receive(payload, cancellation.Token).AsTask();
+            Assert.IsFalse(first.IsCompleted);
+            Assert.IsNull(await receive(payload, cancellation.Token));
+            Assert.AreEqual(1, sink.PublishAttempts);
+            if (cancel)
+            {
+                cancellation.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => first);
+            }
+            else
+            {
+                blocked.SetException(new InvalidOperationException("Publish failed."));
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => first);
+            }
+
+            Assert.AreEqual(0, sink.Messages.Count);
+            sink.PublishGate = Task.CompletedTask;
+            var receipt = await receive(payload, CancellationToken.None);
+            Assert.IsNotNull(receipt);
+            Assert.IsTrue(BluetoothTextMessageCodec.TryDecrypt(receipt, sender, recipient.PublicKey,
+                out _, out _, out var receiptFor));
+            Assert.AreEqual(id, receiptFor);
+            Assert.IsNull(await receive(payload, CancellationToken.None));
+            Assert.AreEqual(2, sink.PublishAttempts);
+            Assert.AreEqual("retry", ((TextChatMessage)sink.Messages.Single()).Text);
+        }
+        finally { await service.StopAsync(); }
+    }
+
+    [TestMethod]
     public async Task SendTextAsync_UnauthenticatedDeliveryDoesNotSucceed_RespectsCancellation()
     {
         var sender = BluetoothTextMessageCodecTests.CreateIdentity();
@@ -166,10 +216,13 @@ public sealed class BluetoothTextChatServiceTests
     private sealed class Sink : IIncomingMessageSink
     {
         public List<AppMessage> Messages { get; } = [];
-        public ValueTask PublishAsync(AppMessage message, CancellationToken cancellationToken = default)
+        public Task PublishGate { get; set; } = Task.CompletedTask;
+        public int PublishAttempts { get; private set; }
+        public async ValueTask PublishAsync(AppMessage message, CancellationToken cancellationToken = default)
         {
+            PublishAttempts++;
+            await PublishGate.WaitAsync(cancellationToken);
             Messages.Add(message);
-            return ValueTask.CompletedTask;
         }
         public ValueTask PublishEventAsync(DeviceMessageEvent messageEvent, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }

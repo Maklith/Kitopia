@@ -23,9 +23,8 @@ public static class MobileCommunicationServiceCollectionExtensions
         services.AddSingleton<ILocalDataEndpointProvider, MobileLocalDataEndpointProvider>();
 
         services.AddSingleton<DeviceDiscoveryService>();
-        services.AddSingleton<IDeviceDiscoveryService>(serviceProvider =>
-            new UiThreadDeviceDiscoveryService(
-                serviceProvider.GetRequiredService<DeviceDiscoveryService>()));
+        services.AddSingleton<IDeviceDiscoveryService>(sp => sp.GetRequiredService<DeviceDiscoveryService>());
+        services.AddSingleton<UiThreadDeviceDiscoveryService>();
         services.AddSingleton<IRemoteIdentityResolver, MobileRemoteIdentityResolver>();
 
         services.AddSingleton<IDeviceCertificateStoragePolicy>(

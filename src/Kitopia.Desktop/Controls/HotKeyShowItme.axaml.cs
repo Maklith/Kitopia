@@ -7,11 +7,11 @@ namespace Kitopia.Desktop.Controls;
 
 public class HotKeyShowItme : TemplatedControl
 {
-    public static readonly StyledProperty<Control> IconProperty =
-        AvaloniaProperty.Register<HotKeyShowItme, Control>(nameof(Icon));
+    public static readonly StyledProperty<Control?> IconProperty =
+        AvaloniaProperty.Register<HotKeyShowItme, Control?>(nameof(Icon));
 
-    public static readonly StyledProperty<object> ContentProperty =
-        AvaloniaProperty.Register<HotKeyShowItme, object>(nameof(Content));
+    public static readonly StyledProperty<object?> ContentProperty =
+        AvaloniaProperty.Register<HotKeyShowItme, object?>(nameof(Content));
 
     /// <summary>
     ///     Gets or sets displayed <see cref="IconElement" />.
@@ -20,7 +20,7 @@ public class HotKeyShowItme : TemplatedControl
     [Category("Appearance")]
     public Control? Icon
     {
-        get => (Control)GetValue(IconProperty);
+        get => GetValue(IconProperty);
         set => SetValue(IconProperty, value);
     }
 
@@ -28,7 +28,7 @@ public class HotKeyShowItme : TemplatedControl
     [Category("ContentProperty")]
     public object? Content
     {
-        get => (object)GetValue(ContentProperty);
+        get => GetValue(ContentProperty);
         set => SetValue(ContentProperty, value);
     }
 }

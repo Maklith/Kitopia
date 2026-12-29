@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Globalization;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
+using Kitopia.Desktop.Controls;
 
 namespace Kitopia.Desktop.Converter;
 
@@ -8,10 +10,16 @@ public class HotKey_KeyTypeToVisible : IValueConverter
 {
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var i = int.Parse(((int)value).ToString(), NumberStyles.BinaryNumber);
+        var digits = value switch
+        {
+            HotKeyShow.KeyTypeE keyType => (int)keyType,
+            int number => number,
+            _ => -1
+        };
+        if (digits < 0 || !int.TryParse(digits.ToString(CultureInfo.InvariantCulture), NumberStyles.BinaryNumber,
+                CultureInfo.InvariantCulture, out var i)) return false;
 
-        var s = parameter.ToString();
-        switch (s)
+        switch (parameter)
         {
             case "Ctrl":
                 return (i & (1 << 3)) != 0;
@@ -30,8 +38,6 @@ public class HotKey_KeyTypeToVisible : IValueConverter
         }
     }
 
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        throw new NotImplementedException();
-    }
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }

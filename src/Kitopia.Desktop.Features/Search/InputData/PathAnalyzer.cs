@@ -1,4 +1,3 @@
-using Kitopia.Desktop.Features.Services;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -48,7 +47,7 @@ public sealed class PathAnalyzer : IAction
     public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var searchItem = ServiceManager.Services.GetRequiredService<ISearchItemTool>();
+        var searchItem = ServiceManager.RequiredServices.GetRequiredService<ISearchItemTool>();
         if (context.GetValue<SearchEntry>("searchEntry") is SearchEntry entry)
         {
             searchItem.OpenFile(entry.ToSearchViewItem());

@@ -6,7 +6,7 @@ namespace Kitopia.Desktop.Features.Utils;
 
 public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, IList<KeyValuePair<TKey, TValue>>, IList,
     INotifyCollectionChanged,
-    INotifyPropertyChanged
+    INotifyPropertyChanged where TKey : notnull
 {
     private int _index;
 
@@ -16,7 +16,7 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
 
     public new TValue this[TKey key]
     {
-        get => GetValue(key);
+        get => base[key];
         set => SetValue(key, value);
     }
 
@@ -25,9 +25,11 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
     object? IList.this[int index]
     {
         get => GetByIndex(index);
-        set => SetIndexValue(index, value);
+        set
+        {
+            if (value is KeyValuePair<TKey, TValue> pair) SetIndexValue(index, pair);
+        }
     }
-
 
     public int IndexOf(object? value)
     {
@@ -147,32 +149,6 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
 
     #region Private Methods
 
-    private void SetIndexValue(int index, TValue value)
-    {
-        try
-        {
-            var pair = GetByIndex(index);
-            SetValue(pair.Key, value);
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private void SetIndexValue(int index, object value)
-    {
-        if (value is not KeyValuePair<TKey, TValue> keyValuePair)
-            return;
-        try
-        {
-            var pair = GetByIndex(index);
-            SetValue(pair.Key, keyValuePair.Value);
-        }
-        catch (Exception)
-        {
-        }
-    }
-
     private void SetIndexValue(int index, KeyValuePair<TKey, TValue> value)
     {
         try
@@ -183,13 +159,6 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
         catch (Exception)
         {
         }
-    }
-
-    private TValue GetValue(TKey key)
-    {
-        if (ContainsKey(key))
-            return base[key];
-        return default;
     }
 
     public void SetValueWithoutNotify(TKey key, TValue value)
@@ -224,7 +193,7 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
         _index = 0;
         foreach (var item in this)
         {
-            if (item.Key.Equals(key)) return item;
+            if (Comparer.Equals(item.Key, key)) return item;
 
             _index++;
         }
@@ -237,7 +206,7 @@ public class ObservableDictionary<TKey, TValue> : Dictionary<TKey, TValue>, ILis
         var index = 0;
         foreach (var item in this)
         {
-            if (item.Key.Equals(key)) return index;
+            if (Comparer.Equals(item.Key, key)) return index;
 
             index++;
         }

@@ -63,7 +63,7 @@ internal static class SearchLatencyProbe
                             .SetValue(index, null);
                     }
 
-                    await WaitForStatusAsync(index);
+                    await index.StatusPublication.WaitAsync(TimeSpan.FromSeconds(10));
                     var transient = Enumerable.Range(0, 100).Select(i => new SearchEntry
                     {
                         OnlyKey = $"window:{i}", DisplayName = $"Editor 编辑窗口 {i}", FileType = FileType.窗口
@@ -79,14 +79,7 @@ internal static class SearchLatencyProbe
                 }
                 finally
                 {
-                    try
-                    {
-                        await WaitForStatusAsync(index);
-                    }
-                    finally
-                    {
-                        index.Dispose();
-                    }
+                    index.Dispose();
                 }
             }
 
@@ -122,15 +115,6 @@ internal static class SearchLatencyProbe
             SqliteConnection.ClearAllPools();
             Directory.Delete(directory, recursive: true);
         }
-    }
-
-    private static async Task WaitForStatusAsync(IndexService index)
-    {
-        // Reuse the isolation boundary used by IndexServiceTests before clearing SQLite pools.
-        var queuedField = typeof(IndexService).GetField("_statusPublishQueued", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while ((int)queuedField.GetValue(index)! != 0)
-            await Task.Delay(10, timeout.Token);
     }
 
     private static void Measure(string scenario, string query, int iterations, Func<int> operation)

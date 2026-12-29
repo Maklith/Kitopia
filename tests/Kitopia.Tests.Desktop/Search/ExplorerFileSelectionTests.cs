@@ -40,6 +40,7 @@ public sealed class ExplorerFileSelectionTests
         {
             using var location = expected is null ? new PIDL(KNOWNFOLDERID.FOLDERID_ComputerFolder) : new PIDL(expected);
             var folder = SHBindToObject<IShellFolder>(null, location);
+            Assert.IsNotNull(folder, kind);
             IShellView? view = null;
             try
             {
@@ -47,7 +48,8 @@ public sealed class ExplorerFileSelectionTests
                 SHCreateShellFolderView(in info, out view).ThrowIfFailed();
                 Assert.IsNotNull(view);
                 var readDirectory = typeof(ExplorerFileSelection)
-                    .GetMethod("ReadDirectory", BindingFlags.Static | BindingFlags.NonPublic)!;
+                    .GetMethod("ReadDirectory", BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.IsNotNull(readDirectory);
 
                 var actual = (string?)readDirectory.Invoke(null, [(IFolderView2)view]);
 

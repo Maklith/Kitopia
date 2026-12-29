@@ -4,7 +4,7 @@ using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Platform.Windows;
 
-public partial class TopMostBorderWindow : Avalonia.Controls.Window
+internal partial class TopMostBorderWindow : Avalonia.Controls.Window
 {
     private readonly IntPtr _targetHwnd;
     private readonly DispatcherTimer _timer;

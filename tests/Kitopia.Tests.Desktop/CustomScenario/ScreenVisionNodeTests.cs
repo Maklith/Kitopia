@@ -19,7 +19,7 @@ namespace KitopiaTest.CustomScenario;
 public sealed class ScreenVisionNodeTests
 {
     private readonly CaptureHost _host = new();
-    private IServiceProvider _original = null!;
+    private IServiceProvider? _original;
     private ServiceProvider _services = null!;
 
     [TestInitialize]
@@ -53,8 +53,11 @@ public sealed class ScreenVisionNodeTests
             keys.Add(attribute.Name);
             keys.Add(attribute.Name + ".description");
             var node = new ScenarioMethod(method, new PluginLocalInfo(), attribute, ScenarioMethodType.PluginMethod, _services).GenerateNode();
-            foreach (var input in node.Input.Skip(1)) keys.Add(input.Title);
-            foreach (var output in node.Output.Skip(1)) keys.Add(output.Title);
+            foreach (var port in node.Input.Skip(1).Concat(node.Output.Skip(1)))
+            {
+                Assert.IsNotNull(port.Title, method.Name);
+                keys.Add(port.Title);
+            }
             if (method.ReturnType == typeof(Task<Vision.Match>))
                 CollectionAssert.AreEqual(new[] { "Found", "X", "Y", "Width", "Height" },
                     node.Output.Skip(1).Select(port => port.AutoUnboxPropertyName).ToArray());

@@ -31,7 +31,8 @@ public sealed class LifecyclePlugin(FixtureConfig config) : IPlugin
 
     public static IServiceProvider GetServiceProvider()
     {
-        var config = Kitopia.ServiceProvider.GetRequiredService<IConfigProvider>().Get<FixtureConfig>();
+        var services = Kitopia.ServiceProvider ?? throw new InvalidOperationException("The host must bind services before plugin activation.");
+        var config = services.GetRequiredService<IConfigProvider>().Get<FixtureConfig>();
         if (config.FailureStage == "factory") throw new InvalidOperationException("factory failure");
         return new ServiceCollection().AddSingleton(config).AddSingleton<LifecyclePlugin>()
             .AddSingleton<AsyncResource>().BuildServiceProvider();

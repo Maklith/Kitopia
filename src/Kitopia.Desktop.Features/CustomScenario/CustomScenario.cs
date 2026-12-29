@@ -40,6 +40,10 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     private readonly object _runGate = new();
     private string[]? _savedTriggers;
+    internal string? DefinitionFileVersion { get; set; }
+    internal ObservableDictionary<string, CustomScenarioValue> RunValues => _runValues ?? Values;
+    internal ObservableDictionary<string, CustomScenarioValue> RunTempValue => _runTempValue ?? TempValue;
+    private ObservableDictionary<string, CustomScenarioValue>? _runValues, _runTempValue;
     public bool SchedulesEnabled { get; set; } = true;
     private bool _savedSchedulesEnabled;
     private ScenarioSchedule[] _schedules = [];
@@ -102,7 +106,10 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             var matchesRun = scenario.RunHotKey?.UUID == message.Uuid;
             var matchesStop = scenario.StopHotKey?.UUID == message.Uuid;
             if (!matchesRun && !matchesStop) return;
-            var model = ServiceManager.Services.GetRequiredService<IHotKetImpl>().GetByUuid(message.Uuid);
+            if (ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotKeys) return;
+            var model = hotKeys.GetByUuid(message.Uuid);
+            if ((!matchesRun || ReferenceEquals(scenario.RunHotKey, model)) &&
+                (!matchesStop || ReferenceEquals(scenario.StopHotKey, model))) return;
             if (matchesRun) scenario.RunHotKey = model;
             if (matchesStop) scenario.StopHotKey = model;
             scenario.SaveRuntimeChanges();
@@ -256,32 +263,59 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     [JsonPropertyName(nameof(TempValue))]
     public ObservableDictionary<string, CustomScenarioValue> PersistedTempValue
     {
-        get
-        {
-            var definitions = new ObservableDictionary<string, CustomScenarioValue>();
-            foreach (var (name, value) in TempValue)
-                definitions.Add(name, new CustomScenarioValue
-                {
-                    SerializeType = value.SerializeType,
-                    ShowType = value.ShowType,
-                    IsSelf = value.IsSelf
-                });
-            return definitions;
-        }
+        get => CopyValues(TempValue, declarationsOnly: true);
         set => TempValue = value ?? new ObservableDictionary<string, CustomScenarioValue>();
     }
+
+    internal static ObservableDictionary<string, CustomScenarioValue> CopyValues(
+        ObservableDictionary<string, CustomScenarioValue> source, bool declarationsOnly = false)
+    {
+        var copy = new ObservableDictionary<string, CustomScenarioValue>();
+        foreach (var (name, value) in source)
+            copy.Add(name, new CustomScenarioValue
+            {
+                SerializeType = value.SerializeType, ShowType = value.ShowType, IsSelf = value.IsSelf,
+                Value = declarationsOnly ? null : value.Value is Array array ? array.Clone() : value.Value
+            });
+        return copy;
+    }
+
+    // A definition copy owns its ports and variables, never the registered instance's hotkeys or run state.
+    internal CustomScenario CopyDefinition()
+    {
+        var graph = new CustomScenario
+        {
+            Uuid = Uuid, Name = Name, Description = Description, SchedulesEnabled = SchedulesEnabled,
+            CreatedWith = CreatedWith, ExecutionManual = ExecutionManual, Tags = [.. Tags], Keys = [.. Keys],
+            Dependencies = new(Dependencies, StringComparer.Ordinal), AutoDependencyNames = [.. AutoDependencyNames],
+            ActionSurfaces = ActionSurfaces, IsHaveInputValue = IsHaveInputValue,
+            AutoTriggers = [.. AutoTriggers], TickIntervalSecond = TickIntervalSecond,
+            InputValue = CopyValues(InputValue), Values = CopyValues(Values), TempValue = PersistedTempValue
+        };
+        graph.AutoCreatedInputNames.UnionWith(AutoCreatedInputNames);
+        try
+        {
+            ScenarioGraph.CopyGraph(this, graph, null);
+            return graph;
+        }
+        catch
+        {
+            graph.Dispose();
+            throw;
+        }
+    }
+
     internal bool SaveEditedEntries(ActionSurface? surfaces,
         ObservableDictionary<string, CustomScenarioValue> inputs, HashSet<string> autoCreatedInputNames,
         CustomScenario? graphDraft, bool includeSettings = false)
     {
         lock (_runGate)
         {
-            if (_disposed) return false;
-            var settings = (Name, Description, AutoTriggers, Values, TempValue);
+            if (_disposed || IsRunning || _runTask is { IsCompleted: false }) return false;
+            var settings = (Name, Description, AutoTriggers, Values, TempValue, Keys, ExecutionManual, TickIntervalSecond, SchedulesEnabled);
             var dependencies = (Dependencies, AutoDependencyNames);
             var previousNodes = Nodes;
             var previousConnections = Connections;
-            if (graphDraft != null && (IsRunning || _runTask is { IsCompleted: false })) return false;
             var editedNodes = graphDraft?.Nodes;
             var previousSurfaces = ActionSurfaces;
             var previousInputs = InputValue;
@@ -301,6 +335,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                         (Dependencies, AutoDependencyNames) = (graphDraft.Dependencies, graphDraft.AutoDependencyNames);
                         (Name, Description, AutoTriggers, Values, TempValue) = (graphDraft.Name, graphDraft.Description,
                             graphDraft.AutoTriggers, graphDraft.Values, graphDraft.TempValue);
+                        (Keys, ExecutionManual, TickIntervalSecond, SchedulesEnabled) = (graphDraft.Keys,
+                            graphDraft.ExecutionManual, graphDraft.TickIntervalSecond, graphDraft.SchedulesEnabled);
                     }
                 }
                 ActionSurfaces = surfaces;
@@ -326,7 +362,8 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                         Nodes = previousNodes;
                         Connections = previousConnections;
                         graphDraft.Nodes = editedNodes!;
-                        if (includeSettings) (Name, Description, AutoTriggers, Values, TempValue) = settings;
+                        if (includeSettings)
+                            (Name, Description, AutoTriggers, Values, TempValue, Keys, ExecutionManual, TickIntervalSecond, SchedulesEnabled) = settings;
                     }
                     ActionSurfaces = previousSurfaces;
                     InputValue = previousInputs;
@@ -337,7 +374,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
     }
 
-    public event EventHandler Saved;
+    public event EventHandler? Saved;
 
     internal void NotifySaved() {
         Saved?.Invoke(this, EventArgs.Empty);
@@ -345,12 +382,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     [RelayCommand]
     private void InitHotKeyUiCommand(HotKeyModel? hotKeyModel) {
-        if (hotKeyModel == null) return;
-        if (hotKeyModel.UUID == RunHotKey.UUID)
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, RunFromHotKey, false);
+        if (hotKeyModel == null || ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotKeys) return;
+        if (hotKeyModel.UUID == RunHotKey?.UUID)
+            hotKeys.Register(hotKeyModel, RunFromHotKey, false);
 
-        if (hotKeyModel.UUID == StopHotKey.UUID)
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Register(hotKeyModel, _ => Stop(), false);
+        if (hotKeyModel.UUID == StopHotKey?.UUID)
+            hotKeys.Register(hotKeyModel, _ => Stop(), false);
     }
 
     public void InitHotKey() {
@@ -364,7 +401,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             IsSelectWin = false,
             IsSelectShift = false, SelectKey = EKey.未设置
         };
-        var hotKeys = ServiceManager.Services.GetService<IHotKetImpl>()!;
+        if (ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotKeys) return;
         if (RunHotKey.IsEnabled)
         {
             if (ConfigManger.IsFirstRunSetupPending)
@@ -383,13 +420,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     public void UnRegisterHotKey() {
-        if (RunHotKey != null) {
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Remove(RunHotKey.UUID);
-           
-        }
-        if (StopHotKey != null) {
-            ServiceManager.Services.GetService<IHotKetImpl>()!.Remove(StopHotKey.UUID);
-        }
+        if (ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotKeys) return;
+        if (RunHotKey != null) hotKeys.Remove(RunHotKey.UUID);
+        if (StopHotKey != null) hotKeys.Remove(StopHotKey.UUID);
     }
 
     private void AttachNodesCollection(ObservableCollection<ScenarioNodeBase> nodes) {
@@ -519,8 +552,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
 
+    private static CancellationToken HostStopping =>
+        ServiceManager.Services?.GetService<IDesktopLifetime>()?.Stopping ?? default;
+
     private void RunFromHotKey(HotKeyModel _)
     {
+        if (HostStopping.IsCancellationRequested) return;
         var inputs = ScenarioRunInputs.FromHotKey(ServiceManager.Services?.GetService<IDesktopControl>());
         lock (_runGate)
         {
@@ -565,16 +602,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         lock (_runGate)
         {
             var minute = now.UtcTicks / TimeSpan.TicksPerMinute;
-            if (_disposed || _schedules.Length == 0 || minute <= _lastCheckedMinute) return null;
+            if (_disposed || HostStopping.IsCancellationRequested || _schedules.Length == 0 || minute <= _lastCheckedMinute) return null;
             // Consume even skipped minutes. A late timer never replays a backlog.
             _lastCheckedMinute = minute;
-            if (!_savedSchedulesEnabled || !HasInit || IsRunning || _runTask is { IsCompleted: false } ||
-                IsHaveInputValue) return null;
+            if (!_savedSchedulesEnabled) return null;
             var boundary = new DateTimeOffset(minute * TimeSpan.TicksPerMinute, TimeSpan.Zero);
             if (!_schedules.Any(rule => rule.Next(boundary.AddMinutes(-1), 1).Contains(boundary)) ||
-                // The editor can mutate the live graph before committing it.
-                ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
-                ScenarioGraphEditing.Validate(this, _savedTriggers!).Count != 0 || !VerifyDependencies()) return null;
+                !CanRunAutomatically()) return null;
             return StartRun(new ScenarioRunInputs
             {
                 TriggerKind = "schedule", TriggerTime = now, ScheduledTime = boundary
@@ -582,14 +616,29 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
     }
 
+    // All automatic sources check the committed rules and editor state under the same run gate.
+    private bool CanRunAutomatically() => !_disposed && HasInit && !IsRunning && _runTask is not { IsCompleted: false } &&
+        !IsHaveInputValue && _savedTriggers != null &&
+        ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) != true &&
+        ScenarioGraphEditing.Validate(this, _savedTriggers).Count == 0 && VerifyDependencies(_savedTriggers);
+
+    internal Task? RunTrigger(string trigger)
+    {
+        lock (_runGate)
+        {
+            var shutdown = trigger == "Kitopia_SoftwareShutdown";
+            if ((!shutdown && HostStopping.IsCancellationRequested) || _savedTriggers?.Contains(trigger) != true ||
+                ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger) || !CanRunAutomatically()) return null;
+            return StartRun(new ScenarioRunInputs(), shutdown, CancellationToken.None, false);
+        }
+    }
+
     internal Task? RunExternal(string trigger, ScenarioRunInputs? inputs = null)
     {
         lock (_runGate)
         {
-            if (_disposed || !HasInit || IsRunning || _runTask is { IsCompleted: false } || IsHaveInputValue ||
-                _savedTriggers?.Contains(trigger) != true || !ScenarioExternalTrigger.IsReserved(trigger) ||
-                ServiceManager.Services?.GetService<ITaskEditorOpenService>()?.IsEditing(this, modifiedOnly: true) == true ||
-                ScenarioGraphEditing.Validate(this, _savedTriggers).Count != 0 || !VerifyDependencies()) return null;
+            if (HostStopping.IsCancellationRequested || _savedTriggers?.Contains(trigger) != true || !ScenarioExternalTrigger.IsReserved(trigger) ||
+                !CanRunAutomatically()) return null;
             return StartRun(inputs ?? new ScenarioRunInputs(), false, CancellationToken.None, false);
         }
     }
@@ -610,7 +659,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
 
     public void Run(bool realTime = false, bool onExit = false, params object[] inputValues) {
         lock (_runGate) {
-            if (_disposed || _runTask is { IsCompleted: false } || IsRunning) return;
+            if (_disposed || HostStopping.IsCancellationRequested || _runTask is { IsCompleted: false } || IsRunning) return;
             if (!VerifyGraph()) return;
             if (realTime) return;
             if (!TryCreateRunInputs(inputValues, out var inputs)) {
@@ -627,6 +676,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         cancellationToken.ThrowIfCancellationRequested();
         lock (_runGate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            HostStopping.ThrowIfCancellationRequested();
             if (_runTask is { IsCompleted: false } || IsRunning)
                 throw new InvalidOperationException($"情景 '{Name}' 已在运行中。");
             if (!VerifyGraph())
@@ -650,6 +700,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         CancellationToken cancellationToken, bool propagateErrors) {
         if (inputs is ScenarioRunInputs runInputs) runInputs.ScenarioId = Uuid;
         foreach (var node in Nodes) node.ResetData();
+        // Every full run owns its bindings across ticks; direct phase calls use the supplied frame.
+        _runValues = CopyValues(Values);
+        _runTempValue = PersistedTempValue;
         LastRun = DateTime.Now;
         SaveRuntimeChanges();
         _cancellationTokenSource.Dispose();
@@ -664,9 +717,9 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         lock (_runGate) return ReferenceEquals(_runTask, run);
     }
 
-    private bool VerifyDependencies()
+    private bool VerifyDependencies(IEnumerable<string>? triggers = null)
     {
-        var result = ScenarioDependencies.Check(this);
+        var result = ScenarioDependencies.Check(this, triggers);
         if (result.IsCompatible) return true;
         HasInit = false;
         InitError = result.Message;
@@ -741,7 +794,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 (value is not null && !type.IsInstanceOfType(value)))
                 return false;
 
-            inputs.Add(name, new CustomScenarioValue(type, value!));
+            inputs.Add(name, new CustomScenarioValue(type, value));
         }
 
         return true;
@@ -753,14 +806,13 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             _cancellationTokenSource.Cancel();
         }
 
+        var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
         if (inTickError) {
-            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()
-                ?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_due_to_an_error", Name), PluginCore.Notifications.NotificationSeverity.Error);
+            notifications?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_due_to_an_error", Name), PluginCore.Notifications.NotificationSeverity.Error);
             Logger.Debug("情景 {Name} 由于错误被停止", Name);
         }
         else {
-            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()
-                ?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_by_the_user", Name));
+            notifications?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"), Lang.Format("lang.kitopia.messages.scenario_value_stopped_by_the_user", Name));
             Logger.Debug("情景 {Name} 被用户停止", Name);
         }
     }
@@ -768,10 +820,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     private async Task RunCoreAsync(ObservableDictionary<string, CustomScenarioValue> inputs,
         bool onExit, CancellationTokenSource cancellation, bool propagateErrors) {
         var token = cancellation.Token;
+        PluginCore.Notifications.INotificationService? notifications = null;
         try {
+            notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
             var initialized = await ExecutePhaseAsync(Nodes[0], inputs, token);
             if (!onExit && !Exited(initialized) && ScenarioGraph.GetFlowSuccessors(Nodes[1], Connections).Any()) {
-                _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+                _ = notifications?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                     $"情景'{Name}'进入Tick");
                 using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(0.1, TickIntervalSecond ?? 0.1)));
                 do {
@@ -782,7 +836,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             }
 
             token.ThrowIfCancellationRequested();
-            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+            _ = notifications?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                 Lang.Format("lang.kitopia.messages.scenario_value_completed", Name), PluginCore.Notifications.NotificationSeverity.Success);
             Logger.Debug("情景运行完成:{Name}", Name);
         }
@@ -791,7 +845,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         }
         catch (Exception e) {
             Logger.Error(e, "情景运行失败:{Name}", Name);
-            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+            _ = notifications?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                 Lang.Format("lang.kitopia.messages.scenario_value_failed_value", Name, e.InnerException?.Message ?? e.Message), PluginCore.Notifications.NotificationSeverity.Error);
             if (propagateErrors) throw;
         }
@@ -799,6 +853,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             try { ReleaseRunImages(null); }
             finally {
                 lock (_runGate) {
+                    _runValues = _runTempValue = null;
                     IsRunning = false;
                     cancellation.Dispose();
                 }
@@ -815,7 +870,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
                 foreach (var output in node.Output)
                     retained!.UnionWith(ScenarioData.Images(output.RuntimeValue));
 
-        foreach (var variable in Values.Values.Concat(TempValue.Values)) {
+        foreach (var variable in RunValues.Values.Concat(RunTempValue.Values)) {
             var images = ScenarioData.Images(variable.Value);
             if (retained != null) retained.UnionWith(images);
             else if (images.Any(_runImages.Contains)) variable.Value = null;
@@ -1016,10 +1071,10 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
         var inspectResult = debugger != null &&
             await debugger.PauseAtNodeAsync(node, this, token, inputs).ConfigureAwait(false);
         object? previous = null;
-        if (debugger != null && node is ScenarioMethodNode { ScenarioMethod: { } write } &&
+        if (debugger != null && node is ScenarioMethodNode { ScenarioMethod: { ValueName: not null } write } &&
             write.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
         {
-            var variables = write.Type == ScenarioMethodType.VariableSet ? Values : TempValue;
+            var variables = write.Type == ScenarioMethodType.VariableSet ? RunValues : RunTempValue;
             if (variables.TryGetValue(write.ValueName, out var variable)) previous = variable.Value;
         }
         token.ThrowIfCancellationRequested();
@@ -1032,7 +1087,7 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
             else if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } loop) {
                 await ExecuteScopeAsync(loop, inputs, token, executed, available, phase).ConfigureAwait(false);
             }
-            else if (!await node.InvokeAsync(token, Connections, Values, TempValue, inputs).ConfigureAwait(false)) {
+            else if (!await node.InvokeAsync(token, Connections, RunValues, RunTempValue, inputs).ConfigureAwait(false)) {
                 node.Status = NodeStatus.Error;
                 node.RunError ??= Lang.Get("lang.kitopia.nodes.invalid");
                 return false;
@@ -1071,13 +1126,12 @@ public partial class CustomScenario : ObservableRecipient, IDisposable, IAsyncDi
     }
 
     public bool IsUseThePlugin(string plugStr) {
-        var pluginManger = ServiceManager.Services.GetService<IPluginManger>()!;
-
-        return Dependencies.ContainsKey(plugStr) ||
-               AutoTriggers.Any(trigger => CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) &&
-                   info.PluginInfo == plugStr) ||
-               Nodes.Any(e => e.IsUseThePlugin(plugStr)) ||
-               InputValue.Any<KeyValuePair<string, CustomScenarioValue>>(e =>
+        if (Dependencies.ContainsKey(plugStr) ||
+            AutoTriggers.Any(trigger => CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) &&
+                info.PluginInfo == plugStr) || Nodes.Any(e => e.IsUseThePlugin(plugStr))) return true;
+        if (InputValue.Count == 0 && TempValue.Count == 0 && Values.Count == 0) return false;
+        var pluginManger = ServiceManager.RequiredServices.GetRequiredService<IPluginManger>();
+        return InputValue.Any<KeyValuePair<string, CustomScenarioValue>>(e =>
                    pluginManger.IsTypeFromThePlugin(e.Value.SerializeType, plugStr) ||
                    pluginManger.IsTypeFromThePlugin(e.Value.ShowType, plugStr)) ||
                TempValue.Any<KeyValuePair<string, CustomScenarioValue>>(e =>

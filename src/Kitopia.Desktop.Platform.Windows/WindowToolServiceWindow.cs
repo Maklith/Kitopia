@@ -16,11 +16,7 @@ namespace Kitopia.Desktop.Platform.Windows;
 
 public class WindowToolServiceWindow : IWindowTool
 {
-    private class OverlaySet
-    {
-        public TopMostBorderWindow Border { get; set; } = null!;
-        public TopMostActionWindow Action { get; set; } = null!;
-    }
+    private sealed record OverlaySet(TopMostBorderWindow Border, TopMostActionWindow Action);
 
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtr")]
     private static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
@@ -141,9 +137,7 @@ public class WindowToolServiceWindow : IWindowTool
             {
                 if (!_overlays.ContainsKey(hWnd))
                 {
-                    var set = new OverlaySet();
-                    set.Border = new TopMostBorderWindow(hWnd);
-                    set.Action = new TopMostActionWindow(hWnd);
+                    var set = new OverlaySet(new TopMostBorderWindow(hWnd), new TopMostActionWindow(hWnd));
 
                     set.Action.CancelTopMostRequested += () =>
                     {
@@ -188,7 +182,7 @@ public class WindowToolServiceWindow : IWindowTool
 
     public void SelectAndSetWindowTopMost()
     {
-        var capture = (IScreenCaptureWindow?)ServiceManager.Services.GetService(typeof(IScreenCaptureWindow));
+        var capture = (IScreenCaptureWindow?)ServiceManager.Services?.GetService(typeof(IScreenCaptureWindow));
         capture?.RequestUserSelectScreenInfo(info =>
         {
             if (!info.WindowInfo.HasValue) {

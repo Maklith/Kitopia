@@ -6,7 +6,7 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class ScreenRecordingBorderWindow : Window
+internal partial class ScreenRecordingBorderWindow : Window
 {
     public ScreenRecordingBorderWindow(ScreenCaptureInfo captureInfo)
     {

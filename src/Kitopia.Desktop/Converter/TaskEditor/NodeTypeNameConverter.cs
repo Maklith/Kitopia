@@ -1,10 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
-using PluginCore;
-using System.Collections.Generic;
 using Kitopia.Desktop.Features.CustomScenario;
+using PluginCore;
 using PluginCore.CustomScenario;
 
 namespace Kitopia.Desktop.Converter.TaskEditor;
@@ -22,14 +23,10 @@ public class NodeTypeNameConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is CustomScenarioValue customScenarioInputValue)
-            return CustomScenarioGlobe.GetTypeNameKey(customScenarioInputValue.SerializeType.FullName);
-        if (value is Type type) return CustomScenarioGlobe.GetTypeNameKey(type.FullName);
-        return "";
+        var type = value is CustomScenarioValue input ? input.SerializeType : value as Type;
+        return type is null ? string.Empty : CustomScenarioGlobe.GetTypeNameKey(type.FullName ?? type.Name);
     }
 
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return null;
-    }
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }

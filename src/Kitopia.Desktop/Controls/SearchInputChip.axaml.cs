@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Search;
-using Kitopia.Desktop.Features.Services;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
@@ -95,7 +94,7 @@ public partial class SearchInputChip : UserControl
         if (_input?.InputType is (InputType.文件 or InputType.目录) && _input.Data is string path)
         {
             ToolTip.SetTip(ChipSurface, path);
-            ServiceManager.Services.GetService<IAppToolService>()?.LoadIcon(path, icon =>
+            ServiceManager.Services?.GetService<IAppToolService>()?.LoadIcon(path, icon =>
             {
                 if (iconRequestVersion != _iconRequestVersion || !this.IsAttachedToVisualTree())
                 {

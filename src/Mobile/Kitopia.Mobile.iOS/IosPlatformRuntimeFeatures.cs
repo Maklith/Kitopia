@@ -12,6 +12,9 @@ public sealed class IosPlatformRuntimeFeatures : IMobilePlatformRuntimeFeatures
     public string DefaultDeviceName => ResolveDefaultDeviceName();
     public string OperatingSystemName => "iOS";
 
+    // Device builds have no approved com.apple.developer.networking.multicast entitlement.
+    public bool SupportsMulticastDiscovery => ObjCRuntime.Runtime.Arch == ObjCRuntime.Arch.SIMULATOR;
+
     public IServiceProvider BuildServices(IServiceCollection services)
     {
         services.AddLogging();

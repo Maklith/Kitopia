@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using Avalonia;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Kitopia.Desktop.Features.CustomScenario;
 using NodifyM.Avalonia.Controls;
@@ -9,32 +11,19 @@ namespace Kitopia.Desktop;
 
 public class FlowToDirectionConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        if (value is ConnectorItem connectionViewModelBase)
-        {
-            var connectorType = connectionViewModelBase.ConnectorType;
-            switch (connectorType)
-            {
-                case ConnectorType.Input:
-                    return ConnectionDirection.Backward;
-                case ConnectorType.Output:
-                    return ConnectionDirection.Forward;
-                default:
-                    return ConnectionDirection.Backward;
-            }
-            
-        }
-        return value;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is ConnectorItem connector
+            ? connector.ConnectorType == ConnectorType.Output ? ConnectionDirection.Forward : ConnectionDirection.Backward
+            : AvaloniaProperty.UnsetValue;
 
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is ConnectionDirection dir)
+        if (targetType != typeof(ConnectorViewModelBase.ConnectorFlow)) return BindingOperations.DoNothing;
+        return value switch
         {
-            return dir == ConnectionDirection.Forward ? ConnectorViewModelBase.ConnectorFlow.Output : ConnectorViewModelBase.ConnectorFlow.Input;
-        }
-
-        return value;
+            ConnectionDirection.Forward => ConnectorViewModelBase.ConnectorFlow.Output,
+            ConnectionDirection.Backward => ConnectorViewModelBase.ConnectorFlow.Input,
+            _ => BindingOperations.DoNothing
+        };
     }
 }

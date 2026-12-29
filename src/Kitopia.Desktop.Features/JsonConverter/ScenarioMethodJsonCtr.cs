@@ -27,7 +27,7 @@ public class ScenarioMethodJsonCtr : JsonConverter<ScenarioMethod>
         if (scenario.IsFromPlugin)
         {
             if (string.IsNullOrWhiteSpace(scenario.PluginInfo!.ToPlgString())) throw new JsonException("PluginInfo.NameSign");
-            var pluginIntegration = ServiceManager.Services
+            var pluginIntegration = ServiceManager.RequiredServices
                 .GetRequiredService<ICustomScenarioPluginIntegration>();
             if (!pluginIntegration.IsPluginEnabled(pluginSign))
             {
@@ -53,13 +53,14 @@ public class ScenarioMethodJsonCtr : JsonConverter<ScenarioMethod>
         else
         {
             stableId ??= scenario._methodAbsolutelyName;
-            var host = DeviceScenarioNodes.CreateMethods(ServiceManager.Services)
-                .Concat(DeviceScenarioNodes.CreateMethods(ServiceManager.Services, typeof(HostScenarioNodes)))
+            var services = ServiceManager.RequiredServices;
+            var host = DeviceScenarioNodes.CreateMethods(services)
+                .Concat(DeviceScenarioNodes.CreateMethods(services, typeof(HostScenarioNodes)))
                 .SingleOrDefault(method => stableId is not null && ScenarioMethod.MatchesId(method.Attribute, stableId))
                 ?? throw new JsonException($"Unknown host scenario method: {stableId}");
             scenario.Method = host.Method;
             scenario.ServiceProvider = host.ServiceProvider;
-            current = host.Attribute;
+            current = host.Attribute ?? throw new JsonException(nameof(ScenarioMethod.Attribute));
         }
 
         scenario.MethodId = ScenarioMethod.GetMethodId(current);

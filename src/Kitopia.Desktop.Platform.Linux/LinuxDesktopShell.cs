@@ -43,6 +43,13 @@ public sealed class LinuxDesktopShell : IDesktopShell
         Start(startInfo, $"open '{path}'");
     }
 
+    public void LaunchExecutable(string path, string arguments, string? workingDirectory = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        Start(new ProcessStartInfo(path, arguments) { WorkingDirectory = workingDirectory ?? string.Empty },
+            $"launch '{path}'");
+    }
+
     public void RunAsAdmin(string path, string arguments = "")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -128,7 +135,8 @@ public sealed class LinuxDesktopShell : IDesktopShell
     {
         try
         {
-            if (Process.Start(startInfo) is null)
+            using var process = Process.Start(startInfo);
+            if (process is null)
             {
                 throw new InvalidOperationException($"Failed to {operation}: no process was created.");
             }

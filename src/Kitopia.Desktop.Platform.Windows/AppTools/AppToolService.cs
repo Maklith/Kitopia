@@ -2,10 +2,7 @@ using System.Drawing.Imaging;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
-using Kitopia.Desktop.Platform.Windows.Everything;
 using Kitopia.Desktop.Features.Search;
-using Kitopia.Desktop.Features.Indexing;
-using Pinyin.NET;
 using PluginCore;
 using Vanara.Extensions;
 using Vanara.PInvoke;
@@ -25,48 +22,6 @@ public class AppToolService : IAppToolService
 
         return (DateTime.FromFileTimeUtc((long)creation.ToUInt64()).Ticks,
             TimeSpan.FromTicks((long)(kernel.ToUInt64() + user.ToUInt64())));
-    }
-
-    public void IndexItem(ISearchEntryIndex index, string filePath,
-        bool isStarred = false)
-    {
-        AppIndexer.IndexItem(index, filePath, isStarred);
-    }
-
-    public void CleanupInvalidItems(IIndexService index)
-    {
-        AppIndexer.CleanupInvalidItems(index);
-    }
-
-    public void IndexAllApps(IIndexService index, bool logging,
-        bool useEverythingForIndexing = false)
-    {
-        AppIndexer.IndexAllApps(index, logging, useEverythingForIndexing);
-    }
-
-    public void AutoStartEverything(IIndexService index, Action onSuccess)
-    {
-        AppIndexer.AutoStartEverything(index, onSuccess);
-    }
-
-    public void VisitEverythingIndexedFiles(Action<string> visitor)
-    {
-        ArgumentNullException.ThrowIfNull(visitor);
-        EverythingClient.VisitIndexedFiles(visitor);
-    }
-
-    public IEnumerable<string> EnumerateEverythingIndexedFiles() => EverythingClient.EnumerateIndexedFiles();
-
-    public IReadOnlyList<SearchViewItem> SearchWithEverything(string query, int count = 100)
-    {
-        return EverythingClient.Search(query, 0, count);
-    }
-
-    public IReadOnlyList<SearchViewItem> SearchWithEverything(string query, int offset, int count,
-        EverythingSortOrder sortOrder = EverythingSortOrder.NameAscending,
-        CancellationToken cancellationToken = default)
-    {
-        return EverythingClient.Search(query, offset, count, sortOrder, cancellationToken);
     }
 
     public void LoadIcon(SearchViewItem item)
@@ -120,10 +75,5 @@ public class AppToolService : IAppToolService
         {
             return null;
         }
-    }
-
-    public PinyinItem GetPinyin(string input)
-    {
-        return AppIndexer.PinyinProcessor.GetPinyin(input);
     }
 }

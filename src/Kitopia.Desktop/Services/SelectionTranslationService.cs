@@ -21,7 +21,7 @@ using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
-public sealed class SelectionTranslationService : ISelectionTranslationService
+internal sealed class SelectionTranslationService : ISelectionTranslationService
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<SelectionTranslationService>();
 

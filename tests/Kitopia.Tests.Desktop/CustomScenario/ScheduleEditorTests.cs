@@ -99,11 +99,16 @@ public sealed class ScheduleEditorTests
                 extra.Cron = "*/15 * * * *";
                 CollectionAssert.AreEqual(new[] { "Kitopia_SoftwareStarted", "cron:0 9 * * *" }, original.ToArray());
                 editor.SchedulesEnabled = false;
+                editor.SetTrigger("Kitopia_SoftwareStarted", false);
+                Assert.IsEmpty(editor.SelectedTriggers);
                 Assert.IsTrue(scenario.SchedulesEnabled);
                 scenario.Values.Add("unsupported", new CustomScenarioValue(typeof(Guid), Guid.NewGuid()) { IsSelf = true });
                 editor.SaveCustomScenarioCommand.Execute(null);
                 Assert.IsTrue(editor.IsModified);
                 Assert.AreSame(original, scenario.AutoTriggers);
+                Assert.IsTrue(original.Contains("Kitopia_SoftwareStarted"));
+                Assert.IsEmpty(editor.SelectedTriggers);
+                editor.SetTrigger("Kitopia_SoftwareStarted", true);
                 Assert.IsTrue(scenario.SchedulesEnabled);
                 Assert.IsFalse(editor.SchedulesEnabled);
                 Assert.AreSame(extra, editor.Schedules.Last());

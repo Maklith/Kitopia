@@ -1,5 +1,4 @@
 using Kitopia.Desktop.Abstractions.Shell;
-using Kitopia.Desktop.Features.Services;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
@@ -53,7 +52,7 @@ public sealed class UrlAnalyzer : IAction
         if (string.IsNullOrWhiteSpace(url))
             throw new ArgumentException("网址动作缺少网址输入。", nameof(context));
 
-        ServiceManager.Services.GetRequiredService<IDesktopShell>().Open(NormalizeUrl(url));
+        ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>().Open(NormalizeUrl(url));
         return ValueTask.CompletedTask;
     }
 

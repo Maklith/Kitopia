@@ -13,11 +13,6 @@ public class TickUtil
     public delegate void OnTickHandle(object sender, long JumpPeriod, long interval);
 
     /// <summary>
-    /// 是否正在运行定时器
-    /// </summary>
-    private bool _BRunTimer;
-
-    /// <summary>
     /// 定时器运行时独占的CPU核心索引序号
     /// </summary>
     private byte _CpuIndex;
@@ -30,7 +25,7 @@ public class TickUtil
     /// <summary>
     /// 是否销毁定时器
     /// </summary>
-    private bool _Dispose;
+    private volatile bool _Dispose;
 
     /// <summary>
     /// 系统性能计数频率（每秒）
@@ -47,8 +42,6 @@ public class TickUtil
     /// </summary>
     private long _Period = 10;
 
-    private Thread _threadRumTimer;
-
     /// <summary>
     /// 回调函数定义
     /// </summary>
@@ -63,6 +56,7 @@ public class TickUtil
     /// <param name="tick">定时器触发时的回调函数</param>
     public TickUtil(uint delay, uint period, byte cpuIndex, OnTickHandle tick)
     {
+        ArgumentNullException.ThrowIfNull(tick);
         Tick = tick;
         _Delay = delay;
         _Period = period;
@@ -135,11 +129,7 @@ public class TickUtil
     /// </summary>
     public void Open()
     {
-        if (Tick != null)
-        {
-            _threadRumTimer = new Thread(RunTimer);
-            _threadRumTimer.Start();
-        }
+        new Thread(RunTimer).Start();
     }
 
     /// <summary>
@@ -163,7 +153,6 @@ public class TickUtil
         QueryPerformanceCounter(out q2);
         while (!_Dispose)
         {
-            _BRunTimer = true;
             QueryPerformanceCounter(out q2);
             if (q2 > q1 + _Freqmms * _Period)
             {
@@ -171,10 +160,7 @@ public class TickUtil
                 if (!_Dispose)
                     Tick(this, (q2 - q1) / (_Freqmms * _Period), (q2 - q1) / _Freqmms);
                 q1 = q2;
-                //System.Windows.Forms.Application.DoEvents();//会导致线程等待windows消息循环，时间损失15ms以上
             }
-
-            _BRunTimer = false;
         }
     }
 
@@ -184,7 +170,5 @@ public class TickUtil
     public void Dispose()
     {
         _Dispose = true;
-        // while (_BRunTimer)
-        //     Application.DoEvents();//在工作未完成之前，允许处理消息队列，防止调用者挂起
     }
 }

@@ -168,11 +168,12 @@ internal sealed class ScenarioRepair(ScenarioCompatibility scenario)
     internal static async Task<bool> ConfirmAsync(IReadOnlyDictionary<string, string> changes,
         CancellationToken cancellationToken)
     {
-        if (ServiceManager.Services?.GetService<IPromptService>() is not { } prompt) return false;
+        var services = ServiceManager.Services;
+        if (services?.GetService<IPromptService>() is not { } prompt) return false;
         var owner = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
-            ?? ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+            ?? services.GetService<IWindowTool>()?.GetForegroundWindow();
         if (owner is null || ((!owner.IsVisible || owner.WindowState == WindowState.Minimized) &&
-            ServiceManager.Services.GetService<INavigationService>()?.Open("window/main").Success != true)) return false;
+            services.GetService<INavigationService>()?.Open("window/main").Success != true)) return false;
 
         var affected = AffectedScenarios(CustomScenarioManger.CustomScenarios, changes).ToArray();
         var body = string.Join("\n", changes.Values);

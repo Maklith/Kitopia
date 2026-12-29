@@ -20,6 +20,7 @@ public sealed class MobileDeviceCommunicationSettings : IDeviceCommunicationSett
         : _platformFeatures.DefaultDeviceName.Trim();
 
     public string OperatingSystemName => _platformFeatures.OperatingSystemName;
+    public bool SupportsMulticastDiscovery => _platformFeatures.SupportsMulticastDiscovery;
 
     public bool EnableBluetoothNearbyDiscovery => _config.EnableBluetoothNearbyDiscovery;
 

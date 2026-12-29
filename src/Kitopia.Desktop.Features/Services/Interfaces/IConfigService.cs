@@ -20,4 +20,6 @@ public interface IConfigService
     void RequsetUpdateHotKey(HotKeyModel hotKeyModel) => throw new NotSupportedException();
     void Save() => throw new NotSupportedException();
     void Save(string key) => throw new NotSupportedException();
+    // Unchanged content counts as persisted; refused or failed writes do not.
+    bool TrySave(string key) => throw new NotSupportedException();
 }

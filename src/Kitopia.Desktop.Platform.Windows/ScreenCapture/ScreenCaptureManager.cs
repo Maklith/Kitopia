@@ -12,7 +12,7 @@ using Rect = PluginCore.Rect;
 
 namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
 
-public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCapture
+public class ScreenCaptureManager(IServiceProvider services) : IScreenCaptureManager, IScrollingScreenCapture
 {
     internal const User32.WindowDisplayAffinity ExcludeFromCapture = (User32.WindowDisplayAffinity)0x11;
 
@@ -22,7 +22,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
     public (IDisposable Subscription, Func<bool>? ScrollDown)? WatchInput(Rect selection, int anchorX, int anchorY,
         Action takeOver, Action cancel)
     {
-        var hook = ServiceManager.Services.GetService<SimpleGlobalHook>();
+        var hook = services.GetService<SimpleGlobalHook>();
         if (hook is not { IsRunning: true }) return null;
 
         var anchorWindow = User32.WindowFromPoint(new POINT(anchorX, anchorY));
@@ -73,7 +73,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
             }
         }
 
-        var simulator = ServiceManager.Services.GetRequiredService<IEventSimulator>();
+        var simulator = services.GetRequiredService<IEventSimulator>();
         var rotation = (short)-Math.Clamp(120 * selection.Height / 600, 120, 360);
         // Windows can send the wheel to the focused control instead of the control under the pointer.
         bool RoutesWheelToAnchor()
@@ -116,7 +116,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
 
     public List<ScreenCaptureInfo> GetAllScreenInfo()
     {
-        var screenCaptures = ServiceManager.Services.GetServices<IScreenCapture>();
+        var screenCaptures = services.GetServices<IScreenCapture>();
         switch (ConfigManger.Config.截图方法)
         {
 
@@ -147,7 +147,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
     }
     public List<WindowInfo> GetAllWindowInfo()
     {
-        var screenCaptures = ServiceManager.Services.GetServices<IScreenCapture>();
+        var screenCaptures = services.GetServices<IScreenCapture>();
         switch (ConfigManger.Config.截图方法)
         {
 
@@ -186,7 +186,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
 
     public Stack<ScreenCaptureResult> CaptureAllScreenBytes()
     {
-        var screenCaptures = ServiceManager.Services.GetServices<IScreenCapture>();
+        var screenCaptures = services.GetServices<IScreenCapture>();
         switch (ConfigManger.Config.截图方法)
         {
             
@@ -220,7 +220,7 @@ public class ScreenCaptureManager : IScreenCaptureManager, IScrollingScreenCaptu
 
     public ScreenCaptureResult CaptureScreenBytes(ScreenCaptureInfo screenCaptureInfo)
     {
-        var screenCaptures = ServiceManager.Services.GetServices<IScreenCapture>();
+        var screenCaptures = services.GetServices<IScreenCapture>();
         switch (ConfigManger.Config.截图方法)
         {
           

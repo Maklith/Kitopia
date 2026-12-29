@@ -8,8 +8,6 @@ using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Localization;
 using Kitopia.Feature.DeviceCommunication.Application;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 
 #endregion
 
@@ -27,7 +25,7 @@ public partial class MainWindowViewModel : ObservableRecipient
     private readonly IAccountService? _accountService;
     private readonly IIndexService? _indexService;
     private readonly IMessageAppService? _messageAppService;
-    private readonly IApplicationService? _applicationService;
+    private readonly IDesktopLifetime? _lifetime;
 
     [ObservableProperty] private object? _content;
     [ObservableProperty] private bool _settingPage;
@@ -46,13 +44,13 @@ public partial class MainWindowViewModel : ObservableRecipient
 
     public MainWindowViewModel(INavigationService navigationService, IAccountService? accountService = null,
         IIndexService? indexService = null, IMessageAppService? messageAppService = null,
-        IApplicationService? applicationService = null)
+        IDesktopLifetime? lifetime = null, IHotKetImpl? hotKeys = null)
     {
         _navigationService = navigationService;
         _accountService = accountService;
         _indexService = indexService;
         _messageAppService = messageAppService;
-        _applicationService = applicationService;
+        _lifetime = lifetime;
         MenuItems =
         [
             new MenuItemViewModel(navigationService)
@@ -83,13 +81,13 @@ public partial class MainWindowViewModel : ObservableRecipient
                 MenuIconGlyph = "\ue065",
                 MenuIconFilledGlyph = "\ue065"
             },
-            new MenuItemViewModel(navigationService)
+            .. hotKeys is null ? Array.Empty<MenuItemViewModel>() : [new MenuItemViewModel(navigationService)
             {
                 MenuHeader = "lang.kitopia.hotkeys",
                 Key = "hotkey",
                 MenuIconGlyph = "\uf4b9",
                 MenuIconFilledGlyph = "\uf4c3"
-            },
+            }],
             new MenuItemViewModel(navigationService)
             {
                 MenuHeader = "lang.kitopia.download_center",
@@ -213,16 +211,7 @@ public partial class MainWindowViewModel : ObservableRecipient
         UpdateMenuSelection(MenuItems, route);
 
         if (!string.Equals(route, "device/chat", StringComparison.Ordinal))
-        {
-            try
-            {
-                var messageAppService = _messageAppService ?? ServiceManager.Services?.GetService<IMessageAppService>();
-                messageAppService?.UpdateDisplayContext(false, false, null);
-            }
-            catch
-            {
-            }
-        }
+            _messageAppService?.UpdateDisplayContext(false, false, null);
     }
 
     private static void UpdateMenuSelection(IEnumerable<MenuItemViewModel> items, string route)
@@ -249,29 +238,22 @@ public partial class MainWindowViewModel : ObservableRecipient
         _navigationService.Navigate("settings");
     }
 
-    [RelayCommand]
-    public async Task Exit()
-    {
-        var applicationService = _applicationService ?? ServiceManager.Services?.GetService<IApplicationService>();
-        if (applicationService is not null)
-            await applicationService.StopAsync();
-    }
+    [RelayCommand(CanExecute = nameof(CanExit))]
+    public Task Exit() => _lifetime?.ExitAsync() ?? Task.CompletedTask;
+
+    private bool CanExit => _lifetime is not null;
 }
 
 public partial class MenuItemViewModel : ObservableObject
 {
-    private readonly INavigationService? _navigationService;
     [ObservableProperty] private bool _isSelected;
 
-    public MenuItemViewModel(INavigationService? navigationService = null)
+    public MenuItemViewModel(INavigationService navigationService)
     {
-        _navigationService = navigationService ?? ServiceManager.Services?.GetService(typeof(INavigationService)) as INavigationService;
-        if (_navigationService is not null)
+        ActivateCommand = new RelayCommand(() =>
         {
-            _navigationService.PageNavigated += route => { IsSelected = route == Key; };
-            IsSelected = _navigationService.CurrentPageRoute == Key;
-        }
-        ActivateCommand = new RelayCommand(OnActivate);
+            if (!IsSeparator && Key is { } route) navigationService.Navigate(route);
+        });
     }
 
     private string _menuHeader = string.Empty;
@@ -281,19 +263,12 @@ public partial class MenuItemViewModel : ObservableObject
         set { _menuHeader = value; OnPropertyChanged(); }
     }
     internal void RefreshLanguage() => OnPropertyChanged(nameof(MenuHeader));
-    public string MenuIconGlyph { get; set; }
-    public string MenuIconFilledGlyph { get; set; }
+    public string? MenuIconGlyph { get; set; }
+    public string? MenuIconFilledGlyph { get; set; }
 
-    public string Key { get; set; }
+    public string? Key { get; set; }
     public bool IsSeparator { get; set; }
 
     public ObservableCollection<MenuItemViewModel> Children { get; set; } = new();
     public ICommand ActivateCommand { get; set; }
-
-    private void OnActivate()
-    {
-        if (IsSeparator) return;
-        var navigationService = _navigationService ?? ServiceManager.Services?.GetService<INavigationService>();
-        navigationService?.Navigate(Key);
-    }
 }

@@ -75,6 +75,7 @@ public sealed class ScenarioProgrammingTests : IDisposable
             Wire(formula, 1, Add(Condition), 1);
             editor.SplitConnection(_graph.Connections.Last(), default);
             var knot = _graph.Nodes.OfType<KnotNodeViewModel>().Single();
+            Assert.IsNotNull(knot.Connector);
             Assert.AreEqual(typeof(bool), knot.Connector.EffectiveType);
             Assert.IsTrue(_graph.VerifyGraph(), _graph.InitError);
             formula.Input[1].InputObject.Value = "x + y";

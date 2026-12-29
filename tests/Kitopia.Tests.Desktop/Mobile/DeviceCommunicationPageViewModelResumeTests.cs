@@ -644,6 +644,77 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void IncomingBacklog_AfterDiscoveryExpired_RetainsOfflineConversationAndReattaches(bool autoSelect)
+    {
+        using var discovery = new FakeDiscoveryService();
+        var transferId = Guid.NewGuid();
+        var messages = new FakeMessageAppService(incomingEvents:
+        [
+            DeviceMessageEventFactory.FromMessage(new TextChatMessage("peer-1", "before opening")),
+            DeviceMessageEventFactory.FromMessage(new ImageChatMessage("peer-1", Guid.NewGuid(), 20, "image/png", true)),
+            FileEvent(transferId, FileTransferStatus.WaitingForAccept),
+            FileEvent(transferId, FileTransferStatus.Completed)
+        ]);
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore(), new FakeChatPlatformService { DisplayContext = new(false, false) },
+            new FakeDeviceCommunicationSettings(), new FakeToastService(incomingMessagesHandledExternally: true),
+            autoSelectFirstConversation: autoSelect, postToUi: action => action());
+
+        var conversation = viewModel.Conversations.Single();
+        Assert.AreEqual(autoSelect, viewModel.HasConversationSelected);
+        Assert.IsTrue(viewModel.HasConversations);
+        Assert.IsFalse(conversation.IsOnline);
+        Assert.IsNull(conversation.Device);
+        Assert.AreEqual(0, discovery.Devices.Count);
+        Assert.AreEqual(3, conversation.UnreadCount);
+        Assert.HasCount(3, conversation.Messages);
+        Assert.AreEqual("before opening", ((DeviceChatMessageItem)conversation.Messages[0]).Text);
+        Assert.AreEqual(FileTransferStatus.Completed, ((FileChatMessageItem)conversation.Messages[2]).Status);
+        viewModel.SelectedConversation = conversation;
+        viewModel.MessageText = "reply";
+        Assert.IsFalse(viewModel.SendMessageCommand.CanExecute(null));
+        Assert.IsFalse(viewModel.CanSendFiles);
+
+        var peer = new DiscoveredDevice { Id = "peer-1", Name = "Phone", HasBluetooth = true,
+            Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 };
+        discovery.AddDevice(peer);
+        Assert.AreSame(conversation, viewModel.Conversations.Single());
+        Assert.AreEqual("Phone", conversation.DisplayName);
+        Assert.IsTrue(viewModel.SendMessageCommand.CanExecute(null));
+        Assert.IsTrue(viewModel.CanSendFiles);
+        discovery.RemoveDevice(peer);
+        Assert.IsFalse(conversation.IsOnline);
+        Assert.IsFalse(conversation.HasBluetooth);
+        Assert.IsFalse(conversation.HasLocalNetworkEndpoint);
+        Assert.IsNull(conversation.Device);
+        Assert.AreSame(conversation, viewModel.SelectedConversation);
+        Assert.HasCount(3, conversation.Messages);
+        Assert.AreEqual(3, conversation.UnreadCount);
+    }
+
+    [TestMethod]
+    public void IncomingBacklog_RequestedOfflineSender_SelectsConversationWithoutAddingDiscoveryEntry()
+    {
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "other" });
+        var messages = new FakeMessageAppService(FileEvent(Guid.NewGuid(), FileTransferStatus.WaitingForAccept));
+        messages.RequestOpenConversation("peer-1");
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+            new FakeToastService(), postToUi: action => action());
+
+        Assert.AreEqual("peer-1", viewModel.SelectedConversation?.DeviceId);
+        Assert.IsNull(messages.GetRequestedConversationId());
+        Assert.IsFalse(viewModel.SelectedConversation!.IsOnline);
+        var offer = (FileChatMessageItem)viewModel.CurrentMessages.Single();
+        Assert.IsFalse(viewModel.AcceptIncomingOfferCommand.CanExecute(offer));
+        Assert.AreEqual("other", discovery.Devices.Single().Id);
+        discovery.AddDevice(new DiscoveredDevice { Id = "peer-1", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+        Assert.IsTrue(viewModel.AcceptIncomingOfferCommand.CanExecute(offer));
+    }
+
+    [TestMethod]
     public async Task IncomingMessage_ForBackgroundConversation_ShowsNotification()
     {
         var notificationService = new FakeToastService();
@@ -833,30 +904,20 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     public void NavigateToChat_PagePublishesDisplayContext_PreservesCurrentConversation()
     {
         var messages = new FakeMessageAppService();
-        using var services = new ServiceCollection().AddSingleton<IMessageAppService>(messages).BuildServiceProvider();
-        var previousServices = ServiceManager.Services;
-        try
+        var navigation = new NavigationService();
+        var main = new MainWindowViewModel(navigation, messageAppService: messages);
+        main.PropertyChanged += (_, args) =>
         {
-            ServiceManager.Services = services;
-            var navigation = new NavigationService();
-            var main = new MainWindowViewModel(navigation);
-            main.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(main.Content) && Equals(main.Content, "device/chat"))
-                    messages.UpdateDisplayContext(true, true, "peer-1");
-            };
+            if (args.PropertyName == nameof(main.Content) && Equals(main.Content, "device/chat"))
+                messages.UpdateDisplayContext(true, true, "peer-1");
+        };
 
-            navigation.Navigate("device/chat");
+        navigation.Navigate("device/chat");
 
-            Assert.AreEqual(IncomingMessageDisplayMode.ShowInCurrentConversation, messages.ResolveIncomingDisplayMode("peer-1"));
-            Assert.AreEqual(IncomingMessageDisplayMode.NotifyByToast, messages.ResolveIncomingDisplayMode("peer-2"));
-            navigation.Navigate("home");
-            Assert.AreEqual(IncomingMessageDisplayMode.NotifyByToast, messages.ResolveIncomingDisplayMode("peer-1"));
-        }
-        finally
-        {
-            ServiceManager.Services = previousServices;
-        }
+        Assert.AreEqual(IncomingMessageDisplayMode.ShowInCurrentConversation, messages.ResolveIncomingDisplayMode("peer-1"));
+        Assert.AreEqual(IncomingMessageDisplayMode.NotifyByToast, messages.ResolveIncomingDisplayMode("peer-2"));
+        navigation.Navigate("home");
+        Assert.AreEqual(IncomingMessageDisplayMode.NotifyByToast, messages.ResolveIncomingDisplayMode("peer-1"));
     }
 
     [TestMethod]
@@ -1240,7 +1301,8 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         var path = Path.GetTempFileName();
         var acceptReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone",
+            Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
         var messages = new FakeMessageAppService(FileEvent(transferId, FileTransferStatus.WaitingForAccept))
         {
             AcceptAction = () => new ValueTask(acceptReturned.Task)
@@ -1629,6 +1691,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         }
 
         public NotifyCollectionChangedSynchronizedViewList<DiscoveredDevice> Devices { get; }
+        public void AddDevice(DiscoveredDevice device) => _source.Add(device);
         public void RemoveDevice(DiscoveredDevice device) => _source.Remove(device);
         public Task StartAsync(CancellationToken token) => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;

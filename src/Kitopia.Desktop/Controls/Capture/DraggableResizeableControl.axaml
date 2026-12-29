@@ -44,6 +44,10 @@
         </Setter>
     </Style>
 
+    <Style Selector="capture|DraggableResizeableControl[OnlyShowReSizingBoxOnSelect=True] /template/ ContentPresenter#Presenter">
+        <Setter Property="Cursor" Value="SizeAll" />
+    </Style>
+
     <Style Selector="Thumb.ResizeThumb">
         <Setter Property="Width" Value="8" />
         <Setter Property="Height" Value="8" />

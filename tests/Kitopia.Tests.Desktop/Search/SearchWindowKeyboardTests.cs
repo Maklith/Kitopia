@@ -243,20 +243,14 @@ public sealed class SearchWindowKeyboardTests
             var input = window.FindControl<TextBox>("tx")!;
             var results = window.FindControl<ListBox>("dataGrid")!;
             var shortcuts = window.FindControl<ListBox>("PinnedList")!;
-            var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             index.Results = Enumerable.Range(0, 3).Select(i => new SearchIndexResult(new SearchEntry
             {
                 OnlyKey = $"https://example.com/document-{i}", DisplayName = $"Document {i}", FileType = fileType
             }, 1, null)).ToArray();
-            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            model.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(model.IsSemanticSearching) && !model.IsSemanticSearching)
-                    completed.TrySetResult();
-            };
-
             model.Search = "query";
-            await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(0, index.SemanticSearchCount);
             Dispatcher.UIThread.RunJobs();
             Assert.HasCount(3, results.Items);
             Assert.AreEqual(preview, model.IsPreviewMode);
@@ -337,7 +331,7 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync(async (window, model, services) =>
         {
-            var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             index.Results = new[] { FileType.URL, FileType.数学运算 }.Select((type, i) =>
                 new SearchIndexResult(new SearchEntry
                 {
@@ -395,7 +389,7 @@ public sealed class SearchWindowKeyboardTests
                 model.LoadLast();
             else
             {
-                var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+                var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
                 index.Results = Enumerable.Range(0, 2).Select(i => new SearchIndexResult(new SearchEntry
                 {
                     OnlyKey = $"result-{i}", DisplayName = $"Result {i}",
@@ -447,7 +441,7 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync(async (window, model, _) =>
         {
-            var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             index.Results = new[] { FileType.URL, FileType.Word文档, FileType.Word文档 }.Select((type, i) =>
                 new SearchIndexResult(new SearchEntry { OnlyKey = $"result-{i}", DisplayName = $"Result {i}", FileType = type }, 1, null)).ToArray();
             model.Search = "query";
@@ -888,7 +882,7 @@ public sealed class SearchWindowKeyboardTests
                 ];
                 // OCR is suggested by name; the three plugin actions are suggested by the image input.
                 model.ProcessInputData("kitopia/ocr", InputDataAnalyzeTimeFlags.InputChanged);
-                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
                 var actions = model.Items.Where(item => item.ActionId is not null).ToArray();
                 CollectionAssert.AreEquivalent(new[] { "kitopia/ocr", "kitopiaex/image-pin",
                     "kitopiaex/save-captured-image", "kitopiaex/image-compression" },
@@ -1108,7 +1102,7 @@ public sealed class SearchWindowKeyboardTests
         var clipboard = new SearchClipboard { Image = image };
         await RunAsync(async (window, model, _) =>
         {
-            var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+            var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
             global::KitopiaEx.ImagePin.ImagePin? pin = null;
             using var opened = Window.WindowOpenedEvent.AddClassHandler<Window>((sender, _) =>
             {
@@ -1131,13 +1125,16 @@ public sealed class SearchWindowKeyboardTests
                 Assert.IsEmpty(model.InputDatas);
                 Assert.AreSame(pasted, context.GetValue<IReadOnlyList<InputData>>("inputs")!.Single(),
                     "The queued context must retain the input owner, not only its borrowed Mat.");
-                Assert.IsFalse(((Mat)pasted.Data).IsDisposed,
+                var pastedImage = pasted.Data as Mat;
+                Assert.IsNotNull(pastedImage);
+                Assert.IsFalse(pastedImage.IsDisposed,
                     "Removing an input must not dispose an image still owned by an executing context.");
                 Dispatcher.UIThread.RunJobs();
                 await execution;
                 Assert.IsNotNull(pin);
                 pasted.Dispose();
-                Assert.IsTrue(((Mat)pasted.Data).IsDisposed);
+                Assert.AreSame(pastedImage, pasted.Data);
+                Assert.IsTrue(pastedImage.IsDisposed);
                 Assert.AreEqual(80 / pin.DesktopScaling, pin.Width);
                 Assert.AreEqual(40 / pin.DesktopScaling, pin.Height);
                 Assert.AreEqual(new PixelSize(80, 40), ((Bitmap)pin.FindControl<Image>("Image")!.Source!).PixelSize);
@@ -1193,7 +1190,7 @@ public sealed class SearchWindowKeyboardTests
                 Assert.AreEqual(FileType.文件, rows[0].FileType);
                 Assert.AreEqual(Lang.Format("lang.kitopia.messages.open_file_value", name), rows[0].ItemDisplayName);
             }
-            var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+            var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
             foreach (var row in rows)
             {
                 Assert.AreEqual("kitopia/search/path", row.ActionId);
@@ -1228,7 +1225,9 @@ public sealed class SearchWindowKeyboardTests
         try
         {
             ServiceManager.Services = services;
-            var tool = new SearchItemTool();
+            var tool = new SearchItemTool(shell, DispatchProxy.Create<IIndexService, SearchServicesProxy>(),
+                DispatchProxy.Create<IIndexMaintenanceService, SearchServicesProxy>(), new ActionRegistry(services),
+                new SearchClipboard(), DispatchProxy.Create<PluginCore.Notifications.INotificationService, SearchServicesProxy>());
             var root = Path.GetPathRoot(Path.GetTempPath())!;
             foreach (var path in new[] { root, Path.Combine(root, "one", "two").Replace('\\', '/') })
             {
@@ -1303,7 +1302,7 @@ public sealed class SearchWindowKeyboardTests
             await RunAsync(async (window, model, _) =>
             {
                 PluginOverall.SearchWindowInputDataAnalyzers["Kitopia"] = [];
-                var iconService = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IAppToolService>();
+                var iconService = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IAppToolService>();
                 iconService.CreateFileIcon = _ => new WriteableBitmap(new PixelSize(16, 16), new Vector(96, 96),
                     PixelFormat.Bgra8888, AlphaFormat.Premul);
                 var input = window.FindControl<TextBox>("tx")!;
@@ -1482,7 +1481,7 @@ public sealed class SearchWindowKeyboardTests
         await RunAsync(async (window, model, services) =>
         {
             var config = ConfigManger.Config!;
-            var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             var paths = new[] { @"C:\Apps\Pinned.exe", @"C:\Documents\Recent.pdf", @"C:\Documents\Older.docx" };
             index.Results = paths.Select((path, i) => new SearchIndexResult(new SearchEntry
             {
@@ -1541,7 +1540,7 @@ public sealed class SearchWindowKeyboardTests
         await RunAsync(async (window, model, _) =>
         {
             var config = ConfigManger.Config!;
-            var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             const string path = @"C:\Documents\History.pdf";
             index.Results = [new SearchIndexResult(new SearchEntry
             {
@@ -1577,14 +1576,9 @@ public sealed class SearchWindowKeyboardTests
                 Assert.IsFalse(shortcuts.IsEffectivelyVisible);
             }
 
-            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            model.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(model.IsSemanticSearching) && !model.IsSemanticSearching)
-                    completed.TrySetResult();
-            };
             model.Search = "history";
-            await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(0, index.SemanticSearchCount);
             Dispatcher.UIThread.RunJobs();
             Assert.IsFalse(model.Items.Contains(mini), "Nonmatching Mini suggestions must not bypass search ranking.");
             Assert.IsEmpty(model.PinnedItems);
@@ -1634,7 +1628,7 @@ public sealed class SearchWindowKeyboardTests
                 Application.Current!.RequestedThemeVariant = theme;
                 window.RequestedThemeVariant = theme;
                 var config = ConfigManger.Config!;
-                var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+                var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
                 config.maxHistory = 30;
                 index.Results = Enumerable.Range(0, 30).Select(i => new SearchIndexResult(new SearchEntry
                 {
@@ -1684,7 +1678,10 @@ public sealed class SearchWindowKeyboardTests
                     Dispatcher.UIThread.RunJobs();
                     var title = first.GetVisualDescendants().OfType<TextBlock>()
                         .Single(label => label.Classes.Contains("search-item-title"));
-                    var action = ServiceManager.Services.GetRequiredService<IActionRegistry>().Find(model.Items[0].ActionId!)!;
+                    var actionId = model.Items[0].ActionId;
+                    Assert.IsNotNull(actionId);
+                    var action = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>().Find(actionId);
+                    Assert.IsNotNull(action);
                     Assert.AreEqual(Lang.Get(action.Definition.Name),
                         string.Concat(title.Inlines!.OfType<Run>().Select(run => run.Text)));
                     AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -1716,7 +1713,7 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync(async (window, model, _) =>
         {
-            var index = (SearchServicesProxy)ServiceManager.Services!.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             index.Results =
             [
                 new SearchIndexResult(new SearchEntry { DisplayName = "AlphaTool", OnlyKey = "C:/alpha.exe", FileType = FileType.应用程序 }, 10, [true, false, false, false, false, true, false, false, false])
@@ -1762,7 +1759,7 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync((window, model, _) =>
         {
-            var index = (SearchServicesProxy)ServiceManager.Services!.GetRequiredService<IIndexService>();
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
             index.Results =
             [
                 new SearchIndexResult(new SearchEntry { DisplayName = "PinnedOne", OnlyKey = "C:/pinned1.exe", FileType = FileType.应用程序 }, 0, null),
@@ -1800,14 +1797,15 @@ public sealed class SearchWindowKeyboardTests
         await RunAsync(async (window, model, _) =>
         {
             var previousPluginServices = PluginCore.Kitopia.ServiceProvider;
-            PluginCore.Kitopia.ServiceProvider = ServiceManager.Services;
+            var services = ServiceManager.RequiredServices;
+            PluginCore.Kitopia.ServiceProvider = services;
             try
             {
-                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var registry = services.GetRequiredService<IActionRegistry>();
                 registry.Register(new WindowSwitcherAction());
                 Assert.IsTrue(registry.GetActions(ActionSurface.Search).Any(action => action.Definition.Id == "kitopiaex/window-switcher"));
                 Assert.IsTrue(IndexService.MatchesPinyinText("Editor - first", "editor"));
-                var windowTool = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IWindowTool>();
+                var windowTool = (SearchServicesProxy)services.GetRequiredService<IWindowTool>();
                 windowTool.Windows =
                 [
                     new WindowInfo { Title = "Editor - first", Hwnd = (nint)11, ModuleFileName = "editor.exe" },
@@ -1819,7 +1817,7 @@ public sealed class SearchWindowKeyboardTests
                 using var icon = new WriteableBitmap(new PixelSize(16, 16), new Vector(96, 96),
                     PixelFormat.Bgra8888, AlphaFormat.Premul);
                 windowTool.WindowIcon = icon;
-                var index = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IIndexService>();
+                var index = (SearchServicesProxy)services.GetRequiredService<IIndexService>();
                 index.Results = [new SearchIndexResult(new SearchEntry
                 {
                     OnlyKey = "C:/history.exe", DisplayName = "History app", FileType = FileType.应用程序
@@ -1866,11 +1864,12 @@ public sealed class SearchWindowKeyboardTests
                     "Window rows must show the localized window subtitle.");
 
                 var selected = windows[0];
-                new Kitopia.Desktop.Features.Search.Services.SearchItemTool().OpenFile(selected);
+                var tools = ActivatorUtilities.CreateInstance<SearchItemTool>(services);
+                tools.OpenFile(selected);
                 Assert.AreEqual(selected.ActionValues!["sourceWindow"], windowTool.ActivatedWindow);
                 // Presentation type must never override the action's execution binding.
                 selected.FileType = FileType.应用程序;
-                new Kitopia.Desktop.Features.Search.Services.SearchItemTool().OpenFile(selected);
+                tools.OpenFile(selected);
                 Assert.AreEqual(selected.ActionValues["sourceWindow"], windowTool.ActivatedWindow);
                 CollectionAssert.AreEqual(new[] { "C:/history.exe" }, ConfigManger.Config.lastOpens.Keys.ToArray());
 
@@ -1929,7 +1928,7 @@ public sealed class SearchWindowKeyboardTests
             Lang.Current.UseLanguage("zh-CN");
             try
             {
-                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
                 using var registration = registry.Register(KitopiaActions.Create()
                     .Single(action => action.Definition.Id == "kitopia/window-topmost"));
 
@@ -1973,12 +1972,13 @@ public sealed class SearchWindowKeyboardTests
             Lang.Current.UseLanguage("zh-CN");
             try
             {
-                var index = (SearchServicesProxy)ServiceManager.Services!.GetRequiredService<IIndexService>();
+                var services = ServiceManager.RequiredServices;
+                var index = (SearchServicesProxy)services.GetRequiredService<IIndexService>();
                 index.CreateTransientCharMatches = (entry, query) =>
                     entry.OnlyKey == "kitopia/settings" && query == "sz"
                         ? [true, true, false, false, false]
                         : null;
-                var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var registry = services.GetRequiredService<IActionRegistry>();
                 using var registration = registry.Register(KitopiaActions.Create()
                     .Single(action => action.Definition.Id == "kitopia/settings"));
 
@@ -2186,16 +2186,16 @@ public sealed class SearchWindowKeyboardTests
     {
         await RunAsync((window, _, itemTool) =>
         {
+            var services = ServiceManager.RequiredServices;
             using var toggleServices = new ServiceCollection()
                 .AddSingleton(window)
-                .AddSingleton(ServiceManager.Services!.GetRequiredService<IWindowTool>())
-                .AddSingleton(ServiceManager.Services!.GetRequiredService<IAppToolService>())
-                .AddSingleton(ServiceManager.Services!.GetRequiredService<IIndexService>())
-                .AddSingleton(ServiceManager.Services!.GetRequiredService<ISearchItemTool>())
+                .AddSingleton(services.GetRequiredService<IWindowTool>())
+                .AddSingleton(services.GetRequiredService<IAppToolService>())
+                .AddSingleton(services.GetRequiredService<IIndexService>())
+                .AddSingleton(services.GetRequiredService<ISearchItemTool>())
                 .AddSingleton(DispatchProxy.Create<IIndexMaintenanceService, SearchServicesProxy>())
                 .BuildServiceProvider();
-            ServiceManager.Services = toggleServices;
-            var service = new SearchWindowService();
+            var service = new SearchWindowService(toggleServices);
 
             window.Hide();
             Dispatcher.UIThread.RunJobs();
@@ -2245,10 +2245,16 @@ public sealed class SearchWindowKeyboardTests
             var collection = new ServiceCollection();
             if (registerBuiltIns) collection.AddDesktopPluginHost();
             else collection.AddSingleton<IActionRegistry, ActionRegistry>();
+            if (registerImageActions)
+                collection.AddSingleton(DispatchProxy.Create<IScreenCaptureManager, SearchServicesProxy>())
+                    .AddSingleton(DispatchProxy.Create<IScreenCaptureWindow, SearchServicesProxy>());
             using var services = collection
                 .AddSingleton(DispatchProxy.Create<IWindowTool, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IIndexService, SearchServicesProxy>())
+                .AddSingleton(DispatchProxy.Create<IIndexMaintenanceService, SearchServicesProxy>())
+                .AddSingleton(DispatchProxy.Create<IDesktopShell, SearchServicesProxy>())
+                .AddSingleton(DispatchProxy.Create<PluginCore.Notifications.INotificationService, SearchServicesProxy>())
                 .AddSingleton<IClipboardService>(clipboard ?? new SearchClipboard())
                 .AddSingleton(itemTool).BuildServiceProvider();
             ServiceManager.Services = services;
@@ -2262,7 +2268,10 @@ public sealed class SearchWindowKeyboardTests
                 if (!registerBuiltIns)
                     registry.Register(KitopiaActions.Create().Single(action => action.Definition.Id == "kitopia/ocr"));
             }
-            var model = new SearchWindowViewModel();
+            var model = new SearchWindowViewModel(services.GetRequiredService<IIndexService>(),
+                services.GetRequiredService<IIndexMaintenanceService>(),
+                itemTool,
+                clipboard: services.GetRequiredService<IClipboardService>(), actions: services.GetRequiredService<IActionRegistry>());
             var window = new SearchWindow { DataContext = model };
             window.Closing -= typeof(SearchWindow).GetMethod("Window_OnClosing", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .CreateDelegate<EventHandler<WindowClosingEventArgs>>(window);
@@ -2330,6 +2339,7 @@ public sealed class SearchWindowKeyboardTests
         public IReadOnlyList<WindowInfo> Windows { get; set; } = [];
         public Action? BeforeWindowEnumeration { get; set; }
         public int WindowEnumerationCount { get; private set; }
+        public int SemanticSearchCount { get; private set; }
         public bool WindowEnumerationOnUiThread { get; private set; }
         public Bitmap? WindowIcon { get; set; }
         public nint LastIconWindow { get; private set; }
@@ -2393,6 +2403,7 @@ public sealed class SearchWindowKeyboardTests
             }
             if (targetMethod.Name == nameof(IIndexService.SearchAsync))
             {
+                SemanticSearchCount++;
                 var pinyinResults = args?.Length >= 4 ? args[3] as IReadOnlyList<SearchIndexResult> : null;
                 return Task.FromResult(pinyinResults is { Count: > 0 } ? pinyinResults : Results);
             }

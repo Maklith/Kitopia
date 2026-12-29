@@ -11,8 +11,6 @@ using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Platform.Windows.Everything;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Indexing;
-using Microsoft.Extensions.DependencyInjection;
-using Pinyin.NET;
 using PluginCore;
 using PluginCore.Notifications;
 using Serilog;
@@ -24,13 +22,11 @@ using File = System.IO.File;
 
 namespace Kitopia.Desktop.Platform.Windows.AppTools;
 
-public static class AppIndexer
+public sealed class AppIndexer(INotificationService notifications) : IApplicationIndexer
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext(typeof(AppIndexer));
-    private static readonly List<string> ErrorLnkList = new();
-    public static PinyinProcessor PinyinProcessor => IndexService.SharedPinyinProcessor;
 
-    internal static void AutoStartEverything(IIndexService index, Action action)
+    internal static void AutoStartEverything(IIndexService index, IDesktopShell shell, INotificationService notifications)
     {
         if (ConfigManger.Config.autoStartEverything)
         {
@@ -45,17 +41,13 @@ public static class AppIndexer
 
             if (index.TryGetValue(ConfigManger.Config.everythingOnlyKey, out var entry))
             {
-                var isRun = ServiceManager.Services.GetService<IEverythingAvailabilityService>()!
-                    .IsAvailable();
-
-
-                if (!isRun)
+                if (!EverythingClient.IsAvailable())
                 {
                     var 程序名称 = "noUAC.Everything";
                     if (!File.Exists(
                             $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk"))
                     {
-                        _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+                        _ = notifications.NotifyAsync(new NotificationMessage
                         {
                             Title = Lang.Get("lang.kitopia.kitopia_notice"),
                             Body = $"Kitopia即将使用任务计划来创建绕过UAC启动Everything的快捷方式\n需要确认UAC权限\n按下取消则关闭自动启动功能\n路径:{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk",
@@ -77,7 +69,7 @@ public static class AppIndexer
                                             $"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <Triggers />\n  <Principals>\n    <Principal id=\"Author\">\n      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>HighestAvailable</RunLevel>\n    </Principal>\n  </Principals>\n  <Settings>\n    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>false</AllowHardTerminate>\n    <StartWhenAvailable>false</StartWhenAvailable>\n    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n    <IdleSettings>\n      <StopOnIdleEnd>false</StopOnIdleEnd>\n      <RestartOnIdle>false</RestartOnIdle>\n    </IdleSettings>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <Hidden>false</Hidden>\n    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n    <WakeToRun>false</WakeToRun>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n    <Priority>7</Priority>\n  </Settings>\n  <Actions Context=\"Author\">\n    <Exec>{Environment.NewLine}      <Command>\"{entry.OnlyKey}\"</Command>{Environment.NewLine}      <Arguments>-startup</Arguments>{Environment.NewLine}    </Exec>\n  </Actions>\n</Task>";
                                         File.WriteAllText(tempFileName, xmlText, Encoding.Unicode);
 
-                                        ServiceManager.Services.GetService<IDesktopShell>()!.RunAsAdmin("schtasks.exe",
+                                        shell.RunAsAdmin("schtasks.exe",
                                             $"/create /tn \"{程序名称}\" /xml \"{tempFileName}\"");
                                         var shellLink = ShellLink.Create(
                                             $"{AppDomain.CurrentDomain.BaseDirectory}noUAC\\{程序名称}.lnk",
@@ -87,9 +79,8 @@ public static class AppIndexer
                                         Thread.Sleep(200);
                                         File.Delete(tempFileName);
                                         Logger.Debug("创建Everything的noUAC任务计划完成");
-                                        ServiceManager.Services.GetService<IDesktopShell>()!.Open(
+                                        shell.Open(
                                             $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk");
-                                        action.Invoke();
                                     }
                                 },
                                 new NotificationAction
@@ -108,7 +99,7 @@ public static class AppIndexer
                     else
 
                     {
-                        ServiceManager.Services.GetService<IDesktopShell>()!.Open(
+                        shell.Open(
                             $"{AppDomain.CurrentDomain.BaseDirectory}noUAC{Path.DirectorySeparatorChar}{程序名称}.lnk");
                     }
                 }
@@ -116,7 +107,7 @@ public static class AppIndexer
         }
     }
 
-    internal static void CleanupInvalidItems(IIndexService index)
+    public void Refresh(IIndexService index)
     {
         index.RemoveWhere((key, entry) =>
         {
@@ -129,11 +120,9 @@ public static class AppIndexer
                 _ => false
             };
         });
-    }
 
-    internal static void IndexAllApps(IIndexService index,
-        bool logging = false, bool useEverythingForIndexing = false)
-    {
+        // Notification callbacks may outlive a refresh; only act on the paths shown in this prompt.
+        var invalidShortcuts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Logger.Debug("索引全部软件及收藏项目");
 
 
@@ -142,49 +131,22 @@ public static class AppIndexer
         ControlPanelTools.GetAll(index);
 
 
-        foreach (var enumerateFile in Directory.EnumerateFiles(@"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
-                     "*", SearchOption.AllDirectories))
+        foreach (var folder in new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs })
         {
-            switch (enumerateFile.Split(".")
-                        .Last())
-            {
-                case "lnk":
-                case "url":
-                case "appref-ms":
-                    break;
-                default:
-                    continue;
-            }
-
-            IndexItem(index, enumerateFile, logging: logging);
+            var root = Environment.GetFolderPath(folder);
+            if (string.IsNullOrEmpty(root)) continue;
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                if (Path.GetExtension(file).ToLowerInvariant() is ".lnk" or ".url" or ".appref-ms")
+                    IndexItem(index, file, invalidShortcuts);
         }
 
-        var folderPath = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        foreach (var enumerateFile in
-                 Directory.EnumerateFiles(folderPath
-                     , "*", SearchOption.AllDirectories))
-        {
-            switch (enumerateFile.Split(".")
-                        .Last())
-            {
-                case "lnk":
-                case "url":
-                case "appref-ms":
-                    break;
-                default:
-                    continue;
-            }
-
-            IndexItem(index, enumerateFile, logging: logging);
-        }
-
-        if (ErrorLnkList.Any())
+        if (invalidShortcuts.Count != 0)
         {
             var c = new StringBuilder("检测到多个无效的快捷方式\n需要Kitopia帮你清理吗?(该功能每个错误快捷方式只提示一次)\n以下为无效的快捷方式列表:\n");
-            foreach (var s in ErrorLnkList) c.AppendLine(s);
+            foreach (var s in invalidShortcuts) c.AppendLine(s);
 
             Logger.Debug(c.ToString());
-            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+            _ = notifications.NotifyAsync(new NotificationMessage
             {
                 Title = Lang.Get("lang.kitopia.kitopia_suggestion"),
                 Body = c.ToString(),
@@ -198,7 +160,7 @@ public static class AppIndexer
                         IsPrimary = true,
                         Callback = () =>
                         {
-                            foreach (var s in ErrorLnkList)
+                            foreach (var s in invalidShortcuts)
                             {
                                 Logger.Debug($"删除无效快捷方式:{s}");
                                 try
@@ -212,8 +174,6 @@ public static class AppIndexer
                                     ConfigManger.Save();
                                 }
                             }
-
-                            ErrorLnkList.Clear();
                         }
                     },
                     new NotificationAction
@@ -221,7 +181,7 @@ public static class AppIndexer
                         Label = Lang.Get("lang.kitopia.cancel"),
                         Callback = () =>
                         {
-                            foreach (var s in ErrorLnkList)
+                            foreach (var s in invalidShortcuts)
                             {
                                 Logger.Debug($"添加无效快捷方式记录:{s}");
                                 ConfigManger.Config.errorLnk.Add(s);
@@ -229,7 +189,6 @@ public static class AppIndexer
                             }
 
                             Logger.Debug("取消删除无效快捷方式");
-                            ErrorLnkList.Clear();
                         }
                     }
                 ]
@@ -237,8 +196,7 @@ public static class AppIndexer
         }
     }
 
-    internal static void IndexItem(ISearchEntryIndex index, string file,
-        bool star = false, bool logging = false)
+    private static void IndexItem(ISearchEntryIndex index, string file, HashSet<string> invalidShortcuts)
     {
 
         try
@@ -304,8 +262,7 @@ public static class AppIndexer
                         else
                         {
                             Logger.Debug($"无效索引:\n{file}\n目标位置:{fullName}");
-                            if (!ErrorLnkList.Contains(file) && !ConfigManger.Config.errorLnk.Contains(file))
-                                ErrorLnkList.Add(file);
+                            if (!ConfigManger.Config.errorLnk.Contains(file)) invalidShortcuts.Add(file);
 
                             return;
                         }

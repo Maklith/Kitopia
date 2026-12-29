@@ -1,7 +1,7 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 
-             xmlns:u-semi="https://irihi.tech/ursa/themes/semi"
+             xmlns:u-semi="clr-namespace:Ursa.Themes.Semi;assembly=Ursa.Themes.Semi"
              xmlns:semi="https://irihi.tech/semi"
              xmlns:main="clr-namespace:Kitopia.Desktop.Features.ViewModel.Main;assembly=Kitopia.Desktop.Features"
              xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
@@ -38,7 +38,7 @@
     <Application.Styles>
 
         <semi:SemiTheme Locale="zh-CN" />
-        <u-semi:SemiTheme Locale="zh-CN" />
+        <u-semi:UrsaSemiTheme Locale="zh-CN" />
         <StyleInclude Source="avares://Semi.Avalonia.ColorPicker/Index.axaml" />
         <StyleInclude Source="avares://Semi.Avalonia.DataGrid/Index.axaml" />
         <StyleInclude Source="Styles/Styles.axaml" />

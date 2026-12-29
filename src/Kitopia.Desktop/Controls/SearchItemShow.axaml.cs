@@ -3,9 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
-using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Indexing;
-using Kitopia.Desktop.Windows;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 
@@ -13,22 +12,22 @@ namespace Kitopia.Desktop.Controls;
 
 public class SearchItemShow : Button
 {
-    public static readonly StyledProperty<SearchViewItem> SearchViewItemProperty =
-        AvaloniaProperty.Register<SearchItemShow, SearchViewItem>(nameof(SearchViewItem));
+    public static readonly StyledProperty<SearchViewItem?> SearchViewItemProperty =
+        AvaloniaProperty.Register<SearchItemShow, SearchViewItem?>(nameof(SearchViewItem));
 
-    public static readonly AvaloniaProperty IsSelectedProperty =
+    public static readonly StyledProperty<bool> IsSelectedProperty =
         AvaloniaProperty.Register<SearchItemShow, bool>(nameof(IsSelected));
 
 
-    public static readonly StyledProperty<string> OnlyKeyProperty =
-        AvaloniaProperty.Register<SearchItemShow, string>(nameof(OnlyKey), "");
+    public static readonly StyledProperty<string?> OnlyKeyProperty =
+        AvaloniaProperty.Register<SearchItemShow, string?>(nameof(OnlyKey), "");
 
 
     [Bindable(true)]
     [Category("SearchViewItem")]
-    public SearchViewItem SearchViewItem
+    public SearchViewItem? SearchViewItem
     {
-        get => (SearchViewItem)GetValue(SearchViewItemProperty);
+        get => GetValue(SearchViewItemProperty);
         set => SetValue(SearchViewItemProperty, value);
     }
 
@@ -36,22 +35,21 @@ public class SearchItemShow : Button
     [Category("IsSelected")]
     public bool IsSelected
     {
-        get => (bool)GetValue(IsSelectedProperty);
+        get => GetValue(IsSelectedProperty);
         set => SetValue(IsSelectedProperty, value);
     }
 
     [Bindable(true)]
     [Category("OnlyKey")]
-    public string OnlyKey
+    public string? OnlyKey
     {
-        get => (string)GetValue(OnlyKeyProperty);
+        get => GetValue(OnlyKeyProperty);
         set => SetValue(OnlyKeyProperty, value);
     }
 
     public SearchItemShow()
     {
-       
-        Command = new RelayCommand(ChosseCommand);
+        Command = new RelayCommand(Choose);
     }
 
     static SearchItemShow()
@@ -59,27 +57,19 @@ public class SearchItemShow : Button
         OnlyKeyProperty.Changed.AddClassHandler<SearchItemShow>(OnOnlyKeyChanged);
     }
 
-    private void ChosseCommand()
+    private void Choose()
     {
-        ServiceManager.Services.GetService<SearchWindowViewModel>()!.SetSelectMode(true,
-            item => { Dispatcher.UIThread.Post(() => { OnlyKey = item.OnlyKey; }); });
-        ServiceManager.Services.GetService<SearchWindow>()!.Show();
-
-        var windowToolServiceWindow = ServiceManager.Services.GetService<IWindowTool>();
-        windowToolServiceWindow.SetForegroundWindow(
-            ServiceManager.Services.GetService<SearchWindow>()!.TryGetPlatformHandle()
-                .Handle);
-        ServiceManager.Services.GetService<SearchWindow>()!.tx.Focus();
+        ServiceManager.RequiredServices.GetRequiredService<ISearchItemChooseService>().Choose(item =>
+        {
+            if (item is not null)
+                Dispatcher.UIThread.Post(() => OnlyKey = item.OnlyKey);
+        });
     }
-    
+
     private static void OnOnlyKeyChanged(SearchItemShow searchItemShow, AvaloniaPropertyChangedEventArgs e)
     {
-        var value = (string)e.NewValue;
-        if (value is null) return;
-
-        var index = ServiceManager.Services.GetRequiredService<IIndexService>();
-        if (index.TryGetValue(value,
-                out var searchEntry))
+        if (e.NewValue is string value &&
+            ServiceManager.RequiredServices.GetRequiredService<IIndexService>().TryGetValue(value, out var searchEntry))
         {
             searchItemShow.SearchViewItem = searchEntry.ToSearchViewItem();
             searchItemShow.IsSelected = true;

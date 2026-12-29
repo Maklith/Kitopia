@@ -20,68 +20,91 @@ public sealed class KitopiaForegroundService : Service
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
-        CreateChannel();
-        var notification = BuildNotification("Kitopia 正在运行", "设备发现和消息接收中");
+        try
+        {
+            var notification = BuildNotification();
+            if (notification is null)
+            {
+                StopSelf();
+                BackgroundServiceUnavailable("Could not create the foreground service notification.");
+                return StartCommandResult.NotSticky;
+            }
 
-        if (OperatingSystem.IsAndroidVersionAtLeast(29))
-        {
-            StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
+            if (OperatingSystem.IsAndroidVersionAtLeast(29))
+            {
+                StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
+            }
+            else
+            {
+                StartForeground(NotificationId, notification);
+            }
         }
-        else
+        catch (Exception error) when (error is Java.Lang.IllegalStateException or Java.Lang.SecurityException)
         {
-            StartForeground(NotificationId, notification);
+            StopSelf();
+            BackgroundServiceUnavailable(error.Message);
+            return StartCommandResult.NotSticky;
         }
 
         _ = EnsureCommunicationHostStartedAsync();
         return StartCommandResult.Sticky;
     }
 
+    public override void OnTimeout(int startId, ForegroundService fgsType)
+    {
+        // Android 15 allows only a few seconds to stop. Do not wait for BLE or socket teardown.
+        StopSelf();
+        BackgroundServiceUnavailable($"Foreground service timed out (startId={startId}, type={fgsType}).");
+    }
+
+    internal static void BackgroundServiceUnavailable(string reason)
+    {
+        DeviceCommunicationDiagnostics.Warning(LogCategory, reason);
+        if (Avalonia.Application.Current is App app)
+            _ = StopBackgroundHostAsync(app);
+    }
+
+    private static async Task StopBackgroundHostAsync(App app)
+    {
+        try
+        {
+            await app.StopBackgroundCommunicationAsync();
+        }
+        catch (Exception error)
+        {
+            DeviceCommunicationDiagnostics.Error(LogCategory, "Failed to stop background communication.", error);
+        }
+    }
+
     public override void OnDestroy()
     {
-        StopForeground(StopForegroundFlags.Remove);
+        if (OperatingSystem.IsAndroidVersionAtLeast(24))
+            StopForeground(StopForegroundFlags.Remove);
+        else
+            StopForeground(true);
         base.OnDestroy();
     }
 
-    private void CreateChannel()
+    private Notification? BuildNotification()
     {
-        if (Build.VERSION.SdkInt < BuildVersionCodes.O) return;
-
-        var channel = new NotificationChannel(ChannelId, ChannelName, NotificationImportance.Low)
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
         {
-            Description = "保持 Kitopia 在后台运行",
-            LockscreenVisibility = NotificationVisibility.Public
-        };
+            if (GetSystemService(NotificationService) is not NotificationManager notificationManager)
+                return null;
 
-        var notificationManager = GetSystemService(NotificationService) as NotificationManager;
-        notificationManager?.CreateNotificationChannel(channel);
-    }
-
-    private Notification BuildNotification(string title, string text)
-    {
-        PendingIntent? pendingIntent = null;
-        var intent = PackageManager?.GetLaunchIntentForPackage(PackageName ?? string.Empty);
-        if (intent is not null)
-        {
-            pendingIntent = PendingIntent.GetActivity(
-                this,
-                0,
-                intent,
-                PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+            var channel = new NotificationChannel(ChannelId, ChannelName, NotificationImportance.Low)
+            {
+                Description = "保持 Kitopia 在后台运行",
+                LockscreenVisibility = NotificationVisibility.Public
+            };
+            notificationManager.CreateNotificationChannel(channel);
         }
 
-        var builder = new NotificationCompat.Builder(this, ChannelId);
-        builder.SetContentTitle(title);
-        builder.SetContentText(text);
-        builder.SetSmallIcon(Android.Resource.Drawable.IcDialogInfo);
+        var builder = AndroidNativeNotifier.CreateNotificationBuilder(
+            this, ChannelId, "Kitopia 正在运行", "设备发现和消息接收中");
         builder.SetOngoing(true);
         builder.SetPriority(NotificationCompat.PriorityLow);
-
-        if (pendingIntent is not null)
-        {
-            builder.SetContentIntent(pendingIntent);
-        }
-
-        return builder.Build()!;
+        return builder.Build();
     }
 
     private static async Task EnsureCommunicationHostStartedAsync()

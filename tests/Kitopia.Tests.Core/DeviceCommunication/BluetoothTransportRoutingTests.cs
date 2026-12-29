@@ -3,14 +3,44 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using Kitopia.Feature.DeviceCommunication;
+using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Protocol;
 using Kitopia.Feature.DeviceCommunication.Transport;
+using Kitopia.Mobile.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KitopiaTest.DeviceCommunication;
 
 [TestClass]
 public sealed class BluetoothTransportRoutingTests
 {
+    [TestMethod]
+    public async Task MobileTransport_StaleUiMirror_UsesLiveDiscoveryForRouting()
+    {
+        var services = new ServiceCollection();
+        services.AddMobileCommunicationRuntime();
+        using var discovery = BluetoothDiscoveryTests.CreateDiscovery();
+        var peer = BluetoothDiscoveryTests.CreateAnnouncement();
+        Assert.IsTrue(discovery.UpsertBluetoothDevice(peer));
+        var bluetooth = new Bluetooth();
+        var listener = new Listener();
+        services.AddSingleton(discovery);
+        services.AddSingleton<IBluetoothTextChatService>(bluetooth);
+        services.AddSingleton<ILocalDataListener>(listener);
+        using var provider = services.BuildServiceProvider();
+        Assert.AreSame(discovery, provider.GetRequiredService<IDeviceDiscoveryService>());
+        var mirror = provider.GetRequiredService<UiThreadDeviceDiscoveryService>().Devices.Single();
+        mirror.Ipv4Address = IPAddress.Loopback;
+        mirror.TcpPort = 53317;
+        mirror.HasBluetooth = false;
+
+        var transport = provider.GetRequiredService<DeviceTransportService>();
+        await transport.SendTextChatAsync(peer.PublicKey, new DataEnvelope(), "text");
+        Assert.AreEqual(1, bluetooth.SendCount);
+        Assert.AreEqual(0, listener.SendCount);
+        Assert.ThrowsExactly<InvalidOperationException>(() => transport.SendAsync(peer.PublicKey, new DataEnvelope()));
+    }
+
     [TestMethod]
     public async Task SendTextChatAsync_BluetoothOnlyPeer_UsesBluetoothButPayloadSendDoesNot()
     {

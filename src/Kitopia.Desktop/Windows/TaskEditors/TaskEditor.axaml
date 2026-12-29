@@ -95,7 +95,7 @@
             <TabControl Classes="kitopia-segmented-tabs" SelectedIndex="0">
                 <TabItem Header="{DynamicResource lang.kitopia.settings}">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled" Padding="16">
-                        <StackPanel Spacing="16" IsEnabled="{Binding !IsPreview}">
+                        <StackPanel Spacing="16" IsEnabled="{Binding CanEdit}">
                             <TextBlock Classes="section-title" Text="{DynamicResource lang.kitopia.scenario_information}" />
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                                 <Button Grid.Column="0"
@@ -124,7 +124,7 @@
                                                FontSize="12"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource SemiColorText1}" />
-                                    <TextBox Classes="field" Text="{Binding Scenario.Name}"
+                                    <TextBox Classes="field" Text="{Binding Graph.Name}"
                                              Height="34"
                                              CornerRadius="6"
                                              VerticalContentAlignment="Center" />
@@ -136,7 +136,7 @@
                                            FontSize="12"
                                            FontWeight="Medium"
                                            Foreground="{DynamicResource SemiColorText1}" />
-                                <TextBox Classes="field" Text="{Binding Scenario.Description}"
+                                <TextBox Classes="field" Text="{Binding Graph.Description}"
                                          TextWrapping="Wrap"
                                          AcceptsReturn="True"
                                          MinHeight="52" MaxHeight="128"
@@ -194,7 +194,7 @@
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource SemiColorText0}" />
                                     </StackPanel>
-                                    <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding Scenario.ExecutionManual, Mode=TwoWay}" />
+                                    <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding Graph.ExecutionManual, Mode=TwoWay}" />
                                 </Grid>
 
                                 <StackPanel Spacing="8">
@@ -210,7 +210,7 @@
                                     </StackPanel>
                                     <controls1:ListShow AddCommand="{Binding AddKeyCommand}"
                                                         DelCommand="{Binding DelKeyCommand}"
-                                                        ItemsSource="{Binding Scenario.Keys}"
+                                                        ItemsSource="{Binding Graph.Keys}"
                                                         WithAdd="True" />
                                 </StackPanel>
                             </StackPanel>
@@ -249,7 +249,7 @@
                                                           Click="AutoTriggerCheckBox_OnClick">
                                                     <CheckBox.IsChecked>
                                                         <MultiBinding Converter="{StaticResource AutoTriggersCtr}" Mode="OneWay">
-                                                            <Binding Path="$parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).Scenario" />
+                                                            <Binding Path="$parent[u:UrsaWindow].((taskEditor1:TaskEditorViewModel)DataContext).SelectedTriggers" />
                                                             <Binding Path="Key" />
                                                         </MultiBinding>
                                                     </CheckBox.IsChecked>
@@ -487,7 +487,7 @@
                                                       Width="110"
                                                       Height="34"
                                                       CornerRadius="6"
-                                                      Value="{Binding Scenario.TickIntervalSecond}" />
+                                                      Value="{Binding Graph.TickIntervalSecond}" />
                             </Grid>
 
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
@@ -518,7 +518,7 @@
 
                 <TabItem Header="{DynamicResource lang.kitopia.variables}">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled" Padding="16">
-                        <StackPanel Spacing="16" IsEnabled="{Binding !IsPreview}">
+                        <StackPanel Spacing="16" IsEnabled="{Binding CanEdit}">
                             <StackPanel Spacing="12">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                     <TextBlock Classes="section-title" Text="{DynamicResource lang.kitopia.editor.inputs}" />
@@ -538,11 +538,11 @@
                                     <TextBlock Classes="section-title" Text="{DynamicResource lang.kitopia.editor.stored}" />
                                     <Border Grid.Column="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center"
                                             Background="{DynamicResource KitopiaBadgeNeutralBackground}">
-                                        <TextBlock Text="{Binding Scenario.Values.Count}" FontSize="12" FontWeight="Medium"
+                                        <TextBlock Text="{Binding Graph.Values.Count}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
                                     </Border>
                                 </Grid>
-                                <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.Values}" ValueType="StoredValue" />
+                                <taskEditors:TaskEditorValueNodeShow Values="{Binding Graph.Values}" ValueType="StoredValue" />
                             </StackPanel>
                             <Border Height="1" Background="{DynamicResource SemiColorBorder}" />
                             <StackPanel Spacing="12">
@@ -551,11 +551,11 @@
                                                ToolTip.Tip="{DynamicResource lang.kitopia.temporary_variables_not_saved}" />
                                     <Border Grid.Column="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center"
                                             Background="{DynamicResource KitopiaBadgeNeutralBackground}">
-                                        <TextBlock Text="{Binding Scenario.TempValue.Count}" FontSize="12" FontWeight="Medium"
+                                        <TextBlock Text="{Binding Graph.TempValue.Count}" FontSize="12" FontWeight="Medium"
                                                    Foreground="{DynamicResource KitopiaBadgeNeutralForeground}" />
                                     </Border>
                                 </Grid>
-                                <taskEditors:TaskEditorValueNodeShow Values="{Binding Scenario.TempValue}" ValueType="TempValue" />
+                                <taskEditors:TaskEditorValueNodeShow Values="{Binding Graph.TempValue}" ValueType="TempValue" />
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
@@ -610,7 +610,7 @@
                             <TextBlock Theme="{DynamicResource KitopiaPageKickerText}"
                                        Text="{lang:Lang lang.kitopia.editor.connections, Value={Binding Graph.Connections.Count}}" />
                         </StackPanel>
-                        <TextBlock Classes="section-title" Text="{Binding Scenario.Name}" ToolTip.Tip="{Binding Scenario.Name}"
+                        <TextBlock Classes="section-title" Text="{Binding Graph.Name}" ToolTip.Tip="{Binding Graph.Name}"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsDebugging}">
@@ -625,7 +625,7 @@
                         <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Height="34"
                                 Content="{DynamicResource lang.kitopia.stop}" Command="{Binding StopCustomScenarioCommand}" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding CanEdit}">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding ShowRunControls}">
                         <Button x:Name="ArrangeNodesButton" Theme="{DynamicResource KitopiaStandardButton}" Height="34"
                                 ToolTip.Tip="{DynamicResource lang.kitopia.editor.arrange}"
                                 AutomationProperties.Name="{DynamicResource lang.kitopia.editor.arrange}" Click="ArrangeNodes_Click">

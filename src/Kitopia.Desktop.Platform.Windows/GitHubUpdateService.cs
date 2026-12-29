@@ -1,8 +1,7 @@
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Avalonia.Controls.Notifications;
-using Microsoft.Extensions.DependencyInjection;
+using PluginCore.Notifications;
 using NuGet.Versioning;
 using Serilog;
 using Kitopia.Desktop.Abstractions.Shell;
@@ -23,7 +22,8 @@ public sealed record ReleaseNotesOverride(
     string ReleaseNotes,
     DateTimeOffset UpdatedAt);
 
-public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager? manager = null)
+public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager? manager = null,
+    INotificationService? notifications = null)
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<GitHubUpdateService>();
     private readonly HttpClient _client = httpClient ?? PluginNetworkService.HttpClient;
@@ -61,7 +61,7 @@ public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager?
         catch (Exception ex)
         {
             Logger.Error(ex, "Error checking for updates");
-            _ = ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(Lang.Get("lang.kitopia.update"),
+            _ = notifications?.NotifyAsync(Lang.Get("lang.kitopia.update"),
                 Lang.Format("lang.kitopia.messages.update_check_failed_value", ex.Message), PluginCore.Notifications.NotificationSeverity.Error);
             return (false, null);
         }
@@ -151,11 +151,15 @@ public class GitHubUpdateService(HttpClient? httpClient = null, DownloadManager?
             // Keep the verified file open without write/delete sharing until ShellExecuteEx returns.
             await using var installer = await Manager.OpenVerifiedAsync(path, update, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            shell.Open(installer.Name, arguments);
+            shell.LaunchExecutable(installer.Name, arguments);
         }
         catch
         {
-            directory.Delete(true);
+            try { directory.Delete(true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Logger.Warning(error, "Failed to clean up the update directory {Directory}", directory.FullName);
+            }
             throw;
         }
     }

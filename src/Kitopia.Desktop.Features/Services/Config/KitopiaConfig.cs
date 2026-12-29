@@ -562,9 +562,9 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.quick_menu.edit", "lang.kitopia.quick_menu.edit_description", 0xF6AA, ConfigFieldType.按钮)]
     public void EditQuickMenu()
     {
-        if (ServiceManager.Services.GetService<IQuickMenuService>() is { } service)
+        if (ServiceManager.Services?.GetService<IQuickMenuService>() is { } service)
             service.EditLayout();
-        else if (ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>() is { } notifications)
+        else if (ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>() is { } notifications)
             _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.mouse_quick_menu"),
                 Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform"), PluginCore.Notifications.NotificationSeverity.Warning);
     }
@@ -592,7 +592,8 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.check_for_updates", "lang.kitopia.check_for_updates_now", 0xF191, ConfigFieldType.按钮, actionName: "检查更新")]
     public async Task CheckUpdate()
     {
-        await ServiceManager.Services.GetService<IApplicationService>()!.CheckUpdate(true);
+        if (ServiceManager.Services?.GetService<IApplicationService>() is { } application)
+            await application.CheckUpdate(true);
     }
 
     [ConfigField("lang.kitopia.view_release_notes", "lang.kitopia.view_release_notes_description", 0xF4C4, ConfigFieldType.按钮)]
@@ -675,7 +676,9 @@ public class KitopiaConfig : ConfigBase
         {
             Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    ServiceManager.Services.GetService<IScreenCaptureWindow>()!.CaptureScreen();
+                    var services = ServiceManager.Services;
+                    if (services?.GetService<IServiceProviderIsService>()?.IsService(typeof(IScreenCaptureManager)) == true)
+                        services.GetService<IScreenCaptureWindow>()?.CaptureScreen();
                 })
                 .GetTask()
                 .ContinueWith((e) =>
@@ -683,7 +686,7 @@ public class KitopiaConfig : ConfigBase
                     if (e.IsFaulted)
                     {
                         Logger.Error(e.Exception, "");
-                        var notifications = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>();
+                        var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
                         if (notifications is not null)
                         {
                             _ = notifications.NotifyAsync(Lang.Get("lang.kitopia.screenshot_failed"), e.Exception.Message + e.Exception.StackTrace,
@@ -694,36 +697,34 @@ public class KitopiaConfig : ConfigBase
         }));
         invokes.Add("mouseHotkeyAction", new Action<HotKeyModel>(e =>
         {
-            ServiceManager.Services.GetService<IMouseQuickWindowService>()!.Open();
+            ServiceManager.Services?.GetService<IMouseQuickWindowService>()?.Open();
         }));
         invokes.Add("quickMenuHotKeyAction", new Action<HotKeyModel>(trigger =>
         {
-            ServiceManager.Services.GetService<IQuickMenuService>()?.Toggle(trigger);
+            ServiceManager.Services?.GetService<IQuickMenuService>()?.Toggle(trigger);
         }));
         invokes.Add("selectionTranslationHotKeyAction", new Action<HotKeyModel>(e =>
         {
-            _ = ServiceManager.Services.GetService<ISelectionTranslationService>()?.TriggerManualAsync();
+            _ = ServiceManager.Services?.GetService<ISelectionTranslationService>()?.TriggerManualAsync();
         }));
         invokes.Add("selectionTranslationAutoHotKeyAction", new Action<HotKeyModel>(e =>
         {
-            _ = ServiceManager.Services.GetService<ISelectionTranslationService>()?.TriggerAutomaticAsync(e);
+            _ = ServiceManager.Services?.GetService<ISelectionTranslationService>()?.TriggerAutomaticAsync(e);
         }));
         invokes.Add("searchHotKeyAction", new Action<HotKeyModel>(e =>
         {
-            ServiceManager.Services.GetService<ISearchWindowService>()!.ShowOrHiddenSearchWindow();
+            ServiceManager.Services?.GetService<ISearchWindowService>()?.ShowOrHiddenSearchWindow();
         }));
         invokes.Add("explorerSearchHotKeyAction", new Action<HotKeyModel>(e =>
         {
-            ServiceManager.Services.GetRequiredService<ISearchWindowService>().ShowExplorerSearch(e);
+            ServiceManager.Services?.GetService<ISearchWindowService>()?.ShowExplorerSearch(e);
         }));
         invokes.Add("topMostWindowHotKeyAction", new Action<HotKeyModel>(e =>
         {
-            ServiceManager.Services.GetService<IWindowTool>()!.SelectAndSetWindowTopMost();
+            ServiceManager.Services?.GetService<IWindowTool>()?.SelectAndSetWindowTopMost();
         }));
         invokes.Add("截图方法列表",
             new Func<IEnumerable<string>>(() =>
-            {
-                return ServiceManager.Services.GetService<IScreenCaptureManager>()!.GetCaptureMethodName();
-            }));
+                ServiceManager.Services?.GetService<IScreenCaptureManager>()?.GetCaptureMethodName() ?? []));
     }
 }

@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
 using Avalonia;
+using PluginCore;
 
 #endregion
 
@@ -71,7 +72,28 @@ public class AssemblyLoadContextH : AssemblyLoadContext
 
     public Assembly Assembly => _assembly ??= LoadFromAssemblyPath(_pluginPath);
 
-    protected override Assembly Load(AssemblyName assemblyName)
+    internal static Type GetEntryType(Type[] exportedTypes, string name)
+    {
+        var entries = exportedTypes.Where(type => type.IsClass && !type.IsAbstract &&
+            typeof(IPlugin).IsAssignableFrom(type)).ToArray();
+        if (entries.Length != 1 || entries[0].ContainsGenericParameters)
+            throw new InvalidOperationException($"插件 {name} 必须且只能提供一个 IPlugin 实现。");
+        return entries[0];
+    }
+
+    internal static IServiceProvider CreateServiceProvider(Type entryType)
+    {
+        var factory = entryType.GetMethod(nameof(IPlugin.GetServiceProvider), BindingFlags.Public | BindingFlags.Static,
+            Type.EmptyTypes) ?? throw new InvalidOperationException($"插件 {entryType.FullName} 缺少 GetServiceProvider。");
+        return factory.Invoke(null, null) as IServiceProvider
+               ?? throw new InvalidOperationException($"插件 {entryType.FullName} 未提供服务容器。");
+    }
+
+    internal static IPlugin ResolveEntry(IServiceProvider services, Type entryType) =>
+        services.GetService(entryType) is IPlugin entry && entryType.IsInstanceOfType(entry) ? entry :
+            throw new InvalidOperationException($"插件入口 {entryType.FullName} 未注册到服务容器。");
+
+    protected override Assembly? Load(AssemblyName assemblyName)
     {
         var name = assemblyName.Name ?? string.Empty;
         // Types crossing the SDK boundary must use the host's assembly identity.

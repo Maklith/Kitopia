@@ -31,6 +31,7 @@ public sealed class PickerAndImageSaveTests
         var plugin = new PluginLocalInfo { PluginBaseInfo = new PluginBaseInfo { NameSign = "kitopiaex" } };
         var node = new ScenarioMethod(method, plugin, metadata, ScenarioMethodType.PluginMethod, services)
             .GenerateNode();
+        Assert.IsNotNull(node.ScenarioMethod, name);
         Assert.AreEqual(id, node.ScenarioMethod.MethodId);
         Assert.HasCount(3, node.Output);
         Assert.AreEqual(type, node.Output[1].InputObject.SerializeType);

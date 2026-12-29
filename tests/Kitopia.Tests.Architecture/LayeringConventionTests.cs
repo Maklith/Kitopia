@@ -39,6 +39,29 @@ public sealed class LayeringConventionTests
         @"^\s*#if[^\r\n]*(?:WINDOWS|LINUX|ANDROID|IOS|MACOS|TVOS|MACCATALYST)\b",
         RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
 
+    // Compatibility ceiling, not an allowance for new lookups. Lower it when migrating legacy consumers.
+    [TestMethod]
+    [DataRow("Kitopia.Desktop", 25, 63)]
+    [DataRow("Kitopia.Desktop.Features", 31, 119)]
+    [DataRow("Kitopia.Desktop.Platform.Windows", 3, 5)]
+    [DataRow("Kitopia.Desktop.Platform.Linux", 0, 0)]
+    public void Desktop_GlobalServiceLookupsDoNotGrow(string project, int maxFiles, int maxReferences)
+    {
+        var root = FindRepositoryRoot();
+        var lookup = new Regex(@"\bServiceManager\s*\.\s*(?:Required)?Services\b");
+        var consumers = EnumerateSources(Path.Combine(root, "src", project))
+            .Select(path => (Path: ToRepositoryPath(root, path), Count: lookup.Count(File.ReadAllText(path))))
+            .Where(file => file.Count > 0).ToArray();
+        var references = consumers.Sum(file => file.Count);
+        Assert.IsTrue(consumers.Length <= maxFiles && references <= maxReferences,
+            $"{project}: {consumers.Length} consumers, {references} references. Inject dependencies instead.\n" +
+            string.Join('\n', consumers.Select(file => $"{file.Path}: {file.Count}")));
+        AssertNoViolations(consumers.Where(file => file.Path.StartsWith("src/Kitopia.Desktop.Features/Indexing/", StringComparison.Ordinal)
+            || file.Path.StartsWith("src/Kitopia.Desktop.Features/Services/Account/", StringComparison.Ordinal)
+            || file.Path.StartsWith("src/Kitopia.Desktop/Startup/", StringComparison.Ordinal))
+            .Select(file => $"{file.Path} reintroduces a global service lookup").ToArray());
+    }
+
     [TestMethod]
     public void CrossPlatformFeature_IsUiAndPlatformNeutral()
     {

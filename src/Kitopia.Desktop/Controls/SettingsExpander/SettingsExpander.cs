@@ -29,14 +29,23 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
     {
         base.OnApplyTemplate(e);
 
+        if (_expander != null)
+        {
+            _expander.TemplateApplied -= ExpanderTemplateApplied;
+            _expander.Expanding -= ExpanderExpanding;
+        }
+
+        if (_expanderToggleButton != null)
+        {
+            _expanderToggleButton.Click -= ExpanderToggleButtonClick;
+            _expanderToggleButton = null;
+        }
+
         _expander = e.NameScope.Get<Expander>(s_tpExpander);
-        // The Expander's template hasn't been loaded yet, so defer until later when it has
-        // so we can load the ToggleButton within the template
-        _expander.Loaded += ExpanderLoaded;
+        _expander.TemplateApplied += ExpanderTemplateApplied;
         _expander.Expanding += ExpanderExpanding;
 
         _contentHost = e.NameScope.Get<SettingsExpanderItem>(s_tpContentHost);
-        _hasAppliedTemplate = true;
 
         SetIcons();
     }
@@ -80,7 +89,7 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         {
             if (((ILogical)this).IsAttachedToLogicalTree)
             {
-                var (oldValue, newValue) = change.GetOldAndNewValue<ICommand>();
+                var (oldValue, newValue) = change.GetOldAndNewValue<ICommand?>();
                 if (oldValue != null) oldValue.CanExecuteChanged -= CanExecuteChanged;
 
                 if (newValue != null) newValue.CanExecuteChanged += CanExecuteChanged;
@@ -106,7 +115,24 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         }
     }
 
-    private void ItemsCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+    protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToLogicalTree(e);
+        if (Command is { } command)
+        {
+            command.CanExecuteChanged += CanExecuteChanged;
+            CanExecuteChanged(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
+    {
+        if (Command is { } command)
+            command.CanExecuteChanged -= CanExecuteChanged;
+        base.OnDetachedFromLogicalTree(e);
+    }
+
+    private void ItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         // This fires for collection changes, whether they originate from Items or ItemsSource
 
@@ -123,14 +149,12 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         }
     }
 
-    protected override bool NeedsContainerOverride(object item, int index, out object recycleKey)
+    protected override bool NeedsContainerOverride(object? item, int index, out object? recycleKey)
     {
-        var isItem = item is SettingsExpanderItem;
-        recycleKey = isItem ? null : nameof(SettingsExpanderItem);
-        return !isItem;
+        return NeedsContainer<SettingsExpanderItem>(item, out recycleKey);
     }
 
-    protected override Control CreateContainerForItemOverride(object item, int index, object recycleKey)
+    protected override Control CreateContainerForItemOverride(object? item, int index, object? recycleKey)
     {
         var cont = this.FindDataTemplate(item, ItemTemplate)?.Build(item);
 
@@ -144,18 +168,15 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         return new SettingsExpanderItem();
     }
 
-    protected override void PrepareContainerForItemOverride(Control container, object item, int index)
+    protected override void PrepareContainerForItemOverride(Control container, object? item, int index)
     {
-        var sei = container as SettingsExpanderItem;
-
-        // If the container was created from a DataTemplate, do NOT call PrepareContainer or it will
-        // do another template lookup and then put a item within an item as it sets the normal
-        // ContentControl properties. Items created from a DataTemplate are assumed to be
-        // initialized, to be sure the DataContext is set in CreateContainer
-        if (!sei.IsContainerFromTemplate)
+        // A template-created item already has its content; only update its context on reuse.
+        if (container is SettingsExpanderItem { IsContainerFromTemplate: true } templated)
+            templated.DataContext = item;
+        else
             base.PrepareContainerForItemOverride(container, item, index);
 
-        if (sei.IconSource != null)
+        if (container is SettingsExpanderItem { IconSource: not null })
             _iconCount++;
     }
 
@@ -188,23 +209,21 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         if (!args.Handled && command?.CanExecute(param) == true) command.Execute(param);
     }
 
-    private void ExpanderLoaded(object sender, RoutedEventArgs e)
+    private void ExpanderTemplateApplied(object? sender, TemplateAppliedEventArgs e)
     {
-        // Don't need this anymore, clear it
-        _expander.Loaded -= ExpanderLoaded;
+        if (sender is not Expander expander || expander != _expander)
+            return;
 
         if (_expanderToggleButton != null)
             _expanderToggleButton.Click -= ExpanderToggleButtonClick;
 
-        var header = _expander.GetTemplateChildren().OfType<ToggleButton>().FirstOrDefault();
+        var header = expander.GetTemplateDescendants().OfType<ToggleButton>().FirstOrDefault();
         if (header == null)
             throw new InvalidOperationException(
                 "Invalid template for SettingsExpander. Unable to find ToggleButton inside Expander");
 
         _expanderToggleButton = header;
         _expanderToggleButton.Click += ExpanderToggleButtonClick;
-
-        var allowClick = IsClickEnabled;
 
         // Disable pointerover/pressed styles if we aren't clickable (empty or !IsClickEnabled)
         ((IPseudoClasses)_expanderToggleButton.Classes).Set(SharedPseudoclasses.s_pcAllowClick,
@@ -216,7 +235,7 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         ((IPseudoClasses)_expanderToggleButton.Classes).Set(s_pcEmpty, IsClickEnabled || ItemCount == 0);
     }
 
-    private void ExpanderExpanding(object sender, CancelRoutedEventArgs e)
+    private void ExpanderExpanding(object? sender, CancelRoutedEventArgs e)
     {
         if (ItemCount == 0 && IsClickEnabled)
         {
@@ -225,7 +244,7 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         }
     }
 
-    private void ExpanderToggleButtonClick(object sender, RoutedEventArgs e)
+    private void ExpanderToggleButtonClick(object? sender, RoutedEventArgs e)
     {
         if (!(e.Source == _expanderToggleButton))
             return;
@@ -234,7 +253,7 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         OnClick();
     }
 
-    private void CanExecuteChanged(object sender, EventArgs e)
+    private void CanExecuteChanged(object? sender, EventArgs e)
     {
         var command = Command;
         var canExecute = command == null || command.CanExecute(CommandParameter);
@@ -253,7 +272,7 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
 
     private void SetIcons()
     {
-        if (!_hasAppliedTemplate)
+        if (_contentHost == null)
             return;
 
         // If the item count is 0, setting IconSource will automatically handle this
@@ -264,7 +283,6 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
         var usePlaceholder = _iconCount > 0;
         ((IPseudoClasses)_contentHost.Classes).Set(s_pcIconPlaceholder, usePlaceholder);
 
-        var rc = GetRealizedContainers();
         foreach (var item in GetRealizedContainers())
             ((IPseudoClasses)item.Classes).Set(s_pcIconPlaceholder, usePlaceholder);
     }
@@ -278,9 +296,8 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
     }
 
     private bool _commandCanExecute = true;
-    private Expander _expander;
-    private ToggleButton _expanderToggleButton;
-    private SettingsExpanderItem _contentHost;
+    private Expander? _expander;
+    private ToggleButton? _expanderToggleButton;
+    private SettingsExpanderItem? _contentHost;
     private int _iconCount;
-    private bool _hasAppliedTemplate;
 }

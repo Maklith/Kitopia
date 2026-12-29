@@ -14,11 +14,9 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
-using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.ViewModel.Main;
 using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
 using Kitopia.Feature.Avalonia.DeviceCommunication.Views;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 using Serilog;
 using Ursa.Controls;
 
@@ -137,23 +135,15 @@ public partial class MainWindow : UrsaWindow
         if (ConfigManger.IsFirstRunSetupPending)
         {
             e.Cancel = true;
-            if (!_exitingFromOnboarding)
+            if (!_exitingFromOnboarding && DataContext is MainWindowViewModel viewModel)
             {
                 _exitingFromOnboarding = true;
-                _ = ExitApplicationAsync();
+                _ = viewModel.Exit();
             }
             return;
         }
         IsVisible = false;
         e.Cancel = true;
-    }
-
-    private async Task ExitApplicationAsync()
-    {
-        if (ServiceManager.Services?.GetService<IApplicationService>() is { } appService)
-            await appService.StopAsync();
-        else
-            Environment.Exit(0);
     }
 
 

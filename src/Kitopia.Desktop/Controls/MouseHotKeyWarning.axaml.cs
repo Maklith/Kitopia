@@ -86,9 +86,10 @@ public sealed partial class MouseHotKeyWarning : UserControl
     private void EnableCaptureButton_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_config is null || _config.mouseCapture) return;
+        var configService = ServiceManager.RequiredServices.GetRequiredService<IConfigService>();
         _config.mouseCapture = true;
         _config.OnConfigChanged(this, nameof(KitopiaConfig.mouseCapture), true);
-        ServiceManager.Services.GetRequiredService<IConfigService>().Save(nameof(KitopiaConfig));
+        configService.Save(nameof(KitopiaConfig));
     }
 
 #if WINDOWS

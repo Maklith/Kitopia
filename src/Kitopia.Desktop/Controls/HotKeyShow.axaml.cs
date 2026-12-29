@@ -204,10 +204,12 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
 
     public HotKeyShow()
     {
-        SetValue(RemoveHotKeyProperty, new RelayCommand(Remove));
-        SetValue(EditHotKeyProperty, new RelayCommand(Edit));
-        SetValue(ToggleHotKeyProperty, new RelayCommand(Toggle));
-        SetValue(RetryHotKeyProperty, new RelayCommand(Retry));
+        SetValue(RemoveHotKeyProperty, new RelayCommand(Remove, CanManage));
+        SetValue(EditHotKeyProperty, new RelayCommand(Edit, CanManage));
+        SetValue(ToggleHotKeyProperty, new RelayCommand(Toggle, CanManage));
+        SetValue(RetryHotKeyProperty, new RelayCommand(Retry, CanManage));
+
+        static bool CanManage() => ServiceManager.Services?.GetService<IHotKetImpl>() is not null;
     }
 
     void IWeakEventSubscriber<PropertyChangedEventArgs>.OnEvent(object? sender, WeakEvent ev, PropertyChangedEventArgs e)
@@ -346,13 +348,11 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
         var isUnsetChord = hotKeyModel.Type == HotKeyType.Mouse
             ? hotKeyModel.MouseButton is null or 0 or ushort.MaxValue
             : hotKeyModel.SelectKey is EKey.未设置 or 0;
-        var status = hotKeys is null
-            ? new HotKeyStatus(hotKeyModel.IsEnabled ? HotKeyRegistrationState.Active : HotKeyRegistrationState.Disabled)
-            : hotKeys.GetByUuid(hotKeyModel.UUID) is not null
-                ? hotKeys.GetStatus(hotKeyModel.UUID)
-                : hotKeyModel.IsEnabled && isUnsetChord
-                    ? new HotKeyStatus(HotKeyRegistrationState.Unset)
-                    : new HotKeyStatus(HotKeyRegistrationState.Disabled);
+        var status = hotKeys?.GetByUuid(hotKeyModel.UUID) is not null
+            ? hotKeys.GetStatus(hotKeyModel.UUID)
+            : hotKeys is not null && hotKeyModel.IsEnabled && isUnsetChord
+                ? new HotKeyStatus(HotKeyRegistrationState.Unset)
+                : new HotKeyStatus(HotKeyRegistrationState.Disabled);
         var hasConflict = status.HasConflict;
         var hasFailure = status.State == HotKeyRegistrationState.Failed;
         var needsAttention = status.NeedsAttention;
@@ -364,9 +364,11 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
         hotKeyShow.IsUnset = hotKeyModel.IsEnabled && status.State == HotKeyRegistrationState.Unset;
         hotKeyShow.IsDeferred = hotKeyModel.IsEnabled && status.State == HotKeyRegistrationState.Deferred;
         hotKeyShow.ShowDisabledBadge = !hotKeyModel.IsEnabled || status.State == HotKeyRegistrationState.Disabled;
-        hotKeyShow.ShowDisableButton = hotKeyModel.IsEnabled;
-        hotKeyShow.ShowEnableButton = !hotKeyModel.IsEnabled;
-        hotKeyShow.StatusReason = HotKeyDisplay.FailureReason(status, hotKeys, HotKeySignNameToStringCtr.FormatFriendlyName);
+        hotKeyShow.ShowDisableButton = hotKeys is not null && hotKeyModel.IsEnabled;
+        hotKeyShow.ShowEnableButton = hotKeys is not null && !hotKeyModel.IsEnabled;
+        hotKeyShow.StatusReason = hotKeys is null
+            ? Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform")
+            : HotKeyDisplay.FailureReason(status, hotKeys, HotKeySignNameToStringCtr.FormatFriendlyName);
         hotKeyShow.Classes.Set("conflict", hasConflict);
         hotKeyShow.Classes.Set("failed", hasFailure);
         hotKeyShow.ScopeDescription = HotKeyDisplay.ScopeDescription(hotKeyModel);
@@ -396,16 +398,14 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
 
     private void Remove()
     {
-        if (HotKeyModel != null)
-        {
-            ServiceManager.Services.GetService<IHotKetImpl>()!.UnRegister(HotKeyModel.UUID);
-        }
+        if (HotKeyModel is not null && ServiceManager.Services?.GetService<IHotKetImpl>() is { } hotkeys &&
+            hotkeys.UnRegisterWithResult(HotKeyModel.UUID) == HotKeyEditResult.SaveFailed)
+            ShowRetryFlyout(Lang.Get("lang.kitopia.messages.failed_to_save_the_configuration_recent_changes_may_not_be_written_check_the_logs"));
     }
 
     private void Retry()
     {
-        if (HotKeyModel is null) return;
-        var hotkeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
+        if (HotKeyModel is null || ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotkeys) return;
         var succeeded = hotkeys.Retry(HotKeyModel.UUID);
         HotKeyModelChanged(HotKeyModel, this);
         if (!succeeded && NeedsAttention)
@@ -455,13 +455,9 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
 
     private void Edit()
     {
-        if (HotKeyModel is null) return;
-
-        if (ServiceManager.Services.GetService<IHotKetImpl>()!.GetByUuid(HotKeyModel.UUID) is null)
-        {
-            InitHotKey?.Execute(HotKeyModel);
-        }
-        ServiceManager.Services.GetRequiredService<IHotKetImpl>().RequestUserModify(HotKeyModel.UUID);
+        if (HotKeyModel is null || ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotkeys) return;
+        if (hotkeys.GetByUuid(HotKeyModel.UUID) is null) InitHotKey?.Execute(HotKeyModel);
+        hotkeys.RequestUserModify(HotKeyModel.UUID);
     }
 
     private void Toggle()
@@ -472,10 +468,16 @@ public class HotKeyShow : TemplatedControl, IWeakEventSubscriber<PropertyChanged
             Remove();
             return;
         }
-        var hotkeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
+        if (ServiceManager.Services?.GetService<IHotKetImpl>() is not { } hotkeys) return;
         if (hotkeys.GetByUuid(HotKeyModel.UUID) is null) InitHotKey?.Execute(HotKeyModel);
         var candidate = new HotKeyModel(HotKeyModel) { IsEnabled = true };
-        if (!hotkeys.Modify(candidate))
+        var result = hotkeys.ModifyWithResult(candidate);
+        if (result == HotKeyEditResult.SaveFailed)
+        {
+            ShowRetryFlyout(Lang.Get("lang.kitopia.messages.failed_to_save_the_configuration_recent_changes_may_not_be_written_check_the_logs"));
+            return;
+        }
+        if (result == HotKeyEditResult.RegistrationFailed)
         {
             var isUnset = candidate.Type == HotKeyType.Mouse
                 ? candidate.MouseButton is null or 0 or ushort.MaxValue

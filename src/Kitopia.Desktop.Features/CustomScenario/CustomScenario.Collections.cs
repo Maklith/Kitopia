@@ -9,9 +9,10 @@ public partial class CustomScenario
 {
     internal void ResizeControlInputs(ScenarioMethodNode node, int count)
     {
+        if (node.ScenarioMethod is not { } method) throw new InvalidOperationException(nameof(node.ScenarioMethod));
         DetachNode(node);
         while (node.Input.Count > count + 2) node.Input.RemoveAt(node.Input.Count - 1);
-        if (node.ScenarioMethod.Type == ScenarioMethodType.Switch)
+        if (method.Type == ScenarioMethodType.Switch)
             while (node.Output.Count > count + 1) node.Output.RemoveAt(node.Output.Count - 1);
         ScenarioMethod.AddInputs(node, count);
         AttachNode(node);
@@ -23,14 +24,15 @@ public partial class CustomScenario
         var owners = new Dictionary<ScenarioNodeBase, ScenarioMethodNode>();
         var bodies = new Dictionary<ScenarioMethodNode, HashSet<ScenarioNodeBase>>();
         var outgoing = Connections.ToLookup(edge => edge.Source.Source);
-        foreach (var loop in Nodes.OfType<ScenarioMethodNode>().Where(node => node.ScenarioMethod?.HasBody == true))
+        foreach (var loop in Nodes.OfType<ScenarioMethodNode>())
         {
-            var ports = loop.ScenarioMethod.BodyPorts;
-            if (loop.ScenarioMethod.Type == ScenarioMethodType.ForEach && (loop.Output.Count != 5 || loop.Input.Count != 2)) return null;
+            if (loop.ScenarioMethod is not { HasBody: true } method) continue;
+            var ports = method.BodyPorts;
+            if (method.Type == ScenarioMethodType.ForEach && (loop.Output.Count != 5 || loop.Input.Count != 2)) return null;
             var body = Descendants(loop.Output.Take(ports), outgoing);
             if (body.Contains(loop) || body.Overlaps(Descendants(loop.Output.Skip(ports), outgoing))) return null;
             bodies.Add(loop, body);
-            if (loop.ScenarioMethod.Type is not (ScenarioMethodType.While or ScenarioMethodType.WaitUntil)) continue;
+            if (method.Type is not (ScenarioMethodType.While or ScenarioMethodType.WaitUntil)) continue;
 
             // Poll a private data expression, never replay a shared producer or a flow-controlled side effect.
             if (loop.Input.Count < 2 || !ScenarioGraph.HasFlowInput(loop, Connections)) return null;
@@ -66,10 +68,10 @@ public partial class CustomScenario
         {
             var owner = owners.GetValueOrDefault(node);
             if (node.ScenarioMethod?.Type == ScenarioMethodType.Collect &&
-                (owner?.ScenarioMethod.Type != ScenarioMethodType.ForEach || !collectors.Add(owner) ||
+                (owner?.ScenarioMethod?.Type != ScenarioMethodType.ForEach || !collectors.Add(owner) ||
                  node.Input.Count != 3 || !Connections.Any(edge => edge.Target == node.Input[1]))) return null;
             if (node.ScenarioMethod?.Type is ScenarioMethodType.Break or ScenarioMethodType.Continue &&
-                owner?.ScenarioMethod.Type is not (ScenarioMethodType.ForEach or ScenarioMethodType.Repeat or ScenarioMethodType.While))
+                owner?.ScenarioMethod?.Type is not (ScenarioMethodType.ForEach or ScenarioMethodType.Repeat or ScenarioMethodType.While))
                 return null;
         }
         foreach (var edge in Connections)
@@ -151,7 +153,7 @@ public partial class CustomScenario
             port.Preview = null;
             port.IsNotUsed = false;
         }
-        var kind = loop.ScenarioMethod.Type;
+        var kind = loop.ScenarioMethod?.Type ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.invalid"));
         var completed = new HashSet<ScenarioNodeBase>();
         void Prepare()
         {
@@ -208,7 +210,7 @@ public partial class CustomScenario
             {
                 if (loop.Input[1].RuntimeValue is not IEnumerable items || items is string)
                     throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.for_each.invalid_list"));
-                var collector = body.OfType<ScenarioMethodNode>().SingleOrDefault(n => n.ScenarioMethod.Type == ScenarioMethodType.Collect);
+                var collector = body.OfType<ScenarioMethodNode>().SingleOrDefault(n => n.ScenarioMethod?.Type == ScenarioMethodType.Collect);
                 var results = new List<string>();
                 var index = 0;
                 foreach (var item in items)

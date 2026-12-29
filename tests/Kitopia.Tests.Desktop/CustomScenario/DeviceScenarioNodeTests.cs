@@ -32,7 +32,9 @@ public sealed class DeviceScenarioNodeTests
             foreach (var (id, node) in methods)
             {
                 var json = JsonSerializer.Serialize(node, ConfigManger.DefaultOptions);
-                var restored = JsonSerializer.Deserialize<ScenarioMethodNode>(json, ConfigManger.DefaultOptions)!;
+                var restored = JsonSerializer.Deserialize<ScenarioMethodNode>(json, ConfigManger.DefaultOptions);
+                Assert.IsNotNull(restored, id);
+                Assert.IsNotNull(restored.ScenarioMethod, id);
                 Assert.AreEqual(id, restored.ScenarioMethod.MethodAbsolutelyName);
                 Assert.AreEqual(node.Title, restored.Title);
                 Assert.AreSame(services, restored.ScenarioMethod.ServiceProvider);
@@ -52,16 +54,24 @@ public sealed class DeviceScenarioNodeTests
         using var discovery = new Discovery();
         using var services = new ServiceCollection().AddSingleton<IDeviceDiscoveryService>(discovery)
             .AddSingleton<IMessageAppService>(new Messages()).AddSingleton<DeviceScenarioNodes>().BuildServiceProvider();
-        var methods = DeviceScenarioNodes.CreateMethods(services).ToDictionary(m => m.MethodId!);
+        var methods = DeviceScenarioNodes.CreateMethods(services).ToDictionary(method =>
+        {
+            Assert.IsNotNull(method.MethodId);
+            return method.MethodId;
+        });
         CollectionAssert.AreEquivalent(new[] { "device.online", "device.send-text", "device.send-file", "device.send-image" },
             methods.Keys.ToArray());
         foreach (var (id, method) in methods)
         {
             Assert.AreEqual(ScenarioMethodType.PluginMethod, method.Type);
             Assert.IsNull(method.PluginInfo);
+            Assert.IsNotNull(method.Attribute, id);
             Assert.AreEqual(id, method.Attribute.Id);
+            Assert.IsNotNull(method.Method, id);
+            Assert.IsNotNull(method.Method.DeclaringType, id);
+            Assert.IsNotNull(method.ServiceProvider, id);
             Assert.AreSame(services.GetRequiredService<DeviceScenarioNodes>(),
-                method.ServiceProvider.GetRequiredService(method.Method.DeclaringType!));
+                method.ServiceProvider.GetRequiredService(method.Method.DeclaringType));
         }
     }
 

@@ -33,7 +33,7 @@ internal static class ScenarioGraph
         var ports = new Dictionary<ConnectorItem, ConnectorItem>();
         foreach (var node in component ?? source.Nodes.AsEnumerable())
         {
-            var copy = node.Copy();
+            var copy = node.Copy() ?? throw new NotSupportedException(node.GetType().FullName);
             if (component != null) copy.DebugSource = node;
             draft.Nodes.Add(copy);
             if (node is ScenarioMethodNode method && copy is ScenarioMethodNode edited)
@@ -41,8 +41,9 @@ internal static class ScenarioGraph
                 foreach (var pair in method.Input.Zip(edited.Input)) ports.Add(pair.First, pair.Second);
                 foreach (var pair in method.Output.Zip(edited.Output)) ports.Add(pair.First, pair.Second);
             }
-            else if (node is KnotNodeViewModel knot && copy is KnotNodeViewModel editedKnot)
-                ports.Add(knot.Connector, editedKnot.Connector);
+            else if (node is KnotNodeViewModel { Connector: { } original } &&
+                     copy is KnotNodeViewModel { Connector: { } copied })
+                ports.Add(original, copied);
         }
         foreach (var edge in source.Connections)
         {
@@ -62,7 +63,7 @@ internal static class ScenarioGraph
                 ScenarioMethodType.ForEach or ScenarioMethodType.Expression or ScenarioMethodType.DictionaryGet or
                 ScenarioMethodType.ListAppend or ScenarioMethodType.ListMerge or ScenarioMethodType.ListDistinct)
             .SelectMany(n => n.Output)
-            .Concat(graph.Nodes.OfType<KnotNodeViewModel>().Select(knot => knot.Connector))
+            .Concat(graph.Nodes.OfType<KnotNodeViewModel>().Select(knot => knot.Connector).OfType<ConnectorItem>())
             .Where(p => p.InputObject.SerializeType == typeof(object)).ToArray();
         if (dynamicPorts.Length == 0) return;
         var sources = graph.Connections.ToLookup(edge => edge.Target, edge => edge.Source);
@@ -152,8 +153,8 @@ internal static class ScenarioGraph
             ScenarioMethodNode methodNode => methodNode.Output.Where(output =>
                 output.InputObject.SerializeType == typeof(NodeConnectorClass) &&
                 !output.IsNotUsed),
-            KnotNodeViewModel knot when knot.Connector.InputObject.SerializeType == typeof(NodeConnectorClass) =>
-                [knot.Connector],
+            KnotNodeViewModel { Connector: { } port } when port.InputObject.SerializeType == typeof(NodeConnectorClass) =>
+                [port],
             _ => []
         };
 
@@ -169,8 +170,8 @@ internal static class ScenarioGraph
         {
             ScenarioMethodNode methodNode => methodNode.Output.Where(output =>
                 output.InputObject.SerializeType != typeof(NodeConnectorClass)),
-            KnotNodeViewModel knot when knot.Connector.InputObject.SerializeType != typeof(NodeConnectorClass) =>
-                [knot.Connector],
+            KnotNodeViewModel { Connector: { } port } when port.InputObject.SerializeType != typeof(NodeConnectorClass) =>
+                [port],
             _ => []
         };
 
@@ -187,7 +188,7 @@ internal static class ScenarioGraph
         {
             ScenarioMethodNode methodNode => methodNode.Input.Where(input =>
                 input.InputObject.SerializeType != typeof(NodeConnectorClass)),
-            KnotNodeViewModel knot => [knot.Connector],
+            KnotNodeViewModel { Connector: { } port } => [port],
             _ => []
         };
 

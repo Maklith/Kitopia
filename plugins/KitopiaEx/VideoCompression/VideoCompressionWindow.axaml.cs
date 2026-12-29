@@ -8,9 +8,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using PluginCore;
 using PluginCore.Localization;
-using PluginCore.Media;
+using PluginCore.Notifications;
 using Ursa.Controls;
 
 namespace KitopiaEx.VideoCompression;
@@ -28,16 +27,17 @@ public partial class VideoCompressionWindow : UrsaWindow
         {
             try
             {
-                if (KitopiaEx.Ffmpeg is null)
+                if (KitopiaEx.Ffmpeg is not { } ffmpeg)
                 {
-                    await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"), Lang.Get("lang.kitopiaex.video_compression.ffmpeg_missing"), PluginCore.Notifications.NotificationSeverity.Warning);
+                    await Host.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"),
+                        Lang.Get("lang.kitopiaex.video_compression.ffmpeg_missing"), NotificationSeverity.Warning);
                     return;
                 }
                 if (Current == null)
                 {
                     Current = new VideoCompressionWindow
                     {
-                        DataContext = new VideoCompressionViewModel(KitopiaEx.Ffmpeg!)
+                        DataContext = new VideoCompressionViewModel(ffmpeg)
                     };
                     Current.Show();
                 }
@@ -49,7 +49,7 @@ public partial class VideoCompressionWindow : UrsaWindow
             catch (Exception exception)
             {
                 if (Current != null) Current.ViewModel.Message = exception.Message;
-                else await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
+                else await Host.NotifyAsync(Lang.Get("lang.kitopiaex.video_compression.title"), exception.Message, NotificationSeverity.Error);
             }
         });
     }

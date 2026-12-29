@@ -4,6 +4,7 @@ public interface IDeviceCommunicationSettings
 {
     string BroadcastName { get; }
     string OperatingSystemName => "Unknown";
+    bool SupportsMulticastDiscovery => true;
     bool EnableBluetoothNearbyDiscovery => false;
     void SetBluetoothNearbyDiscoveryEnabled(bool enabled) => throw new NotSupportedException();
     bool EnableLegacyDeviceCompatibility => false;

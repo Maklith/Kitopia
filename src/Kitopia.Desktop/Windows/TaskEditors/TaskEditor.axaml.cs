@@ -117,7 +117,9 @@ public partial class TaskEditor : UrsaWindow
 
     public void LoadTask(CustomScenarioModel name)
     {
-        ((TaskEditorViewModel)DataContext).Load(name);
+        if (DataContext is not TaskEditorViewModel vm)
+            throw new InvalidOperationException("The editor must be bound before loading a scenario.");
+        vm.Load(name);
     }
 
     internal void LoadPreview(CustomScenarioModel snapshot, bool arrange)
@@ -248,9 +250,8 @@ public partial class TaskEditor : UrsaWindow
 
     public void BaseConnection_OnSplit(object sender, ConnectionEventArgs e)
     {
-        if (e.Connection is ConnectionItem connection)
+        if (e.Connection is ConnectionItem connection && DataContext is TaskEditorViewModel vm)
         {
-            var vm = (TaskEditorViewModel)DataContext;
             vm.SplitConnection(connection, e.SplitLocation);
         }
     }
@@ -263,29 +264,6 @@ public partial class TaskEditor : UrsaWindow
             return;
         }
 
-        var isEnabled = checkBox.IsChecked == true;
-        var scenario = vm.Scenario;
-        if (isEnabled == scenario.AutoTriggers.Contains(trigger.Key))
-        {
-            return;
-        }
-
-        WeakReferenceMessenger.Default.Send(new CustomScenarioChangeMsg
-        {
-            Type = 1,
-            Name = trigger.Key,
-            CustomScenario = scenario
-        });
-
-        if (isEnabled)
-        {
-            scenario.AutoTriggers.Add(trigger.Key);
-        }
-        else
-        {
-            scenario.AutoTriggers.Remove(trigger.Key);
-        }
-
-        vm.IsModified = true;
+        vm.SetTrigger(trigger.Key, checkBox.IsChecked == true);
     }
 }

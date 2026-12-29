@@ -22,7 +22,7 @@ namespace KitopiaTest.CustomScenario;
 [DoNotParallelize]
 public sealed class ScenarioExecutionTests
 {
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void ExecutePhase_Condition_RunsOnlySelectedBranch(bool condition)
@@ -84,7 +84,7 @@ public sealed class ScenarioExecutionTests
         {
             Source = knot,
             ConnectorType = ConnectorType.Both,
-            InputObject = new CustomScenarioValue(typeof(int), null)
+            InputObject = new CustomScenarioValue { SerializeType = typeof(int) }
         };
         scenario.Values.Add("source", new CustomScenarioValue(typeof(int), 5));
         scenario.Values.Add("result", new CustomScenarioValue(typeof(int), 0));
@@ -117,6 +117,7 @@ public sealed class ScenarioExecutionTests
         editor.SplitConnection(connection, new Point(20, 20));
 
         var knot = (KnotNodeViewModel)scenario.Nodes[^1];
+        Assert.IsNotNull(knot.Connector);
         Assert.AreEqual(typeof(NodeConnectorClass), knot.Connector.InputObject.SerializeType);
         Assert.AreSame(target, ScenarioGraph.GetFlowSuccessors(knot, scenario.Connections).Single());
         scenario.ExecutePhase(start, new ObservableDictionary<string, CustomScenarioValue>(), CancellationToken.None);
@@ -278,8 +279,8 @@ public sealed class ScenarioExecutionTests
     public void RunInputs_MapByDefinitionOrder_WithoutMutatingDefinitions()
     {
         var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { IsHaveInputValue = true };
-        scenario.InputValue.Add("count", new CustomScenarioValue(typeof(int), null));
-        scenario.InputValue.Add("label", new CustomScenarioValue(typeof(string), null));
+        scenario.InputValue.Add("count", new CustomScenarioValue { SerializeType = typeof(int) });
+        scenario.InputValue.Add("label", new CustomScenarioValue { SerializeType = typeof(string) });
 
         Assert.IsTrue(scenario.TryCreateRunInputs([3, "item"], out var inputs));
         Assert.AreEqual(3, inputs["count"].Value);
@@ -389,7 +390,7 @@ public sealed class ScenarioExecutionTests
     {
         var group = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens["Kitopia"]
             .Childrens.Values.Single(child => child.Methods.Values.Any(node =>
-                node.ScenarioMethod.Type == ScenarioMethodType.Default));
+                node.ScenarioMethod is { Type: ScenarioMethodType.Default }));
         var node = (ScenarioMethodNode)group.Methods.Values.Single(node =>
             node.Output[0].InputObject.SerializeType == typeof(int)).Copy();
         var values = new ObservableDictionary<string, CustomScenarioValue>();
@@ -804,7 +805,7 @@ public sealed class ScenarioExecutionTests
             Input = new ConnectorItem
             {
                 Source = this,
-                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null)
+                InputObject = new CustomScenarioValue { SerializeType = typeof(NodeConnectorClass) }
             };
         }
 

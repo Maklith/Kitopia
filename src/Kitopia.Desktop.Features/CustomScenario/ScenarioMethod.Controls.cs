@@ -27,14 +27,14 @@ public partial class ScenarioMethod
         {
             Source = node, Title = id == "flow" ? "lang.kitopia.stream_input" : prefix + id,
             BindingName = id, OnlySelfInput = literal, IsOptional = optional,
-            InputObject = new CustomScenarioValue(type, value!) { IsSelf = value != null }
+            InputObject = new CustomScenarioValue(type, value) { IsSelf = value != null }
         });
         void Output(string id, Type? type = null) => node.Output.Add(new ConnectorItem
         {
             Source = node, ConnectorType = ConnectorType.Output,
             BindingName = id == "done" && !HasBody ? "flow" : id,
             Title = id == "done" ? "lang.kitopia.stream_output" : prefix + id,
-            InputObject = new CustomScenarioValue(type ?? typeof(NodeConnectorClass), null!)
+            InputObject = new CustomScenarioValue(type ?? typeof(NodeConnectorClass), null)
         });
 
         if (Type != ScenarioMethodType.Function) Input("flow", typeof(NodeConnectorClass));
@@ -220,7 +220,7 @@ public partial class ScenarioMethod
 
     internal static void AddInputs(ScenarioMethodNode node, int count)
     {
-        var branch = node.ScenarioMethod.Type == ScenarioMethodType.Switch;
+        var branch = node.ScenarioMethod?.Type == ScenarioMethodType.Switch;
         while (node.Input.Count < count + 2)
         {
             var index = node.Input.Count - 1;
@@ -233,7 +233,7 @@ public partial class ScenarioMethod
             if (branch) node.Output.Add(new ConnectorItem
             {
                 Source = node, BindingName = "case" + index, Title = "lang.kitopia.flow.matched",
-                ConnectorType = ConnectorType.Output, InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!)
+                ConnectorType = ConnectorType.Output, InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null)
             });
         }
     }

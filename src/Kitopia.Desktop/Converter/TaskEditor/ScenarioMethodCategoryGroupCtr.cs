@@ -22,12 +22,11 @@ public sealed class ScenarioMethodCategoryGroupCtr : IValueConverter
     private static Control? BuildGroup(ScenarioMethodCategoryGroup group, IDataTemplate template)
     {
         StackPanel? panel = null;
-        foreach (var child in group.Childrens.Values)
+        foreach (var (key, child) in group.Childrens)
         {
             panel ??= new StackPanel { Spacing = 6 };
             var expander = new Expander { Content = BuildGroup(child, template) };
-            expander.Bind(Expander.HeaderProperty, (BindingBase)new LangExtension(
-                child.DisplayName ?? child.Name).ProvideValue(null!));
+            expander.Bind(Expander.HeaderProperty, new LangExtension(child.DisplayName ?? child.Name ?? key).CreateBinding());
             panel.Children.Add(expander);
         }
 
@@ -37,7 +36,7 @@ public sealed class ScenarioMethodCategoryGroupCtr : IValueConverter
             {
                 ItemsSource = group.Methods.Values,
                 ItemTemplate = template,
-                ItemsPanel = new FuncTemplate<Panel>(() => new VirtualizingStackPanel { CacheLength = 0.5 })
+                ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel { CacheLength = 0.5 })
             };
             if (panel is null) return methods;
             panel.Children.Add(methods);
@@ -47,5 +46,5 @@ public sealed class ScenarioMethodCategoryGroupCtr : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
+        BindingOperations.DoNothing;
 }

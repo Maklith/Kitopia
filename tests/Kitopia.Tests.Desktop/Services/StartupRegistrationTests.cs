@@ -209,7 +209,7 @@ public sealed class StartupRegistrationTests
         Assert.IsFalse(ApplicationService.StartupTaskMatches(xml.Replace("LeastPrivilege", "HighestAvailable"), xml));
     }
 
-    private sealed class StartupApplicationService : ApplicationService
+    private sealed class StartupApplicationService() : ApplicationService(null!, null!, null!, null!)
     {
         public Task<string?> ReadNativeStartupTaskAsync(string taskName) => base.ReadStartupTaskAsync(taskName);
         public string? Command { get; set; }

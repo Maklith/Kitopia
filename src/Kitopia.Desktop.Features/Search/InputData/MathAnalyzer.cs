@@ -1,5 +1,4 @@
 using Kitopia.Feature.Localization;
-using Kitopia.Desktop.Features.Services;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Notifications;
@@ -68,8 +67,9 @@ public sealed class MathAnalyzer : IAction
                 return;
         }
 
-        ServiceManager.Services.GetRequiredService<IClipboardService>().SetText(result);
-        await ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(
+        var services = ServiceManager.RequiredServices;
+        services.GetRequiredService<IClipboardService>().SetText(result);
+        await services.GetRequiredService<INotificationService>().NotifyAsync(
             "Kitopia",
             Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", result),
             NotificationSeverity.Success);

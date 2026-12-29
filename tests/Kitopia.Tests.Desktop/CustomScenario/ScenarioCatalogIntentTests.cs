@@ -36,6 +36,7 @@ public sealed class ScenarioCatalogIntentTests
         Assert.AreEqual("lang.kitopia.nodes.qr_copy", copy.Title);
         Assert.HasCount(2, copy.Input);
         Assert.HasCount(1, copy.Output);
+        Assert.IsNotNull(copy.ScenarioMethod);
         Assert.AreEqual("kitopiaex/qr-code", copy.ScenarioMethod.ValueName);
         Assert.AreEqual("lang.kitopia.nodes.fixed_text", catalog.Create("constant:String").Title);
         Assert.AreEqual("lang.kitopia.nodes.fixed_integer", catalog.Create("constant:Int32").Title);
@@ -43,7 +44,7 @@ public sealed class ScenarioCatalogIntentTests
         Assert.AreEqual("lang.kitopia.nodes.fixed_boolean", catalog.Create("constant:Boolean").Title);
         Assert.HasCount(2, catalog.Create("builtin:OneToTwo").Output);
         Assert.IsTrue(groups["lang.kitopia.nodes.compatibility"].Methods.Values.Any(node =>
-            node.ScenarioMethod.Type == ScenarioMethodType.OneToTwo));
+            node.ScenarioMethod is { Type: ScenarioMethodType.OneToTwo }));
         var plan = JsonSerializer.SerializeToElement(catalog.Search("", null, 0, 10,
             ["两个分支", "builtin:OneToTwo", "失败重试", "retry", "获取触发文件路径"], plan: true));
         var terms = plan.GetProperty("byTerm");
@@ -104,13 +105,24 @@ public sealed class ScenarioCatalogIntentTests
                 Assert.AreEqual(use, plan.GetProperty("byTerm").GetProperty(query)[0].GetString(), query);
             }
             foreach (var id in new[] { "interaction.prompt", "保存图片到文件", "保存图片到指定位置" })
-                Assert.AreEqual(id, catalog.Create("plugin:kitopiaex:" + id).ScenarioMethod.MethodId);
+            {
+                var method = catalog.Create("plugin:kitopiaex:" + id).ScenarioMethod;
+                Assert.IsNotNull(method, id);
+                Assert.AreEqual(id, method.MethodId);
+            }
             picker.SearchText = "保存图片到文件";
-            Assert.AreEqual("保存图片到文件", picker.SelectedNode!.Node.ScenarioMethod.MethodId);
-            StringAssert.Contains(picker.SelectedNode.Detail, Lang.Get("lang.kitopia.nodes.hint.overwrite"));
+            var selected = picker.SelectedNode;
+            Assert.IsNotNull(selected);
+            Assert.IsNotNull(selected.Node.ScenarioMethod);
+            Assert.AreEqual("保存图片到文件", selected.Node.ScenarioMethod.MethodId);
+            StringAssert.Contains(selected.Detail, Lang.Get("lang.kitopia.nodes.hint.overwrite"));
             picker.SearchText = "选中文件";
             Assert.AreEqual(Lang.Get("lang.kitopia.nodes.selection_hint"), picker.Context);
-            Assert.IsFalse(picker.FilteredNodes.Any(item => item.Node.ScenarioMethod.MethodId == "interaction.pick-file"));
+            Assert.IsFalse(picker.FilteredNodes.Any(item =>
+            {
+                Assert.IsNotNull(item.Node.ScenarioMethod);
+                return item.Node.ScenarioMethod.MethodId == "interaction.pick-file";
+            }));
             var selection = JsonSerializer.SerializeToElement(catalog.Search("", null, 0, 10, ["选中文件", "复制文件"], plan: true));
             Assert.AreEqual("$entry.files", selection.GetProperty("refByTerm").GetProperty("选中文件").GetString());
             Assert.AreEqual("path.copy-many", selection.GetProperty("byTerm").GetProperty("复制文件")[0].GetString());
@@ -128,7 +140,9 @@ public sealed class ScenarioCatalogIntentTests
             var ports = JsonSerializer.SerializeToElement(catalog.Describe(["plugin:host:host.search-files"]))[0].GetProperty("ports");
             Assert.AreEqual("paths", ports.EnumerateArray().Single(p => p.GetProperty("key").GetString() == "o1").GetProperty("listKind").GetString());
             Assert.AreEqual("text", ports.EnumerateArray().Single(p => p.GetProperty("key").GetString() == "o2").GetProperty("listKind").GetString());
-            Assert.AreEqual("device.online", catalog.Create("plugin:device:device.online").ScenarioMethod.MethodId);
+            var device = catalog.Create("plugin:device:device.online").ScenarioMethod;
+            Assert.IsNotNull(device);
+            Assert.AreEqual("device.online", device.MethodId);
         }
         finally
         {

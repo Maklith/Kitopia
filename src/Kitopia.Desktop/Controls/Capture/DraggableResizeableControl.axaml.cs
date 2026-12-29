@@ -19,10 +19,10 @@ public class LocationOrSizeChangedEventArgs : RoutedEventArgs
 
 public class DraggableResizeableControl : CaptureToolBase
 {
-    public static readonly AvaloniaProperty StartTranslateTransformProperty =
-        AvaloniaProperty.Register<DraggableResizeableControl, TranslateTransform>("_dragTransform");
+    public static readonly StyledProperty<TranslateTransform> StartTranslateTransformProperty =
+        AvaloniaProperty.Register<DraggableResizeableControl, TranslateTransform>(nameof(_dragTransform));
 
-    public static readonly AvaloniaProperty OnlyShowReSizingBoxOnSelectProperty =
+    public static readonly StyledProperty<bool> OnlyShowReSizingBoxOnSelectProperty =
         AvaloniaProperty.Register<DraggableResizeableControl, bool>(nameof(OnlyShowReSizingBoxOnSelect), true);
 
     public static readonly RoutedEvent<LocationOrSizeChangedEventArgs> LocationOrSizeChangedEvent =
@@ -37,7 +37,7 @@ public class DraggableResizeableControl : CaptureToolBase
 
     public TranslateTransform _dragTransform
     {
-        get => (TranslateTransform)GetValue(StartTranslateTransformProperty);
+        get => GetValue(StartTranslateTransformProperty);
         set => SetValue(StartTranslateTransformProperty, value);
     }
 
@@ -67,7 +67,7 @@ public class DraggableResizeableControl : CaptureToolBase
 
     public bool OnlyShowReSizingBoxOnSelect
     {
-        get => (bool)GetValue(OnlyShowReSizingBoxOnSelectProperty);
+        get => GetValue(OnlyShowReSizingBoxOnSelectProperty);
         set => SetValue(OnlyShowReSizingBoxOnSelectProperty, value);
     }
 
@@ -211,17 +211,10 @@ public class DraggableResizeableControl : CaptureToolBase
     private void ContentOnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         Focus();
-        var visualParent = this.GetVisualParent();
-        if (visualParent is Canvas canvas)
-        {
-            foreach (var canvasChild in canvas.Children)
-                if (canvasChild is CaptureToolBase captureTool)
-                    captureTool.IsSelected = false;
-        }
-
-        IsSelected = true;
+        SelectOnCanvas();
         if (e.Handled) return;
-        
+
+        var visualParent = this.GetVisualParent();
         if (visualParent != null && e.GetCurrentPoint(visualParent).Properties.IsLeftButtonPressed)
         {
             e.Pointer.Capture((IInputElement?)sender);
@@ -243,15 +236,6 @@ public class DraggableResizeableControl : CaptureToolBase
     private void ContentOnPointerMoved(object? sender, PointerEventArgs e)
     {
         if (e.Handled) return;
-
-        if (OnlyShowReSizingBoxOnSelect)
-        {
-            if (Cursor == null || !Cursor.ToString().Equals("SizeAll"))
-            {
-                Cursor?.Dispose();
-                Cursor = new Cursor(StandardCursorType.SizeAll);
-            }
-        }
 
         if (_isDragging)
         {

@@ -36,16 +36,18 @@ internal sealed class DesktopStartupRunner
 {
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
+    private readonly IDesktopLifetime _lifetime;
     private readonly object _pendingHotKeyIssuesGate = new();
     private readonly HashSet<string> _pendingHotKeyIssueUuids = new(StringComparer.Ordinal);
     private int _hotKeyFlushScheduled;
     private int _firstRunCompleted;
     private int _startupHotKeySummaryCompleted;
 
-    public DesktopStartupRunner(IServiceProvider services, ILogger logger)
+    public DesktopStartupRunner(IServiceProvider services, ILogger logger, IDesktopLifetime lifetime)
     {
         _services = services;
         _logger = logger;
+        _lifetime = lifetime;
     }
 
     private IServiceProvider services => _services;
@@ -59,13 +61,19 @@ internal sealed class DesktopStartupRunner
             InitializeCoreInfrastructure();
             var isFirstRunSetupPending = ConfigManger.IsFirstRunSetupPending;
             await InitializeDesktopIntegrationsAsync(isFirstRunSetupPending);
-            await InitializePluginsAndScenariosAsync(args);
+            await InitializePluginsAndScenariosAsync();
+            _lifetime.Stopping.ThrowIfCancellationRequested();
             await InitializeRuntimeServicesAsync(isFirstRunSetupPending);
+            _lifetime.Stopping.ThrowIfCancellationRequested();
+            MqttManager.PluginsReady.TrySetResult();
+            await DispatchStartupRequestAsync(args);
         }
+        catch (OperationCanceledException) when (_lifetime.Stopping.IsCancellationRequested) { }
         catch (Exception exception)
         {
             logger.Fatal(exception, "启动失败");
-            await ExitApplicationAsync(1);
+            MqttManager.PluginsReady.TrySetCanceled();
+            await _lifetime.ExitAsync(1);
         }
     }
 
@@ -96,7 +104,7 @@ internal sealed class DesktopStartupRunner
 
     private void ActivateHotKeysAndHooks(bool showConflictSummary)
     {
-        var hotKeys = services.GetRequiredService<IHotKetImpl>();
+        if (services.GetService<IHotKetImpl>() is not { } hotKeys) return;
         hotKeys.StartHook();
 #if WINDOWS
         Dispatcher.UIThread.Post(() =>
@@ -275,9 +283,12 @@ internal sealed class DesktopStartupRunner
         CleanupExpiredLogFiles();
         services.GetRequiredService<INotificationLifecycle>().Initialize();
 
-        services.GetRequiredService<IHotKetImpl>().Init();
-        RegisterHotKeyIssueListener();
-        logger.Debug("注册热键管理器完成");
+        if (services.GetService<IHotKetImpl>() is { } hotKeys)
+        {
+            hotKeys.Init();
+            RegisterHotKeyIssueListener();
+            logger.Debug("注册热键管理器完成");
+        }
         ConfigManger.Init();
         logger.Information("配置文件初始化完成");
         _ = InitializeAccountAsync();
@@ -290,43 +301,54 @@ internal sealed class DesktopStartupRunner
             services.GetService<IExplorerContextMenuConfiger>());
         if (!isFirstRunSetupPending)
         {
-            services.GetRequiredService<IHotKetImpl>().StartHook();
+            services.GetService<IHotKetImpl>()?.StartHook();
 #if WINDOWS
             await Dispatcher.UIThread.InvokeAsync(() =>
                 services.GetService<ISelectionTranslationService>()?.Start());
 #endif
-            if (ConfigManger.Config.checkKitopiaCompanion)
-            {
-                if (await services.GetRequiredService<IExplorerContextMenuService>().RegisterAsync())
-                    logger.Information("资源管理器右键菜单注册完成");
-                else
-                    logger.Warning("资源管理器右键菜单注册失败");
-            }
+            await ApplyDeferredSystemIntegrationsAsync();
         }
 
         ApplyThemeConfiguration();
         logger.Information("主题初始化完成");
     }
 
-    private async Task InitializePluginsAndScenariosAsync(string[] args)
+    private async Task InitializePluginsAndScenariosAsync()
     {
-        await PluginManager.InitAsync(services);
+        await PluginManager.InitAsync(services, _lifetime.Stopping);
+        _lifetime.Stopping.ThrowIfCancellationRequested();
         logger.Information("插件管理器初始化完成");
         CustomScenarioManger.Init();
-        // Forwarded Explorer requests need both plugin and scenario actions registered.
-        MqttManager.PluginsReady.TrySetResult();
-        await MqttManager.ProcessLocalArgs(args, services);
         if (McpAccess.Enabled) await services.GetRequiredService<IMcpServer>().RestartAsync();
         logger.Information("场景管理器初始化完成");
+    }
+
+    internal async Task DispatchStartupRequestAsync(string[] args)
+    {
+        try
+        {
+            await MqttManager.ProcessLocalArgs(args, services);
+        }
+        catch (Exception error)
+        {
+            // Arguments can contain OAuth credentials and file paths. Do not log the command line.
+            logger.Warning(error, "Could not handle the startup request; the desktop remains available.");
+        }
     }
 
     private async Task InitializeRuntimeServicesAsync(bool isFirstRunSetupPending)
     {
         services.GetService<SharedMessageAppService>();
-        await services.GetRequiredService<IDeviceCommunicationRuntime>().StartAsync();
+        var communication = services.GetRequiredService<IDeviceCommunicationRuntime>();
+        try { await communication.StartAsync(_lifetime.Stopping); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.Warning(error, "Device communication is unavailable; continuing desktop startup.");
+        }
 
-        var appService = services.GetRequiredService<IApplicationService>();
-        appService.Init();
+        var appService = services.GetService<IApplicationService>();
+        appService?.Init();
+        if (appService is not null) _ = RunPeriodicUpdateChecksAsync(appService);
 
         if (isFirstRunSetupPending)
         {
@@ -336,24 +358,14 @@ internal sealed class DesktopStartupRunner
                 navigation.Navigate("onboarding");
                 navigation.Open("window/main");
             });
-            _ = RunPeriodicUpdateChecksAsync();
             return;
         }
 
         Interlocked.Exchange(ref _startupHotKeySummaryCompleted, 1);
-        ShowHotKeyIssuesSummary(services.GetRequiredService<IHotKetImpl>().GetAttentionHotKeys());
-
-        if (!await appService.ChangeAutoStartAsync(
-                ConfigManger.Config.autoStart,
-                ConfigManger.Config.preferEarlyStartup,
-                allowElevation: false))
-        {
-            _ = services.GetRequiredService<INotificationService>()
-                .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_repair_required"), NotificationSeverity.Warning);
-        }
+        if (services.GetService<IHotKetImpl>() is { } hotKeys)
+            ShowHotKeyIssuesSummary(hotKeys.GetAttentionHotKeys());
 
         _ = ShowPendingReleaseNotesIfUpdatedAsync();
-        _ = RunPeriodicUpdateChecksAsync();
         _ = InitializeSearchIndexAsync();
     }
 
@@ -413,13 +425,16 @@ internal sealed class DesktopStartupRunner
         }
     }
 
-    private async Task RunPeriodicUpdateChecksAsync()
+    private async Task RunPeriodicUpdateChecksAsync(IApplicationService appService)
     {
-        var appService = services.GetRequiredService<IApplicationService>();
-        while (await appService.CheckUpdate(false))
+        var stopping = _lifetime.Stopping;
+        try
         {
-            await Task.Delay(TimeSpan.FromMinutes(30));
+            while (!stopping.IsCancellationRequested && await appService.CheckUpdate(false))
+                await Task.Delay(TimeSpan.FromMinutes(30), stopping);
         }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (Exception error) { logger.Warning(error, "Periodic update checking stopped."); }
     }
 
     private async Task InitializeAccountAsync()
@@ -429,10 +444,11 @@ internal sealed class DesktopStartupRunner
             var accountService = services.GetService<IAccountService>();
             if (accountService is not null)
             {
-                await accountService.InitializeAsync();
+                await accountService.InitializeAsync(_lifetime.Stopping);
                 logger.Information("账户服务后台初始化完成");
             }
         }
+        catch (OperationCanceledException) when (_lifetime.Stopping.IsCancellationRequested) { }
         catch (Exception exception)
         {
             logger.Error(exception, "账户服务异步初始化失败");
@@ -443,28 +459,20 @@ internal sealed class DesktopStartupRunner
     {
         try
         {
-            await services.GetRequiredService<IIndexMaintenanceService>().InitializeAsync();
+            await services.GetRequiredService<IIndexMaintenanceService>().InitializeAsync(_lifetime.Stopping);
         }
+        catch (OperationCanceledException) when (_lifetime.Stopping.IsCancellationRequested) { }
         catch (Exception exception)
         {
             logger.Warning(exception, "Unified index initialization failed; the search UI remains available.");
         }
         finally
         {
-            Dispatcher.UIThread.Post(() => services.GetService<SearchWindowViewModel>());
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_lifetime.Stopping.IsCancellationRequested) services.GetService<SearchWindowViewModel>();
+            });
         }
-    }
-
-    private async Task ExitApplicationAsync(int exitCode)
-    {
-        if (services.GetService<IApplicationService>() is { } appService)
-        {
-            await appService.ExitAsync(exitCode);
-            return;
-        }
-
-        LogManager.Logger.Dispose();
-        Environment.Exit(exitCode);
     }
 
     private void CleanupExpiredLogFiles()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -20,8 +21,8 @@ public sealed class ShellUtils : IDesktopShell
         IContextMenu? context = null;
         try
         {
-            var hwnd = owner.TryGetPlatformHandle()!.Handle;
-            item = SHCreateItemFromParsingName<IShellItem>(path);
+            if (owner.TryGetPlatformHandle() is not { Handle: var hwnd } || hwnd == 0) return;
+            item = SHCreateItemFromParsingName<IShellItem>(path) ?? throw new IOException("Cannot resolve the Shell item.");
             context = item.BindToHandler<IContextMenu>(null, BHID.BHID_SFUIObject);
             using var menu = User32.CreatePopupMenu();
             var flags = CMF.CMF_NORMAL;
@@ -108,6 +109,17 @@ public sealed class ShellUtils : IDesktopShell
         {
             Logger.Error(e, $"Failed to open: {path} args: {arguments} dir: {workingDirectory}");
         }
+    }
+
+    public void LaunchExecutable(string path, string arguments, string? workingDirectory = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        using var process = Process.Start(new ProcessStartInfo(path, arguments)
+        {
+            WorkingDirectory = workingDirectory ?? string.Empty,
+            UseShellExecute = true,
+            ErrorDialog = false
+        }) ?? throw new InvalidOperationException($"No process was started for '{path}'.");
     }
 
     public void RunAsAdmin(string path, string arguments = "")

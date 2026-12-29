@@ -29,7 +29,7 @@ public class ScenarioMethodAttributeJsonCtr : JsonConverter<ScenarioMethodAttrib
             switch (propertyName)
             {
                 case "Name":
-                    attribute.Name = reader.GetString();
+                    if (reader.GetString() is { } name) attribute.Name = name;
                     break;
                 case "Id":
                     attribute.Id = reader.GetString();

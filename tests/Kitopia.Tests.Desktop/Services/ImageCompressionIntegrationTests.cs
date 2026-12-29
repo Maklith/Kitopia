@@ -29,8 +29,8 @@ public sealed class ImageCompressionIntegrationTests
 {
     private string _directory = null!;
     private ServiceProvider _services = null!;
-    private IServiceProvider _originalHost = null!;
-    private IServiceProvider _originalServices = null!;
+    private IServiceProvider? _originalHost;
+    private IServiceProvider? _originalServices;
     private Ffmpeg? _originalFfmpeg;
 
     [TestInitialize]

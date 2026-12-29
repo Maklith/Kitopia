@@ -17,31 +17,31 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Defines the <see cref="Description"/> property
     /// </summary>
-    public static readonly StyledProperty<string> DescriptionProperty =
+    public static readonly StyledProperty<string?> DescriptionProperty =
         SettingsExpander.DescriptionProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
     /// Defines the <see cref="IconSource"/> property
     /// </summary>
-    public static readonly StyledProperty<object> IconSourceProperty =
+    public static readonly StyledProperty<object?> IconSourceProperty =
         SettingsExpander.IconSourceProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
     /// Defines the <see cref="Footer"/> property
     /// </summary>
-    public static readonly StyledProperty<object> FooterProperty =
+    public static readonly StyledProperty<object?> FooterProperty =
         SettingsExpander.FooterProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
     /// Defines the <see cref="FooterTemplate"/> property
     /// </summary>
-    public static readonly StyledProperty<IDataTemplate> FooterTemplateProperty =
+    public static readonly StyledProperty<IDataTemplate?> FooterTemplateProperty =
         SettingsExpander.FooterTemplateProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
     /// Defines the <see cref="ActionIconSource"/> property
     /// </summary>
-    public static readonly StyledProperty<object> ActionIconSourceProperty =
+    public static readonly StyledProperty<object?> ActionIconSourceProperty =
         SettingsExpander.ActionIconSourceProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
@@ -53,13 +53,13 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Defines the <see cref="Command"/> property
     /// </summary>
-    public static readonly StyledProperty<ICommand> CommandProperty =
+    public static readonly StyledProperty<ICommand?> CommandProperty =
         Button.CommandProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
     /// Defines the <see cref="CommandParameter"/> property
     /// </summary>
-    public static readonly StyledProperty<object> CommandParameterProperty =
+    public static readonly StyledProperty<object?> CommandParameterProperty =
         Button.CommandParameterProperty.AddOwner<SettingsExpanderItem>();
 
     /// <summary>
@@ -77,7 +77,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the description text
     /// </summary>
-    public string Description
+    public string? Description
     {
         get => GetValue(DescriptionProperty);
         set => SetValue(DescriptionProperty, value);
@@ -86,7 +86,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the IconSource for the SettingsExpander
     /// </summary>
-    public object IconSource
+    public object? IconSource
     {
         get => GetValue(IconSourceProperty);
         set => SetValue(IconSourceProperty, value);
@@ -95,7 +95,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the Footer content for the SettingsExpander
     /// </summary>
-    public object Footer
+    public object? Footer
     {
         get => GetValue(FooterProperty);
         set => SetValue(FooterProperty, value);
@@ -104,7 +104,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the Footer template for the SettingsExpander
     /// </summary>
-    public IDataTemplate FooterTemplate
+    public IDataTemplate? FooterTemplate
     {
         get => GetValue(FooterTemplateProperty);
         set => SetValue(FooterTemplateProperty, value);
@@ -113,7 +113,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the Action IconSource when <see cref="IsClickEnabled"/> is true
     /// </summary>
-    public object ActionIconSource
+    public object? ActionIconSource
     {
         get => GetValue(ActionIconSourceProperty);
         set => SetValue(ActionIconSourceProperty, value);
@@ -135,7 +135,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the Command that is invoked upon clicking the item
     /// </summary>
-    public ICommand Command
+    public ICommand? Command
     {
         get => GetValue(CommandProperty);
         set => SetValue(CommandProperty, value);
@@ -144,7 +144,7 @@ public partial class SettingsExpanderItem : ContentControl
     /// <summary>
     /// Gets or sets the command parameter
     /// </summary>
-    public object CommandParameter
+    public object? CommandParameter
     {
         get => GetValue(CommandParameterProperty);
         set => SetValue(CommandParameterProperty, value);

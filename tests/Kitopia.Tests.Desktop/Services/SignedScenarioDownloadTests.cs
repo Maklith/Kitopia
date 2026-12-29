@@ -17,7 +17,8 @@ public sealed class SignedScenarioDownloadTests
     [DataRow("1.2.3+build.4")]
     public async Task DownloadScenarioAsync_VerifiedPrivateScenario_ChecksSourceBeforeLocalRewrite(string? version)
     {
-        using var fixture = new DownloadFixture();
+        var account = new AccountServiceTests.FakeAccountService { CurrentToken = "scenario-test" };
+        using var fixture = new DownloadFixture(account);
         var source = Guid.NewGuid().ToString();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new { Uuid = source, Name = "Demo", Nodes = new int[0], Connections = new int[0] });
         var manifest = CreateManifest(source, bytes) with { Publication = "private" };
@@ -28,7 +29,7 @@ public sealed class SignedScenarioDownloadTests
         {
             ConfigManger.Configs = new Dictionary<string, ConfigBase>
             {
-                ["KitopiaConfig"] = new KitopiaConfig { userToken = "scenario-test" }
+                ["KitopiaConfig"] = new KitopiaConfig { userToken = "stale-persisted-token" }
             };
             var root = await ScenarioMarketService.DownloadScenarioAsync(42, version, client, fixture.Manager, CancellationToken.None);
             Assert.AreEqual(version is null ? "/api/v1/scenario/42/manifest" : "/api/v1/scenario/42/manifest?version=1.2.3%2Bbuild.4",
@@ -40,6 +41,11 @@ public sealed class SignedScenarioDownloadTests
             Assert.AreNotEqual(source, local);
             Assert.AreEqual(local, root["Uuid"]!.GetValue<string>());
             Assert.IsTrue(root["ExecutionManual"]!.GetValue<bool>());
+            await account.LogoutAsync();
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => ScenarioMarketService.DownloadScenarioAsync(
+                42, version, client, fixture.Manager, CancellationToken.None));
+            Assert.IsNull(handler.Authorization);
+            Assert.AreEqual(1, handler.ContentRequests);
         }
         finally
         {

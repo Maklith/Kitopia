@@ -27,6 +27,29 @@ public sealed class MainWindowViewModelTests
         public NavigationResult GoBack() => NavigationResult.Ok();
     }
 
+    private sealed class RecordingLifetime : IDesktopLifetime
+    {
+        public CancellationToken Stopping => CancellationToken.None;
+        public int? ExitCode { get; private set; }
+        public Task ExitAsync(int exitCode = 0)
+        {
+            ExitCode = exitCode;
+            return Task.CompletedTask;
+        }
+        public Task RestartAsync() => throw new NotSupportedException();
+    }
+
+    [TestMethod]
+    public async Task WithoutWindowsServices_HidesHotKeysAndExitsThroughDesktopLifetime()
+    {
+        var lifetime = new RecordingLifetime();
+        var vm = new MainWindowViewModel(new FakeNavigationService(), lifetime: lifetime);
+        Assert.IsFalse(vm.MenuItems.Any(item => item.Key == "hotkey"));
+        Assert.IsTrue(vm.ExitCommand.CanExecute(null));
+        await vm.ExitCommand.ExecuteAsync(null);
+        Assert.AreEqual(0, lifetime.ExitCode);
+    }
+
     [TestMethod]
     public void InitialState_SelectsHomeMenuItem()
     {

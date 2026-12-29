@@ -348,7 +348,7 @@ public sealed class EverythingFileListControlTests
         {
             window.Hide();
             Dispatcher.UIThread.RunJobs();
-            var foreground = (SearchServicesProxy)ServiceManager.Services.GetRequiredService<IWindowTool>();
+            var foreground = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IWindowTool>();
             foreground.OnSetForegroundWindow = () =>
             {
                 typeof(WindowBase).GetMethod("HandleDeactivated", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -773,6 +773,9 @@ public sealed class EverythingFileListControlTests
         {
             var indicator = window.FindControl<HoverFlyoutButton>("EverythingStatusIndicator")!;
             Assert.IsNull(model.IsEverythingAvailable);
+            Assert.IsFalse(model.ShowEverythingStatus);
+            window.Show(); // Avalonia applies the control's visibility binding on attachment.
+            await WaitForAsync(() => model.IsEverythingAvailable is true && !model.IsCheckingEverything);
             Assert.IsFalse(indicator.IsVisible);
             if (offset > 0)
             {
@@ -802,7 +805,7 @@ public sealed class EverythingFileListControlTests
             Assert.IsFalse(model.LoadMoreEverythingCommand.CanExecute(null));
             Assert.AreEqual(offset, model.Items.Count);
             Assert.AreEqual(offset, SearchServicesProxy.EverythingCalls.Last().Offset);
-        });
+        }, showWindow: false);
     }
 
     [TestMethod]
@@ -1079,15 +1082,14 @@ public sealed class EverythingFileListControlTests
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServicesProxy>())
                 .AddSingleton(DispatchProxy.Create<IIndexService, SearchServicesProxy>())
                 .AddSingleton(itemTool);
-            if (availability is not null)
-            {
-                var probe = DispatchProxy.Create<IEverythingAvailabilityService, SearchServicesProxy>();
-                ((SearchServicesProxy)probe).AvailabilityProbe = availability;
-                registrations.AddSingleton(probe);
-            }
+            var engine = DispatchProxy.Create<IEverythingService, SearchServicesProxy>();
+            ((SearchServicesProxy)engine).AvailabilityProbe = availability ?? (_ => true);
+            registrations.AddSingleton(engine);
             using var services = registrations.BuildServiceProvider();
             ServiceManager.Services = services;
-            var model = new SearchWindowViewModel();
+            var model = new SearchWindowViewModel(services.GetRequiredService<IIndexService>(),
+                DispatchProxy.Create<IIndexMaintenanceService, SearchServicesProxy>(),
+                itemTool, engine);
             var window = new SearchWindow { DataContext = model };
             window.Closing -= typeof(SearchWindow).GetMethod("Window_OnClosing", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .CreateDelegate<EventHandler<WindowClosingEventArgs>>(window);
@@ -1146,8 +1148,8 @@ public sealed class EverythingFileListControlTests
                 nameof(IWindowTool.MoveWindowToMouseScreenCenter) or nameof(IAppToolService.LoadIcon) => null,
                 nameof(IIndexService.SearchPinyin) => Results,
                 nameof(IIndexService.SearchAsync) => Task.FromResult(Results),
-                nameof(IAppToolService.SearchWithEverything) => HandleEverythingSearch(args),
-                nameof(IEverythingAvailabilityService.IsAvailable) => AvailabilityProbe!.Invoke((CancellationToken)args![0]!),
+                nameof(IEverythingService.Search) => HandleEverythingSearch(args),
+                nameof(IEverythingService.IsAvailable) => AvailabilityProbe!.Invoke((CancellationToken)args![0]!),
                 nameof(ISearchItemTool.OpenFile) => Opened.TrySetResult((SearchViewItem)args![0]!),
                 _ => throw new NotSupportedException(targetMethod.Name)
             };

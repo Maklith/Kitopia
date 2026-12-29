@@ -237,6 +237,7 @@
   "lang.kitopia.clear_all": "Clear all",
   "lang.kitopia.clear_unread_notifications": "Clear unread notifications",
   "lang.kitopia.clear": "Clear",
+  "lang.kitopia.rebuild_file_index": "Rebuild file index",
   "lang.kitopia.reset_and_rebuild_file_index": "Reset and rebuild file index",
   "lang.kitopia.editor.arrange": "Auto arrange",
   "lang.kitopia.remove_disconnected_nodes": "Remove disconnected nodes",

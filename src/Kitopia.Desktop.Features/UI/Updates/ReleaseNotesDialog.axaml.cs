@@ -59,7 +59,7 @@ public partial class ReleaseNotesDialog : UserControl
             }
 
             opened = true;
-            await OverlayDialog.ShowCustomModal<ReleaseNotesDialog, ReleaseNotesDialogViewModel, object>(
+            await OverlayDialog.ShowCustomAsync<ReleaseNotesDialog, ReleaseNotesDialogViewModel, object>(
                 viewModel,
                 "LocalHost",
                 new OverlayDialogOptions

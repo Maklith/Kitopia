@@ -7,6 +7,7 @@ using Avalonia.Controls.Notifications;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.PluginHost.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -245,6 +246,14 @@ public sealed class ScenarioPersistenceTests
         {
             Assert.IsTrue(CustomScenarioManger.Save(scenario));
             Assert.AreEqual(23, scenario.TempValue["counter"].Value);
+            var version = ScenarioDraft.Version(scenario);
+            scenario.TempValue["counter"].Value = 24;
+            Assert.AreEqual(version, ScenarioDraft.Version(scenario));
+            using var draft = ScenarioDraft.Copy(scenario);
+            Assert.AreEqual(typeof(int), draft.TempValue["counter"].SerializeType);
+            Assert.IsNull(draft.TempValue["counter"].Value);
+            Assert.IsNull(draft.DefinitionFileVersion);
+            Assert.IsFalse(CustomScenarioManger.Save(draft));
             var loaded = JsonSerializer.Deserialize<Kitopia.Desktop.Features.CustomScenario.CustomScenario>(
                 File.ReadAllText(path), ConfigManger.DefaultOptions);
             Assert.IsNotNull(loaded);
@@ -478,6 +487,69 @@ public sealed class ScenarioPersistenceTests
     }
 
     [TestMethod]
+    public async Task Editor_DeletingSavedEdgeAndEditingSettings_DoesNotChangeRegisteredExecutionUntilSave()
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            var previous = ServiceManager.Services;
+            using var provider = CreateServices();
+            ServiceManager.Services = provider;
+            var editor = new TaskEditorViewModel();
+            using var saved = editor.Scenario;
+            var path = KitopiaPaths.GetCustomScenarioFilePath(saved.Uuid);
+            try
+            {
+                saved.Name = "committed";
+                var split = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                saved.Nodes.Add(split);
+                editor.Connect(((ScenarioMethodNode)saved.Nodes[0]).Output[0], split.Input[0]);
+                editor.SaveCustomScenarioCommand.Execute(null);
+                Assert.IsFalse(editor.IsModified);
+                Assert.AreNotSame(saved, editor.Graph);
+                var action = provider.GetRequiredService<IActionRegistry>().GetActions(ActionSurface.Home).Single();
+                Assert.AreSame(saved, action);
+                var edge = saved.Connections.Single();
+                editor.DelConnectionCommand.Execute(editor.Graph.Connections.Single());
+                editor.Graph.Name = "edited";
+                editor.Graph.Keys.Add("key");
+                editor.Graph.ExecutionManual = false;
+                editor.Graph.TickIntervalSecond = 42;
+                editor.Graph.Values.Add("counter", new CustomScenarioValue(typeof(int), 1) { IsSelf = true });
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsEmpty(editor.Graph.Connections);
+                Assert.AreSame(edge, saved.Connections.Single());
+                Assert.IsTrue(edge.Target.IsConnected);
+                Assert.AreEqual("committed", action.Definition.Name);
+                Assert.IsTrue(saved.ExecutionManual);
+                Assert.IsEmpty(saved.Keys);
+                Assert.IsEmpty(saved.Values);
+                await action.ExecuteAsync(new ActionContext(ActionOrigin.Home));
+                Assert.AreEqual(NodeStatus.Verified, edge.Target.Source.Status);
+                Assert.AreEqual(default, editor.Graph.LastRun);
+                editor.SaveCustomScenarioCommand.Execute(null);
+                Assert.IsFalse(editor.IsModified);
+                Assert.IsEmpty(saved.Connections);
+                Assert.AreEqual("edited", action.Definition.Name);
+                Assert.AreEqual("key", saved.Keys.Single());
+                Assert.AreEqual(42d, saved.TickIntervalSecond);
+                Assert.IsFalse(saved.ExecutionManual);
+                editor.Graph.Values["counter"].Value = 2;
+                Assert.AreEqual(1, saved.Values["counter"].Value);
+            }
+            finally
+            {
+                WeakReferenceMessenger.Default.UnregisterAll(editor);
+                if (editor.Graph != saved) editor.Graph.Dispose();
+                CustomScenarioManger.CustomScenarios.Remove(saved);
+                ServiceManager.Services = previous;
+                File.Delete(path);
+                saved.DeleteLocalState();
+            }
+            return true;
+        });
+    }
+
+    [TestMethod]
     public async Task Editor_ReopenSavedScenario_DeselectEntryRemovesOnlyItsAutoCreatedInputs()
     {
         await HeadlessTest.RunAsync(async () =>
@@ -537,15 +609,17 @@ public sealed class ScenarioPersistenceTests
                 Assert.AreNotEqual(default, loaded.LastRun);
 
                 var draft = reopenedEditor.Graph;
-                loaded.Values.Add("unsupported", new CustomScenarioValue(typeof(Guid), Guid.NewGuid()) { IsSelf = true });
+                draft.Values.Add("unsupported", new CustomScenarioValue(typeof(Guid), Guid.NewGuid()) { IsSelf = true });
                 reopenedEditor.SaveCustomScenarioCommand.Execute(null);
                 Assert.IsTrue(reopenedEditor.IsModified);
                 Assert.AreSame(draft, reopenedEditor.Graph);
                 Assert.AreSame(savedEdge, loaded.Connections.Single());
                 Assert.IsTrue(loaded.InputValue.ContainsKey("capture"));
-                loaded.Values.Remove("unsupported");
+                Assert.IsFalse(loaded.Values.ContainsKey("unsupported"));
+                draft.Values.Remove("unsupported");
                 reopenedEditor.SaveCustomScenarioCommand.Execute(null);
-                Assert.AreSame(loaded, reopenedEditor.Graph);
+                Assert.AreSame(draft, reopenedEditor.Graph);
+                Assert.AreNotSame(loaded, reopenedEditor.Graph);
 
                 Assert.IsFalse(reopenedEditor.IsModified);
                 Assert.AreEqual(ActionSurface.Home | ActionSurface.Scenario, loaded.ActionSurfaces);

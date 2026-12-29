@@ -296,7 +296,8 @@ public sealed class AdvancedImageNodes
             throw new ArgumentOutOfRangeException(nameof(kernelSize), Lang.Get("lang.kitopiaex.opencv.filter_size"));
         using var horizontal = kind switch
         {
-            0 => Cv2.GetGaussianKernel(kernelSize, 0, MatType.CV_64F),
+            0 => Cv2.GetGaussianKernel(kernelSize, 0, MatType.CV_64F) ??
+                throw new InvalidOperationException(Lang.Get("lang.kitopiaex.opencv.invalid_kernel")),
             1 => new Mat(kernelSize, 1, MatType.CV_64FC1, Scalar.All(1.0 / kernelSize)),
             _ => new Mat()
         };

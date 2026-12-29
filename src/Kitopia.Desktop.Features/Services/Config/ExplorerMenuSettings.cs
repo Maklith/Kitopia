@@ -109,7 +109,8 @@ public sealed class ExplorerMenuSettings(IExplorerContextMenuConfiger menu, stri
 
     private static void WriteIcon(string source, string path)
     {
-        using var codec = SKCodec.Create(source);
+        using var input = File.OpenRead(source);
+        using var codec = SKCodec.Create(input);
         if (codec is null || (long)codec.Info.Width * codec.Info.Height > 32_000_000)
             throw new InvalidDataException(Lang.Get("lang.kitopia.explorer_menu.invalid_icon"));
         using var bitmap = SKBitmap.Decode(codec);
@@ -153,8 +154,9 @@ public sealed class ExplorerMenuSettings(IExplorerContextMenuConfiger menu, stri
 
     private void Save(JsonObject settings)
     {
+        if (_path is null || localState is null) throw new InvalidOperationException();
         settings["ExternalConfigPath"] = KitopiaPaths.GetConfigFilePath("KitopiaContextMenu");
-        Directory.CreateDirectory(localState!);
+        Directory.CreateDirectory(localState);
         var temporary = _path + ".tmp";
         try
         {

@@ -10,7 +10,9 @@ using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.ViewModel.Pages;
 using Kitopia.Desktop.Windows;
 using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
@@ -434,6 +436,116 @@ public sealed class SemanticSearchStatusTests
     }
 
     [TestMethod]
+    public async Task IgnoreItem_DuringLexicalPass_DoesNotRepublishIgnoredMatch()
+    {
+        await RunSearchTestAsync(async (model, index, _) =>
+        {
+            ConfigManger.Config.enableSemanticSearch = false;
+            index.PinyinResults = [new(new SearchEntry
+            {
+                OnlyKey = @"C:\Apps\report.exe", DisplayName = "Report", FileType = FileType.应用程序
+            }, 1, null)];
+            model.Search = "rep";
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var previous = model.Items.Single();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            index.BeforePinyinReturn = () =>
+            {
+                started.SetResult();
+                Assert.IsTrue(release.Wait(TimeSpan.FromSeconds(10)));
+            };
+            model.Search = "report";
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                model.IgnoreItemCommand.Execute(previous);
+                Assert.IsEmpty(model.Items);
+            }
+            finally { release.Set(); }
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsEmpty(model.Items);
+            Assert.IsNull(model.SelectedItem);
+            Assert.IsEmpty(model.FileTypes);
+            Assert.IsFalse(model.ShowFileTypeFilter);
+
+            // A new query may still see the old index snapshot until maintenance finishes.
+            index.BeforePinyinReturn = null;
+            model.Search = "report again";
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Dispatcher.UIThread.RunJobs();
+            CollectionAssert.AreEqual(new[] { FileType.便签, FileType.URL }, model.Items.Select(item => item.FileType).ToArray());
+            Assert.AreSame(model.Items[0], model.SelectedItem);
+            Assert.IsFalse(model.IsSemanticSearchPending);
+            Assert.IsFalse(model.IsSemanticSearching);
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IgnoreItem_InFlightOrQueuedSemanticMerge_InvalidatesEntirePublication(bool queued)
+    {
+        await RunSearchTestAsync(async (model, index, view) =>
+        {
+            index.PinyinResults = [
+                new(new SearchEntry { OnlyKey = @"C:\Apps\ignored.exe", DisplayName = "Ignored", FileType = FileType.应用程序 }, 1, null),
+                new(new SearchEntry { OnlyKey = @"C:\Apps\keep.exe", DisplayName = "Keep", FileType = FileType.应用程序 }, 0.9, null)
+            ];
+            var result = new TaskCompletionSource<IReadOnlyList<SearchIndexResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            index.Search = (_, _) => result.Task;
+            model.Search = "application";
+            try
+            {
+                var started = await index.Started.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(index.PinyinResults, index.PreparedPinyinResults);
+                var ignored = model.Items[0];
+                var selected = model.Items[1];
+                var list = view.FindControl<ListBox>("dataGrid")!;
+                list.SelectedItem = selected;
+                model.PinnedItems.Add(index.PinyinResults[0].Source.ToSearchViewItem());
+                SearchIndexResult[] merged = [new(new SearchEntry
+                {
+                    OnlyKey = @"C:\Apps\later.exe", DisplayName = "Later", FileType = FileType.应用程序
+                }, 2, null), .. index.PinyinResults];
+                if (queued)
+                {
+                    // Hold the UI thread until the worker has posted both the merge and its cleanup.
+                    result.SetResult(merged);
+                    Assert.IsTrue(SpinWait.SpinUntil(() => model.ActiveSearchTask.IsCompleted, TimeSpan.FromSeconds(5)));
+                }
+                Assert.IsTrue(model.IsSemanticSearchPending);
+                Assert.IsTrue(model.IsSemanticSearching);
+                Assert.HasCount(2, model.Items);
+                model.IgnoreItemCommand.Execute(ignored);
+                Assert.IsTrue(started.Token.IsCancellationRequested);
+                Assert.IsEmpty(model.PinnedItems);
+                Assert.AreSame(selected, model.Items.Single());
+                Assert.AreSame(selected, model.SelectedItem);
+                Assert.IsFalse(model.IsSemanticSearchPending);
+                Assert.IsFalse(model.IsSemanticSearching);
+
+                if (!queued) result.SetResult(merged);
+                await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(selected, model.Items.Single());
+                Assert.AreSame(selected, model.SelectedItem);
+                Assert.AreSame(selected, list.SelectedItem);
+                Assert.IsFalse(model.IsSemanticSearchPending);
+                Assert.IsFalse(model.IsSemanticSearching);
+
+                model.Search = "application again";
+                await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+                Dispatcher.UIThread.RunJobs();
+                CollectionAssert.AreEqual(new[] { "Later", "Keep" }, model.Items.Select(item => item.ItemDisplayName).ToArray());
+            }
+            finally { result.TrySetCanceled(); }
+        });
+    }
+
+    [TestMethod]
     public async Task ToSearch_QueryReplaced_OldCompletionDoesNotHideNewIndicatorOrRestoreClearedResults()
     {
         await RunSearchTestAsync(async (model, index, view) =>
@@ -497,7 +609,8 @@ public sealed class SemanticSearchStatusTests
             using var services = new ServiceCollection().AddSingleton(index)
                 .AddSingleton(DispatchProxy.Create<IAppToolService, SearchServiceProxy>()).BuildServiceProvider();
             ServiceManager.Services = services;
-            var model = new SearchWindowViewModel();
+            var model = new SearchWindowViewModel(index, DispatchProxy.Create<IIndexMaintenanceService, SearchServiceProxy>(),
+                DispatchProxy.Create<ISearchItemTool, SearchServiceProxy>());
             var view = new SearchWindow { DataContext = model };
             var content = view.Content;
             view.Content = null;
@@ -526,11 +639,26 @@ public sealed class SemanticSearchStatusTests
         });
     }
 
+    [TestMethod]
+    public async Task IndexStatus_RebuildCommand_UsesStagedRebuildWithoutReset()
+    {
+        var index = DispatchProxy.Create<IIndexService, SearchServiceProxy>();
+        using var page = new IndexStatusPageViewModel(index,
+            DispatchProxy.Create<IIndexMaintenanceService, SearchServiceProxy>(),
+            DispatchProxy.Create<INavigationService, SearchServiceProxy>(),
+            DispatchProxy.Create<PluginCore.Notifications.INotificationService, SearchServiceProxy>());
+        await page.RebuildCommand.ExecuteAsync(null);
+        CollectionAssert.AreEqual(new[] { nameof(IIndexService.RebuildAsync) }, ((SearchServiceProxy)index).IndexWrites);
+        Assert.IsFalse(page.IsIndexingActive);
+    }
+
     private class SearchServiceProxy : DispatchProxy
     {
+        public List<string> IndexWrites { get; } = [];
         public IReadOnlyList<SearchIndexResult> PinyinResults { get; set; } =
         [new(new SearchEntry { OnlyKey = "https://example.com", DisplayName = "Lexical result", FileType = FileType.URL }, 1, null)];
 
+        public Action? BeforePinyinReturn { get; set; }
         public IReadOnlyList<SearchIndexResult>? PreparedPinyinResults { get; private set; }
 
         public Channel<(string Query, CancellationToken Token)> Started { get; } = Channel.CreateUnbounded<(string, CancellationToken)>();
@@ -538,9 +666,26 @@ public sealed class SemanticSearchStatusTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(IAppToolService.LoadIcon)) return null;
+            switch (targetMethod!.Name)
+            {
+                case nameof(IIndexService.GetStatus): return IndexStatusSnapshot.Empty;
+                case "add_StatusChanged" or "remove_StatusChanged" or nameof(IIndexService.CancelIndexing):
+                case nameof(IAppToolService.LoadIcon): return null;
+                case nameof(IIndexMaintenanceService.StopBackgroundIndexingAsync):
+                case nameof(IIndexMaintenanceService.RefreshManagedFilesAsync):
+                case nameof(IIndexMaintenanceService.RefreshEverythingFilesAsync): return Task.CompletedTask;
+                case nameof(IIndexService.ResetAsync) or nameof(IIndexService.RebuildAsync) or nameof(IIndexService.IndexIncrementalAsync):
+                    IndexWrites.Add(targetMethod.Name);
+                    return Task.CompletedTask;
+            }
+            if (targetMethod.Name == nameof(ISearchItemTool.IgnoreItem))
+            {
+                ConfigManger.Config.ignoreItems.Add(((SearchViewItem)args![0]!).OnlyKey);
+                return null;
+            }
             if (targetMethod.Name == nameof(IIndexService.SearchPinyin))
             {
+                BeforePinyinReturn?.Invoke();
                 return PinyinResults;
             }
             if (targetMethod.Name != nameof(IIndexService.SearchAsync)) throw new NotSupportedException(targetMethod.Name);

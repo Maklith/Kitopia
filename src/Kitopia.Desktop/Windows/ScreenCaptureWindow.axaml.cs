@@ -44,7 +44,7 @@ using Window = Avalonia.Controls.Window;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class ScreenCaptureWindow : Window
+internal partial class ScreenCaptureWindow : Window
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ScreenCaptureWindow>();
     private WindowInfo _currentWindowInfo;
@@ -80,9 +80,10 @@ public partial class ScreenCaptureWindow : Window
     public ScreenCaptureWindow(IEnumerable<ScreenCaptureResult> screenCaptureResults)
     {
         InitializeComponent();
-        RecordingToolbar.IsVisible = ServiceManager.Services.GetService<IScreenRecordingService>() is not null;
+        var services = ServiceManager.RequiredServices;
+        RecordingToolbar.IsVisible = services.GetService<IScreenRecordingService>() is not null;
         AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
-        _windowInfos = ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().GetAllWindowInfo();
+        _windowInfos = services.GetRequiredService<IScreenCaptureManager>().GetAllWindowInfo();
         var results = screenCaptureResults.ToList();
         _screens = results.Select(r => r.Info).ToList();
 
@@ -146,8 +147,7 @@ public partial class ScreenCaptureWindow : Window
                         break;
                     case "Selected":
                         _currentSelectionState = SelectionState.Selected;
-                        Cursor?.Dispose();
-                        Cursor = Cursor.Default;
+                        ReplaceCursor(this, Cursor.Default);
                         break;
                 }
             });
@@ -167,8 +167,8 @@ public partial class ScreenCaptureWindow : Window
 
     private async void RecordingSettingsConfirmed(ScreenRecordingSettings settings)
     {
-        if (TryGetSelectedBitmapRect(out _, out var absoluteRect) == false) return;
-        var recordingService = ServiceManager.Services.GetService<IScreenRecordingService>();
+        if (_isClosed || !IsVisible || !TryGetSelectedBitmapRect(out _, out var absoluteRect)) return;
+        var recordingService = ServiceManager.Services?.GetService<IScreenRecordingService>();
         if (recordingService is null) return;
         var captureInfo = GetSelectedScreenCaptureInfo();
         var selectionCenterX = absoluteRect.X + absoluteRect.Width / 2;
@@ -220,7 +220,6 @@ public partial class ScreenCaptureWindow : Window
         }
         using var cancellation = new CancellationTokenSource();
         var clock = new Stopwatch();
-        Task? recordingTask = null;
         var showRegionBorder = settings.Mode == ScreenRecordingMode.Region;
         ScreenRecordingBorderWindow? border = null;
         ScreenRecordingControllerWindow? controller = null;
@@ -238,30 +237,23 @@ public partial class ScreenCaptureWindow : Window
                     throw new InvalidOperationException("The recording region outline could not be initialized.");
                 recordingService.ConfigureClickThroughOverlay(borderHandle.Value);
             }
-            controller = new ScreenRecordingControllerWindow(captureInfo, clock, async () =>
-            {
-                cancellation.Cancel();
-                if (recordingTask is null) return;
-                try { await recordingTask; }
-                catch (OperationCanceledException) { }
-                catch { }
-            }, recordingService);
+            // The controller only signals Stop. This scope owns the recording and both overlay windows.
+            controller = new ScreenRecordingControllerWindow(captureInfo, clock, cancellation.Cancel, recordingService);
             controller.Show();
             var controllerHandle = controller.TryGetPlatformHandle()?.Handle ??
                 throw new InvalidOperationException("The recording controls could not be initialized.");
             var excludedWindowHandles = new List<nint> { controllerHandle };
             if (borderHandle is { } handle) excludedWindowHandles.Add(handle);
-            recordingTask = recordingService.RecordAsync(captureInfo, settings, excludedWindowHandles,
-                () => Dispatcher.UIThread.Post(Close), cancellation.Token);
-            await recordingTask;
+            await recordingService.RecordAsync(captureInfo, settings, excludedWindowHandles,
+                () => Dispatcher.UIThread.Post(() => { if (!_isClosed) Close(); }), cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { failure = exception; }
         finally
         {
-            controller?.Close();
-            border?.Close();
             clock.Stop();
+            try { controller?.Close(); }
+            finally { border?.Close(); }
             if (!_isClosed)
             {
                 Show();
@@ -272,17 +264,17 @@ public partial class ScreenCaptureWindow : Window
         if (failure is not null)
         {
             Logger.Error(failure, "屏幕录制失败");
-            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.error"),
+            ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.error"),
                 Lang.Get("lang.kitopia.screen_recording_failed"), PluginCore.Notifications.NotificationSeverity.Error);
         }
         else if (File.Exists(settings.OutputPath))
         {
-            ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(new PluginCore.Notifications.NotificationMessage
+            ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(new PluginCore.Notifications.NotificationMessage
             {
                 Title = Lang.Get("lang.kitopia.success"),
                 Body = Lang.Get("lang.kitopia.screen_recording_saved"),
                 Severity = PluginCore.Notifications.NotificationSeverity.Success,
-                OnClick = () => ServiceManager.Services.GetRequiredService<IDesktopShell>()
+                OnClick = () => ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>()
                     .OpenFolderAndSelect(settings.OutputPath)
             });
         }
@@ -290,7 +282,7 @@ public partial class ScreenCaptureWindow : Window
 
     private async void LongCaptureButton_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (_isLongCapturing || ServiceManager.Services.GetRequiredService<IScreenCaptureManager>() is not IScrollingScreenCapture capture)
+        if (_isLongCapturing || ServiceManager.Services?.GetService<IScreenCaptureManager>() is not IScrollingScreenCapture capture)
             return;
         var captureInfo = GetSelectedScreenCaptureInfo();
         if (captureInfo.RequestRect is not { Width: > 0, Height: > 0 } ||
@@ -458,7 +450,7 @@ public partial class ScreenCaptureWindow : Window
                     Lang.Get("lang.kitopia.initial_capture_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                 return;
             }
-            var copied = await ServiceManager.Services.GetRequiredService<IClipboardService>()
+            var copied = await ServiceManager.RequiredServices.GetRequiredService<IClipboardService>()
                 .SetImageAsync(new ScreenCaptureResult { Info = captureInfo, Source = accumulator });
             if (!copied)
             {
@@ -469,7 +461,7 @@ public partial class ScreenCaptureWindow : Window
 
             if (!_isClosed) Close();
             WeakReferenceMessenger.Default.Send<string, string>("Close", "ScreenCapture");
-            ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.success"),
+            ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.success"),
                 Lang.Get("lang.kitopia.scrolling_screenshot_copied_to_clipboard"), PluginCore.Notifications.NotificationSeverity.Success);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -567,6 +559,8 @@ public partial class ScreenCaptureWindow : Window
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
         _longCaptureClickTaskSource?.TrySetResult(null);
         if (_longCaptureProgress is { Completion.IsCompleted: false } progress) progress.Close();
+        ReplaceCursor(SelectBox, Cursor.Default);
+        ReplaceCursor(this, Cursor.Default);
         ReleaseBitmaps();
         WeakReferenceMessenger.Default.Unregister<string, string>(this, "ScreenCapture");
 
@@ -580,17 +574,30 @@ public partial class ScreenCaptureWindow : Window
         var imageBitmap = Image.Source as Bitmap;
         Image.Source = null;
         imageBitmap?.Dispose();
+        MagnifierImage.Source = null;
+        _magnifierBmp?.Dispose();
+        ReleaseMosaic();
+    }
+
+    private void ReleaseMosaic()
+    {
         var mosaicBitmap = MosaicImage.Source as Bitmap;
         MosaicImage.Source = null;
         MosaicImage.OpacityMask = null;
         mosaicBitmap?.Dispose();
-        MagnifierImage.Source = null;
-        _magnifierBmp?.Dispose();
         _renderTargetBitmap?.Dispose();
         _renderTargetBitmap = null;
     }
 
-
+    private void ReplaceCursor(InputElement target, Cursor cursor)
+    {
+        var previous = target.Cursor;
+        target.Cursor = cursor;
+        // The default cursor and the cursor inherited from the window are borrowed.
+        if (!ReferenceEquals(previous, Cursor.Default) && !ReferenceEquals(previous, cursor) &&
+            (target == this || !ReferenceEquals(previous, Cursor)))
+            previous?.Dispose();
+    }
 
     private void UpdateBrushCursor()
     {
@@ -613,7 +620,7 @@ public partial class ScreenCaptureWindow : Window
             var pixelSize = (int)Math.Round(logicalSize * scaling, MidpointRounding.AwayFromZero);
             if (pixelSize < 1) pixelSize = 1;
 
-            var renderTargetBitmap = new RenderTargetBitmap(new PixelSize(pixelSize, pixelSize), new Vector(96 * scaling, 96 * scaling));
+            using var renderTargetBitmap = new RenderTargetBitmap(new PixelSize(pixelSize, pixelSize), new Vector(96 * scaling, 96 * scaling));
             var ellipse = new Ellipse
             {
                 Stroke = new SolidColorBrush(ColorPicker.Color),
@@ -627,13 +634,11 @@ public partial class ScreenCaptureWindow : Window
             ellipse.Arrange(new Rect(new Point(0, 0), new Size(logicalSize, logicalSize)));
             renderTargetBitmap.Render(ellipse);
             
-            SelectBox.Cursor?.Dispose();
-            SelectBox.Cursor = new Cursor(renderTargetBitmap, new PixelPoint(pixelSize / 2, pixelSize / 2));
+            ReplaceCursor(SelectBox, new Cursor(renderTargetBitmap, new PixelPoint(pixelSize / 2, pixelSize / 2)));
         }
         else
         {
-            SelectBox.Cursor?.Dispose();
-            SelectBox.Cursor = new Cursor(StandardCursorType.SizeAll);
+            ReplaceCursor(SelectBox, new Cursor(StandardCursorType.SizeAll));
         }
     }
 
@@ -697,48 +702,25 @@ public partial class ScreenCaptureWindow : Window
 
         if (e.Key == Key.B) WindowState = WindowState.Maximized;
 
-        if (e.Key == Key.C)
+        if (!ColorInspector.IsVisible)
         {
-             if (ColorInspector.IsVisible)
-             {
-                 var hex = ColorHex.Text;
-                 if (!string.IsNullOrEmpty(hex))
-                 {
-                     ServiceManager.Services.GetService<IClipboardService>()?.SetText(hex);
-                     ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hex_value", hex), PluginCore.Notifications.NotificationSeverity.Success);
-                     e.Handled = true;
-                     return;
-                 }
-             }
-             else 
-             {
-                 WindowState = WindowState.Normal;
-             }
+            if (e.Key == Key.C) WindowState = WindowState.Normal;
+            return;
         }
-        
-        if (ColorInspector.IsVisible)
+
+        var (color, message) = e.Key switch
         {
-            if (e.Key == Key.R)
-            {
-                var rgb = ColorRgb.Text?.Replace("RGB: ", "");
-                if (!string.IsNullOrEmpty(rgb))
-                {
-                    ServiceManager.Services.GetService<IClipboardService>()?.SetText(rgb);
-                    ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_rgb_value", rgb), PluginCore.Notifications.NotificationSeverity.Success);
-                    e.Handled = true;
-                }
-            }
-            else if (e.Key == Key.H)
-            {
-                var hsv = ColorHsv.Text?.Replace("HSV: ", "");
-                if (!string.IsNullOrEmpty(hsv))
-                {
-                    ServiceManager.Services.GetService<IClipboardService>()?.SetText(hsv);
-                    ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format("lang.kitopia.messages.copied_hsv_value", hsv), PluginCore.Notifications.NotificationSeverity.Success);
-                     e.Handled = true;
-                }
-            }
-        }
+            Key.C => (ColorHex.Text, "lang.kitopia.messages.copied_hex_value"),
+            Key.R => (ColorRgb.Text?.Replace("RGB: ", ""), "lang.kitopia.messages.copied_rgb_value"),
+            Key.H => (ColorHsv.Text?.Replace("HSV: ", ""), "lang.kitopia.messages.copied_hsv_value"),
+            _ => (null, null)
+        };
+        if (string.IsNullOrEmpty(color) || message is null) return;
+        e.Handled = true;
+        if (ServiceManager.Services?.GetService<IClipboardService>()?.SetText(color) == true)
+            ShowWindowNotice(Lang.Get("lang.kitopia.copied_successfully"), Lang.Format(message, color), PluginCore.Notifications.NotificationSeverity.Success);
+        else
+            ShowWindowNotice(Lang.Get("lang.kitopia.error"), Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), PluginCore.Notifications.NotificationSeverity.Error);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
@@ -765,20 +747,12 @@ public partial class ScreenCaptureWindow : Window
         SelectBox.IsVisible = true;
         SelectBox.IsHitTestVisible = true;
         SelectBox.ShowDragThumbs = true;
-        if (Cursor?.ToString() != "Default")
-        {
-            Cursor?.Dispose();
-            Cursor = Cursor.Default;
-        }
+        ReplaceCursor(this, Cursor.Default);
 
         WeakReferenceMessenger.Default.Send<string, string>("Selected", "ScreenCapture");
         UpdateSelectBox();
 
-        if (ConfigManger.Config.截图直接复制到剪贴板) {
-            FinnishCapture();
-            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.screenshot"), Lang.Get("lang.kitopia.copied_to_clipboard_notice"), PluginCore.Notifications.NotificationSeverity.Success);
-        }
-        else if (_selectBytesMode || _selectMode) {
+        if (ConfigManger.Config.截图直接复制到剪贴板 || _selectBytesMode || _selectMode) {
             FinnishCapture();
         }
         else
@@ -817,8 +791,7 @@ public partial class ScreenCaptureWindow : Window
             SelectBox.IsVisible = true;
             ColorInspector.IsVisible = false;
             UpdateSelectBox();
-            Cursor?.Dispose();
-            Cursor = new Cursor(StandardCursorType.Cross);
+            ReplaceCursor(this, new Cursor(StandardCursorType.Cross));
             e.Pointer.Capture(this);
             e.Handled = true;
         }
@@ -904,28 +877,13 @@ public partial class ScreenCaptureWindow : Window
         Canvas.Children.Clear();
         RedoStack.Clear();
         MosaicCanvas.Points.Clear();
-        if (MosaicImage.Source is Bitmap mosaicBitmap)
-        {
-            mosaicBitmap.Dispose();
-            MosaicImage.Source = null;
-        }
-        MosaicImage.OpacityMask = null;
-        _renderTargetBitmap?.Dispose();
-        _renderTargetBitmap = null;
+        ReleaseMosaic();
 
         ToolBar.IsVisible = false;
         SelectBox.IsHitTestVisible = false;
         SelectBox.ShowDragThumbs = false;
-        if (!ReferenceEquals(SelectBox.Cursor, Cursor.Default))
-        {
-            SelectBox.Cursor?.Dispose();
-            SelectBox.Cursor = Cursor.Default;
-        }
-        if (!ReferenceEquals(Cursor, Cursor.Default) && Cursor?.ToString() != "Default")
-        {
-            Cursor?.Dispose();
-            Cursor = Cursor.Default;
-        }
+        ReplaceCursor(SelectBox, Cursor.Default);
+        ReplaceCursor(this, Cursor.Default);
 
         _currentSelectionState = SelectionState.WindowSelecting;
         SelectWindow(e);
@@ -1187,6 +1145,7 @@ public partial class ScreenCaptureWindow : Window
                 if (MosaicImage.Source is null)
                     Dispatcher.UIThread.InvokeAsync(() =>
                     {
+                        if (_isClosed || MosaicImage.Source is not null || MosaicCanvas.Points.Count == 0) return;
                         if (Image.Source is WriteableBitmap writeableBitmap)
                             unsafe
                             {
@@ -1264,8 +1223,7 @@ public partial class ScreenCaptureWindow : Window
                 {
                     if (SelectBox.Cursor?.ToString() != "SizeAll")
                     {
-                        SelectBox.Cursor?.Dispose();
-                        SelectBox.Cursor = new Cursor(StandardCursorType.SizeAll);
+                        ReplaceCursor(SelectBox, new Cursor(StandardCursorType.SizeAll));
                     }
 
                     break;
@@ -1280,8 +1238,7 @@ public partial class ScreenCaptureWindow : Window
                 {
                     if (SelectBox.Cursor?.ToString() != "Cross")
                     {
-                        SelectBox.Cursor?.Dispose();
-                        SelectBox.Cursor = new Cursor(StandardCursorType.Cross);
+                        ReplaceCursor(SelectBox, new Cursor(StandardCursorType.Cross));
                     }
 
                     break;
@@ -1514,12 +1471,7 @@ public partial class ScreenCaptureWindow : Window
 
     private void Rectangle_OnPointerEntered(object? sender, PointerEventArgs e)
     {
-        if (_currentSelectionState == SelectionState.Selected)
-            if (Cursor?.ToString() != "Default")
-            {
-                Cursor?.Dispose();
-                Cursor = Cursor.Default;
-            }
+        if (_currentSelectionState == SelectionState.Selected) ReplaceCursor(this, Cursor.Default);
     }
 
 
@@ -1798,7 +1750,7 @@ public partial class ScreenCaptureWindow : Window
                 else
                 {
                     ownedMat = null;
-                    _ = CopyCaptureToClipboardAsync(result);
+                    _ = CopyCaptureToClipboardAsync(result, ConfigManger.Config.截图直接复制到剪贴板);
                 }
                 _isFinished = true;
             }
@@ -1814,14 +1766,14 @@ public partial class ScreenCaptureWindow : Window
         }
     }
 
-    private static async Task CopyCaptureToClipboardAsync(ScreenCaptureResult result)
+    private static async Task CopyCaptureToClipboardAsync(ScreenCaptureResult result, bool notifySuccess)
     {
+        var copied = false;
         using (result.Source)
         {
             try
             {
-                if (await ServiceManager.Services.GetRequiredService<IClipboardService>().SetImageAsync(result))
-                    return;
+                copied = await ServiceManager.RequiredServices.GetRequiredService<IClipboardService>().SetImageAsync(result);
             }
             catch (Exception exception)
             {
@@ -1829,10 +1781,19 @@ public partial class ScreenCaptureWindow : Window
             }
         }
 
-        _ = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>()?.NotifyAsync(
-            Lang.Get("lang.kitopia.screenshot_failed"),
-            Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"),
-            PluginCore.Notifications.NotificationSeverity.Error);
+        if (copied && !notifySuccess) return;
+        if (ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>() is not { } notifications) return;
+        try
+        {
+            await notifications.NotifyAsync(
+                Lang.Get(copied ? "lang.kitopia.screenshot" : "lang.kitopia.screenshot_failed"),
+                Lang.Get(copied ? "lang.kitopia.copied_to_clipboard_notice" : "lang.kitopia.unable_to_copy_to_clipboard"),
+                copied ? PluginCore.Notifications.NotificationSeverity.Success : PluginCore.Notifications.NotificationSeverity.Error);
+        }
+        catch (Exception exception)
+        {
+            Logger.Warning(exception, "无法显示截图复制结果");
+        }
     }
 
     private void ShowWindowNotice(string title, string body, PluginCore.Notifications.NotificationSeverity severity)
@@ -2092,7 +2053,7 @@ public partial class ScreenCaptureWindow : Window
         try
         {
             var values = new Dictionary<string, object?> { ["capture"] = result, ["image"] = result.Source };
-            await ServiceManager.Services.GetRequiredService<IActionRegistry>()
+            await ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>()
                 .ExecuteAsync(action.Definition.Id, new ActionContext(ActionOrigin.ScreenCapture, values));
         }
         catch (Exception exception)

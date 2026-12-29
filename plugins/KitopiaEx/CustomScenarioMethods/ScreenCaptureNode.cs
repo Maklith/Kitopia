@@ -27,13 +27,15 @@ public class ScreenCaptureNode
         ScreenCaptureInfo screenCaptureInfoSelf, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return ServiceManager.Services.GetRequiredService<IScreenCaptureManager>().CaptureScreenBytes(screenCaptureInfoSelf);
+        return Host.Require(ServiceManager.Services).GetRequiredService<IScreenCaptureManager>()
+            .CaptureScreenBytes(screenCaptureInfoSelf);
     }
 
     [ScenarioMethod("lang.kitopiaex.get_selected_region_image", "return=lang.kitopiaex.image_data", Id = "获取指定区域截图数据")]
     public Task<ScreenCaptureResult> ScreenshotTheSelectArea(CancellationToken ct)
     {
-        return ServiceManager.Services.GetRequiredService<IScreenCaptureWindow>().RequestUserSelectScreenBytesAsync(ct);
+        return Host.Require(ServiceManager.Services).GetRequiredService<IScreenCaptureWindow>()
+            .RequestUserSelectScreenBytesAsync(ct);
     }
 
     [ScenarioMethod("lang.kitopiaex.save_image_to_file", "captureResult=lang.kitopiaex.image_data",

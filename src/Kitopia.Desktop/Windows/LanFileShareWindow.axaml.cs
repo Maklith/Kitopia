@@ -28,9 +28,10 @@ public partial class LanFileShareWindow : Window, ILanFileShareWindow
     {
         if (DataContext is not LanFileShareWindowViewModel vm)
         {
-            var deviceDiscoveryService = ServiceManager.Services.GetService<IDeviceDiscoveryService>();
-            var messageAppService = ServiceManager.Services.GetService<IMessageAppService>();
-            var notifications = ServiceManager.Services.GetService<INotificationService>();
+            if (ServiceManager.Services is not { } services) return;
+            var deviceDiscoveryService = services.GetService<IDeviceDiscoveryService>();
+            var messageAppService = services.GetService<IMessageAppService>();
+            var notifications = services.GetService<INotificationService>();
             if (deviceDiscoveryService is null || messageAppService is null || notifications is null)
             {
                 return;

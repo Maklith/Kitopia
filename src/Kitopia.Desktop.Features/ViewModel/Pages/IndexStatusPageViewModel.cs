@@ -11,7 +11,6 @@ using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
 using Kitopia.Feature.Localization;
-using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Notifications;
 
@@ -23,6 +22,8 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     private readonly IIndexMaintenanceService _maintenanceService;
     private readonly INavigationService _navigationService;
     private readonly INotificationService _notifications;
+    private readonly IWindowTool? _windowTool;
+    private readonly IPromptService? _prompt;
     private IndexStatusSnapshot? _pendingStatus;
     private CancellationTokenSource? _operationCancellation;
     private string? _preparingOperation;
@@ -33,8 +34,11 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     [ObservableProperty] private IndexStatusSnapshot _status;
 
     public IndexStatusPageViewModel(IIndexService indexService, IIndexMaintenanceService maintenanceService,
-        INavigationService navigationService, INotificationService notifications)
+        INavigationService navigationService, INotificationService notifications,
+        IWindowTool? windowTool = null, IPromptService? prompt = null)
     {
+        _windowTool = windowTool;
+        _prompt = prompt;
         _indexService = indexService;
         _maintenanceService = maintenanceService;
         _navigationService = navigationService;
@@ -108,7 +112,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
     {
         if (!Status.IsRebuilding)
         {
-            return StartIndexingAsync();
+            return RunIndexingAsync(rebuild: false);
         }
 
         if (Status.IsPaused)
@@ -137,8 +141,8 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
         var body = Lang.Get("lang.kitopia.remove_the_index_embeddings_and_fingerprints_then_rescan_your_files_and_indexing_settings_will_be_kept");
         var confirmLabel = Lang.Get("lang.kitopia.reset_and_rebuild");
         var cancelLabel = Lang.Get("lang.kitopia.cancel");
-        var foreground = ServiceManager.Services?.GetService<IWindowTool>()?.GetForegroundWindow();
-        if (foreground is not null && ServiceManager.Services?.GetService<IPromptService>() is { } prompt)
+        var foreground = _windowTool?.GetForegroundWindow();
+        if (foreground is not null && _prompt is { } prompt)
         {
             _ = ConfirmResetAndRebuildAsync(prompt, foreground, title, body, confirmLabel, cancelLabel);
             return;
@@ -155,7 +159,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
                 {
                     Label = confirmLabel,
                     IsPrimary = true,
-                    Callback = () => _ = ResetAndRebuildAsync()
+                    Callback = () => _ = RunIndexingAsync(rebuild: true, reset: true)
                 },
                 new PluginCore.Notifications.NotificationAction { Label = cancelLabel }
             ]
@@ -173,7 +177,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
                 CancelLabel = cancelLabel
             }))
         {
-            await ResetAndRebuildAsync();
+            await RunIndexingAsync(rebuild: true, reset: true);
         }
     }
 
@@ -183,40 +187,10 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
 
     private bool CanResetAndRebuild() => _operationCancellation is null;
 
-    private Task StartIndexingAsync() => RunOperationAsync(
-        "lang.kitopia.stopping_background_indexing",
-        async cancellationToken =>
-        {
-            _indexService.CancelIndexing();
-            await _maintenanceService.StopBackgroundIndexingAsync();
-            cancellationToken.ThrowIfCancellationRequested();
-            SetPreparingOperation("lang.kitopia.refreshing_file_sources");
-            await RefreshAllFileSourcesAsync(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            SetPreparingOperation("lang.kitopia.waiting_for_indexing_tasks");
-            await _indexService.IndexIncrementalAsync(IndexRebuildScope.Files, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-        });
+    [RelayCommand(CanExecute = nameof(CanResetAndRebuild))]
+    private Task RebuildAsync() => RunIndexingAsync(rebuild: true);
 
-    private Task ResetAndRebuildAsync() => RunOperationAsync(
-        "lang.kitopia.stopping_background_indexing",
-        async cancellationToken =>
-        {
-            _indexService.CancelIndexing();
-            await _maintenanceService.StopBackgroundIndexingAsync();
-            cancellationToken.ThrowIfCancellationRequested();
-            SetPreparingOperation("lang.kitopia.clearing_all_file_index");
-            await _indexService.ResetAsync(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            SetPreparingOperation("lang.kitopia.rescanning_file_sources");
-            await RefreshAllFileSourcesAsync(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            SetPreparingOperation("lang.kitopia.rebuilding_file_index");
-            await _indexService.RebuildAsync(IndexRebuildScope.All, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-        });
-
-    private async Task RunOperationAsync(string preparingOperation, Func<CancellationToken, Task> operation)
+    private async Task RunIndexingAsync(bool rebuild, bool reset = false)
     {
         if (_operationCancellation is not null)
         {
@@ -226,11 +200,28 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
         var cancellation = new CancellationTokenSource();
         _operationCancellation = cancellation;
         _operationError = null;
-        SetPreparingOperation(preparingOperation);
+        SetPreparingOperation("lang.kitopia.stopping_background_indexing");
         NotifyOperationStateChanged();
         try
         {
-            await operation(cancellation.Token);
+            var token = cancellation.Token;
+            _indexService.CancelIndexing();
+            await _maintenanceService.StopBackgroundIndexingAsync();
+            token.ThrowIfCancellationRequested();
+            if (reset)
+            {
+                SetPreparingOperation("lang.kitopia.clearing_all_file_index");
+                await _indexService.ResetAsync(token);
+                token.ThrowIfCancellationRequested();
+            }
+            SetPreparingOperation("lang.kitopia.refreshing_file_sources");
+            await _maintenanceService.RefreshManagedFilesAsync(token);
+            await _maintenanceService.RefreshEverythingFilesAsync(token);
+            token.ThrowIfCancellationRequested();
+            SetPreparingOperation(rebuild ? "lang.kitopia.rebuilding_file_index" : "lang.kitopia.waiting_for_indexing_tasks");
+            if (rebuild) await _indexService.RebuildAsync(IndexRebuildScope.All, token);
+            else await _indexService.IndexIncrementalAsync(IndexRebuildScope.Files, token);
+            token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -252,12 +243,6 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
             _preparingOperation = null;
             NotifyOperationStateChanged();
         }
-    }
-
-    private async Task RefreshAllFileSourcesAsync(CancellationToken cancellationToken)
-    {
-        await _maintenanceService.RefreshManagedFilesAsync(cancellationToken);
-        await _maintenanceService.RefreshEverythingFilesAsync(cancellationToken);
     }
 
     private void OnIndexStatusChanged(object? sender, IndexStatusSnapshot _)
@@ -326,6 +311,7 @@ public partial class IndexStatusPageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IndexControlToolTip));
         ToggleIndexingCommand.NotifyCanExecuteChanged();
         CancelIndexingCommand.NotifyCanExecuteChanged();
+        RebuildCommand.NotifyCanExecuteChanged();
         ConfirmResetAndRebuildCommand.NotifyCanExecuteChanged();
     }
 

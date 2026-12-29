@@ -10,5 +10,7 @@
         </Canvas>
     </Design.PreviewWith>
 
-
+    <Style Selector="controls|PenCaptureTool">
+        <Setter Property="Cursor" Value="SizeAll" />
+    </Style>
 </Styles>

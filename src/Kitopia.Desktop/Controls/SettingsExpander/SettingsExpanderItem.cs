@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -51,9 +50,6 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
     {
         base.OnApplyTemplate(e);
 
-        _adaptiveWidthDisposable = this.GetResourceObservable(s_resAdaptiveWidthTrigger)
-            .Subscribe(OnAdaptiveWidthValueChanged);
-
         // We only want to allow interaction on the SettingsExpanderItem IF we're a child item,
         // because we use this in the header of the expander for the SettingsExpander where the
         // ToggleButton does the heavy lifting for us
@@ -93,7 +89,7 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
         {
             if (((ILogical)this).IsAttachedToLogicalTree)
             {
-                var (oldValue, newValue) = change.GetOldAndNewValue<ICommand>();
+                var (oldValue, newValue) = change.GetOldAndNewValue<ICommand?>();
                 if (oldValue != null) oldValue.CanExecuteChanged -= CanExecuteChanged;
 
                 if (newValue != null) newValue.CanExecuteChanged += CanExecuteChanged;
@@ -111,22 +107,24 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
     {
         base.OnAttachedToLogicalTree(e);
 
-        if (Command != null)
+        _adaptiveWidthDisposable = this.GetResourceObservable(s_resAdaptiveWidthTrigger)
+            .Subscribe(OnAdaptiveWidthValueChanged);
+
+        if (Command is { } command)
         {
-            Command.CanExecuteChanged += CanExecuteChanged;
+            command.CanExecuteChanged += CanExecuteChanged;
             CanExecuteChanged(this, EventArgs.Empty);
         }
     }
 
     protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
     {
-        base.OnDetachedFromLogicalTree(e);
-
         _adaptiveWidthDisposable?.Dispose();
         _adaptiveWidthDisposable = null;
 
-        if (Command != null)
-            Command.CanExecuteChanged -= CanExecuteChanged;
+        if (Command is { } command)
+            command.CanExecuteChanged -= CanExecuteChanged;
+        base.OnDetachedFromLogicalTree(e);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -271,7 +269,7 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
         PseudoClasses.Set(s_pcDescription, args.NewValue != null);
     }
 
-    private void CanExecuteChanged(object sender, EventArgs e)
+    private void CanExecuteChanged(object? sender, EventArgs e)
     {
         var command = Command;
         var canExecute = command == null || command.CanExecute(CommandParameter);
@@ -283,12 +281,12 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
         }
     }
 
-    private void OnAdaptiveWidthValueChanged(object value)
+    private void OnAdaptiveWidthValueChanged(object? value)
     {
-        if (value == AvaloniaProperty.UnsetValue)
+        if (value is not double width)
             return;
 
-        _adaptiveWidthTrigger = Unsafe.Unbox<double>(value);
+        _adaptiveWidthTrigger = width;
         InvalidateMeasure();
     }
 
@@ -302,6 +300,6 @@ public partial class SettingsExpanderItem : ContentControl, ICommandSource
     private bool _isPressed;
     private bool _hasFooter;
     private bool _isFooterAtBottom;
-    private IDisposable _adaptiveWidthDisposable;
+    private IDisposable? _adaptiveWidthDisposable;
     private double _adaptiveWidthTrigger = 460;
 }

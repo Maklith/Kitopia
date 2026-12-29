@@ -17,7 +17,9 @@ public sealed class LangExtension : MarkupExtension, IMultiValueConverter
     public BindingBase? Value { get; set; }
     public string? FallbackKey { get; set; }
 
-    public override object ProvideValue(IServiceProvider serviceProvider)
+    public override object ProvideValue(IServiceProvider serviceProvider) => CreateBinding();
+
+    public MultiBinding CreateBinding()
     {
         var binding = new MultiBinding
         {

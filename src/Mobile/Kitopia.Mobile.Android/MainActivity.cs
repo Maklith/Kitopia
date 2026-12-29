@@ -72,13 +72,16 @@ public sealed class MainActivity : AvaloniaMainActivity
     private void StartKeepAliveService()
     {
         var intent = new Intent(this, typeof(KitopiaForegroundService));
-        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        try
         {
-            StartForegroundService(intent);
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                StartForegroundService(intent);
+            else
+                StartService(intent);
         }
-        else
+        catch (Exception error) when (error is Java.Lang.IllegalStateException or Java.Lang.SecurityException)
         {
-            StartService(intent);
+            KitopiaForegroundService.BackgroundServiceUnavailable(error.Message);
         }
     }
 

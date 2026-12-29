@@ -129,8 +129,9 @@ public sealed class OfflineScenarioEditorTests
             var unknown = nodes.Single(node => node.DataContext == editor.Graph.Nodes[2]);
             Assert.IsTrue(unknown.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == "old.id"));
             // Nodify's pending-drag template owns a separate Connection even with no graph edges.
+            var connection = editor.Graph.Connections.Single();
             var edge = canvas.GetVisualDescendants().OfType<Connection>()
-                .Single(line => line.DataContext == editor.Graph.Connections.Single());
+                .Single(line => ReferenceEquals(line.DataContext, connection));
             Assert.IsTrue(edge.IsEffectivelyVisible);
             Assert.AreNotEqual(edge.Source, edge.Target);
             Assert.AreSame(editor.Graph.Nodes[2], editor.SelectedNode);

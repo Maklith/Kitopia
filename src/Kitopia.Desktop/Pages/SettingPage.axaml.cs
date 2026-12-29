@@ -27,6 +27,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Mcp;
+using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Localization;
@@ -46,17 +47,14 @@ namespace Kitopia.Desktop.Pages;
 
 public partial class SettingPage : UserControl
 {
-    private ConfigBase? _configBase;
     private readonly CompositeDisposable disposables = new();
     private readonly Dictionary<string, Control> _fieldControls = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _pendingConfigSaves = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ConfigBase Config, int Version)> _pendingConfigSaves = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private int _saveVersion;
     private bool _startupChangePending;
     private string? _requestedFieldName;
     private Control? _requestedFieldContainer;
-
-    private StackPanel nowControl;
 
     private readonly Dictionary<string, Border> _categoryCards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StackPanel> _categoryPanels = new(StringComparer.Ordinal);
@@ -85,6 +83,8 @@ public partial class SettingPage : UserControl
         };
     }
 
+    private static MultiBinding LocalizedText(string key) => new LangExtension(key).CreateBinding();
+
     public void ChangeConfig(ConfigBase configBase)
     {
         FlushPendingConfigSaves();
@@ -100,15 +100,13 @@ public partial class SettingPage : UserControl
         _activeCategory = null;
         _requestedFieldName = null;
         _requestedFieldContainer = null;
-        _configBase = configBase;
-
         SearchBox.IsVisible = false;
         CategoryTabsPanel.IsVisible = false;
         CategoryTabsPanel.Children.Clear();
         EmptyResultPanel.IsVisible = false;
 
         var title = configBase.GetType().GetCustomAttribute<ConfigName>()?.Name ?? configBase.Name;
-        disposables.Add(TextBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(title).ProvideValue(null!)));
+        disposables.Add(TextBlock.Bind(TextBlock.TextProperty, LocalizedText(title)));
         StackPanel.Children.Clear();
         LoadConfig(StackPanel, configBase);
     }
@@ -142,16 +140,17 @@ public partial class SettingPage : UserControl
         var mainStackPanel = new StackPanel { Spacing = 12 };
         StackPanel.Children.Add(mainStackPanel);
 
-        LoadConfig(mainStackPanel, ConfigManger.Config);
+        var mainConfig = ConfigManger.Config;
+        if (mainConfig is not null) LoadConfig(mainStackPanel, mainConfig);
 
         // Plugin Configs
-        var pluginConfigs = ConfigManger.AllConfigs.Values.Where(c => c != ConfigManger.Config).ToList();
+        var pluginConfigs = ConfigManger.AllConfigs.Values.Where(c => c != mainConfig).ToList();
         foreach (var config in pluginConfigs)
         {
             var title = config.GetType().GetCustomAttribute<ConfigName>()?.Name ?? config.Name;
             var expander = new Expander { IsVisible = false, Width = 0, Height = 0 };
             var header = new TextBlock();
-            disposables.Add(header.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(title).ProvideValue(null!)));
+            disposables.Add(header.Bind(TextBlock.TextProperty, LocalizedText(title)));
             expander.Header = header;
             mainStackPanel.Children.Add(expander);
 
@@ -159,7 +158,7 @@ public partial class SettingPage : UserControl
         }
 
         BuildCategoryTabs();
-        if (requestedFieldName == nameof(KitopiaConfig.checkKitopiaCompanion))
+        if (requestedFieldName == nameof(KitopiaConfig.checkKitopiaCompanion) && _fieldControls.ContainsKey(requestedFieldName))
             SelectCategory("lang.kitopia.explorer_menu");
         ScheduleRequestedFieldScroll();
     }
@@ -169,7 +168,6 @@ public partial class SettingPage : UserControl
         base.OnUnloaded(e);
         FlushPendingConfigSaves();
         disposables.Clear();
-        _configBase = null;
         _fieldControls.Clear();
         _categoryCards.Clear();
         _categoryPanels.Clear();
@@ -181,7 +179,6 @@ public partial class SettingPage : UserControl
         _activeCategory = null;
         _requestedFieldName = null;
         _requestedFieldContainer = null;
-        nowControl = null!;
         StackPanel.Children.Clear();
         CategoryTabsPanel.Children.Clear();
     }
@@ -191,7 +188,7 @@ public partial class SettingPage : UserControl
         if (!ConfigManger.AllConfigs.TryGetValue(config.Name, out var current) || !ReferenceEquals(current, config))
             return;
 
-        _pendingConfigSaves[config.Name] = ++_saveVersion;
+        _pendingConfigSaves[config.Name] = (config, ++_saveVersion);
         _saveTimer.Stop();
         _saveTimer.Start();
     }
@@ -199,13 +196,14 @@ public partial class SettingPage : UserControl
     private async void OnSaveTimerTick(object? sender, EventArgs args)
     {
         _saveTimer.Stop();
-        foreach (var (key, version) in _pendingConfigSaves.ToArray())
+        foreach (var (key, pending) in _pendingConfigSaves.ToArray())
         {
-            if (!_pendingConfigSaves.ContainsKey(key)) continue;
+            if (!_pendingConfigSaves.TryGetValue(key, out var current) || current.Version != pending.Version) continue;
             try
             {
-                await ConfigManger.SaveAsync(key);
-                if (_pendingConfigSaves.TryGetValue(key, out var currentVersion) && currentVersion == version)
+                if (ReferenceEquals(ConfigManger.AllConfigs.GetValueOrDefault(key), pending.Config))
+                    await ConfigManger.SaveAsync(key);
+                if (_pendingConfigSaves.TryGetValue(key, out current) && current.Version == pending.Version)
                     _pendingConfigSaves.Remove(key);
             }
             catch (Exception)
@@ -218,16 +216,19 @@ public partial class SettingPage : UserControl
     private void FlushPendingConfigSaves()
     {
         _saveTimer.Stop();
-        foreach (var key in _pendingConfigSaves.Keys.ToArray())
+        foreach (var (key, pending) in _pendingConfigSaves.ToArray())
         {
+            if (!_pendingConfigSaves.TryGetValue(key, out var current) || current.Version != pending.Version) continue;
             try
             {
-                if (ConfigManger.AllConfigs.ContainsKey(key)) ConfigManger.Save(key);
-                _pendingConfigSaves.Remove(key);
+                if (ReferenceEquals(ConfigManger.AllConfigs.GetValueOrDefault(key), pending.Config))
+                    ConfigManger.Save(key);
+                if (_pendingConfigSaves.TryGetValue(key, out current) && current.Version == pending.Version)
+                    _pendingConfigSaves.Remove(key);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
-                // Keep navigation usable.
+                Serilog.Log.Error(exception, "Failed to flush settings for {ConfigKey}", key);
             }
         }
     }
@@ -252,7 +253,7 @@ public partial class SettingPage : UserControl
         {
             [!ThemeProperty] = new DynamicResourceExtension("SectionHeaderText")
         };
-        disposables.Add(headerBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(categoryKey).ProvideValue(null!)));
+        disposables.Add(headerBlock.Bind(TextBlock.TextProperty, LocalizedText(categoryKey)));
         textStack.Children.Add(headerBlock);
 
         var descKey = GetCategoryDescriptionKey(categoryKey) ?? fallbackSubtitleKey;
@@ -265,7 +266,7 @@ public partial class SettingPage : UserControl
                 [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText1"),
                 TextWrapping = TextWrapping.Wrap
             };
-            disposables.Add(subtitleBlock.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension(descKey).ProvideValue(null!)));
+            disposables.Add(subtitleBlock.Bind(TextBlock.TextProperty, LocalizedText(descKey)));
             textStack.Children.Add(subtitleBlock);
         }
         Grid.SetColumn(textStack, 1);
@@ -335,7 +336,7 @@ public partial class SettingPage : UserControl
         }
         else
         {
-            disposables.Add(button.Bind(ContentControl.ContentProperty, (BindingBase)new LangExtension(categoryKey).ProvideValue(null!)));
+            disposables.Add(button.Bind(ContentControl.ContentProperty, LocalizedText(categoryKey)));
         }
 
         button.Click += (_, _) =>
@@ -383,8 +384,8 @@ public partial class SettingPage : UserControl
 
     private void ApplySearchFilter(string? query)
     {
-        var hasQuery = !string.IsNullOrWhiteSpace(query);
-        var search = query?.Trim();
+        var search = query?.Trim() ?? string.Empty;
+        var hasQuery = search.Length > 0;
         var anyMatch = false;
 
         foreach (var (categoryKey, card) in _categoryCards)
@@ -394,13 +395,13 @@ public partial class SettingPage : UserControl
             {
                 foreach (var item in items)
                 {
-                    var matches = !hasQuery || MatchesSearch(item, search!);
+                    var matches = !hasQuery || MatchesSearch(item, search);
                     if (categoryKey == "lang.kitopia.explorer_menu" && item is SettingsExpander { ItemCount: > 0 } group)
                     {
                         var matchGroup = matches;
                         foreach (var row in group.Items.OfType<SettingsExpanderItem>())
                         {
-                            row.IsVisible = matchGroup || row.Content is string title && title.Contains(search!, StringComparison.OrdinalIgnoreCase);
+                            row.IsVisible = matchGroup || row.Content is string title && title.Contains(search, StringComparison.OrdinalIgnoreCase);
                             matches |= row.IsVisible;
                         }
                         if (hasQuery)
@@ -496,11 +497,7 @@ public partial class SettingPage : UserControl
 
     private void LoadConfig(Panel container, ConfigBase configBase)
     {
-        nowControl = (StackPanel)container;
-        _configBase = configBase;
-
-        Application.Current.TryGetResource("FluentFont", null, out var _);
-        if (configBase is null) return;
+        var nowControl = container;
         if (string.IsNullOrWhiteSpace(configBase.Name))
         {
             configBase.Name = ConfigManger.AllConfigs.FirstOrDefault(x => x.Value == configBase).Key
@@ -580,10 +577,28 @@ public partial class SettingPage : UserControl
         }
 
         var languageRowAdded = false;
+        var registrations = ServiceManager.Services?.GetService<IServiceProviderIsService>();
+        bool Supports<T>() => registrations?.IsService(typeof(T)) == true;
+        var hasHotKeys = Supports<IHotKetImpl>();
+        var hasApplication = Supports<IApplicationService>();
+        var skipCategory = false;
 
         foreach (var fieldInfo in fields)
         {
             var configFieldCategory = fieldInfo.GetCustomAttribute<ConfigFieldCategory>();
+            if (configBase is KitopiaConfig && configFieldCategory is not null)
+            {
+                skipCategory = configFieldCategory.Category switch
+                {
+                    "lang.kitopia.screenshot" => !Supports<IScreenCaptureManager>() || !Supports<IScreenCaptureWindow>(),
+                    "lang.kitopia.explorer_menu" => !Supports<IExplorerContextMenuService>(),
+                    "lang.kitopia.windows_enhancements" => !hasHotKeys,
+                    "lang.kitopia.mouse_quick_menu" => !Supports<IQuickMenuService>(),
+                    "lang.kitopia.selection_translation" => !Supports<ISelectionTranslationService>(),
+                    _ => false
+                };
+            }
+            if (skipCategory) continue;
             if (configFieldCategory is not null && configFieldCategory.Category != currentCategoryKey)
             {
                 EnsureCategory(configFieldCategory.Category, configFieldCategory.Symbol);
@@ -598,6 +613,18 @@ public partial class SettingPage : UserControl
 
             if (fieldInfo.GetCustomAttribute<ConfigField>() is { } configField)
             {
+                if (configField.FieldType == ConfigFieldType.快捷键 && !hasHotKeys) continue;
+                if (configBase is KitopiaConfig && (fieldInfo.Name switch
+                    {
+                        nameof(KitopiaConfig.autoStart) or nameof(KitopiaConfig.preferEarlyStartup) or
+                        nameof(KitopiaConfig.createShortcutsOnUpdate) or nameof(KitopiaConfig.allowSilentUpdates) or
+                        nameof(KitopiaConfig.allowPrereleaseUpdates) => !hasApplication,
+                        nameof(KitopiaConfig.useEverythingForIndexing) or nameof(KitopiaConfig.autoStartEverything) or
+                        nameof(KitopiaConfig.everythingSearchPrefix) or nameof(KitopiaConfig.everythingSearchIgnoreCase) or
+                        nameof(KitopiaConfig.everythingIndexIncludePatterns) => !Supports<IEverythingService>(),
+                        nameof(KitopiaConfig.topMostWindowHotKey) => !Supports<IWindowTool>(),
+                        _ => false
+                    })) continue;
                 if (currentCategoryKey == null)
                 {
                     EnsureCategory(isPlugin ? pluginTitle : "lang.kitopia.general", isPlugin ? 0xE9EA : 0xF6AA);
@@ -613,9 +640,9 @@ public partial class SettingPage : UserControl
                         Glyph = Convert.ToChar(configField.Symbol).ToString()
                     }
                 };
-                disposables.Add(SettingsExpander.Bind(SettingsExpander.HeaderProperty, (BindingBase)new LangExtension(configField.Tittle).ProvideValue(null!)));
+                disposables.Add(SettingsExpander.Bind(SettingsExpander.HeaderProperty, LocalizedText(configField.Tittle)));
                 if (!string.IsNullOrEmpty(configField.Description))
-                    disposables.Add(SettingsExpander.Bind(SettingsExpander.DescriptionProperty, (BindingBase)new LangExtension(configField.Description).ProvideValue(null!)));
+                    disposables.Add(SettingsExpander.Bind(SettingsExpander.DescriptionProperty, LocalizedText(configField.Description)));
                 _fieldControls[fieldInfo.Name] = SettingsExpander;
                 if (fieldInfo.Name == _requestedFieldName)
                 {
@@ -639,7 +666,7 @@ public partial class SettingPage : UserControl
                                 VerticalAlignment = VerticalAlignment.Center,
                                 HorizontalAlignment = HorizontalAlignment.Right
                             };
-                            disposables.Add(colorPicker.Bind(ToolTip.TipProperty, (BindingBase)new LangExtension(configField.Tittle).ProvideValue(null!)));
+                            disposables.Add(colorPicker.Bind(ToolTip.TipProperty, LocalizedText(configField.Tittle)));
                             EventHandler<ColorChangedEventArgs> handler = (_, args) =>
                             {
                                 var value = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
@@ -681,7 +708,7 @@ public partial class SettingPage : UserControl
                                 new Binding("[lang.kitopia.select_folder]") { Source = Lang.Current }));
                             folderButton.Command = new AsyncRelayCommand(async () =>
                             {
-                                var picker = ServiceManager.Services.GetService<IFeatureFilePicker>();
+                                var picker = ServiceManager.Services?.GetService<IFeatureFilePicker>();
                                 if (picker is null) return;
                                 var paths = await picker.PickFoldersAsync(Lang.Get("lang.kitopia.select_folder"), false);
                                 if (folderButton.Command is null || paths.Count == 0) return;
@@ -730,10 +757,9 @@ public partial class SettingPage : UserControl
                         }
                     case ConfigFieldType.整数:
                         {
-                            var value = (int)selectedValue;
                             var textBox = new NumericIntUpDown
                             {
-                                Value = value,
+                                Value = (int?)selectedValue,
                                 Maximum = configField.MaxValue,
                                 Minimum = configField.MinValue,
                                 Step = configField.Step,
@@ -797,7 +823,8 @@ public partial class SettingPage : UserControl
                             {
                                 Maximum = configField.MaxValue,
                                 Minimum = configField.MinValue,
-                                Value = (int)selectedValue,
+                                Value = selectedValue is int value ? value : throw new InvalidOperationException(
+                                    $"Slider setting {fieldInfo.Name} must have an integer value."),
                                 TickFrequency = configField.Step,
                                 IsSnapToTickEnabled = true,
                                 Width = 160,
@@ -844,7 +871,7 @@ public partial class SettingPage : UserControl
                         {
                             var textBox1 = new NumericDoubleUpDown
                             {
-                                Value = (double)selectedValue,
+                                Value = (double?)selectedValue,
                                 Maximum = configField.MaxValue,
                                 Minimum = configField.MinValue,
                                 Width = 140,
@@ -874,7 +901,7 @@ public partial class SettingPage : UserControl
                                 nameof(KitopiaConfig.autoStart) or nameof(KitopiaConfig.preferEarlyStartup);
                             var toggleSwitch = new ToggleSwitch
                             {
-                                IsChecked = (bool)selectedValue,
+                                IsChecked = (bool?)selectedValue,
                                 OnContent = null,
                                 OffContent = null,
                                 VerticalAlignment = VerticalAlignment.Center
@@ -886,7 +913,7 @@ public partial class SettingPage : UserControl
                                 EventHandler<ConfigChangedArgs> updateToggle = (_, args) =>
                                 {
                                     if (args.Name == fieldInfo.Name)
-                                        toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
+                                        toggleSwitch.IsChecked = (bool?)fieldInfo.GetValue(configBase);
                                 };
                                 configBase.ConfigChanged += updateToggle;
                                 disposables.Add(Disposable.Create(() => configBase.ConfigChanged -= updateToggle));
@@ -901,7 +928,7 @@ public partial class SettingPage : UserControl
                                         {
                                             if (_startupChangePending)
                                             {
-                                                toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
+                                                toggleSwitch.IsChecked = (bool?)fieldInfo.GetValue(configBase);
                                                 return;
                                             }
                                             _startupChangePending = true;
@@ -912,21 +939,21 @@ public partial class SettingPage : UserControl
                                             {
                                                 var autoStart = fieldInfo.Name == nameof(KitopiaConfig.autoStart) ? d.Value : startupConfig.autoStart;
                                                 var earlyStartup = fieldInfo.Name == nameof(KitopiaConfig.preferEarlyStartup) ? d.Value : startupConfig.preferEarlyStartup;
-                                                if (!await ServiceManager.Services.GetRequiredService<IApplicationService>()
-                                                        .ChangeAutoStartAsync(autoStart, earlyStartup, allowElevation: true))
+                                                if (ServiceManager.Services?.GetService<IApplicationService>() is not { } application ||
+                                                    !await application.ChangeAutoStartAsync(autoStart, earlyStartup, allowElevation: true))
                                                 {
-                                                    toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
-                                                    _ = ServiceManager.Services.GetRequiredService<INotificationService>()
-                                                        .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
+                                                    toggleSwitch.IsChecked = (bool?)fieldInfo.GetValue(configBase);
+                                                    _ = ServiceManager.Services?.GetService<INotificationService>()
+                                                        ?.NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                                                     return;
                                                 }
                                             }
                                             catch (Exception exception)
                                             {
-                                                toggleSwitch.IsChecked = (bool)fieldInfo.GetValue(configBase)!;
+                                                toggleSwitch.IsChecked = (bool?)fieldInfo.GetValue(configBase);
                                                 Serilog.Log.Error(exception, "Failed to update startup registration");
-                                                _ = ServiceManager.Services.GetRequiredService<INotificationService>()
-                                                    .NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
+                                                _ = ServiceManager.Services?.GetService<INotificationService>()
+                                                    ?.NotifyAsync(Lang.Get("lang.kitopia.start_at_login"), Lang.Get("lang.kitopia.startup_setting_failed"), PluginCore.Notifications.NotificationSeverity.Error);
                                                 return;
                                             }
                                             finally
@@ -946,9 +973,7 @@ public partial class SettingPage : UserControl
                         }
                     case ConfigFieldType.快捷键:
                         {
-                            var hotKeyModel = (HotKeyModel)selectedValue;
-                            var hotKeyControl = new HotKeyShow();
-                            hotKeyControl.HotKeyModel = hotKeyModel;
+                            var hotKeyControl = new HotKeyShow { HotKeyModel = (HotKeyModel?)selectedValue };
                             disposables.Add(
                                 hotKeyControl.GetObservable(HotKeyShow.HotKeyModelProperty)
                                     .Skip(1)
@@ -975,10 +1000,8 @@ public partial class SettingPage : UserControl
                                         ItemTemplate = new FuncDataTemplate<object>((value, _) =>
                                         {
                                             var label = new TextBlock();
-                                            disposables.Add(label.Bind(TextBlock.TextProperty, (BindingBase)new LangExtension
-                                            {
-                                                Value = new Binding { Source = value }
-                                            }.ProvideValue(null!)));
+                                            var text = new LangExtension { Value = new Binding { Source = value } };
+                                            disposables.Add(label.Bind(TextBlock.TextProperty, text.CreateBinding()));
                                             return label;
                                         }),
                                         SelectedValue = selectedValue,
@@ -1074,7 +1097,7 @@ public partial class SettingPage : UserControl
                                     listShow.ShowFolderPicker = true;
                                     listShow.PickFoldersCommand = new AsyncRelayCommand(async () =>
                                     {
-                                        var picker = ServiceManager.Services.GetService<IFeatureFilePicker>();
+                                        var picker = ServiceManager.Services?.GetService<IFeatureFilePicker>();
                                         if (picker is null) return;
                                         AddPaths(observableCollection, await picker.PickFoldersAsync(Lang.Get("lang.kitopia.select_folder"), true), handler);
                                     });
@@ -1085,7 +1108,7 @@ public partial class SettingPage : UserControl
                                     listShow.ShowFilePicker = true;
                                     listShow.PickFilesCommand = new AsyncRelayCommand(async () =>
                                     {
-                                        var picker = ServiceManager.Services.GetService<IFeatureFilePicker>();
+                                        var picker = ServiceManager.Services?.GetService<IFeatureFilePicker>();
                                         if (picker is null) return;
                                         AddPaths(observableCollection, await picker.PickFilesAsync(Lang.Get("lang.kitopia.select_file"), true), handler);
                                     });
@@ -1124,6 +1147,8 @@ public partial class SettingPage : UserControl
 
         foreach (var methodInfo in methods)
         {
+            if (configBase is KitopiaConfig && methodInfo.Name == nameof(KitopiaConfig.EditQuickMenu) && !Supports<IQuickMenuService>())
+                continue;
             var configFieldCategory = methodInfo.GetCustomAttribute<ConfigFieldCategory>();
             if (configFieldCategory is not null && configFieldCategory.Category != currentCategoryKey)
             {
@@ -1132,6 +1157,8 @@ public partial class SettingPage : UserControl
 
             if (methodInfo.GetCustomAttribute<ConfigField>() is { } configField)
             {
+                if (configBase is KitopiaConfig && methodInfo.Name == nameof(KitopiaConfig.CheckUpdate) && !hasApplication)
+                    continue;
                 if (currentCategoryKey == null)
                 {
                     EnsureCategory(isPlugin ? pluginTitle : "lang.kitopia.general", isPlugin ? 0xE9EA : 0xF6AA);
@@ -1148,9 +1175,9 @@ public partial class SettingPage : UserControl
                     }
                 };
 
-                disposables.Add(SettingsExpander.Bind(SettingsExpander.HeaderProperty, (BindingBase)new LangExtension(configField.Tittle).ProvideValue(null!)));
+                disposables.Add(SettingsExpander.Bind(SettingsExpander.HeaderProperty, LocalizedText(configField.Tittle)));
                 if (!string.IsNullOrEmpty(configField.Description))
-                    disposables.Add(SettingsExpander.Bind(SettingsExpander.DescriptionProperty, (BindingBase)new LangExtension(configField.Description).ProvideValue(null!)));
+                    disposables.Add(SettingsExpander.Bind(SettingsExpander.DescriptionProperty, LocalizedText(configField.Description)));
 
                 switch (configField.FieldType)
                 {
@@ -1184,7 +1211,7 @@ public partial class SettingPage : UserControl
                                 VerticalAlignment = VerticalAlignment.Center,
                                 HorizontalAlignment = HorizontalAlignment.Right
                             };
-                            disposables.Add(actionButton.Bind(ContentControl.ContentProperty, (BindingBase)new LangExtension(configField.Tittle).ProvideValue(null!)));
+                            disposables.Add(actionButton.Bind(ContentControl.ContentProperty, LocalizedText(configField.Tittle)));
                             disposables.Add(Disposable.Create(() => actionButton.Command = null));
                             SettingsExpander.Footer = actionButton;
                             break;
@@ -1291,7 +1318,7 @@ public partial class SettingPage : UserControl
                     {
                         settings.SetVisible(title, value);
                         saved = value;
-                        row.Description = null;
+                        row.ClearValue(SettingsExpanderItem.DescriptionProperty);
                     }
                     catch (Exception exception)
                     {
@@ -1350,7 +1377,8 @@ public partial class SettingPage : UserControl
                 string? source = null;
                 if (sender == choose)
                 {
-                    var files = await TopLevel.GetTopLevel(choose)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                    if (TopLevel.GetTopLevel(choose) is not { } topLevel) return;
+                    var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
                     {
                         Title = Lang.Get("lang.kitopia.explorer_menu.choose_icon"),
                         FileTypeFilter = [new FilePickerFileType(Lang.Get("lang.kitopia.image"))
@@ -1362,7 +1390,7 @@ public partial class SettingPage : UserControl
                 }
                 var current = settings.Load().FirstOrDefault(entry => entry.Key == item.Key) ?? item;
                 ShowIcon(settings.SetIcon(item.Key, source), current.DefaultIcon);
-                row.Description = null;
+                row.ClearValue(SettingsExpanderItem.DescriptionProperty);
             }
             catch (Exception exception)
             {
@@ -1376,7 +1404,8 @@ public partial class SettingPage : UserControl
 
     private void BindConfigVisibility(Control control, ConfigBase configBase, ConfigField configField, TextBlock? categoryHeader, Border? card = null)
     {
-        var category = (Panel)control.Parent!;
+        if (control.Parent is not Panel category)
+            throw new InvalidOperationException("A setting must be added to its category before binding visibility.");
         void UpdateVisibility(bool visible)
         {
             control.IsVisible = visible;
@@ -1432,7 +1461,7 @@ public partial class SettingPage : UserControl
             return;
         }
 
-        var maintenanceService = ServiceManager.Services.GetService<IIndexMaintenanceService>();
+        var maintenanceService = ServiceManager.Services?.GetService<IIndexMaintenanceService>();
         if (fieldName == nameof(KitopiaConfig.everythingIndexIncludePatterns))
         {
             _ = maintenanceService?.RefreshEverythingFilesAsync();
@@ -1486,7 +1515,7 @@ public partial class SettingPage : UserControl
 
         await maintenanceService.StopBackgroundIndexingAsync();
         await maintenanceService.RefreshManagedFilesAsync();
-        var index = ServiceManager.Services.GetService<IIndexService>();
+        var index = ServiceManager.Services?.GetService<IIndexService>();
         if (index is null)
         {
             return;
@@ -1497,7 +1526,7 @@ public partial class SettingPage : UserControl
 
     private static async Task RefreshAllFileSourcesAsync(IIndexMaintenanceService? maintenanceService)
     {
-        var index = ServiceManager.Services.GetService<IIndexService>();
+        var index = ServiceManager.Services?.GetService<IIndexService>();
         if (maintenanceService is null)
         {
             if (index is not null)

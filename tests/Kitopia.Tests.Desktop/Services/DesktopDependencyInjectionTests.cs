@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using CpuArchitecture = System.Runtime.InteropServices.Architecture;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -14,6 +16,10 @@ using SkiaSharp;
 using Kitopia.Desktop.Controls.SettingsExpander;
 using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.PluginHost;
+using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Search;
+using Kitopia.Desktop.Features.Search.ViewModels;
+using Kitopia.Desktop.Platform.Linux;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -73,10 +79,29 @@ public sealed class DesktopDependencyInjectionTests
     }
 
     [TestMethod]
+    public void RequiredServices_ThrowsUntilBound_ThenReturnsBoundProvider()
+    {
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection().BuildServiceProvider();
+        try
+        {
+            ServiceManager.Services = null;
+            Assert.ThrowsExactly<InvalidOperationException>(() => _ = ServiceManager.RequiredServices);
+
+            ServiceManager.Services = services;
+            Assert.AreSame(services, ServiceManager.RequiredServices);
+        }
+        finally
+        {
+            ServiceManager.Services = originalServices;
+        }
+    }
+
+    [TestMethod]
     public void DesktopServiceRegistrations_ResolveRefactoredServices_WithoutGlobalServiceManager()
     {
         var originalServices = ServiceManager.Services;
-        ServiceManager.Services = null!;
+        ServiceManager.Services = null;
         try
         {
             using var services = new ServiceCollection()
@@ -87,6 +112,9 @@ public sealed class DesktopDependencyInjectionTests
                 .AddDesktopPlatformServices()
                 .BuildServiceProvider();
 
+            Assert.IsNotNull(services.GetRequiredService<IApplicationIndexer>());
+            Assert.AreEqual(RuntimeInformation.ProcessArchitecture is CpuArchitecture.X64 or CpuArchitecture.X86,
+                services.GetService<IEverythingService>() is not null);
             Assert.IsNotNull(services.GetRequiredService<IActionRegistry>());
             Assert.IsNotNull(services.GetRequiredService<INavigationService>());
             Assert.IsNotNull(services.GetRequiredService<ITaskEditorOpenService>());
@@ -109,10 +137,68 @@ public sealed class DesktopDependencyInjectionTests
     }
 
     [TestMethod]
+    public Task LinuxServices_ResolveStartupAndSearchWithoutWindowsIntegrations() => HeadlessTest.RunAsync(async () =>
+    {
+        ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder().WithPlatformServices().BuildApp();
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>
+        {
+            ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig", everythingSearchPrefix = "@", enableSemanticSearch = false }
+        };
+        await using var services = new ServiceCollection()
+            .AddDesktopCoreServices().AddDesktopSearchAndAiServices().AddDesktopDeviceCommunication()
+            .AddDesktopUiAndScenarios().AddLinuxDesktopServices().BuildServiceProvider();
+        Assert.IsNull(services.GetService<IApplicationService>());
+        Assert.IsNull(services.GetService<IHotKetImpl>());
+        Assert.IsNull(services.GetService<IApplicationIndexer>());
+        Assert.IsNull(services.GetService<IAppToolService>());
+        Assert.IsNull(services.GetService<IEverythingService>());
+        Assert.IsInstanceOfType<ClipboardLinux>(services.GetRequiredService<IClipboardService>());
+        Assert.IsNotNull(services.GetRequiredService<MainWindowViewModel>());
+        Assert.IsNotNull(services.GetRequiredService<IIndexMaintenanceService>());
+        var registry = services.GetRequiredService<IActionRegistry>();
+        foreach (var id in new[] { "kitopia/screenshot", "kitopia/hotkey", "kitopia/window-switcher" })
+            Assert.IsFalse(registry.Find(id)!.GetAvailability(new ActionContext(ActionOrigin.Home)).IsAvailable, id);
+        var runner = services.GetRequiredService<DesktopStartupRunner>();
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => registry.ExecuteAsync("missing/action",
+            new ActionContext(ActionOrigin.Explorer)).AsTask());
+        await runner.DispatchStartupRequestAsync(["-action-id:missing/action"]);
+        Assert.IsFalse(services.GetRequiredService<IDesktopLifetime>().Stopping.IsCancellationRequested);
+        var search = services.GetRequiredService<SearchWindowViewModel>();
+        Assert.AreSame(search, services.GetRequiredService<ISearchFeatureService>());
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.IsFalse(search.SupportsEverything);
+        search.FilePreview.Dispose();
+    });
+
+    [TestMethod]
+    public async Task StopServices_ConfigFailure_DoesNotSkipNotificationShutdown()
+    {
+        var participant = new ShutdownParticipant();
+        using var services = new ServiceCollection().AddSingleton<IConfigService>(participant)
+            .AddSingleton<INotificationLifecycle>(participant).BuildServiceProvider();
+        var lifetime = new DesktopLifetime(services);
+        await lifetime.StopServicesAsync();
+        Assert.IsTrue(lifetime.Stopping.IsCancellationRequested);
+        CollectionAssert.AreEqual(new[] { "save", "shutdown" }, participant.Calls);
+    }
+
+    private sealed class ShutdownParticipant : IConfigService, INotificationLifecycle
+    {
+        public List<string> Calls { get; } = [];
+        public void Save()
+        {
+            Calls.Add("save");
+            throw new IOException("Write failed");
+        }
+        public void Initialize() { }
+        public void Shutdown() => Calls.Add("shutdown");
+    }
+
+    [TestMethod]
     public void InitializeContextMenu_WithInjectedDependencies_DoesNotRequireServiceManager()
     {
         var originalServices = ServiceManager.Services;
-        ServiceManager.Services = null!;
+        ServiceManager.Services = null;
         try
         {
             using var provider = new ServiceCollection().BuildServiceProvider();
@@ -206,6 +292,7 @@ public sealed class DesktopDependencyInjectionTests
             Assert.Throws<InvalidDataException>(() => settings.SetIcon("Hidden", source));
             Assert.AreEqual(custom, settings.Load().Single(item => item.Title == "Hidden").CustomIcon);
             using var services = new ServiceCollection().AddSingleton<AccountCardViewModel>()
+                .AddTransient<IExplorerContextMenuService, Kitopia.Desktop.Platform.Windows.ExplorerContextMenuService>()
                 .AddSingleton<IAccountService, AccountService>().AddSingleton(settings).AddSingleton<SettingPage>()
                 .BuildServiceProvider();
             ServiceManager.Services = services;
@@ -232,9 +319,12 @@ public sealed class DesktopDependencyInjectionTests
                 Group().IsExpanded = true;
                 window.UpdateLayout();
                 Assert.IsTrue(Row("Hidden").IsEffectivelyVisible);
-                var preview = (Image)Row("Hidden").IconSource;
+                var preview = Row("Hidden").IconSource as Image;
+                Assert.IsNotNull(preview);
                 Assert.IsTrue(preview.IsEffectivelyVisible);
-                Assert.AreEqual(128, ((Bitmap)preview.Source!).PixelSize.Width);
+                var previewBitmap = preview.Source as Bitmap;
+                Assert.IsNotNull(previewBitmap);
+                Assert.AreEqual(128, previewBitmap.PixelSize.Width);
                 var reset = (Button)((StackPanel)Row("Hidden").Footer!).Children[1];
                 Assert.IsTrue(reset.IsEnabled);
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

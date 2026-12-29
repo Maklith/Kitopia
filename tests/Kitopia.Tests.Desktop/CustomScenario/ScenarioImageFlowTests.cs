@@ -41,7 +41,7 @@ public sealed class ScenarioImageFlowTests
                 entry.IsSelected = true;
                 var start = (ScenarioMethodNode)scenario.Nodes[0];
                 var search = new TaskNodeSearchViewModel(start.Output[1], editor, default);
-                var result = search.FilteredNodes.Single(item => item.Node.ScenarioMethod.ValueName == "kitopia/ocr");
+                var result = search.FilteredNodes.Single(item => item.Node.ScenarioMethod is { ValueName: "kitopia/ocr" });
                 search.ConfirmSelect(result);
                 var node = (ScenarioMethodNode)scenario.Nodes.Last();
                 Assert.AreSame(node.Input[1], scenario.Connections.Single().Target);
@@ -59,8 +59,10 @@ public sealed class ScenarioImageFlowTests
                 var json = JsonSerializer.Serialize(scenario, ConfigManger.DefaultOptions);
                 Assert.IsFalse(json.Contains("Hello", StringComparison.Ordinal));
                 using var reloaded = JsonSerializer.Deserialize<Kitopia.Desktop.Features.CustomScenario.CustomScenario>(
-                    json, ConfigManger.DefaultOptions)!;
+                    json, ConfigManger.DefaultOptions);
+                Assert.IsNotNull(reloaded);
                 var restored = (ScenarioMethodNode)reloaded.Nodes.Last();
+                Assert.IsNotNull(restored.ScenarioMethod);
                 Assert.AreEqual("kitopia/ocr", restored.ScenarioMethod.ValueName);
                 Assert.AreSame(restored.Input[1], reloaded.Connections.Single().Target);
                 Assert.IsNull(restored.Output[1].InputObject.Value);

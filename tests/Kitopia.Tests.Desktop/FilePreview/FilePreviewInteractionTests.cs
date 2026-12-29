@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Features.Indexing;
@@ -134,7 +135,7 @@ public sealed class FilePreviewInteractionTests
                 using var frame = window.CaptureRenderedFrame();
                 Assert.IsNotNull(frame);
                 using var stream = new MemoryStream();
-                frame.Save(stream);
+                frame.Save(stream, PngBitmapEncoderOptions.Default);
                 stream.Position = 0;
                 using var rendered = SKBitmap.Decode(stream);
                 var center = rendered.GetPixel(rendered.Width / 2, rendered.Height / 2);
@@ -175,7 +176,8 @@ public sealed class FilePreviewInteractionTests
                 .SetValue(index, new IndexVectorStore(Path.Combine(_directory, "index.db")));
             using var services = new ServiceCollection().AddSingleton<IIndexService>(index).BuildServiceProvider();
             ServiceManager.Services = services;
-            var model = new SearchWindowViewModel();
+            var model = new SearchWindowViewModel(index, DispatchProxy.Create<IIndexMaintenanceService, PreviewWindowServicesProxy>(),
+                DispatchProxy.Create<ISearchItemTool, PreviewWindowServicesProxy>());
             var control = new FilePreviewControl { DataContext = model.FilePreview };
             var window = new Window { Content = control, Width = 640, Height = 480 };
             try
@@ -309,7 +311,9 @@ public sealed class FilePreviewInteractionTests
                     .AddSingleton(DispatchProxy.Create<IAppToolService, PreviewWindowServicesProxy>())
                     .BuildServiceProvider();
                 ServiceManager.Services = services;
-                var model = new SearchWindowViewModel();
+                var model = new SearchWindowViewModel(DispatchProxy.Create<IIndexService, PreviewWindowServicesProxy>(),
+                    DispatchProxy.Create<IIndexMaintenanceService, PreviewWindowServicesProxy>(),
+                    DispatchProxy.Create<ISearchItemTool, PreviewWindowServicesProxy>());
                 var window = new SearchWindow { DataContext = model };
                 window.Closing -= typeof(SearchWindow).GetMethod("Window_OnClosing", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .CreateDelegate<EventHandler<WindowClosingEventArgs>>(window);

@@ -42,10 +42,11 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Graph))]
     private ScenarioModel _scenario = ScenarioGraphEditing.Create();
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEdit))] private bool _isPreview;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEdit), nameof(ShowRunControls))] private bool _isPreview;
     private ScenarioDebugger? _debugger;
     public bool IsDebugging => _debugger != null;
-    public bool CanEdit => !IsPreview && !IsDebugging;
+    public bool ShowRunControls => !IsPreview && !IsDebugging;
+    public bool CanEdit => ShowRunControls && !VerifyNodeCommand.IsRunning;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsDebugPaused), nameof(CanInspectResult))]
     private ScenarioNodeBase? _debugNode;
@@ -94,14 +95,15 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         get
         {
-            var items = ScenarioDependencies.Resolve(Graph, IsPreview ? null : InputValues.Values);
+            var items = ScenarioDependencies.Resolve(Graph, IsPreview ? null : InputValues.Values, SelectedTriggers);
             items[Lang.Get("lang.kitopia.scenarios.format_label")] = $"v{ScenarioDependencies.CurrentFormat}";
             return items;
         }
     }
+    public IReadOnlyList<string> SelectedTriggers { get; private set => SetProperty(ref field, value); } = [];
     public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
     public ObservableCollection<ExternalTriggerRuleViewModel> ExternalTriggers { get; } = [];
-    private bool _savingSchedules;
+    private bool _saving;
     [ObservableProperty] private bool _schedulesEnabled = true;
 
     public readonly record struct TriggerFields(bool Files, bool Processes, bool Schedule)
@@ -166,7 +168,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         new(ActionSurface.ScreenCapture, "lang.kitopia.scenario_screenshot_entry")
     ];
 
-    private Window _window;
+    private Window? _window;
 
     public TaskEditorViewModel()
     {
@@ -178,12 +180,16 @@ public partial class TaskEditorViewModel : ObservableRecipient
         Scenario.Values.CollectionChanged += VariablesChanged;
         Scenario.TempValue.CollectionChanged += VariablesChanged;
 
+        VerifyNodeCommand.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(VerifyNodeCommand.IsRunning)) OnPropertyChanged(nameof(CanEdit));
+        };
         PendingConnection = new PendingConnectionViewModel(this);
 
         WeakReferenceMessenger.Default.Register<CustomScenarioChangeMsg>(this,
             (a, e) =>
             {
-                if (IsPreview || _savingSchedules || e.CustomScenario != Graph && !(e.CustomScenario == Scenario && e.Type == 1))
+                if (IsPreview || _saving || e.CustomScenario != Graph)
                 {
                     return;
                 }
@@ -194,7 +200,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
                 void ApplyChange()
                 {
-                    if (e.CustomScenario != Graph && !(e.CustomScenario == Scenario && e.Type == 1)) return;
+                    if (e.CustomScenario != Graph) return;
                     IsModified = true;
                     if (e.Type == 1 || e.Name == nameof(ScenarioModel.Nodes) ||
                         e.ConnectorItem != null && e.ScenarioMethodNode?.ScenarioMethod is
@@ -224,9 +230,10 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     internal static void ResizeOutputs(ScenarioModel graph, ScenarioMethodNode node, int count)
     {
-        if (node.ScenarioMethod.Type != ScenarioMethodType.OneToMany)
+        if (node.ScenarioMethod is not { } method) throw new InvalidOperationException(nameof(node.ScenarioMethod));
+        if (method.Type != ScenarioMethodType.OneToMany)
         {
-            var branches = node.ScenarioMethod.Type == ScenarioMethodType.Switch;
+            var branches = method.Type == ScenarioMethodType.Switch;
             foreach (var edge in graph.Connections.Where(edge =>
                          edge.Target.Source == node && node.Input.IndexOf(edge.Target) >= count + 2 ||
                          branches && edge.Source.Source == node && node.Output.IndexOf(edge.Source) > count).ToArray())
@@ -245,7 +252,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             node.Output.Add(new ConnectorItem
             {
                 Source = node,
-                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!),
+                InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null),
                 Title = "lang.kitopia.stream_output",
                 ConnectorType = ConnectorType.Output
             });
@@ -320,18 +327,13 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private bool PrepareManualRun()
     {
-        if (!CanEdit || !CanRunManually || Scenario.IsOffline || Scenario.IsRunning || Graph.IsRunning) return false;
-        if (!IsSaveInLocal || Graph != Scenario)
-        {
-            Graph.Name = Scenario.Name;
-            Graph.TickIntervalSecond = Scenario.TickIntervalSecond;
-            Graph.InputValue = CopyInputValues(InputValues);
-            Graph.IsHaveInputValue = InputValues.Count != 0;
-            Graph.AutoCreatedInputNames.Clear();
-            Graph.AutoCreatedInputNames.UnionWith(_autoCreatedInputNames);
-        }
+        if (IsPreview || IsDebugging || !CanRunManually || Scenario.IsOffline || Scenario.IsRunning || Graph.IsRunning) return false;
+        Graph.InputValue = ScenarioModel.CopyValues(InputValues);
+        Graph.IsHaveInputValue = InputValues.Count != 0;
+        Graph.AutoCreatedInputNames.Clear();
+        Graph.AutoCreatedInputNames.UnionWith(_autoCreatedInputNames);
         if (Graph.VerifyGraph()) return true;
-        _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+        _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
             Lang.Get("lang.kitopia.scenarios"), Graph.InitError!, NotificationSeverity.Warning);
         return false;
     }
@@ -339,11 +341,9 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private async Task RunEditorGraphAsync(ScenarioModel graph, CancellationToken token,
         Func<IReadOnlyDictionary<string, object?>, Task>? run = null)
     {
-        // Drafts use exactly the registered action's input collection and cleanup, but are never
-        // visible to hotkeys, triggers, MCP or other graphs. A saved action must still be current.
-        var draft = graph != Scenario || !IsSaveInLocal;
-        var registry = draft ? new ActionRegistry(ServiceManager.Services) : ServiceManager.Services.GetRequiredService<ActionRegistry>();
-        using var registration = draft ? registry.Register(graph) : null;
+        // Use the normal input adapters without publishing the draft to other callers.
+        var registry = new ActionRegistry(ServiceManager.RequiredServices);
+        using var registration = registry.Register(graph);
         await registry.RunScenarioManuallyAsync(graph, token, run);
     }
 
@@ -365,6 +365,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         OnPropertyChanged(nameof(Breakpoints));
         session.Paused += OnPaused;
         _debugger = session;
+        OnPropertyChanged(nameof(ShowRunControls));
         OnPropertyChanged(nameof(IsDebugging));
         OnPropertyChanged(nameof(CanEdit));
         Task? run = null;
@@ -386,10 +387,10 @@ public partial class TaskEditorViewModel : ObservableRecipient
                     Severity = NotificationSeverity.Error,
                     Duration = NotificationMessage.GetDefaultDuration(NotificationSeverity.Error)
                 };
-                if (_window is not null && ServiceManager.Services.GetService<IWindowFeedbackService>() is { } feedback)
+                if (_window is not null && ServiceManager.Services?.GetService<IWindowFeedbackService>() is { } feedback)
                     feedback.Show(_window, notice);
                 else
-                    _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(notice);
+                    _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(notice);
             }
         }
         finally
@@ -399,6 +400,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             ShowDebugText = false;
             _debugger = null;
             OnPropertyChanged(nameof(IsDebugging));
+            OnPropertyChanged(nameof(ShowRunControls));
             OnPropertyChanged(nameof(CanEdit));
         }
 
@@ -430,6 +432,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void AddNodes(ScenarioMethodNode scenarioMethodNode)
     {
+        if (!CanEdit) return;
         IsModified = true;
         var methodNode = scenarioMethodNode.Copy();
 
@@ -617,10 +620,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void CopyNode(ScenarioNodeBase scenarioMethodNode)
     {
+        if (!CanEdit || Graph.Nodes.IndexOf(scenarioMethodNode) < 2 || scenarioMethodNode.Copy() is not { } methodNode) return;
         IsModified = true;
-        if (Graph.Nodes.IndexOf(scenarioMethodNode) is 0 or 1) return;
-
-        var methodNode = scenarioMethodNode.Copy();
         methodNode.Location = new Point(scenarioMethodNode.Location.X + 50, scenarioMethodNode.Location.Y + 50);
         Graph.Nodes.Add(methodNode);
     }
@@ -628,7 +629,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelNode(ScenarioNodeBase scenarioMethodNode)
     {
-        if (!RemoveNode(Graph, scenarioMethodNode)) return;
+        if (!CanEdit || !RemoveNode(Graph, scenarioMethodNode)) return;
         IsModified = true;
         Graph.Run(realTime: true);
     }
@@ -644,6 +645,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelConnection(ConnectionItem connection)
     {
+        if (!CanEdit || !Graph.Connections.Contains(connection)) return;
         RemoveConnection(Graph, connection);
         IsModified = true;
         Graph.Run(realTime: true);
@@ -670,17 +672,41 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
     }
 
-    partial void OnScenarioChanged(ScenarioModel oldValue, ScenarioModel newValue)
+    private void SetEditorGraph(ScenarioModel scenario)
     {
-        oldValue.Values.CollectionChanged -= VariablesChanged;
-        oldValue.TempValue.CollectionChanged -= VariablesChanged;
-        newValue.Values.CollectionChanged += VariablesChanged;
-        newValue.TempValue.CollectionChanged += VariablesChanged;
+        var draft = !IsPreview && CustomScenarioManger.CustomScenarios.Contains(scenario)
+            ? scenario.CopyDefinition() : null;
+        Graph.Values.CollectionChanged -= VariablesChanged;
+        Graph.TempValue.CollectionChanged -= VariablesChanged;
+        _graphDraft?.Dispose();
+        _graphDraft = draft;
+        Scenario = scenario;
+        if (draft != null)
+        {
+            foreach (var (original, copy) in scenario.Nodes.Zip(draft.Nodes))
+            {
+                copy.HasBreakpoint = original.HasBreakpoint;
+                copy.BreakpointDisabled = original.BreakpointDisabled;
+            }
+        }
+        Graph.Values.CollectionChanged += VariablesChanged;
+        Graph.TempValue.CollectionChanged += VariablesChanged;
+        foreach (var connection in Graph.Connections) connection.Init(SplitConnection);
+        OnPropertyChanged(nameof(Graph));
+        OnPropertyChanged(nameof(Breakpoints));
     }
 
     private void VariablesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (IsPreview) return;
+        IsModified = true;
+        OnPropertyChanged(nameof(Dependencies));
+    }
+
+    public void SetTrigger(string key, bool enabled)
+    {
+        if (!CanEdit || IsEditorReservedTrigger(key) || SelectedTriggers.Contains(key) == enabled) return;
+        SelectedTriggers = enabled ? [.. SelectedTriggers, key] : [.. SelectedTriggers.Where(item => item != key)];
         IsModified = true;
         OnPropertyChanged(nameof(Dependencies));
     }
@@ -718,7 +744,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private async Task PickExternalTrigger(ExternalTriggerRuleViewModel rule)
     {
         if (IsPreview) return;
-        var services = ServiceManager.Services;
+        var services = ServiceManager.RequiredServices;
         var kind = rule.Kind;
         var title = Lang.Get(rule.PickerLabel);
         string? selected = kind switch
@@ -777,41 +803,22 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
         if (cleanUnused) CleanUnusedNode();
         var selected = SelectedEntries.Aggregate(ActionSurface.None, (surfaces, surface) => surfaces | surface);
-        var original = Scenario.AutoTriggers;
-        var wasEnabled = Scenario.SchedulesEnabled;
-        var configured = Schedules.Select(rule => rule.Trigger).Concat(ExternalTriggers.Select(rule => rule.Trigger));
-        var changed = !original.Where(IsEditorReservedTrigger).SequenceEqual(configured);
-        var saved = false;
+        // SaveEditedEntries takes ownership of the candidate. The editor retains its own
+        // ports, selection and callbacks, including after a second save in the same window.
+        using var candidate = Graph.CopyDefinition();
+        candidate.SchedulesEnabled = Schedules.Count == 0 || SchedulesEnabled;
+        candidate.AutoTriggers = [.. SelectedTriggers, .. Schedules.Select(rule => rule.Trigger!),
+            .. ExternalTriggers.Select(rule => rule.Trigger!)];
         try
         {
-            _savingSchedules = true;
-            Scenario.SchedulesEnabled = Schedules.Count == 0 || SchedulesEnabled;
-            if (changed)
-            {
-                // Only an explicit save commits edited trigger rules.
-                Scenario.AutoTriggers = [.. original.Where(trigger => !IsEditorReservedTrigger(trigger)),
-                    .. Schedules.Select(rule => rule.Trigger!), .. ExternalTriggers.Select(rule => rule.Trigger!)];
-            }
-            saved = Scenario.SaveEditedEntries(selected, CopyInputValues(InputValues),
-                new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), _graphDraft);
+            _saving = true;
+            if (!Scenario.SaveEditedEntries(selected, ScenarioModel.CopyValues(InputValues),
+                    new HashSet<string>(_autoCreatedInputNames, StringComparer.Ordinal), candidate, includeSettings: true))
+                return false;
+            if (_graphDraft == null) SetEditorGraph(Scenario);
         }
-        finally
-        {
-            if (!saved)
-            {
-                if (changed) Scenario.AutoTriggers = original;
-                Scenario.SchedulesEnabled = wasEnabled;
-            }
-            _savingSchedules = false;
-        }
-        if (!saved) return false;
+        finally { _saving = false; }
         foreach (var rule in Schedules) rule.SavedTrigger = rule.Trigger;
-        if (_graphDraft != null)
-        {
-            _graphDraft.Dispose();
-            _graphDraft = null;
-            OnPropertyChanged(nameof(Graph));
-        }
         OnPropertyChanged(nameof(Dependencies));
         return true;
     }
@@ -819,16 +826,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     private static bool IsEditorReservedTrigger(string trigger) =>
         ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger);
 
-    private static ObservableDictionary<string, CustomScenarioValue> CopyInputValues(
-        ObservableDictionary<string, CustomScenarioValue> source)
-    {
-        var inputs = new ObservableDictionary<string, CustomScenarioValue>();
-        foreach (var (name, input) in source) inputs.Add(name, input);
-        return inputs;
-    }
-
     [RelayCommand(CanExecute = nameof(IsModified))]
-    private void SaveAndQuitCustomScenario(Window window)
+    private void SaveAndQuitCustomScenario(Window? window)
     {
         if (IsPreview) return;
         var owner = window ?? _window;
@@ -853,20 +852,20 @@ public partial class TaskEditorViewModel : ObservableRecipient
                             {
                                 OnPropertyChanged(nameof(IsSaveInLocal));
                                 IsModified = false;
-                                owner.Close();
+                                owner?.Close();
                             }
                         });
                     }
                 }
             ]
         };
-        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        if (owner is not null && ServiceManager.Services?.GetService<IPromptService>() is { } prompt)
         {
             _ = prompt.ShowDialogAsync(owner, request);
         }
         else
         {
-            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+            _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
             {
                 Title = request.Title,
                 Body = request.Body,
@@ -892,6 +891,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DisconnectConnector(ConnectorItem connector)
     {
+        if (!CanEdit) return;
         var connections = Graph.Connections.Where(e => e.Source == connector || e.Target == connector)
             .ToList();
         for (var i = connections.Count - 1; i >= 0; i--)
@@ -908,9 +908,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     public void Load(ScenarioModel customScenario)
     {
         if (customScenario.IsOffline) throw new InvalidOperationException(customScenario.InitError);
-        _graphDraft?.Dispose();
-        _graphDraft = null;
-        Scenario = customScenario;
+        SetEditorGraph(customScenario);
+        SelectedTriggers = [.. Scenario.AutoTriggers.Where(trigger => !IsEditorReservedTrigger(trigger))];
         SchedulesEnabled = Scenario.SchedulesEnabled;
         foreach (var rule in Schedules) rule.Edited -= ScheduleEdited;
         Schedules.Clear();
@@ -930,7 +929,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
         RefreshTriggerFields();
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
-        InputValues = CopyInputValues(Scenario.InputValue);
+        InputValues = ScenarioModel.CopyValues(Scenario.InputValue);
         InputValues.PropertyChanged += OnScenarioInputsChanged;
         _autoCreatedInputNames.Clear();
         _autoCreatedInputNames.UnionWith(Scenario.AutoCreatedInputNames);
@@ -946,9 +945,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
         IsModified = inputsChanged || ActionSurfaceOptions.Any(option =>
             option.IsSelected != ((selected & option.Surface) != 0));
 
-        foreach (var scenarioConnection in Graph.Connections) scenarioConnection.Init(SplitConnection);
         foreach (var node in Graph.Nodes.OfType<ScenarioMethodNode>().Where(node =>
-                     node.ScenarioMethod.HasLocalItemInputs && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
+                     node.ScenarioMethod?.HasLocalItemInputs == true && node.Input[1].InputObject.IsSelf && !node.Input[1].IsConnected))
             SynchronizeLocalItemInputs(Graph, node);
         Graph.Run(realTime: true);
         OnPropertyChanged(nameof(Dependencies));
@@ -1027,7 +1025,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
             var suffix = 2;
             while (inputs.ContainsKey(inputName)) inputName = name + suffix++;
             autoCreated.Add(inputName);
-            inputs.Add(inputName, new CustomScenarioValue(type, null!));
+            inputs.Add(inputName, new CustomScenarioValue(type, null));
         }
     }
 
@@ -1096,27 +1094,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private void SynchronizeEntryPorts()
     {
-        if (Graph.Nodes.FirstOrDefault() is not ScenarioMethodNode start) return;
-        // A registered scenario can still run while its entry ports are being edited.
-        if (_graphDraft == null && IsSaveInLocal &&
-            (start.Output.Count(port => port.BindingName != null) != InputValues.Count ||
-             start.Output.Any(port => port.BindingName is { } name &&
-                 (!InputValues.TryGetValue(name, out var input) || input.SerializeType != port.InputObject.SerializeType))))
-        {
-            var draft = new ScenarioModel
-            {
-                Uuid = Scenario.Uuid, AutoTriggers = Scenario.AutoTriggers, Values = Scenario.Values, TempValue = Scenario.TempValue,
-                Dependencies = Scenario.Dependencies, AutoDependencyNames = Scenario.AutoDependencyNames
-            };
-            ScenarioGraph.CopyGraph(Scenario, draft, SplitConnection);
-            foreach (var (original, copy) in Scenario.Nodes.Zip(draft.Nodes))
-            {
-                copy.HasBreakpoint = original.HasBreakpoint;
-                copy.BreakpointDisabled = original.BreakpointDisabled;
-            }
-            _graphDraft = draft;
-            OnPropertyChanged(nameof(Graph));
-        }
+        if (Graph.Nodes.FirstOrDefault() is not ScenarioMethodNode) return;
         ManualInputs.Clear();
         foreach (var (name, value) in InputValues)
             if (!_autoCreatedInputNames.Contains(name)) ManualInputs.Add(name, value);
@@ -1147,13 +1125,13 @@ public partial class TaskEditorViewModel : ObservableRecipient
                 Source = start, ConnectorType = ConnectorType.Output, BindingName = name,
                 Title = automatic ? ScenarioMethod.InputLabel(value.SerializeType) : name,
                 IsAdvanced = automatic && value.SerializeType == typeof(InputData[]),
-                InputObject = new CustomScenarioValue(value.SerializeType, null!)
+                InputObject = new CustomScenarioValue(value.SerializeType, null)
             });
             if (!automatic) continue;
             void Extra(Type type, string label, bool advanced = true) => start.Output.Add(new ConnectorItem
             {
                 Source = start, ConnectorType = ConnectorType.Output, EntrySource = name,
-                Title = label, IsAdvanced = advanced, InputObject = new CustomScenarioValue(type, null!)
+                Title = label, IsAdvanced = advanced, InputObject = new CustomScenarioValue(type, null)
             });
             if (value.SerializeType == typeof(ScreenCaptureResult))
             {
@@ -1174,14 +1152,14 @@ public partial class TaskEditorViewModel : ObservableRecipient
     {
         if (IsDebugging) StartDebugCommand.Cancel();
         VerifyNodeCommand.Cancel();
-        _graphDraft?.Dispose();
         if (_registry is not null) _registry.ActionsChanged -= ActionsChanged;
-        Scenario.Values.CollectionChanged -= VariablesChanged;
-        Scenario.TempValue.CollectionChanged -= VariablesChanged;
+        Graph.Values.CollectionChanged -= VariablesChanged;
+        Graph.TempValue.CollectionChanged -= VariablesChanged;
+        if (_graphDraft != null) _ = _graphDraft.DisposeAsync();
         foreach (var option in ActionSurfaceOptions)
             option.PropertyChanged -= OnActionSurfaceOptionChanged;
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
-        _window.Closed -= Window_Closed;
+        if (_window is not null) _window.Closed -= Window_Closed;
         WeakReferenceMessenger.Default.UnregisterAll(this);
         ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.PropertyChanged -=
             OnRootScenarioMethodCategoryGroupOnPropertyChanged;
@@ -1212,9 +1190,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
                         {
                             Dispatcher.UIThread.InvokeAsync(() =>
                             {
-                                CustomScenarioManger.Reload(Scenario);
                                 IsModified = false;
-                                _window.Close();
+                                _window?.Close();
                             });
                         }
                     },
@@ -1229,20 +1206,20 @@ public partial class TaskEditorViewModel : ObservableRecipient
                                 if (SaveScenario())
                                 {
                                     IsModified = false;
-                                    _window.Close();
+                                    _window?.Close();
                                 }
                             });
                         }
                     }
                 ]
             };
-            if (_window is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+            if (_window is not null && ServiceManager.Services?.GetService<IPromptService>() is { } prompt)
             {
                 _ = prompt.ShowDialogAsync(_window, request);
             }
             else
             {
-                _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+                _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
                 {
                     Title = request.Title,
                     Body = request.Body,
@@ -1257,7 +1234,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     public void Connect(ConnectorItem source, ConnectorItem target, bool toFirstVerify = true)
     {
-        if (!TryConnect(Graph, source, target, SplitConnection)) return;
+        if (!CanEdit || !TryConnect(Graph, source, target, SplitConnection)) return;
         IsModified = true;
         if (toFirstVerify) Graph.Run(realTime: true);
     }
@@ -1286,7 +1263,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     public async Task ChangeIcon(Control control)
     {
-        var openFilePickerAsync = await TopLevel.GetTopLevel(control).StorageProvider.OpenFilePickerAsync(
+        if (TopLevel.GetTopLevel(control) is not { } topLevel) return;
+        var openFilePickerAsync = await topLevel.StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions
             {
                 FileTypeFilter = [new FilePickerFileType(Lang.Get("lang.kitopia.image")) { Patterns = ["*.png", "*.jpg", "*.ico"] }]
@@ -1309,14 +1287,16 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
         finally { File.Delete(temporary); }
         // A first selection has no previous Icon to clear, so the converter won't be triggered by setting null.
-        ServiceManager.Services?.GetService<IAppToolService>()?.LoadIcon(Scenario);
-        var registry = ServiceManager.Services?.GetService<IActionRegistry>();
+        var services = ServiceManager.Services;
+        services?.GetService<IAppToolService>()?.LoadIcon(Scenario);
+        var registry = services?.GetService<IActionRegistry>();
         if (registry?.Find(Scenario.Definition.Id)?.Definition.Surfaces.HasFlag(ActionSurface.Explorer) == true)
-            PluginOverall.UpdateContextMenu(registry, ServiceManager.Services.GetService<IExplorerContextMenuConfiger>());
+            PluginOverall.UpdateContextMenu(registry, services?.GetService<IExplorerContextMenuConfiger>());
     }
 
     public void SplitConnection(ConnectionItem connection, Point location)
     {
+        if (!CanEdit || !Graph.Connections.Contains(connection)) return;
         var knot = new KnotNodeViewModel
         {
             Location = location
@@ -1344,36 +1324,25 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     public async Task StartDragging(PointerPressedEventArgs args)
     {
-        if (((Control)args.Source).GetParentOfType<ComboBox>() is not null)
+        if (!CanEdit || args.Source is not Control control || !args.Properties.IsLeftButtonPressed ||
+            control.GetParentOfType<ComboBox>() is not null ||
+            control.GetParentOfType<Control>("Node")?.DataContext is not { } payload) return;
+        try
         {
-            return;
+            CurrentDragPayload = payload;
+            var item = new DataTransferItem();
+            item.SetText(DragDataMarker);
+            var data = new DataTransfer();
+            data.Add(item);
+            await DragDrop.DoDragDropAsync(args, data, DragDropEffects.Copy);
         }
-        if (args.Source is Control border)
+        catch (Exception exception)
         {
-            var parentOfType = border.GetParentOfType<Control>("Node");
-            if (args.Properties.IsLeftButtonPressed)
-            {
-                try
-                {
-                    CurrentDragPayload = parentOfType.DataContext;
-                    var item = new DataTransferItem();
-                    item.SetText(DragDataMarker);
-                    var data = new DataTransfer();
-                    data.Add(item);
-                    await DragDrop.DoDragDropAsync(args, data, DragDropEffects.Copy);
-                    CurrentDragPayload = null;
-                    // var renderTargetBitmap =
-                    //     new RenderTargetBitmap(new PixelSize((int)parentOfType.Bounds.Width,
-                    //         (int)parentOfType.Bounds.Height));
-                    // renderTargetBitmap.Render(parentOfType);
-                    //Cursor.Dispose();
-                    //Cursor = new Cursor(renderTargetBitmap,new PixelPoint((int)(renderTargetBitmap.Size.Width/2),(int)(renderTargetBitmap.Size.Height/2)));
-                }
-                catch (Exception exception)
-                {
-                    Console.WriteLine(exception);
-                }
-            }
+            Console.WriteLine(exception);
+        }
+        finally
+        {
+            CurrentDragPayload = null;
         }
     }
 
@@ -1382,16 +1351,17 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelKey(string key)
     {
-        Scenario.Keys.Remove(key);
+        if (!CanEdit) return;
+        Graph.Keys.Remove(key);
         IsModified = true;
     }
 
     [RelayCommand]
     private void AddKey(string key)
     {
-        if (Scenario.Keys.Contains(key)) return;
+        if (!CanEdit || Graph.Keys.Contains(key)) return;
 
-        Scenario.Keys.Add(key);
+        Graph.Keys.Add(key);
 
         IsModified = true;
     }
@@ -1408,17 +1378,17 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [NotifyPropertyChangedFor(nameof(InputValueCanAdd))]
     [NotifyCanExecuteChangedFor(nameof(AddInputValueCommand))]
     [ObservableProperty]
-    private CustomScenarioValueTuple _inputValueType;
+    private CustomScenarioValueTuple? _inputValueType;
 
-    private bool InputValueCanAdd => !string.IsNullOrEmpty(InputValueValue);
+    private bool InputValueCanAdd => !string.IsNullOrEmpty(InputValueValue) && InputValueType is not null;
 
     [RelayCommand(CanExecute = nameof(InputValueCanAdd))]
     private void AddInputValue()
     {
-        if (InputValueValue != null && InputValues.ContainsKey(InputValueValue)) return;
+        var name = InputValueValue;
+        if (!CanEdit || string.IsNullOrEmpty(name) || InputValueType is not { } input || InputValues.ContainsKey(name)) return;
 
-
-        InputValues.Add(InputValueValue, new CustomScenarioValue(InputValueType.Type, null));
+        InputValues.Add(name, new CustomScenarioValue { SerializeType = input.Type });
         OnPropertyChanged(nameof(Scenario));
         InputValueValue = null;
         IsModified = true;
@@ -1427,6 +1397,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void DelInputValue(string key)
     {
+        if (!CanEdit) return;
         InputValues.Remove(key);
 
         IsModified = true;

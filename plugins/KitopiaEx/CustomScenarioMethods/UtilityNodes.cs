@@ -326,7 +326,7 @@ public sealed class FileNodes
         var folder = Directory.Exists(fullPath);
         if (!folder && !File.Exists(fullPath))
             throw new FileNotFoundException(Lang.Get("lang.kitopiaex.utility.path_unavailable"), fullPath);
-        Kitopia.ISearchItemTool.OpenFolder(new SearchViewItem
+        Host.Require(Kitopia.ISearchItemTool).OpenFolder(new SearchViewItem
         {
             OnlyKey = fullPath, ItemDisplayName = Path.GetFileName(fullPath),
             FileType = folder ? FileType.文件夹 : FileType.文件
@@ -379,17 +379,17 @@ public sealed class FileNodes
 public sealed class InteractionNodes
 {
     [ScenarioMethod("lang.kitopiaex.utility.clipboard_text", "return=lang.kitopiaex.text", Id = "clipboard.read-text")]
-    public string ClipboardText(CancellationToken ct = default) => Kitopia.ServiceProvider.GetRequiredService<IClipboardService>().GetText() ?? "";
+    public string ClipboardText(CancellationToken ct = default) => Host.Services.GetRequiredService<IClipboardService>().GetText() ?? "";
 
     [ScenarioMethod("lang.kitopiaex.utility.clipboard_files", "return=lang.kitopiaex.utility.paths", Id = "clipboard.read-files")]
-    public IReadOnlyList<string> ClipboardFiles(CancellationToken ct = default) => Kitopia.ServiceProvider.GetRequiredService<IClipboardService>().GetFiles();
+    public IReadOnlyList<string> ClipboardFiles(CancellationToken ct = default) => Host.Services.GetRequiredService<IClipboardService>().GetFiles();
 
     [ScenarioMethod("lang.kitopiaex.utility.notify", "text=lang.kitopiaex.text", "title=lang.kitopiaex.utility.title",
         "ct=lang.kitopiaex.utility.cancellation", Id = "interaction.notify")]
     public Task Notify([SelfInput] string text = "", [SelfInput] string title = "Kitopia", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        return Kitopia.ServiceProvider.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(title, text);
+        return Host.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(title, text);
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.prompt", "title=lang.kitopiaex.utility.title", "initial=lang.kitopiaex.utility.initial",
@@ -470,20 +470,20 @@ public sealed class WindowNodes
     public nint Find([SelfInput, Required] string title = "", CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        return Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().GetAllWindows()
+        return Host.Services.GetRequiredService<IWindowTool>().GetAllWindows()
             .FirstOrDefault(window => window.Title?.Contains(title, StringComparison.OrdinalIgnoreCase) == true).Hwnd;
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.window_title", "handle=lang.kitopiaex.utility.window",
         "return=lang.kitopiaex.utility.title", Id = "window.title")]
-    public string Title(nint handle, CancellationToken ct = default) => Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().GetAllWindows()
+    public string Title(nint handle, CancellationToken ct = default) => Host.Services.GetRequiredService<IWindowTool>().GetAllWindows()
         .FirstOrDefault(window => window.Hwnd == handle).Title ?? "";
 
     [ScenarioMethod("lang.kitopiaex.utility.activate", "handle=lang.kitopiaex.utility.window", Id = "window.activate")]
     public void Activate(nint handle, CancellationToken ct = default)
     {
         if (handle == 0) throw new ArgumentException(Lang.Get("lang.kitopiaex.window_required"), nameof(handle));
-        Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().SetForegroundWindow(handle);
+        Host.Services.GetRequiredService<IWindowTool>().SetForegroundWindow(handle);
     }
 
     [ScenarioMethod("lang.kitopiaex.utility.pin", "handle=lang.kitopiaex.utility.window",
@@ -491,6 +491,6 @@ public sealed class WindowNodes
     public void SetTopmost(nint handle, [SelfInput] bool topmost = true, CancellationToken ct = default)
     {
         if (handle == 0) throw new ArgumentException(Lang.Get("lang.kitopiaex.window_required"), nameof(handle));
-        Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().SetWindowTopMost(handle, topmost);
+        Host.Services.GetRequiredService<IWindowTool>().SetWindowTopMost(handle, topmost);
     }
 }

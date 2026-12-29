@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Kitopia.Desktop.Features.Services.Downloads;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Feature.Downloads;
 
 namespace KitopiaTest.Services;
@@ -16,7 +17,7 @@ internal sealed class DownloadFixture : IDisposable
     public DownloadManager Manager { get; }
     public TrustPolicy Policy { get; set; } = new(1, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1), [], [], 1);
 
-    public DownloadFixture()
+    public DownloadFixture(IAccountService? account = null)
     {
         if (!MLDsa.IsSupported) Assert.Inconclusive("Native ML-DSA unavailable");
         _ca = MLDsa.GenerateKey(System.Security.Cryptography.MLDsaAlgorithm.MLDsa87);
@@ -26,7 +27,7 @@ internal sealed class DownloadFixture : IDisposable
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         _root = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(2));
         _directory = Directory.CreateTempSubdirectory("KitopiaTrust-");
-        Manager = new DownloadManager(_root.RawData, Path.Combine(_directory.FullName, "policy"));
+        Manager = new DownloadManager(_root.RawData, Path.Combine(_directory.FullName, "policy"), account);
     }
 
     public SignedEnvelope Sign(ArtifactManifest manifest)

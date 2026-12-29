@@ -28,6 +28,78 @@ namespace KitopiaTest.Architecture;
 public sealed class PluginLifecycleTests
 {
     [TestMethod]
+    public async Task Shutdown_WaitsForOperationThenDisposesDependentsFirstWithoutChangingEnabledConfig()
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var operation = typeof(PluginManager).GetField("_operation", flags)!;
+            var shutdown = typeof(PluginManager).GetField("_shutdown", flags)!;
+            var host = typeof(PluginManager).GetField("_hostServices", flags)!;
+            var previousHost = host.GetValue(null);
+            var enabled = (IDictionary<string, Plugin>)typeof(PluginManager).GetField("EnablePlugins", flags)!.GetValue(null)!;
+            Assert.IsEmpty(enabled);
+            Assert.IsEmpty(CustomScenarioManger.CustomScenarios);
+            Assert.IsNull(shutdown.GetValue(null));
+            Assert.IsNull(operation.GetValue(null));
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig() };
+            ConfigManger.Config.EnabledPluginInfos.Add(new PluginBaseInfo { NameSign = "exit-provider" });
+            var before = ConfigManger.Config.EnabledPluginInfos.ToArray();
+            var stopped = new List<string>();
+            var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Add(string name, Dictionary<string, string> dependencies)
+            {
+                var plugin = new Plugin(new PluginLocalInfo
+                {
+                    PluginBaseInfo = new PluginBaseInfo { NameSign = name, Dependencies = dependencies }
+                });
+                typeof(Plugin).GetProperty(nameof(Plugin.ServiceProvider))!.SetValue(plugin, new ExitProvider(name, stopped));
+                enabled.Add(name, plugin);
+            }
+            Task? exit = null;
+            try
+            {
+                Add("exit-provider", []);
+                Add("exit-consumer", new() { ["exit-provider"] = "*" });
+                operation.SetValue(null, running);
+                exit = PluginManager.ShutdownAsync();
+                Assert.AreSame(exit, PluginManager.ShutdownAsync());
+                await Task.Yield();
+                Assert.IsFalse(await PluginManager.EnablePluginAsync("rejected"));
+                Assert.IsEmpty(stopped);
+                running.SetResult();
+                await exit;
+                CollectionAssert.AreEqual(new[] { "exit-consumer", "exit-provider" }, stopped);
+                CollectionAssert.AreEqual(before, ConfigManger.Config.EnabledPluginInfos.ToArray());
+                Assert.IsEmpty(enabled);
+            }
+            finally
+            {
+                running.TrySetResult();
+                try { if (exit is not null) await exit; }
+                finally
+                {
+                    enabled.Remove("exit-consumer");
+                    enabled.Remove("exit-provider");
+                    host.SetValue(null, previousHost);
+                    operation.SetValue(null, null);
+                    shutdown.SetValue(null, null);
+                }
+            }
+        });
+    }
+
+    private sealed class ExitProvider(string name, List<string> stopped) : IServiceProvider, IAsyncDisposable
+    {
+        public object? GetService(Type serviceType) => null;
+        public async ValueTask DisposeAsync()
+        {
+            await Task.Yield();
+            stopped.Add(name);
+        }
+    }
+
+    [TestMethod]
     public async Task OptionalConsumer_ThrowingCallback_DoesNotInterruptProviderEnableOrUnload()
     {
         await HeadlessTest.RunAsync(async () =>
@@ -152,6 +224,7 @@ public sealed class PluginLifecycleTests
     [TestMethod]
     [DataRow("")]
     [DataRow("config")]
+    [DataRow("no-hotkeys")]
     [DataRow("factory")]
     [DataRow("enable")]
     [DataRow("disable")]
@@ -227,7 +300,8 @@ public sealed class PluginLifecycleTests
     {
         using var graph = ScenarioGraphEditing.Create();
         var methods = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens["LifecycleFixture"].Methods;
-        graph.Nodes.Add((ScenarioMethodNode)methods.Values.Single(n => n.ScenarioMethod.MethodId == "top-alias").Copy());
+        var template = methods.Values.Single(n => n.ScenarioMethod is { MethodId: "top-alias" });
+        graph.Nodes.Add((ScenarioMethodNode)template.Copy());
         graph.Dependencies[name] = "1.0.*";
         var legacy = JsonSerializer.SerializeToNode(graph, ConfigManger.DefaultOptions)!.AsObject();
         if (sourceFormat == 2)
@@ -274,9 +348,9 @@ public sealed class PluginLifecycleTests
         var json = JsonSerializer.Serialize(new { FailureStage = failureStage, EventsFile = events });
         File.WriteAllText(configPath, json);
         var hotkeys = new HotKeyImpl();
-        using var provider = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>()
-            .AddSingleton<IHotKetImpl>(hotkeys)
-            .AddSingleton<IPluginManger, PluginMangerService>()
+        var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>();
+        if (failureStage != "no-hotkeys") services.AddSingleton<IHotKetImpl>(hotkeys);
+        using var provider = services.AddSingleton<IPluginManger, PluginMangerService>()
             .AddSingleton<ICustomScenarioPluginIntegration, CustomScenarioPluginIntegration>()
             .AddSingleton<IConfigProvider, ConfigManger>().BuildServiceProvider();
         var previousServices = ServiceManager.Services;
@@ -314,30 +388,41 @@ public sealed class PluginLifecycleTests
                         PluginCore.Localization.Lang.Get("lang.pluginlifecycle.title"));
                     var direct = root.Childrens[name].Methods.Single().Value;
                     Assert.AreEqual("Direct fixture method", direct.Title);
+                    Assert.IsNotNull(direct.ScenarioMethod);
                     Assert.IsTrue(root.Childrens[name].Methods.ContainsKey(direct.ScenarioMethod.MethodAbsolutelyName));
                     Assert.IsNull(PluginManager.GetEnablePlugins()[name].GetMethod(
                         direct.ScenarioMethod.MethodAbsolutelyName.Replace("DirectScenarioMethod", "UnmarkedScenarioMethod")));
                     var top = root.Childrens["LifecycleFixture"].Methods;
                     Assert.IsTrue(top.Values.Any(node => node.Title == "Top fixture method"));
                     Assert.HasCount(4, top);
-                    foreach (var node in top.Values.Where(node => node.Title.StartsWith("Top fixture")))
+                    foreach (var node in top.Values)
                     {
+                        Assert.IsNotNull(node.Title);
+                        Assert.IsNotNull(node.ScenarioMethod);
+                        if (!node.Title.StartsWith("Top fixture", StringComparison.Ordinal)) continue;
                         Assert.IsNotNull(PluginManager.GetEnablePlugins()[name].GetMethod(
                             node.ScenarioMethod.MethodAbsolutelyName, node.ScenarioMethod.MethodId));
                         var jsonNode = JsonSerializer.Serialize(node, ConfigManger.DefaultOptions);
-                        var restored = JsonSerializer.Deserialize<ScenarioMethodNode>(jsonNode, ConfigManger.DefaultOptions)!;
+                        var restored = JsonSerializer.Deserialize<ScenarioMethodNode>(jsonNode, ConfigManger.DefaultOptions);
+                        Assert.IsNotNull(restored);
+                        Assert.IsNotNull(restored.ScenarioMethod);
                         Assert.AreEqual(node.Title, restored.Title);
                         Assert.AreEqual(node.ScenarioMethod.MethodId, restored.ScenarioMethod.MethodId);
+                        Assert.IsNotNull(restored.ScenarioMethod.Method);
                         Assert.AreEqual("TopScenarioMethod", restored.ScenarioMethod.Method.Name);
                     }
-                    var stable = JsonSerializer.SerializeToNode(top.Values.Single(n => n.ScenarioMethod.MethodId == "top-alias"),
-                        ConfigManger.DefaultOptions)!;
-                    var binding = stable["ScenarioMethod"]!;
+                    var alias = top.Values.Single(n => n.ScenarioMethod is { MethodId: "top-alias" });
+                    var stable = JsonSerializer.SerializeToNode(alias, ConfigManger.DefaultOptions);
+                    Assert.IsNotNull(stable);
+                    var binding = stable["ScenarioMethod"];
+                    Assert.IsNotNull(binding);
                     Assert.IsFalse(binding.AsObject().ContainsKey("ContractVersion"));
                     binding["MethodId"] = "previous.top";
                     binding["MethodAbsolutelyName"] = "former.namespace#FormerMethod|obsolete";
                     binding["ContractVersion"] = 99;
-                    var upgraded = stable.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions)!;
+                    var upgraded = stable.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions);
+                    Assert.IsNotNull(upgraded);
+                    Assert.IsNotNull(upgraded.ScenarioMethod);
                     Assert.AreEqual("top-alias", upgraded.ScenarioMethod.MethodId);
                     var rewritten = JsonSerializer.SerializeToNode(upgraded, ConfigManger.DefaultOptions)!;
                     Assert.IsFalse(rewritten["ScenarioMethod"]!.AsObject().ContainsKey("ContractVersion"));
@@ -358,6 +443,8 @@ public sealed class PluginLifecycleTests
                         Assert.AreEqual(name, issue.Name);
                         StringAssert.Contains(issue.Message, "Typed fixture method");
                     }
+                    Assert.IsNotNull(typed.ScenarioMethod);
+                    Assert.IsNotNull(typed.ScenarioMethod.Method);
                     Assert.IsTrue(top.ContainsKey(typed.ScenarioMethod.MethodAbsolutelyName));
                     Assert.IsNotNull(PluginManager.GetEnablePlugins()[name].GetMethod(
                         typed.ScenarioMethod.MethodAbsolutelyName));
@@ -401,7 +488,9 @@ public sealed class PluginLifecycleTests
                     {
                         legacyNode["Title"] = customLabel ? "My node" : "Typed fixture method";
                         legacyInputs[2]!["Title"] = customLabel ? "My count" : "Old count";
-                        var restored = legacyNode.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions)!;
+                        var restored = legacyNode.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions);
+                        Assert.IsNotNull(restored);
+                        Assert.IsNotNull(restored.ScenarioMethod);
                         Assert.AreEqual(customLabel ? "My node" : "lang.pluginlifecycle.typed_method", restored.Title);
                         Assert.AreEqual(customLabel ? "My count" : "lang.pluginlifecycle.count", restored.Input[2].Title);
                         Assert.AreEqual("lang.pluginlifecycle.input", restored.Input[1].Title);
@@ -409,6 +498,7 @@ public sealed class PluginLifecycleTests
                         Assert.AreEqual("lang.kitopia.stream_input", restored.Input[0].Title);
                         Assert.AreEqual("lang.kitopia.stream_output", restored.Output[0].Title);
                         Assert.AreEqual("Typed fixture method", restored.ScenarioMethod.MethodId);
+                        Assert.IsNotNull(restored.ScenarioMethod.Attribute);
                         Assert.AreEqual("lang.pluginlifecycle.typed_method", restored.ScenarioMethod.Attribute.Name);
                         Assert.AreEqual(23, restored.Input[2].InputObject.Value);
                         Assert.AreSame(restored, restored.Input[2].Source);
@@ -418,7 +508,9 @@ public sealed class PluginLifecycleTests
                         Assert.IsTrue(restored.Input[3].InputObject.IsSelf);
                         Assert.AreSame(restored, restored.Input[3].Source);
                     }
-                    var localItem = top.Values.Single(node => node.ScenarioMethod.HasLocalItemInputs);
+                    var localItem = top.Values.Single(node => node.ScenarioMethod is { HasLocalItemInputs: true });
+                    Assert.IsNotNull(localItem.ScenarioMethod);
+                    Assert.IsNotNull(localItem.ScenarioMethod.Method);
                     localItem.Input[1].InputObject.Value = "CustomScenario:child";
                     Assert.AreEqual(localItem.ScenarioMethod.Method, PluginManager.GetEnablePlugins()[name]
                         .GetMethod(localItem.ScenarioMethod.MethodAbsolutelyName, localItem.ScenarioMethod.MethodId));
@@ -431,7 +523,9 @@ public sealed class PluginLifecycleTests
                             localItemJson["ScenarioMethod"]!["MethodAbsolutelyName"] = string.Join('|',
                                 localItem.ScenarioMethod.MethodAbsolutelyName.Split('|').Where((_, index) => index != 2));
                         }
-                        var restored = localItemJson.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions)!;
+                        var restored = localItemJson.Deserialize<ScenarioMethodNode>(ConfigManger.DefaultOptions);
+                        Assert.IsNotNull(restored);
+                        Assert.IsNotNull(restored.ScenarioMethod);
                         Assert.IsTrue(restored.ScenarioMethod.HasLocalItemInputs);
                         Assert.AreEqual(localItem.ScenarioMethod.Method, restored.ScenarioMethod.Method);
                         Assert.HasCount(2, restored.Input);
@@ -440,7 +534,7 @@ public sealed class PluginLifecycleTests
                     }
                     var mixed = root.Childrens["Kitopia"].Childrens["节点控制"].Methods;
                     Assert.IsTrue(mixed.Values.Any(node => node.Title == "Condition" &&
-                        node.ScenarioMethod.PluginInfo?.ToPlgString() == name));
+                        node.ScenarioMethod is { PluginInfo: { } plugin } && plugin.ToPlgString() == name));
                     Assert.IsTrue(mixed.ContainsKey("Condition"));
                     triggerScenario.AutoTriggers.Add(name + "_FixtureTrigger");
                     Assert.IsTrue(triggerScenario.IsUseThePlugin(name));
@@ -473,10 +567,13 @@ public sealed class PluginLifecycleTests
             var builtInMethods = ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.Childrens["Kitopia"]
                 .Childrens["节点控制"].Methods;
             Assert.IsFalse(builtInMethods.Values.Any(node =>
-                node.ScenarioMethod.PluginInfo?.ToPlgString() == name));
+            {
+                Assert.IsNotNull(node.ScenarioMethod);
+                return node.ScenarioMethod.PluginInfo is { } plugin && plugin.ToPlgString() == name;
+            }));
             Assert.IsTrue(builtInMethods.ContainsKey("Condition"));
             Assert.AreEqual(json, File.ReadAllText(configPath));
-            if (failureStage is "" or "enable" or "disable")
+            if (failureStage is "" or "no-hotkeys" or "enable" or "disable")
                 CollectionAssert.AreEqual(new[] { "enabled", "stopped", "disposed" }, File.ReadAllLines(events));
         }
         finally

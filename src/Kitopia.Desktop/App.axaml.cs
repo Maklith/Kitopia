@@ -77,7 +77,7 @@ public partial class App : Application
             InitializeWindowEffects(desktop.MainWindow!);
             desktop.Exit += (_, _) => StopWindowEffects(desktop.MainWindow!);
 #endif
-            DataContext = new AppViewModel();
+            DataContext = Services.GetRequiredService<AppViewModel>();
             var index = Services.GetRequiredService<IIndexService>();
             var navigation = Services.GetRequiredService<INavigationService>();
             _foregroundIndexTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
@@ -104,6 +104,7 @@ public partial class App : Application
                 index.SetForegroundPause(isKitopiaForeground && !isIndexPageForeground);
             };
             _foregroundIndexTimer.Start();
+            desktop.Exit += (_, _) => _foregroundIndexTimer.Stop();
             if (_startupAsync is { } startupAsync)
                 desktop.Startup += (_, _) => _ = Task.Run(startupAsync);
         }
@@ -131,7 +132,7 @@ public partial class App : Application
     private void ApplyLanguage()
     {
         foreach (var theme in Styles.OfType<Semi.Avalonia.SemiTheme>()) theme.Locale = Lang.Current.Culture;
-        foreach (var theme in Styles.OfType<Ursa.Themes.Semi.Legacy.SemiTheme>()) theme.Locale = Lang.Current.Culture;
+        foreach (var theme in Styles.OfType<Ursa.Themes.Semi.UrsaSemiTheme>()) theme.Locale = Lang.Current.Culture;
     }
 
 #if WINDOWS

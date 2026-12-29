@@ -201,7 +201,8 @@ public sealed class NativeFilePreviewHost : NativeControlHost
         if ((uint)result == 0x80070483) return false; // HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)
         result.ThrowIfFailed();
         var type = Type.GetTypeFromCLSID(Guid.Parse(identifier.ToString()), throwOnError: true)!;
-        var handler = (IPreviewHandler)Activator.CreateInstance(type)!;
+        IPreviewHandler? handler = Activator.CreateInstance(type) as IPreviewHandler
+            ?? throw new NotSupportedException("Invalid Shell preview handler.");
         IStream? stream = null;
         try
         {
@@ -215,7 +216,8 @@ public sealed class NativeFilePreviewHost : NativeControlHost
                 withFile.Initialize(FilePath, STGM.STGM_READ).ThrowIfFailed();
             else if (handler is IInitializeWithItem withItem)
             {
-                var item = SHCreateItemFromParsingName<IShellItem>(FilePath);
+                var item = SHCreateItemFromParsingName<IShellItem>(FilePath)
+                    ?? throw new IOException("Cannot resolve the Shell preview item.");
                 try { withItem.Initialize(item, STGM.STGM_READ).ThrowIfFailed(); }
                 finally { Marshal.ReleaseComObject(item); }
             }
@@ -225,7 +227,7 @@ public sealed class NativeFilePreviewHost : NativeControlHost
             handler.DoPreview().ThrowIfFailed();
             _handler = handler;
             _stream = stream;
-            handler = null!;
+            handler = null;
             stream = null;
             return true;
         }

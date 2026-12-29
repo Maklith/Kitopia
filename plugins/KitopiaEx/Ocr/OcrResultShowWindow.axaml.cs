@@ -1,4 +1,3 @@
-using PluginCore.Localization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,8 +9,9 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
-using PluginCore;
 using PluginCore.ExMethod;
+using PluginCore.Localization;
+using PluginCore.Notifications;
 using Ursa.Controls;
 using Rect = Avalonia.Rect;
 
@@ -36,25 +36,16 @@ public partial class OcrResultShowWindow : UrsaWindow
         Image.SizeChanged += OnSizeChanged;
         Image.PropertyChanged += (sender, args) =>
         {
-            if (args.Property == Image.SourceProperty)
-            {
-                if (Image.Source is not null)
-                {
-                    ItemsControl.Width = Image.Source.Size.Width;
-                    ItemsControl.Height = Image.Source.Size.Height;
-                    double scale = Image.Bounds.Size.Width / Image.Source.Size.Width;
-                    _scaleTransform.ScaleX = scale;
-                    _scaleTransform.ScaleY = scale;
-                }
-            }
+            if (args.Property == Image.SourceProperty) UpdateImageScale();
         };
     }
 
     public void UpdateImageScale()
     {
-        ItemsControl.Width = Image.Source.Size.Width;
-        ItemsControl.Height = Image.Source.Size.Height;
-        double scale = Image.Bounds.Size.Width / Image.Source.Size.Width;
+        if (Image.Source is not { } source || source.Size.Width <= 0) return;
+        ItemsControl.Width = source.Size.Width;
+        ItemsControl.Height = source.Size.Height;
+        var scale = Image.Bounds.Width / source.Size.Width;
         _scaleTransform.ScaleX = scale;
         _scaleTransform.ScaleY = scale;
     }
@@ -62,17 +53,7 @@ public partial class OcrResultShowWindow : UrsaWindow
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-
-        if (Image.Source is null)
-        {
-            return;
-        }
-
-        ItemsControl.Width = Image.Source.Size.Width;
-        ItemsControl.Height = Image.Source.Size.Height;
-        double scale = Image.Bounds.Size.Width / Image.Source.Size.Width;
-        _scaleTransform.ScaleX = scale;
-        _scaleTransform.ScaleY = scale;
+        UpdateImageScale();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -84,16 +65,13 @@ public partial class OcrResultShowWindow : UrsaWindow
 
     private void OnSizeChanged(object? sender, SizeChangedEventArgs e)
     {
-        if (Image.Source is not null)
-        {
-            _scaleTransform.ScaleX /= (e.PreviousSize.Width / e.NewSize.Width);
-            _scaleTransform.ScaleY /= (e.PreviousSize.Width / e.NewSize.Width);
-        }
+        UpdateImageScale();
     }
 
 
     private void InputElement_OnPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (ItemsControl.ItemsPanelRoot is not { } panel) return;
         var bottomRight = e.GetPosition(this);
         if (_inSelectMode)
         {
@@ -104,31 +82,19 @@ public partial class OcrResultShowWindow : UrsaWindow
             var bottom = Math.Max(_startPoint.Y, bottomRight.Y);
             var startPoint = new Point(left, top);
             var endPoint = new Point(right, bottom);
-            var controlsInBounds = ControlHelper.GetControlsInBounds(ItemsControl.ItemsPanelRoot,
-                new Rect(startPoint, endPoint));
-            foreach (var controlsInBound in controlsInBounds)
+            var controlsInBounds = ControlHelper.GetControlsInBounds(panel, new Rect(startPoint, endPoint));
+            foreach (var textBox in controlsInBounds.OfType<AdaptiveTextBox>())
             {
-                if (controlsInBound is AdaptiveTextBox adaptiveTextBox1)
-                {
-                    adaptiveTextBox1.SelectText(this.TranslatePoint(startPoint, controlsInBound).Value,
-                        this.TranslatePoint(endPoint, controlsInBound).Value);
-                }
+                if (this.TranslatePoint(startPoint, textBox) is { } start &&
+                    this.TranslatePoint(endPoint, textBox) is { } end)
+                    textBox.SelectText(start, end);
             }
         }
         else
         {
-            var position = bottomRight;
-            position = this.TranslatePoint(position, ItemsControl.ItemsPanelRoot).Value;
-            var adaptiveTextBox = ItemsControl.ItemsPanelRoot.GetVisualAt<AdaptiveTextBox>(position);
-            if (adaptiveTextBox is not null)
-            {
-                ClearPointerHover();
-                adaptiveTextBox.SetPointerIsHover();
-            }
-            else
-            {
-                ClearPointerHover();
-            }
+            ClearPointerHover();
+            if (this.TranslatePoint(bottomRight, panel) is { } position)
+                panel.GetVisualAt<AdaptiveTextBox>(position)?.SetPointerIsHover();
         }
     }
 
@@ -136,7 +102,7 @@ public partial class OcrResultShowWindow : UrsaWindow
     {
         foreach (var itemsControlItem in ItemsControl.GetLogicalChildren())
         {
-            if (itemsControlItem.LogicalChildren.First() is AdaptiveTextBox adaptiveTextBox)
+            if (itemsControlItem.LogicalChildren.FirstOrDefault() is AdaptiveTextBox adaptiveTextBox)
             {
                 adaptiveTextBox.SetPointerIsNotHover();
             }
@@ -147,7 +113,7 @@ public partial class OcrResultShowWindow : UrsaWindow
     {
         foreach (var itemsControlItem in ItemsControl.GetLogicalChildren())
         {
-            if (itemsControlItem.LogicalChildren.First() is AdaptiveTextBox adaptiveTextBox)
+            if (itemsControlItem.LogicalChildren.FirstOrDefault() is AdaptiveTextBox adaptiveTextBox)
             {
                 adaptiveTextBox.ClearSelection();
             }
@@ -164,7 +130,7 @@ public partial class OcrResultShowWindow : UrsaWindow
         }
     }
 
-    private void InputElement_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    private async void InputElement_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (!_inSelectMode)
         {
@@ -172,6 +138,7 @@ public partial class OcrResultShowWindow : UrsaWindow
         }
 
         _inSelectMode = false;
+        if (ItemsControl.ItemsPanelRoot is not { } panel) return;
         var bottomRight = e.GetPosition(this);
         var left = Math.Min(_startPoint.X, bottomRight.X);
         var top = Math.Min(_startPoint.Y, bottomRight.Y);
@@ -179,8 +146,7 @@ public partial class OcrResultShowWindow : UrsaWindow
         var bottom = Math.Max(_startPoint.Y, bottomRight.Y);
         var startPoint = new Point(left, top);
         var endPoint = new Point(right, bottom);
-        var controlsInBounds = ControlHelper.GetControlsInBounds(ItemsControl.ItemsPanelRoot,
-            new Rect(startPoint, endPoint));
+        var controlsInBounds = ControlHelper.GetControlsInBounds(panel, new Rect(startPoint, endPoint));
         StringBuilder sb = new StringBuilder();
         List<(Point, AdaptiveTextBox)> list = new List<(Point, AdaptiveTextBox)>();
         foreach (var controlsInBound in controlsInBounds)
@@ -224,20 +190,27 @@ public partial class OcrResultShowWindow : UrsaWindow
             return;
         }
 
-        this.Clipboard.SetTextAsync(sb.ToString());
+        var text = sb.ToString();
         ClearAllSelected();
-        _ = Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.copied"), sb.ToString(), PluginCore.Notifications.NotificationSeverity.Success);
+        try
+        {
+            if (Clipboard is not { } clipboard)
+                throw new InvalidOperationException(Lang.Get("lang.kitopiaex.utility.clipboard_unavailable"));
+            await clipboard.SetTextAsync(text);
+        }
+        catch (Exception exception)
+        {
+            await Host.NotifyAsync(Lang.Get("lang.kitopiaex.unable_to_copy_text_to_clipboard"), exception.Message,
+                NotificationSeverity.Error);
+            return;
+        }
+        await Host.NotifyAsync(Lang.Get("lang.kitopiaex.copied"), text, NotificationSeverity.Success);
     }
 
     private void InputElement_OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
-        foreach (var itemsControlItem in ItemsControl.GetLogicalChildren())
-        {
-            if (itemsControlItem.LogicalChildren.First() is AdaptiveTextBox adaptiveTextBox)
-            {
-                adaptiveTextBox.SetPointerIsNotHover();
-            }
-        }
+        _inSelectMode = false;
+        ClearPointerHover();
     }
 
     private void InputElement_OnPointerExited(object? sender, PointerEventArgs e)

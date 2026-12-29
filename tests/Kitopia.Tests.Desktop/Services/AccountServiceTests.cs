@@ -11,9 +11,7 @@ using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.ViewModel.Account;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using PluginCore;
 using PluginCore.Config;
 
 namespace KitopiaTest.Services;
@@ -25,26 +23,15 @@ public sealed class AccountServiceTests
     [TestMethod]
     public void OpenBrowserLogin_RequestsScenarioWriteWithPkce()
     {
-        var previousServices = ServiceManager.Services;
         var shell = new RecordingShell();
-        using var provider = new ServiceCollection().AddSingleton<IDesktopShell>(shell).BuildServiceProvider();
-        ServiceManager.Services = provider;
-        try
-        {
-            new AccountService().OpenBrowserLogin();
-
-            Assert.IsNotNull(shell.OpenedPath);
-            var query = HttpUtility.ParseQueryString(new Uri(shell.OpenedPath).Query);
-            CollectionAssert.Contains(query["scope"]!.Split(' '), "scenario:write");
-            Assert.AreEqual("kitopia-desktop", query["client_id"]);
-            Assert.AreEqual("S256", query["code_challenge_method"]);
-            Assert.IsFalse(string.IsNullOrWhiteSpace(query["code_challenge"]));
-            Assert.IsFalse(string.IsNullOrWhiteSpace(query["state"]));
-        }
-        finally
-        {
-            ServiceManager.Services = previousServices;
-        }
+        new AccountService(shell: shell).OpenBrowserLogin();
+        Assert.IsNotNull(shell.OpenedPath);
+        var query = HttpUtility.ParseQueryString(new Uri(shell.OpenedPath).Query);
+        CollectionAssert.Contains(query["scope"]!.Split(' '), "scenario:write");
+        Assert.AreEqual("kitopia-desktop", query["client_id"]);
+        Assert.AreEqual("S256", query["code_challenge_method"]);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(query["code_challenge"]));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(query["state"]));
     }
 
     private sealed class RecordingShell : IDesktopShell
@@ -58,13 +45,26 @@ public sealed class AccountServiceTests
         public void OpenFolderAndSelect(string path) => throw new NotSupportedException();
     }
 
-    private sealed class FakeAccountService : IAccountService
+    private sealed class TestConfig(KitopiaConfig config) : IConfigService
+    {
+        public KitopiaConfig Config => config;
+        public string ApiUrl => "https://localhost";
+        public string WebUrl => "https://localhost";
+        public bool Writable { get; set; } = true;
+        public bool TrySave(string key) => Writable;
+    }
+
+    internal sealed class FakeAccountService : IAccountService
     {
         public bool IsLoggedIn => CurrentUser != null && !string.IsNullOrWhiteSpace(CurrentToken);
         public UserInfo? CurrentUser { get; set; }
         public string? CurrentToken { get; set; }
         public event Action<UserInfo?>? UserStateChanged;
+        public int SubscriberCount => UserStateChanged?.GetInvocationList().Length ?? 0;
 
+        public event Action? BrowserLoginFinished;
+        public void CancelBrowserLogin() => BrowserLoginFinished?.Invoke();
+        public void OpenWebAccount() { }
         public bool OpenBrowserLoginCalled { get; private set; }
         public bool LogoutCalled { get; private set; }
         public bool RefreshCalled { get; private set; }
@@ -117,7 +117,7 @@ public sealed class AccountServiceTests
             OpenBrowserLoginCalled = true;
         }
 
-        public Task InitializeAsync()
+        public Task InitializeAsync(CancellationToken cancellationToken = default)
         {
             return Task.CompletedTask;
         }
@@ -207,6 +207,111 @@ public sealed class AccountServiceTests
     }
 
     [TestMethod]
+    public void MarketPage_Dispose_ReleasesAccountSubscriptionAndStopsRefresh()
+    {
+        var account = new FakeAccountService { CurrentToken = "active" };
+        var requests = 0;
+        string? authorization = null;
+        using var client = new HttpClient(new DelegatingTestHandler(request =>
+        {
+            requests++;
+            authorization = request.Headers.Authorization?.ToString();
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }));
+        using var vm = new Kitopia.Desktop.Features.ViewModel.Pages.MarketPageViewModel(account, client: client);
+        Assert.AreEqual(1, account.SubscriberCount);
+        Assert.AreEqual("Bearer active", authorization);
+        vm.Dispose();
+        Assert.AreEqual(0, account.SubscriberCount);
+        vm.CurrentPage = 2;
+        Assert.AreEqual(1, requests);
+    }
+
+    [TestMethod]
+    public async Task Restore_HonorsShutdownAndIsolatesFaultySessionListeners()
+    {
+        var config = new TestConfig(new KitopiaConfig { userToken = "saved" });
+        using var client = new HttpClient(new DelegatingTestHandler(_ => throw new HttpRequestException()));
+        var account = new AccountService(config, httpClient: client);
+        var changes = 0;
+        account.UserStateChanged += _ => throw new InvalidOperationException();
+        account.UserStateChanged += _ => changes++;
+        await Assert.ThrowsAsync<OperationCanceledException>(() => account.InitializeAsync(new CancellationToken(true)));
+        Assert.IsFalse(account.IsLoggedIn);
+        await account.InitializeAsync();
+        Assert.AreEqual(1, changes);
+        Assert.IsTrue(account.IsLoggedIn);
+    }
+
+    [TestMethod]
+    public async Task InitialOfflineRestore_OnlyUsesPreviouslySavedCredential()
+    {
+        var config = new TestConfig(new KitopiaConfig { userToken = "saved" });
+        using var client = new HttpClient(new DelegatingTestHandler(_ => throw new HttpRequestException()));
+        var account = new AccountService(config, httpClient: client);
+        Assert.IsFalse(await account.LoginWithTokenAsync("new"));
+        Assert.IsNull(account.CurrentToken);
+        await account.InitializeAsync();
+        Assert.AreEqual("saved", account.CurrentToken);
+        Assert.IsTrue(account.IsLoggedIn);
+        Assert.IsFalse(await account.LoginWithTokenAsync("replacement"));
+        Assert.AreEqual("saved", account.CurrentToken);
+        Assert.AreEqual("saved", config.Config.userToken);
+    }
+
+    [TestMethod]
+    public async Task Login_RefusedSave_DoesNotPublishNewToken_LogoutStillRevokesExistingToken()
+    {
+        var config = new TestConfig(new KitopiaConfig { userToken = "saved" }) { Writable = false };
+        var revoked = false;
+        using var client = new HttpClient(new DelegatingTestHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/revoke")) revoked = true;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"flag":true,"data":{"userName":"user"}}""")
+            };
+        }));
+        var account = new AccountService(config, httpClient: client);
+        Assert.IsFalse(await account.LoginWithTokenAsync("new"));
+        Assert.IsNull(account.CurrentToken);
+        Assert.AreEqual("saved", config.Config.userToken);
+        await account.LogoutAsync();
+        Assert.IsTrue(revoked);
+        Assert.IsNull(account.CurrentToken);
+        Assert.AreEqual(string.Empty, config.Config.userToken);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CancelLogin_RejectsLateAndInFlightCallbacks(bool beforeExchange)
+    {
+        var shell = new RecordingShell();
+        var config = new TestConfig(new KitopiaConfig());
+        var calls = 0;
+        using var handler = new DelegatingTestHandler(_ => throw new InvalidOperationException());
+        using var client = new HttpClient(handler);
+        var account = new AccountService(config, shell, httpClient: client);
+        using var vm = new AccountCardViewModel(account, action => action());
+        vm.Login();
+        var state = HttpUtility.ParseQueryString(new Uri(shell.OpenedPath!).Query)["state"];
+        handler.Handler = _ =>
+        {
+            calls++;
+            vm.CancelLogin();
+            return new HttpResponseMessage { Content = new StringContent("""{"access_token":"new"}""") };
+        };
+        if (beforeExchange) vm.CancelLogin();
+        Assert.IsFalse(await account.ExchangeCodeAndLoginAsync("code", state));
+        Assert.IsFalse(await account.ExchangeCodeAndLoginAsync("code", state));
+        Assert.AreEqual(beforeExchange ? 0 : 1, calls);
+        Assert.IsFalse(vm.IsLoggingIn);
+        Assert.IsNull(account.CurrentToken);
+        Assert.AreEqual(string.Empty, config.Config.userToken);
+    }
+
+    [TestMethod]
     public async Task RefreshUserInfoAsync_WhenServerReturns401_ClearsSessionAndNotifiesUserState()
     {
         var originalConfigs = ConfigManger.Configs;
@@ -239,7 +344,7 @@ public sealed class AccountServiceTests
             });
 
             using var httpClient = new HttpClient(handler);
-            var accountService = new AccountService(httpClient);
+            var accountService = new AccountService(new TestConfig(config), httpClient: httpClient);
 
             var loginOk = await accountService.LoginWithTokenAsync("test_token");
             Assert.IsTrue(loginOk);
@@ -319,7 +424,7 @@ public sealed class AccountServiceTests
             });
 
             using var httpClient = new HttpClient(handler);
-            var accountService = new AccountService(httpClient);
+            var accountService = new AccountService(new TestConfig(config), httpClient: httpClient);
 
             await accountService.LoginWithTokenAsync("test_token");
             Assert.AreEqual("初始昵称", accountService.CurrentUser?.Nickname);
@@ -375,7 +480,7 @@ public sealed class AccountServiceTests
             });
 
             using var httpClient = new HttpClient(handler);
-            var accountService = new AccountService(httpClient);
+            var accountService = new AccountService(new TestConfig(config), httpClient: httpClient);
 
             await accountService.LoginWithTokenAsync("test_token");
             Assert.IsTrue(accountService.IsLoggedIn);

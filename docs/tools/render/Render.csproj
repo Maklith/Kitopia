@@ -10,9 +10,9 @@
     <KitopiaTestOutput>$(MSBuildProjectDirectory)\..\..\..\tests\Kitopia.Tests.Desktop\bin\Debug\net10.0-windows10.0.19041.0</KitopiaTestOutput>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="System.Drawing.Common" Version="10.0.9" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Content Include="$(KitopiaTestOutput)\tools\ffmpeg\*" Link="tools\ffmpeg\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Reference Include="$(KitopiaTestOutput)\*.dll" Exclude="**/Everything32.dll;**/Everything64.dll;**/sqlite3.dll;**/e_sqlite3.dll;**/sqlite-vec.dll;**/vec0.dll;**/onnxruntime.dll;**/onnxruntime_providers_shared.dll">
+    <Reference Include="$(KitopiaTestOutput)\*.dll" Exclude="$(KitopiaTestOutput)\*.comhost.dll;$(KitopiaTestOutput)\Everything*.dll;$(KitopiaTestOutput)\*sqlite3.dll;$(KitopiaTestOutput)\sqlite-vec.dll;$(KitopiaTestOutput)\vec0.dll;$(KitopiaTestOutput)\onnxruntime*.dll">
       <Private>false</Private>
     </Reference>
   </ItemGroup>

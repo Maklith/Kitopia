@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
+using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -101,11 +102,10 @@ public partial class OcrResultShowWindow : UrsaWindow, IOcrResultWindow
             return;
         }
 
-        var position = this.TranslatePoint(end, ItemsControl.ItemsPanelRoot);
-        if (position is not { } point)
+        if (ItemsControl.ItemsPanelRoot is not { } panel || this.TranslatePoint(end, panel) is not { } point)
             return;
 
-        var textBox = ItemsControl.ItemsPanelRoot.GetVisualAt<AdaptiveTextBox>(point);
+        var textBox = panel.GetVisualAt<AdaptiveTextBox>(point);
         ClearPointerHover();
         textBox?.SetPointerIsHover();
     }
@@ -120,35 +120,44 @@ public partial class OcrResultShowWindow : UrsaWindow, IOcrResultWindow
         }
     }
 
-    private void InputElement_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    private async void InputElement_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (!_inSelectMode)
             return;
 
         _inSelectMode = false;
+        if (ItemsControl.ItemsPanelRoot is not { } panel) return;
         var end = e.GetPosition(this);
         var bounds = new Rect(
             new Point(Math.Min(_startPoint.X, end.X), Math.Min(_startPoint.Y, end.Y)),
             new Point(Math.Max(_startPoint.X, end.X), Math.Max(_startPoint.Y, end.Y)));
-        var selected = ControlHelper.GetControlsInBounds(ItemsControl.ItemsPanelRoot, bounds)
+        var selected = ControlHelper.GetControlsInBounds(panel, bounds)
             .OfType<AdaptiveTextBox>()
             .OrderBy(box => box.TopLeft.Y)
             .ThenBy(box => box.TopLeft.X)
             .ToArray();
         var text = string.Join(Environment.NewLine,
             selected.Select(box => string.IsNullOrEmpty(box.SelectedText) ? box.Text : box.SelectedText));
-        if (!string.IsNullOrEmpty(text))
-        {
-            _ = Clipboard.SetTextAsync(text);
-            _ = ShowToastAsync("已复制", text, NotificationType.Information);
-        }
-
         ClearAllSelected();
+        if (string.IsNullOrEmpty(text)) return;
+        try
+        {
+            if (Clipboard is not { } clipboard) throw new InvalidOperationException("Clipboard unavailable.");
+            await clipboard.SetTextAsync(text);
+        }
+        catch (Exception exception)
+        {
+            LogManager.Logger.Warning(exception, "Failed to copy OCR text");
+            await ShowToastAsync(Lang.Get("lang.kitopia.error"), Lang.Get("lang.kitopia.unable_to_copy_to_clipboard"), NotificationType.Error);
+            return;
+        }
+        await ShowToastAsync(Lang.Get("lang.kitopia.copied_successfully"), text, NotificationType.Information);
     }
 
     private void SelectInBounds(Rect bounds)
     {
-        foreach (var textBox in ControlHelper.GetControlsInBounds(ItemsControl.ItemsPanelRoot, bounds).OfType<AdaptiveTextBox>())
+        if (ItemsControl.ItemsPanelRoot is not { } panel) return;
+        foreach (var textBox in ControlHelper.GetControlsInBounds(panel, bounds).OfType<AdaptiveTextBox>())
         {
             var start = this.TranslatePoint(bounds.TopLeft, textBox);
             var end = this.TranslatePoint(bounds.BottomRight, textBox);

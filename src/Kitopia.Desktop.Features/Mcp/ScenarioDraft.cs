@@ -3,7 +3,6 @@ using System.Text.Json;
 using Rect = Avalonia.Rect;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Services.Config;
-using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Localization;
 using ModelContextProtocol;
 using PluginCore;
@@ -30,9 +29,9 @@ internal sealed class ScenarioDraft
         Nodes = Index(Graph);
     }
 
-    // Includes editor changes that have not yet been written to disk. Never return the serialized object to MCP.
-    internal static string Version(Scenario graph) => Convert.ToHexString(SHA256.HashData(
-        JsonSerializer.SerializeToUtf8Bytes(graph, ConfigManger.DefaultOptions)));
+    // Preserve both the loaded file identity (including legacy wire metadata) and in-memory edits.
+    internal static string Version(Scenario graph) => graph.DefinitionFileVersion + ":" + Convert.ToHexString(
+        SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(graph, ConfigManger.DefaultOptions)));
 
     internal static Dictionary<string, ScenarioNodeBase> Index(Scenario graph) => graph.Nodes
         .Select((node, i) => (id: i switch { 0 => "start", 1 => "tick", _ => "n" + i }, node))
@@ -41,35 +40,7 @@ internal sealed class ScenarioDraft
     internal static Scenario Copy(Scenario source)
     {
         if (source.IsOffline) throw new McpException("OFFLINE_DRAFT");
-        // A draft must never acquire the original scenario's local hotkey bindings.
-        var graph = new Scenario
-        {
-            Uuid = source.Uuid, Name = source.Name, Description = source.Description, SchedulesEnabled = source.SchedulesEnabled,
-            CreatedWith = source.CreatedWith,
-            Dependencies = new(source.Dependencies, StringComparer.Ordinal), AutoDependencyNames = [.. source.AutoDependencyNames],
-            ActionSurfaces = source.ActionSurfaces, IsHaveInputValue = source.IsHaveInputValue,
-            AutoTriggers = [.. source.AutoTriggers], TickIntervalSecond = source.TickIntervalSecond,
-            InputValue = CopyValues(source.InputValue), Values = CopyValues(source.Values), TempValue = CopyValues(source.TempValue)
-        };
-        graph.AutoCreatedInputNames.UnionWith(source.AutoCreatedInputNames);
-        try
-        {
-            ScenarioGraph.CopyGraph(source, graph, null);
-            return graph;
-        }
-        catch
-        {
-            graph.Dispose();
-            throw;
-        }
-    }
-
-    private static ObservableDictionary<string, CustomScenarioValue> CopyValues(ObservableDictionary<string, CustomScenarioValue> source)
-    {
-        var result = new ObservableDictionary<string, CustomScenarioValue>();
-        foreach (var (name, value) in source)
-            result.Add(name, new(value.SerializeType, value.Value!) { IsSelf = value.IsSelf, ShowType = value.ShowType });
-        return result;
+        return source.CopyDefinition();
     }
 
     internal object? Apply(JsonElement operations, IActionRegistry? registry, string[]? triggers, CancellationToken token,

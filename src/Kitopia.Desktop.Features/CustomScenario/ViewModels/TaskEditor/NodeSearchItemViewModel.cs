@@ -8,7 +8,7 @@ public sealed partial class NodeSearchItemViewModel : ObservableObject
 {
     public ScenarioMethodNode Node { get; }
     public string Category { get; }
-    public string Title => Node.Title;
+    public string? Title => Node.Title;
     public string DisplayName => Lang.Get(Title ?? "");
     public string Detail => Hint is { } hint ? $"{hint} · {Node.Description}" : Node.Description;
     internal string? Hint => _hintKey == null ? null : Lang.Get(_hintKey);

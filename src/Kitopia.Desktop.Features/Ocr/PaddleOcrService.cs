@@ -210,11 +210,15 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
                     tensor.AsMemory(0, elementCount))
             ]);
 
+            if (output.Length < (long)input.Rows * input.Cols)
+                throw new InvalidDataException(
+                    $"OCR detector returned only {output.Length} values for {input.Cols} × {input.Rows} pixels.");
+
             unsafe
             {
                 using var outputHandle = output.Pin();
-                using var binary = Mat.FromPixelData(input.Rows, input.Cols, MatType.CV_32FC1,
-                    (IntPtr)outputHandle.Pointer);
+                using var binary = Mat.WrapPixelData(input.Rows, input.Cols, MatType.CV_32FC1,
+                    (IntPtr)outputHandle.Pointer, input.Cols * sizeof(float));
                 using var threshold = new Mat();
                 binary.ConvertTo(threshold, MatType.CV_8UC1, 255d);
                 Cv2.Threshold(threshold, threshold, DetectionPixelThreshold * 255d, 255,

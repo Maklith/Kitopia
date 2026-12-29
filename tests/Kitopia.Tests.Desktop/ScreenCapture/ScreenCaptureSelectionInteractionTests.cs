@@ -20,6 +20,7 @@ using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
+using PluginCore.Notifications;
 using Point = Avalonia.Point;
 using Rect = Avalonia.Rect;
 using Size = Avalonia.Size;
@@ -698,7 +699,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
             var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var opened = new TaskCompletionSource<LongScreenshotProgressWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
             var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var clipboard = new LongCaptureClipboard();
+            var clipboard = new CaptureClipboard();
             var autoScrolled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var scrollSteps = 0;
             var capture = new TestCaptureManager
@@ -856,6 +857,57 @@ public sealed class ScreenCaptureSelectionInteractionTests
 
             Assert.IsTrue(completion.Task.IsCanceled);
             Assert.IsFalse(window.IsVisible);
+            return Task.CompletedTask;
+        });
+    }
+
+#if WINDOWS
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task RecordingController_StopOrExternalClose_SignalsOwnerExactlyOnce(bool clickStop)
+    {
+        return RunSelectionTestAsync(_ =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var stops = 0;
+            var controller = new ScreenRecordingControllerWindow(new ScreenCaptureInfo
+            {
+                ScreenInfo = new PluginCore.Rect(0, 0, 800, 600),
+                RequestRect = new PluginCore.Rect(10, 10, 320, 200)
+            }, clock, () => stops++, new Kitopia.Desktop.Platform.Windows.ScreenCapture.ScreenRecordingService());
+            try
+            {
+                controller.Show();
+                if (clickStop)
+                {
+                    var button = controller.FindControl<Button>("StopButton")!;
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.AreEqual(1, stops);
+                    Assert.IsFalse(button.IsEnabled);
+                    Assert.IsTrue(controller.IsVisible);
+                }
+            }
+            finally { controller.Close(); }
+            Assert.AreEqual(1, stops);
+            Assert.IsFalse(clock.IsRunning);
+            return Task.CompletedTask;
+        });
+    }
+#endif
+
+    [TestMethod]
+    public Task SelectionWindow_Close_DetachesOwnedDisplayImages()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var display = window.FindControl<Image>("Image")!;
+            var magnifier = window.FindControl<Image>("MagnifierImage")!;
+            Assert.IsNotNull(display.Source);
+            Assert.IsNotNull(magnifier.Source);
+            window.Close();
+            Assert.IsNull(display.Source);
+            Assert.IsNull(magnifier.Source);
             return Task.CompletedTask;
         });
     }
@@ -1068,14 +1120,45 @@ public sealed class ScreenCaptureSelectionInteractionTests
         });
     }
 
-    private sealed class LongCaptureClipboard : IClipboardService
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task DirectCopy_ReportsOnlyTheClipboardOutcome(bool succeeds)
+    {
+        return RunSelectionTestAsync(async window =>
+        {
+            ConfigManger.Config.截图直接复制到剪贴板 = true;
+            var clipboard = new CaptureClipboard(succeeds);
+            var notifications = new RecordingNotificationService();
+            var previous = ServiceManager.Services;
+            using var services = new ServiceCollection().AddSingleton<IClipboardService>(clipboard)
+                .AddSingleton<INotificationService>(notifications).BuildServiceProvider();
+            try
+            {
+                ServiceManager.Services = services;
+                window.MouseDown(new Point(100, 100), MouseButton.Left);
+                window.MouseMove(new Point(220, 180), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(new Point(220, 180), MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                using var image = await clipboard.Image.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.HasCount(1, notifications.Messages);
+                Assert.AreEqual(succeeds ? NotificationSeverity.Success : NotificationSeverity.Error,
+                    notifications.Messages[0].Severity);
+            }
+            finally { ServiceManager.Services = previous; }
+        });
+    }
+
+    private sealed class CaptureClipboard(bool succeeds = true) : IClipboardService
     {
         public TaskCompletionSource<Mat> Image { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<bool> SetImageAsync(ScreenCaptureResult result)
         {
-            Image.SetResult(result.Source.Clone());
-            return Task.FromResult(true);
+            var source = result.Source;
+            Assert.IsNotNull(source, "Capture must provide an image to the clipboard.");
+            Image.SetResult(source.Clone());
+            return Task.FromResult(succeeds);
         }
 
         public bool HasText() => throw new NotSupportedException();

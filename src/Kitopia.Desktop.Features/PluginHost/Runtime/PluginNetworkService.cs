@@ -7,7 +7,6 @@ using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
-using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 using NuGet.Versioning;
 using PluginCore;
@@ -28,10 +27,10 @@ public class PluginNetworkService
     private static readonly ConcurrentDictionary<string, Task<byte[]?>> PendingPluginAvatars = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<byte[]?>> PendingAuthorAvatars = new(StringComparer.OrdinalIgnoreCase);
 
-    internal static HttpRequestMessage CreateAuthorizedGetRequest(string path)
+    internal static HttpRequestMessage CreateAuthorizedGetRequest(string path, IAccountService? account)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, GetPluginApiUrl(path));
-        var token = ConfigManger.Config?.userToken;
+        var token = account?.CurrentToken;
         if (!string.IsNullOrWhiteSpace(token))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -94,7 +93,7 @@ public class PluginNetworkService
         int pageSize = 12,
         string? query = null,
         string? platform = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IAccountService? account = null, HttpClient? client = null)
     {
         var queryParams = new List<string>
         {
@@ -113,7 +112,7 @@ public class PluginNetworkService
         }
 
         var queryString = string.Join("&", queryParams);
-        var pageResult = await GetPluginDataAsync<PluginPage>($"all?{queryString}", cancellationToken);
+        var pageResult = await GetPluginDataAsync<PluginPage>($"all?{queryString}", cancellationToken, client, account);
         if (pageResult?.Items is { Count: > 0 } items)
         {
             foreach (var plugin in items)
@@ -147,7 +146,7 @@ public class PluginNetworkService
             if (!File.Exists(avatarPath))
             {
                 var avatar = client is null ? await GetAvatarBytesAsync(pluginSignName, cancellationToken)
-                    : await FetchPluginAvatarAsync(pluginSignName, client).WaitAsync(cancellationToken);
+                    : await FetchPluginAvatarAsync(pluginSignName, client, manager.Account).WaitAsync(cancellationToken);
                 if (avatar is not null) await File.WriteAllBytesAsync(avatarPath, avatar, cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -155,12 +154,12 @@ public class PluginNetworkService
         }
         catch
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            DownloadManager.TryDeleteTemporary(staging, directory: true);
             throw;
         }
         finally
         {
-            if (Directory.Exists(download)) Directory.Delete(download, true);
+            DownloadManager.TryDeleteTemporary(download, directory: true);
         }
     }
 
@@ -170,9 +169,9 @@ public class PluginNetworkService
     {
         PluginDiscoveryService.ValidatePluginSign(pluginSignName);
         var rid = GetCurrentRuntimeIdentifier();
-        using var request = CreateAuthorizedGetRequest(
-            $"manifest/{rid}/{Uri.EscapeDataString(pluginSignName)}/{Uri.EscapeDataString(version)}");
         manager ??= DesktopDownloads.Manager;
+        using var request = CreateAuthorizedGetRequest(
+            $"manifest/{rid}/{Uri.EscapeDataString(pluginSignName)}/{Uri.EscapeDataString(version)}", manager.Account);
         try
         {
             var manifest = await manager.GetManifestAsync(client, request, "plugin", cancellationToken)
@@ -185,7 +184,7 @@ public class PluginNetworkService
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
         {
-            HandlePossibleUnauthorized(HttpStatusCode.Unauthorized);
+            HandlePossibleUnauthorized(HttpStatusCode.Unauthorized, request, manager.Account);
             throw;
         }
     }
@@ -253,7 +252,7 @@ public class PluginNetworkService
 
         var pending = PendingPluginAvatars.GetOrAdd(
             cacheKey,
-            _ => FetchPluginAvatarAsync(pluginSignName, HttpClient));
+            _ => FetchPluginAvatarAsync(pluginSignName, HttpClient, DesktopDownloads.Account));
         var result = await pending.WaitAsync(cancellationToken);
         if (result is { Length: > 0 })
         {
@@ -312,16 +311,17 @@ public class PluginNetworkService
         return result;
     }
 
-    internal static async Task<byte[]?> FetchPluginAvatarAsync(string pluginSignName, HttpClient client)
+    internal static async Task<byte[]?> FetchPluginAvatarAsync(string pluginSignName, HttpClient client,
+        IAccountService? account = null)
     {
         try
         {
-            using var request = CreateAuthorizedGetRequest($"avatar?namesign={Uri.EscapeDataString(pluginSignName)}");
+            using var request = CreateAuthorizedGetRequest($"avatar?namesign={Uri.EscapeDataString(pluginSignName)}", account);
             using var response = await client.SendAsync(request, CancellationToken.None);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
             if (!response.IsSuccessStatusCode)
             {
-                HandlePossibleUnauthorized(response.StatusCode);
+                HandlePossibleUnauthorized(response.StatusCode, request, account);
                 Logger.Warning("插件图标请求失败: {StatusCode} {Plugin}", response.StatusCode, pluginSignName);
                 return null;
             }
@@ -467,15 +467,16 @@ public class PluginNetworkService
     private static async Task<T?> GetPluginDataAsync<T>(
         string path,
         CancellationToken cancellationToken,
-        HttpClient? client = null)
+        HttpClient? client = null, IAccountService? account = null)
     {
         try
         {
-            using var request = CreateAuthorizedGetRequest(path);
+            account ??= DesktopDownloads.Account;
+            using var request = CreateAuthorizedGetRequest(path, account);
             using var response = await (client ?? HttpClient).SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                HandlePossibleUnauthorized(response.StatusCode);
+                HandlePossibleUnauthorized(response.StatusCode, request, account);
                 Logger.Warning("插件接口请求失败: {StatusCode} {Path}", response.StatusCode, path);
                 return default;
             }
@@ -484,24 +485,19 @@ public class PluginNetworkService
             var apiResponse = JsonConvert.DeserializeObject<PluginApiResponse<T>>(content);
             return apiResponse is { Flag: true } ? apiResponse.Data : default;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             Logger.Error(exception, "请求插件接口错误: {Path}", path);
             return default;
         }
     }
 
-    private static void HandlePossibleUnauthorized(HttpStatusCode statusCode)
+    private static void HandlePossibleUnauthorized(HttpStatusCode statusCode, HttpRequestMessage request,
+        IAccountService? account)
     {
-        if (statusCode == HttpStatusCode.Unauthorized && !string.IsNullOrWhiteSpace(ConfigManger.Config?.userToken))
-        {
-            Logger.Warning("插件请求返回 401 Unauthorized，用户凭据已失效，触发账户自动刷新注销");
-            var accountService = ServiceManager.Services.GetService<IAccountService>();
-            if (accountService != null)
-            {
-                _ = Task.Run(async () => await accountService.RefreshUserInfoAsync());
-            }
-        }
+        if (statusCode == HttpStatusCode.Unauthorized && account?.CurrentToken is { Length: > 0 } token &&
+            request.Headers.Authorization?.Parameter == token)
+            _ = account.RefreshUserInfoAsync();
     }
 
     private static string GetPluginApiUrl(string path) => $"{ConfigManger.ApiUrl}/{PluginApiPath}/{path}";

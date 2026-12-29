@@ -42,6 +42,7 @@ dotnet build "tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj" -c Debug
 ```
 
 - Pass `--results-directory artifacts/test-results --report-trx` to store TRX outputs under `artifacts/test-results/`.
+- If a Windows test apphost inherits `Low Mandatory Level` (check `icacls` on the `.exe`) and certificate import fails with access denied, compare the same build through the installed .NET host, e.g. `dotnet tests/Kitopia.Tests.Core/bin/Debug/net10.0/Kitopia.Tests.Core.dll --report-trx --results-directory artifacts/test-results/core-host`. Keep the same arguments and temporary directory. This runs the same MTP entry point without changing ACLs or certificate storage policy.
 - BenchmarkDotNet suites live in `tests/Kitopia.Benchmarks/README.md`; interactive Windows/native probes live in `tests/Kitopia.Diagnostics/README.md`.
 - Headless UI tests use `[DoNotParallelize]` and `await HeadlessTest.RunAsync(...)` from `tests/Kitopia.Tests.Desktop/HeadlessTest.cs`. One Avalonia session owns the assembly's UI thread; `PerTest` creates a fresh application and dispatcher for every dispatch. Do not start, dispose or nest sessions inside tests. Use the theme, approval or icon profile only when the test needs its platform overrides. Return or await all asynchronous UI work before leaving the callback.
 - Close windows and release subscriptions, registrations and temporary files inside the callback. The shared runner restores the service provider, configuration dictionary reference and language even if window cleanup fails; it does not roll back mutations inside existing objects. Native window tests using `UsePlatformDetect()` are not headless tests.
@@ -49,7 +50,7 @@ dotnet build "tests/Kitopia.Tests.Core/Kitopia.Tests.Core.csproj" -c Debug
 - Relevant test areas include `Search/`, `Indexing/`, `CustomScenario/`, `DeviceCommunication/`, `src/Mobile/`, `Services/` and `Architecture/`.
 - Run architecture tests when changing project references, feature ownership, shared UI or SDK contracts.
 - Scale behavioral coverage to the risk. Documentation-only edits need link/path/content checks rather than a full application build.
-- Existing build warnings are not globally treated as errors.
+- Existing build warnings are not globally treated as errors. For a warning audit use `--no-incremental` and check each target separately. The .NET 10 Android workload emits `XA1040` for the experimental CoreCLR runtime in Debug. Keep that diagnostic visible; `AndroidRuntimeConfigurationTests` requires non-Mono Debug and NativeAOT Release. A Debug build does not validate a release APK.
 
 ### SDK and scenario compatibility
 

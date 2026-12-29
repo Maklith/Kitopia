@@ -2,6 +2,7 @@
 
 using System;
 using System.Globalization;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using PluginCore;
 
@@ -11,76 +12,22 @@ namespace Kitopia.Desktop.Converter.SearchWindow;
 
 public class EnumToVisibilityConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value == null || parameter == null) return false;
+        if (value is not FileType type) return false;
 
-        switch (parameter)
+        return parameter switch
         {
-            case "RunAsAdmin":
-            {
-                switch ((FileType)value)
-                {
-                    case FileType.应用程序: return true;
-                    case FileType.命令: return true;
-                    case FileType.UWP应用: return true;
-                    default: return false;
-                }
-            }
-            case "Folder":
-            {
-                switch ((FileType)value)
-                {
-                    case FileType.应用程序: return true;
-                    case FileType.Word文档: return true;
-                    case FileType.PPT文档: return true;
-                    case FileType.Excel文档: return true;
-                    case FileType.PDF文档: return true;
-                    case FileType.图像: return true;
-                    case FileType.文件: return true;
-                    default: return false;
-                }
-            }
-            case "Console":
-            {
-                switch ((FileType)value)
-                {
-                    case FileType.应用程序: return true;
-                    case FileType.Word文档: return true;
-                    case FileType.PPT文档: return true;
-                    case FileType.Excel文档: return true;
-                    case FileType.PDF文档: return true;
-                    case FileType.图像: return true;
-                    case FileType.文件夹: return true;
-                    case FileType.文件: return true;
-                    default: return false;
-                }
-            }
-            case "Star":
-            {
-                switch ((FileType)value)
-                {
-                    case FileType.应用程序:
-                    case FileType.文件:
-                    case FileType.文件夹: return true;
-                    default: return false;
-                }
-            }
-            case "Pin":
-            {
-                switch ((FileType)value)
-                {
-                    case FileType.剪贴板图像: return false;
-                    case FileType.数学运算: return false;
-                    default: return true;
-                }
-            }
-            default: return false;
-        }
+            "RunAsAdmin" => type is FileType.应用程序 or FileType.命令 or FileType.UWP应用,
+            "Folder" or "Console" => type is FileType.应用程序 or FileType.Word文档 or FileType.PPT文档 or
+                FileType.Excel文档 or FileType.PDF文档 or FileType.图像 or FileType.文件 ||
+                parameter is "Console" && type == FileType.文件夹,
+            "Star" => type is FileType.应用程序 or FileType.文件 or FileType.文件夹,
+            "Pin" => type is not (FileType.剪贴板图像 or FileType.数学运算),
+            _ => false
+        };
     }
 
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        throw new NotImplementedException();
-    }
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }

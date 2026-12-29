@@ -54,7 +54,7 @@ public sealed class MobileChatClipboardService : IChatClipboardService
             if (bitmap is not null)
             {
                 await using var imageStream = new MemoryStream();
-                bitmap.Save(imageStream);
+                bitmap.Save(imageStream, PngBitmapEncoderOptions.Default);
                 imagePng = imageStream.ToArray();
             }
         }

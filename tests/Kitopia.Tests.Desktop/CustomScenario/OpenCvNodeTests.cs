@@ -40,6 +40,7 @@ public sealed class OpenCvNodeTests
             {
                 var parameter = parameters[i];
                 var input = node.Input[i + 1];
+                Assert.IsNotNull(input.Title, method.Name);
                 keys.Add(input.Title);
                 Assert.AreEqual(parameter.ParameterType, input.InputObject.SerializeType);
                 if (parameter.ParameterType == typeof(ScreenCaptureResult))
@@ -56,6 +57,7 @@ public sealed class OpenCvNodeTests
             Assert.IsTrue(node.Output.Count > 1, method.Name);
             foreach (var output in node.Output.Skip(1))
             {
+                Assert.IsNotNull(output.Title, method.Name);
                 keys.Add(output.Title);
                 var outputType = output.InputObject.SerializeType;
                 Assert.IsTrue(outputType == typeof(ScreenCaptureResult) || outputType == typeof(int) ||

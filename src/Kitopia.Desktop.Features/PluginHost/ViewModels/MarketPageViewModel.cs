@@ -17,7 +17,6 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.UI.UiControls.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
-using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Notifications;
 using Ursa.Controls;
@@ -27,7 +26,7 @@ namespace Kitopia.Desktop.Features.ViewModel.Pages;
 
 public sealed record PlatformOption(string Label, string Value);
 
-public partial class MarketPageViewModel : ObservableObject
+public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
 {
     private const int DefaultPageSize = 12;
 
@@ -50,6 +49,13 @@ public partial class MarketPageViewModel : ObservableObject
     private int _loadGeneration;
     private CancellationTokenSource? _searchCts;
     private readonly IAccountService? _accountService;
+    private readonly HttpClient? _client;
+    private readonly IScenarioUploadService? _upload;
+    private readonly IWindowTool? _windows;
+    private readonly IPromptService? _prompt;
+    private readonly INotificationService? _notifications;
+    private readonly IDesktopShell? _shell;
+    private readonly CancellationTokenSource _lifetime = new();
 
     private static IReadOnlyList<PlatformOption> CreatePlatformOptions()
     {
@@ -92,51 +98,55 @@ public partial class MarketPageViewModel : ObservableObject
 
     partial void OnTotalCountChanged(int value) => OnPropertyChanged(nameof(ItemCountText));
 
-    public MarketPageViewModel() : this(null)
-    {
-    }
-
-    public MarketPageViewModel(IAccountService? accountService)
+    public MarketPageViewModel(IAccountService? accountService = null, IScenarioUploadService? upload = null,
+        IWindowTool? windows = null, IPromptService? prompt = null, INotificationService? notifications = null,
+        IDesktopShell? shell = null, HttpClient? client = null)
     {
         _accountService = accountService;
-        if (_accountService != null)
-        {
-            _accountService.UserStateChanged += OnUserStateChanged;
-        }
-
+        _client = client;
+        _upload = upload;
+        _windows = windows;
+        _prompt = prompt;
+        _notifications = notifications;
+        _shell = shell;
         _selectedPlatform = PlatformOptions[0];
+        if (_accountService is null) return;
+        _accountService.UserStateChanged += OnUserStateChanged;
         _ = LoadPluginsAsync();
     }
 
     private void OnUserStateChanged(UserInfo? user)
     {
-        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess())
+        void Refresh()
         {
-            CurrentPage = 1;
-            _ = LoadPluginsAsync();
-            return;
+            if (_lifetime.IsCancellationRequested) return;
+            Scenarios.Clear();
+            if (CurrentPage == 1) _ = LoadPluginsAsync();
+            else CurrentPage = 1;
         }
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            CurrentPage = 1;
-            _ = LoadPluginsAsync();
-        });
+        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) Refresh();
+        else Dispatcher.UIThread.Post(Refresh);
     }
 
-    ~MarketPageViewModel()
+    public void Dispose()
     {
-        if (_accountService != null)
-        {
-            _accountService.UserStateChanged -= OnUserStateChanged;
-        }
-
-        for (var i = 0; i < _plugins.Count; i++) _plugins[i].Icon?.Dispose();
+        if (_lifetime.IsCancellationRequested) return;
+        if (_accountService is not null) _accountService.UserStateChanged -= OnUserStateChanged;
+        ++_loadGeneration;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        foreach (var plugin in Plugins) plugin.Dispose();
+        Plugins.Clear();
+        Scenarios.Clear();
     }
 
     partial void OnKeywordChanged(string value)
     {
+        if (_accountService is null || _lifetime.IsCancellationRequested) return;
         _searchCts?.Cancel();
+        _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();
         var token = _searchCts.Token;
         _ = Task.Run(async () =>
@@ -220,6 +230,7 @@ public partial class MarketPageViewModel : ObservableObject
 
     private async Task LoadPluginsAsync()
     {
+        if (_accountService is null || _lifetime.IsCancellationRequested) return;
         var generation = ++_loadGeneration;
         IsLoading = true;
         LoadError = null;
@@ -230,7 +241,7 @@ public partial class MarketPageViewModel : ObservableObject
             if (IsScenarioMarket)
             {
                 var scenarios = await ScenarioMarketService.GetScenariosAsync(
-                    CurrentPage, PageSize, Keyword, SelectedMarketTab == 2);
+                    CurrentPage, PageSize, Keyword, SelectedMarketTab == 2, _lifetime.Token, account: _accountService, httpClient: _client);
                 if (generation != _loadGeneration) return;
                 Scenarios.Clear();
                 foreach (var item in scenarios.Items) Scenarios.Add(item);
@@ -242,7 +253,7 @@ public partial class MarketPageViewModel : ObservableObject
                 CurrentPage,
                 PageSize,
                 Keyword,
-                SelectedPlatform?.Value);
+                SelectedPlatform?.Value, _lifetime.Token, _accountService, _client);
 
             if (generation != _loadGeneration || page is null)
             {
@@ -273,7 +284,8 @@ public partial class MarketPageViewModel : ObservableObject
             TotalCount = page.TotalCount;
             TotalPages = Math.Max(page.TotalPages, 1);
         }
-        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException)
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
         {
             if (generation == _loadGeneration)
             {
@@ -299,7 +311,7 @@ public partial class MarketPageViewModel : ObservableObject
     {
         var viewModel = new ScenarioDetailViewModel(scenario);
         _ = viewModel.InitializeAsync();
-        await OverlayDialog.ShowCustomModal<ScenarioDetail, ScenarioDetailViewModel, object>(viewModel, "LocalHost",
+        await OverlayDialog.ShowCustomAsync<ScenarioDetail, ScenarioDetailViewModel, object>(viewModel, "LocalHost",
             new OverlayDialogOptions
             {
                 CanLightDismiss = true,
@@ -319,16 +331,16 @@ public partial class MarketPageViewModel : ObservableObject
             return;
         }
 
-        await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowAsync(
-            local, ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+        if (_upload is null) return;
+        await _upload.ShowAsync(local, _windows?.GetForegroundWindow());
         _ = LoadPluginsAsync();
     }
 
     [RelayCommand]
     private async Task EditScenarioInformation(ScenarioMarketItem scenario)
     {
-        await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowInformationAsync(
-            scenario, ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+        if (_upload is null) return;
+        await _upload.ShowInformationAsync(scenario, _windows?.GetForegroundWindow());
         _ = LoadPluginsAsync();
     }
 
@@ -355,13 +367,13 @@ public partial class MarketPageViewModel : ObservableObject
         var body = Lang.Format("lang.kitopia.withdraw_v_value_this_version_cannot_be_published_again", scenario.LastVersion);
         var confirmLabel = Lang.Get("lang.kitopia.withdraw");
         var cancelLabel = Lang.Get("lang.kitopia.cancel");
-        var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
-        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        var owner = _windows?.GetForegroundWindow();
+        if (owner is not null && _prompt is { } prompt)
         {
             _ = ConfirmWithdrawScenarioReleaseAsync(prompt, owner, title, body, confirmLabel, cancelLabel, scenario);
             return;
         }
-        _ = ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
+        _ = _notifications?.NotifyAsync(new NotificationMessage
         {
             Title = title,
             Body = body,
@@ -410,13 +422,13 @@ public partial class MarketPageViewModel : ObservableObject
         var body = Lang.Format("lang.kitopia.delete_value_this_cannot_be_undone", scenario.Name);
         var confirmLabel = Lang.Get("lang.kitopia.delete");
         var cancelLabel = Lang.Get("lang.kitopia.cancel");
-        var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
-        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        var owner = _windows?.GetForegroundWindow();
+        if (owner is not null && _prompt is { } prompt)
         {
             _ = ConfirmDeleteScenarioAsync(prompt, owner, title, body, confirmLabel, cancelLabel, scenario);
             return;
         }
-        _ = ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
+        _ = _notifications?.NotifyAsync(new NotificationMessage
         {
             Title = title,
             Body = body,
@@ -461,7 +473,7 @@ public partial class MarketPageViewModel : ObservableObject
     [RelayCommand]
     private void ManageScenarios()
     {
-        ServiceManager.Services.GetRequiredService<IDesktopShell>().Open($"{ConfigManger.WebUrl}/developer/scenarios");
+        _shell?.Open($"{ConfigManger.WebUrl}/developer/scenarios");
     }
 
     [RelayCommand]
@@ -491,8 +503,8 @@ public partial class MarketPageViewModel : ObservableObject
 
         var versionOptions = choices.Select(version => $"{version.Version} · {version.CompatibilityText}").ToList();
 
-        var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
-        if (owner is null || ServiceManager.Services.GetService<IPromptService>() is not { } prompt)
+        var owner = _windows?.GetForegroundWindow();
+        if (owner is null || _prompt is not { } prompt)
         {
             return;
         }
@@ -508,6 +520,7 @@ public partial class MarketPageViewModel : ObservableObject
             CancelLabel = Lang.Get("lang.kitopia.cancel"),
             Severity = NotificationSeverity.Info
         });
+        if (selectedVersion is null) return;
         var selectedIndex = versionOptions.IndexOf(selectedVersion);
         if (selectedIndex >= 0)
             await DownloadSelectedVersionAsync(plugin, choices[selectedIndex].Version);
@@ -537,7 +550,7 @@ public partial class MarketPageViewModel : ObservableObject
             CanDragMove = false,
             IsCloseButtonVisible = false,
         };
-        await OverlayDialog.ShowCustomModal<PluginDetail, PluginDetailViewModel, object>(
+        await OverlayDialog.ShowCustomAsync<PluginDetail, PluginDetailViewModel, object>(
             new PluginDetailViewModel(pluginInfoUiHelper, SearchAuthorByName), "LocalHost", overlayDialogOptions);
     }
 

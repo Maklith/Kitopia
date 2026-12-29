@@ -317,21 +317,24 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
     private void ToggleHotKey(OnboardingHotKeyItem? item)
     {
         if (item is null || _hotKeys is null) return;
-        if (item.Model.IsEnabled)
+        var enabling = !item.Model.IsEnabled;
+        var candidate = new HotKeyModel(item.Model) { IsEnabled = enabling };
+        var result = !enabling
+            ? _hotKeys.UnRegisterWithResult(item.Model.UUID)
+            : _hotKeys.CheckAvailability(candidate)
+                ? _hotKeys.ModifyWithResult(candidate)
+                : HotKeyEditResult.RegistrationFailed;
+        if (result == HotKeyEditResult.SaveFailed)
         {
-            _hotKeys.UnRegister(item.Model.UUID);
-            RefreshHotKeyStatuses();
+            _hotKeys.RequestUserModify(item.Model.UUID,
+                Lang.Get("lang.kitopia.messages.failed_to_save_the_configuration_recent_changes_may_not_be_written_check_the_logs"),
+                enableOnSave: enabling);
             return;
         }
-
-        var candidate = new HotKeyModel(item.Model) { IsEnabled = true };
-        if (_hotKeys.CheckAvailability(candidate) && _hotKeys.Modify(candidate))
-        {
+        if (enabling && result == HotKeyEditResult.RegistrationFailed)
+            _hotKeys.RequestUserModify(item.Model.UUID);
+        else
             RefreshHotKeyStatuses();
-            return;
-        }
-
-        _hotKeys.RequestUserModify(item.Model.UUID);
     }
 
     [RelayCommand]

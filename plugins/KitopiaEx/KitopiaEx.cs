@@ -19,21 +19,28 @@ namespace KitopiaEx;
 
 public class KitopiaEx : IPlugin
 {
-    public static IServiceProvider ServiceProvider;
+    public static IServiceProvider? ServiceProvider;
+    internal static IServiceProvider RequiredServices => Host.Require(ServiceProvider);
     public static Ffmpeg? Ffmpeg { get; private set; }
 
     public void OnEnabled(IServiceProvider serviceProvider, Dictionary<string, IServiceProvider> dependencyServiceProviders)
     {
-        Kitopia.TypeNames.TryAdd("System.Windows.Media.Imaging.BitmapSource", "lang.kitopiaex.bitmapsource_image");
-        Kitopia.TypeNames.TryAdd(typeof(ScreenCaptureInfoSelfConnector).FullName!, "lang.kitopiaex.screen_capture_information");
-        Kitopia.TypeNames.TryAdd(typeof(ScreenCaptureInfo).FullName!, "lang.kitopiaex.screen_capture_information");
-        Kitopia.TypeNames.TryAdd(typeof(ScreenCaptureResult).FullName!, "lang.kitopiaex.screen_capture_data");
-        Kitopia.TypeNames.TryAdd(typeof(IEnumerable<OcrResult>).FullName!, "lang.kitopiaex.ocr_result_array");
-        Kitopia.TypeNames.TryAdd(typeof(ImagePin.ImagePin).FullName!, "lang.kitopiaex.pinned_image_window");
-        Kitopia.TypeNames.TryAdd(typeof(OcrResultShowWindow).FullName!, "lang.kitopiaex.ocr_result_window");
+        var typeNames = Host.Require(Kitopia.TypeNames);
+        var toolTips = Host.Require(Kitopia.ToolTipConverters);
+        var converters = Host.Require(Kitopia.JsonConverters);
+        void RegisterType(Type type, string key) => typeNames.TryAdd(
+            type.FullName ?? throw new ArgumentException(nameof(type)), key);
+
+        typeNames.TryAdd("System.Windows.Media.Imaging.BitmapSource", "lang.kitopiaex.bitmapsource_image");
+        RegisterType(typeof(ScreenCaptureInfoSelfConnector), "lang.kitopiaex.screen_capture_information");
+        RegisterType(typeof(ScreenCaptureInfo), "lang.kitopiaex.screen_capture_information");
+        RegisterType(typeof(ScreenCaptureResult), "lang.kitopiaex.screen_capture_data");
+        RegisterType(typeof(IEnumerable<OcrResult>), "lang.kitopiaex.ocr_result_array");
+        RegisterType(typeof(ImagePin.ImagePin), "lang.kitopiaex.pinned_image_window");
+        RegisterType(typeof(OcrResultShowWindow), "lang.kitopiaex.ocr_result_window");
         ServiceProvider = serviceProvider;
         OnOptionalDependenciesChanged(dependencyServiceProviders);
-        Kitopia.ToolTipConverters.TryAdd(typeof(ScreenCaptureInfo), info =>
+        toolTips.TryAdd(typeof(ScreenCaptureInfo), info =>
         {
             var screenCaptureInfo = (ScreenCaptureInfo)info;
             if (screenCaptureInfo is { ScreenCaptureType: ScreenCaptureType.屏幕, ScreenInfo: not null, RequestRect: not null })
@@ -47,7 +54,7 @@ public class KitopiaEx : IPlugin
             return
                 Lang.Get("lang.kitopiaex.messages.the_capture_information_may_be_invalid");
         });
-        Kitopia.ToolTipConverters.TryAdd(typeof(ScreenCaptureResult), e =>
+        toolTips.TryAdd(typeof(ScreenCaptureResult), e =>
         {
             var screenCaptureResult = (ScreenCaptureResult)e;
             var screenCaptureInfo = screenCaptureResult.Info;
@@ -63,13 +70,14 @@ public class KitopiaEx : IPlugin
                 Lang.Get("lang.kitopiaex.messages.the_capture_information_may_be_invalid");
             
         });
-        Kitopia.JsonConverters.TryAdd(typeof(ScreenCaptureInfo), new ScreenCaptureInfoCustomScenarioValueSerializer());
-        Kitopia.ToolTipConverters.TryAdd(typeof(OcrResult[]), value => string.Join("\n",
+        converters.TryAdd(typeof(ScreenCaptureInfo), new ScreenCaptureInfoCustomScenarioValueSerializer());
+        toolTips.TryAdd(typeof(OcrResult[]), value => string.Join("\n",
             ((OcrResult[])value).Take(8).Select(region => $"{region.SPoint} → {region.EPoint}  {region.Text}")));
     }
 
     public void OnDisabled()
     {
+        ServiceProvider = null;
         Ffmpeg = null;
         Dispatcher.UIThread.Invoke(() =>
         {
@@ -77,10 +85,11 @@ public class KitopiaEx : IPlugin
             VideoCompressionWindow.Current?.Close();
             BatchRenameWindow.Current?.Close();
         });
-        Kitopia.JsonConverters.Remove(typeof(ScreenCaptureInfo));
-        Kitopia.ToolTipConverters.Remove(typeof(ScreenCaptureInfo));
-        Kitopia.ToolTipConverters.Remove(typeof(ScreenCaptureResult));
-        Kitopia.ToolTipConverters.Remove(typeof(OcrResult[]));
+        Kitopia.JsonConverters?.Remove(typeof(ScreenCaptureInfo));
+        var toolTips = Kitopia.ToolTipConverters;
+        toolTips?.Remove(typeof(ScreenCaptureInfo));
+        toolTips?.Remove(typeof(ScreenCaptureResult));
+        toolTips?.Remove(typeof(OcrResult[]));
     }
 
     public void OnOptionalDependenciesChanged(Dictionary<string, IServiceProvider> dependencyServiceProviders)

@@ -4,11 +4,10 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CpuArchitecture = System.Runtime.InteropServices.Architecture;
-using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Downloads;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
-using PluginCore.Config;
 
 namespace KitopiaTest.Services;
 
@@ -23,24 +22,11 @@ public sealed class PluginNetworkServiceTests
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
         using var handler = new AvatarResponseHandler(HttpStatusCode.OK, png);
         using var client = new HttpClient(handler);
-        var previousConfigs = ConfigManger.Configs;
-        try
-        {
-            ConfigManger.Configs = new Dictionary<string, ConfigBase>
-            {
-                ["KitopiaConfig"] = new KitopiaConfig { userToken = "avatar-test-token" }
-            };
-
-            var result = await PluginNetworkService.FetchPluginAvatarAsync("kitopiaonnxruntimecuda", client);
-
-            CollectionAssert.AreEqual(png, result);
-            Assert.AreEqual("/api/v1/plugin/avatar?namesign=kitopiaonnxruntimecuda", handler.RequestUri?.PathAndQuery);
-            Assert.AreEqual("Bearer avatar-test-token", handler.Authorization);
-        }
-        finally
-        {
-            ConfigManger.Configs = previousConfigs;
-        }
+        var account = new AccountServiceTests.FakeAccountService { CurrentToken = "avatar-test-token" };
+        var result = await PluginNetworkService.FetchPluginAvatarAsync("kitopiaonnxruntimecuda", client, account);
+        CollectionAssert.AreEqual(png, result);
+        Assert.AreEqual("/api/v1/plugin/avatar?namesign=kitopiaonnxruntimecuda", handler.RequestUri?.PathAndQuery);
+        Assert.AreEqual("Bearer avatar-test-token", handler.Authorization);
     }
 
     [TestMethod]
@@ -107,6 +93,32 @@ public sealed class PluginNetworkServiceTests
             File.Delete(archive);
             File.Delete(archive + ".part");
             File.Delete(archive + ".etag");
+        }
+    }
+
+    [TestMethod]
+    public async Task DownloadArchiveAsync_CleanupDenied_PreservesFailureAndAllowsRetry()
+    {
+        using var fixture = new DownloadFixture();
+        var manifest = CreateManifest([1]);
+        var part = Path.Combine(KitopiaPaths.GetTempFilePath("Downloads"), $"{manifest.ArtifactId:N}-{manifest.Sha256}.part");
+        var archive = KitopiaPaths.GetTempFilePath($"retry-{Guid.NewGuid():N}.zip");
+        Directory.CreateDirectory(part);
+        try
+        {
+            using var bad = new HttpClient(new DownloadResponseHandler(fixture, manifest, [1, 2]));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => PluginNetworkService.DownloadArchiveAsync(
+                "progress_test", "1.0.0", archive, bad, null, default, fixture.Manager));
+            Assert.AreEqual(DownloadState.Failed, fixture.Manager.Tasks.Single().State);
+            Directory.Delete(part);
+            using var good = new HttpClient(new DownloadResponseHandler(fixture, manifest, [1]));
+            await PluginNetworkService.DownloadArchiveAsync("progress_test", "1.0.0", archive, good, null, default, fixture.Manager);
+            Assert.AreEqual(DownloadState.Completed, fixture.Manager.Tasks.Single().State);
+        }
+        finally
+        {
+            if (Directory.Exists(part)) Directory.Delete(part);
+            File.Delete(archive);
         }
     }
 
@@ -193,15 +205,13 @@ public sealed class PluginNetworkServiceTests
     public async Task DownloadArchiveAsync_RequestsCurrentRuntimeIdentifierRoute()
     {
         var bytes = new byte[] { 1, 2, 3, 4 };
-        using var fixture = new DownloadFixture();
+        using var fixture = new DownloadFixture(new AccountServiceTests.FakeAccountService { CurrentToken = "plugin-test" });
         var manifest = CreateManifest(bytes) with { NameSign = "demo", Version = "1.2.3" };
         using var handler = new DownloadResponseHandler(fixture, manifest, bytes);
         using var client = new HttpClient(handler);
-        var previous = ConfigManger.Configs;
         var archive = KitopiaPaths.GetTempFilePath($"kitopia-rid-{Guid.NewGuid():N}.zip");
         try
         {
-            ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { userToken = "plugin-test" } };
             var result = await PluginNetworkService.DownloadArchiveAsync(
                 "demo", "1.2.3", archive, client, null, CancellationToken.None, fixture.Manager);
             Assert.AreEqual(manifest, result);
@@ -213,7 +223,6 @@ public sealed class PluginNetworkServiceTests
         }
         finally
         {
-            ConfigManger.Configs = previous;
             File.Delete(archive);
         }
     }

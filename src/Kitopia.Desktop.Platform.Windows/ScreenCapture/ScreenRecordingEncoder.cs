@@ -22,11 +22,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
     private readonly string? _audioPath;
     private readonly int _fps;
     private readonly int _videoBitrateMbps;
-    private Process? _process;
-    private Stream? _videoInput;
-    private Task<string>? _errorOutput;
-    private Task? _progressOutput;
-    private readonly TaskCompletionSource _firstFrameEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private RecordingFfmpegProcess? _cpu;
     private ScreenRecordingNvencEncoder? _nvenc;
     private Mat? _lastFrame;
     private bool _nvencUsed;
@@ -37,7 +33,7 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
     public int Width { get; }
     public int Height { get; }
     internal bool UsedNvenc => _nvencUsed;
-    internal bool HasEncodedFrame => _nvenc?.HasEncodedFrame ?? _firstFrameEncoded.Task.IsCompletedSuccessfully;
+    internal bool HasEncodedFrame => _nvenc?.HasEncodedFrame ?? _cpu?.HasEncodedFrame == true;
 
     public ScreenRecordingEncoder(Ffmpeg ffmpeg, string outputPath, string codec, string container,
         int fps, int videoBitrateMbps, int width, int height, string? audioPath)
@@ -128,7 +124,6 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(frame);
         cancellationToken.ThrowIfCancellationRequested();
         if (_finished) throw new InvalidOperationException("The video encoder is already finished.");
-        EnsureCpuEncoder();
         using var resized = new Mat();
         var source = frame;
         if (frame.Width != Width || frame.Height != Height)
@@ -171,25 +166,15 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         if (_lastFrame is { } frame) WriteRawFrame(frame, cancellationToken);
     }
 
-    private void EnsureCpuEncoder()
-    {
-        if (_process is not null) return;
-        _process = Process.Start(_cpuStartInfo) ?? throw new InvalidOperationException("Unable to start FFmpeg.");
-        _videoInput = _process.StandardInput.BaseStream;
-        _errorOutput = ReadErrorsAsync(_process.StandardError);
-        _progressOutput = ReadProgressAsync(_process.StandardOutput);
-    }
-
     private static bool IsNvencCodec(string codec) => codec is "libopenh264" or "libkvazaar" or "libsvtav1";
 
     private unsafe void WriteRawFrame(Mat source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        EnsureCpuEncoder();
-        if (_process!.HasExited) throw new InvalidOperationException("The video encoder stopped unexpectedly.");
         if (!source.IsContinuous()) throw new InvalidDataException("The captured frame is not contiguous.");
         var length = checked((int)(source.Total() * source.ElemSize()));
-        _videoInput!.Write(new ReadOnlySpan<byte>((void*)source.DataPointer, length));
+        _cpu ??= new RecordingFfmpegProcess(_cpuStartInfo, TimeSpan.FromSeconds(30));
+        _cpu.WriteFrame(new ReadOnlySpan<byte>((void*)source.DataPointer, length));
     }
 
     public async Task FinishAsync(CancellationToken cancellationToken, bool includeAudio = true)
@@ -206,13 +191,9 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         }
         else
         {
-            if (_process is null) throw new InvalidDataException("No video frames were encoded.");
-            _videoInput!.Dispose();
-            await _process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var errors = await _errorOutput!.ConfigureAwait(false);
-            await _progressOutput!.ConfigureAwait(false);
-            _firstFrameEncoded.Task.GetAwaiter().GetResult();
-            if (_process.ExitCode != 0) throw new InvalidDataException($"FFmpeg video encoding failed ({_process.ExitCode}): {errors}");
+            if (_cpu is null) throw new InvalidDataException("No video frames were encoded.");
+            await _cpu.FinishAsync(cancellationToken).ConfigureAwait(false);
+            if (!_cpu.HasEncodedFrame) throw new InvalidDataException("FFmpeg exited before encoding a frame.");
         }
 
         if (!File.Exists(_partialPath) || new FileInfo(_partialPath).Length == 0)
@@ -246,17 +227,8 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
             "-an", "-c:v", "copy");
         if (_container == "mp4") Add(start, "-movflags", "+faststart");
         Add(start, "-f", _container, _partialPath);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start FFmpeg NVENC remuxing.");
-        using var registration = cancellationToken.Register(() =>
-        {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-        });
-        var errorsTask = ReadErrorsAsync(process.StandardError);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        var errors = await errorsTask.ConfigureAwait(false);
-        if (process.ExitCode != 0)
-            throw new InvalidDataException($"FFmpeg NVENC remux failed ({process.ExitCode}): {errors}");
+        await using var process = new RecordingFfmpegProcess(start, TimeSpan.FromMinutes(2));
+        await process.FinishAsync(cancellationToken).ConfigureAwait(false);
         File.Delete(_nvencRawPath);
     }
 
@@ -277,16 +249,8 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
                 "-shortest");
             if (_container == "mp4") Add(start, "-movflags", "+faststart");
             Add(start, "-f", _container, muxedPath);
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start FFmpeg audio muxing.");
-            using var registration = cancellationToken.Register(() =>
-            {
-                try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-            });
-            var errorsTask = ReadErrorsAsync(process.StandardError);
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var errors = await errorsTask.ConfigureAwait(false);
-            if (process.ExitCode != 0) throw new InvalidDataException($"FFmpeg audio muxing failed ({process.ExitCode}): {errors}");
+            await using var process = new RecordingFfmpegProcess(start, TimeSpan.FromMinutes(2));
+            await process.FinishAsync(cancellationToken).ConfigureAwait(false);
             File.Move(muxedPath, _outputPath, overwrite: true);
             File.Delete(_partialPath);
         }
@@ -317,42 +281,18 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
     }
 
-    private async Task ReadProgressAsync(StreamReader reader)
-    {
-        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            if (line.StartsWith("frame=", StringComparison.Ordinal) &&
-                int.TryParse(line.AsSpan("frame=".Length).Trim(), NumberStyles.Integer,
-                    CultureInfo.InvariantCulture, out var frames) && frames > 0)
-                _firstFrameEncoded.TrySetResult();
-        }
-        if (!_firstFrameEncoded.Task.IsCompleted)
-            _firstFrameEncoded.TrySetException(new InvalidDataException("FFmpeg exited before encoding a frame."));
-    }
-
-    private static async Task<string> ReadErrorsAsync(StreamReader reader)
-    {
-        var lines = new Queue<string>();
-        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            if (lines.Count == 32) lines.Dequeue();
-            lines.Enqueue(line);
-        }
-        return string.Join(Environment.NewLine, lines);
-    }
-
     public async ValueTask DisposeAsync()
     {
-        if (!_finished && _process is { HasExited: false })
+        try
         {
-            try { _process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
+            if (_cpu is not null) await _cpu.DisposeAsync().ConfigureAwait(false);
+            _nvenc?.Dispose();
         }
-        _nvenc?.Dispose();
-        _process?.Dispose();
-        _lastFrame?.Dispose();
-        if (File.Exists(_partialPath)) File.Delete(_partialPath);
-        if (File.Exists(_nvencRawPath)) File.Delete(_nvencRawPath);
-        await Task.CompletedTask;
+        finally
+        {
+            _lastFrame?.Dispose();
+            if (File.Exists(_partialPath)) File.Delete(_partialPath);
+            if (File.Exists(_nvencRawPath)) File.Delete(_nvencRawPath);
+        }
     }
 }

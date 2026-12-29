@@ -29,7 +29,7 @@ public class TimerHelper
     }
 
     /// <summary>当计时器触发时执行的操作 / Action executed when timer elapses</summary>
-    private void OnTimerElapsed(object source, ElapsedEventArgs e)
+    private void OnTimerElapsed(object? source, ElapsedEventArgs e)
     {
         ThreadPool.QueueUserWorkItem(e => { _action.Invoke(_hotKeyModel); });
     }

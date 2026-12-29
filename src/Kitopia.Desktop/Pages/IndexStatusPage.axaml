@@ -139,6 +139,8 @@
                                     Command="{Binding OpenEverythingSettingsCommand}" />
                             <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.cancel_indexing}"
                                     Command="{Binding CancelIndexingCommand}" />
+                            <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.rebuild_file_index}"
+                                    Command="{Binding RebuildCommand}" />
                             <Button Theme="{DynamicResource KitopiaDangerOutlineButton}" Content="{DynamicResource lang.kitopia.reset_and_rebuild_file_index}"
                                     Command="{Binding ConfirmResetAndRebuildCommand}" />
                         </WrapPanel>

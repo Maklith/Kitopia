@@ -65,11 +65,12 @@ public sealed partial class ProcessPickerWindowViewModel(
     private static bool CreatesCycle(ProcessPickerNode node, ProcessPickerNode parent, Dictionary<int, ProcessPickerNode> byId)
     {
         var remaining = byId.Count;
-        do
+        while (true)
         {
             if (parent == node || --remaining == 0) return true;
-        } while (byId.TryGetValue(parent.ParentId, out parent));
-        return false;
+            if (!byId.TryGetValue(parent.ParentId, out var next)) return false;
+            parent = next;
+        }
     }
 
     partial void OnFilterTextChanged(string value) => UpdateRows();

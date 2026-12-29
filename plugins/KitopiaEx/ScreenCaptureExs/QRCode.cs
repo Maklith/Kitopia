@@ -7,6 +7,7 @@ using KitopiaEx.CustomScenarioMethods;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Localization;
+using PluginCore.Notifications;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
@@ -30,15 +31,22 @@ public sealed class QRCode : IAction
     {
         cancellationToken.ThrowIfCancellationRequested();
         var capture = new ScreenCaptureResult { Source = ActionInputs.Image(context) };
-        var qrCode = await Task.Run(() => KitopiaEx.ServiceProvider.GetRequiredService<QrCoder>()
-            .QRCodeDecode(capture, cancellationToken), cancellationToken);
+        string qrCode;
+        try
+        {
+            qrCode = await Task.Run(() => KitopiaEx.RequiredServices.GetRequiredService<QrCoder>()
+                .QRCodeDecode(capture, cancellationToken), cancellationToken);
+        }
+        finally { GC.KeepAlive(context); }
         cancellationToken.ThrowIfCancellationRequested();
         if (qrCode.Length == 0)
         {
-            await Kitopia.Notifications.NotifyAsync("QRCode", Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"), PluginCore.Notifications.NotificationSeverity.Warning);
+            await Host.NotifyAsync("QRCode", Lang.Get("lang.kitopiaex.no_unique_qr_code_was_detected"), NotificationSeverity.Warning);
             return;
         }
-        Kitopia.IClipboardService.SetText(qrCode);
-        await Kitopia.Notifications.NotifyAsync("QRCode", Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCode), PluginCore.Notifications.NotificationSeverity.Success);
+        if (!Host.Require(Kitopia.IClipboardService).SetText(qrCode))
+            throw new InvalidOperationException(Lang.Get("lang.kitopiaex.unable_to_copy_text_to_clipboard"));
+        await Host.NotifyAsync("QRCode", Lang.Format("lang.kitopiaex.messages.copied_to_clipboard_value", qrCode),
+            NotificationSeverity.Success);
     }
 }

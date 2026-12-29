@@ -38,7 +38,7 @@ public class Ocr
         ct.ThrowIfCancellationRequested();
         if (image is null || image.IsDisposed || image.Empty())
             throw new ArgumentException(Lang.Get("lang.kitopiaex.no_image_data"), nameof(image));
-        if (Kitopia.ServiceProvider.GetService<IOcrService>() is not { IsAvailable: true } service)
+        if (Kitopia.ServiceProvider?.GetService<IOcrService>() is not { IsAvailable: true } service)
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.the_host_local_ocr_model_is_unavailable"));
 
         return service.RecognizeAsync(image, ct);
@@ -75,7 +75,7 @@ public class Ocr
     {
         ArgumentNullException.ThrowIfNull(text);
         ct.ThrowIfCancellationRequested();
-        if (!Kitopia.ServiceProvider.GetRequiredService<IClipboardService>().SetText(text))
+        if (!Host.Services.GetRequiredService<IClipboardService>().SetText(text))
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.unable_to_copy_text_to_clipboard"));
     }
 

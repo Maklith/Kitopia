@@ -257,6 +257,26 @@ public sealed class CronTriggerTests
     }
 
     [TestMethod]
+    public void MissingHotKeyService_PreservesLocalBindings()
+    {
+        var previous = ServiceManager.Services;
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var graph = ScenarioGraphEditing.Create();
+        var run = graph.RunHotKey = new HotKeyModel { IsEnabled = true, IsSelectCtrl = true };
+        var stop = graph.StopHotKey = new HotKeyModel { IsEnabled = true, IsSelectAlt = true };
+        ServiceManager.Services = services;
+        try
+        {
+            graph.InitHotKey();
+            graph.UnRegisterHotKey();
+            Assert.AreSame(run, graph.RunHotKey);
+            Assert.AreSame(stop, graph.StopHotKey);
+            Assert.IsTrue(run.IsEnabled && stop.IsEnabled);
+        }
+        finally { ServiceManager.Services = previous; }
+    }
+
+    [TestMethod]
     public async Task Run_LegacyGraph_PersistsOnlyLocalStateAndNeverCommitsEdits()
     {
         var previous = ServiceManager.Services;
@@ -298,7 +318,16 @@ public sealed class CronTriggerTests
             Assert.AreEqual(graph.Description, local.Description);
             Assert.AreEqual(key.UUID, local.RunHotKey!.UUID);
             Assert.IsTrue(local.RunHotKey.IsSelectCtrl);
+            File.AppendAllText(path, " ");
+            var external = File.ReadAllBytes(path);
+            Assert.IsFalse(CustomScenarioManger.Save(local));
+            CollectionAssert.AreEqual(external, File.ReadAllBytes(path));
+            File.Delete(path);
+            Assert.IsFalse(CustomScenarioManger.Save(local));
+            Assert.IsFalse(File.Exists(path));
+            File.WriteAllBytes(path, original);
             Assert.IsTrue(CustomScenarioManger.Save(local));
+            Assert.IsTrue(CustomScenarioManger.HasCurrentDefinition(local));
             using var savedFile = JsonDocument.Parse(File.ReadAllBytes(path));
             Assert.AreEqual(3, savedFile.RootElement.GetProperty("FormatVersion").GetInt32());
             foreach (var name in new[] { "LastRun", "RunHotKey", "StopHotKey", "IsRunning", "InitError", "HasInit" })
@@ -424,9 +453,16 @@ public sealed class CronTriggerTests
                 graph.AutoTriggers.Add("cron:* * * * *");
                 Dispatcher.UIThread.RunJobs();
                 editor.Load(graph);
-                editor.IsModified = true;
+                const string started = "Kitopia_SoftwareStarted";
+                editor.SetTrigger(started, true);
+                Assert.IsTrue(editor.IsModified);
+                Assert.IsFalse(graph.AutoTriggers.Contains(started));
+                Assert.IsNull(graph.RunTrigger(started));
                 editor.SaveCustomScenarioCommand.Execute(null);
                 var saved = File.ReadAllText(path);
+                count = (ScenarioMethodNode)graph.Nodes[3];
+                var draftSplit = (ScenarioMethodNode)editor.Graph.Nodes[2];
+                Assert.AreNotSame(graph.Nodes[2], draftSplit);
                 var due = DateTimeOffset.UtcNow.AddMinutes(1);
                 for (var minute = 0; minute < 2; minute++)
                 {
@@ -437,12 +473,22 @@ public sealed class CronTriggerTests
                     await run;
                     Assert.AreEqual(2, count.Output[1].RuntimeValue);
                 }
-                split.Input[1].InputObject.Value = "draft";
+                var triggered = graph.RunTrigger(started);
+                Assert.IsNotNull(triggered);
+                await triggered;
+                draftSplit.Input[1].InputObject.Value = "draft";
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(editor.IsModified);
                 Assert.IsNull(graph.RunScheduled(due.AddMinutes(2)));
+                Assert.IsNull(graph.RunTrigger(started));
+                editor.SetTrigger(started, false);
+                Assert.IsTrue(graph.AutoTriggers.Contains(started));
                 await Task.Run(async () => await graph.ExecuteAsync(new ActionContext(ActionOrigin.Scenario)));
-                Assert.AreEqual(1, count.Output[1].RuntimeValue);
+                Assert.AreEqual(2, count.Output[1].RuntimeValue);
+                Assert.AreEqual("one\ntwo", ((ScenarioMethodNode)graph.Nodes[2]).Input[1].InputObject.Value);
+                await editor.VerifyNodeCommand.ExecuteAsync(null);
+                Assert.AreEqual(1, ((ScenarioMethodNode)editor.Graph.Nodes[3]).Output[1].RuntimeValue);
+                Assert.AreEqual(2, count.Output[1].RuntimeValue);
                 Assert.AreEqual(saved, File.ReadAllText(path));
             }
             finally

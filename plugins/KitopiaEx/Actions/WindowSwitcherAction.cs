@@ -26,7 +26,7 @@ public sealed class WindowSwitcherAction : IAction
     public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
     {
         if (string.IsNullOrWhiteSpace(context.Query) ||
-            Kitopia.ServiceProvider.GetService(typeof(IWindowTool)) is not IWindowTool windowTool)
+            Kitopia.ServiceProvider?.GetService<IWindowTool>() is not { } windowTool)
             yield break;
         foreach (var window in windowTool.GetAllWindows())
         {
@@ -45,7 +45,7 @@ public sealed class WindowSwitcherAction : IAction
         cancellationToken.ThrowIfCancellationRequested();
         var handle = context.GetValue("sourceWindow") is nint windowHandle ? windowHandle : nint.Zero;
         if (handle == nint.Zero) throw new ArgumentException(Lang.Get("lang.kitopiaex.window_required"), nameof(context));
-        Kitopia.ServiceProvider.GetRequiredService<IWindowTool>().SetForegroundWindow(handle);
+        Host.Services.GetRequiredService<IWindowTool>().SetForegroundWindow(handle);
         return ValueTask.CompletedTask;
     }
 }

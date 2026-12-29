@@ -1,17 +1,12 @@
 using System.Globalization;
 using Kitopia.Feature.Localization;
-using Avalonia.Controls.Notifications;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
-using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
-using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.UI.Updates;
-using Kitopia.Feature.DeviceCommunication;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using PluginCore;
 using PluginCore.Notifications;
@@ -23,48 +18,24 @@ public partial class ApplicationService : IApplicationService {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<ApplicationService>();
     private readonly Func<ReleaseNotesDialogViewModel, Task<bool>> _updateDialogPresenter;
 
-    public ApplicationService() : this(null) { }
+    private readonly GitHubUpdateService _updates;
+    private readonly INotificationService _notifications;
+    private readonly IDesktopShell _shell;
+    private readonly IDesktopLifetime _lifetime;
+    private readonly ReleaseNotesStore? _releaseNotesStore;
 
-    internal ApplicationService(Func<ReleaseNotesDialogViewModel, Task<bool>>? updateDialogPresenter) {
+    public ApplicationService(GitHubUpdateService updates, INotificationService notifications,
+        IDesktopShell shell, IDesktopLifetime lifetime, ReleaseNotesStore? releaseNotesStore = null,
+        Func<ReleaseNotesDialogViewModel, Task<bool>>? updateDialogPresenter = null) {
+        _updates = updates;
+        _notifications = notifications;
+        _shell = shell;
+        _lifetime = lifetime;
+        _releaseNotesStore = releaseNotesStore;
         _updateDialogPresenter = updateDialogPresenter ?? ReleaseNotesDialog.ShowOnMainWindowAsync;
     }
 
     public void Init() {
-        InitUrlProtocol();
-    }
-
-    public async Task RestartAsync() {
-        ConfigManger.Save();
-        ServiceManager.Services.GetService<IDesktopShell>()!.Open(
-            ResolveExecutablePath(), "", AppDomain.CurrentDomain.BaseDirectory);
-        await ExitAsync().ConfigureAwait(false);
-    }
-
-    public async Task StopAsync() {
-        await ExitAsync().ConfigureAwait(false);
-    }
-
-    public async Task ExitAsync(int exitCode = 0) {
-        ConfigManger.Save();
-        ServiceManager.Services.GetService<ISelectionTranslationService>()?.Stop();
-        if (ServiceManager.Services.GetService<IMcpServer>() is IAsyncDisposable mcp)
-            await mcp.DisposeAsync().ConfigureAwait(false);
-        var startupMessageBroker = ServiceManager.Services.GetService<IStartupMessageBroker>();
-        if (startupMessageBroker is not null) {
-            await startupMessageBroker.StopAsync().ConfigureAwait(false);
-        }
-        var deviceCommunication = ServiceManager.Services.GetService<IDeviceCommunicationRuntime>();
-        if (deviceCommunication is not null) {
-            await deviceCommunication.StopAsync().ConfigureAwait(false);
-        }
-
-        Logger.Information("程序退出");
-        LogManager.Logger.Dispose();
-        ServiceManager.Services.GetService<INotificationLifecycle>()!.Shutdown();
-        Environment.Exit(exitCode);
-    }
-
-    public void InitUrlProtocol() {
         var protocolName = "kitopiaurl";
 
         try {
@@ -93,9 +64,9 @@ public partial class ApplicationService : IApplicationService {
     }
 
     public async Task<bool> CheckUpdate(bool toastIfNoUpdate) {
-        var updates = ServiceManager.Services.GetRequiredService<GitHubUpdateService>();
-        var notifications = ServiceManager.Services.GetRequiredService<INotificationService>();
-        var (succeeded, update) = await updates.CheckForUpdatesAsync();
+        var notifications = _notifications;
+        var stopping = _lifetime.Stopping;
+        var (succeeded, update) = await _updates.CheckForUpdatesAsync(stopping);
         if (update is null) {
             if (succeeded && toastIfNoUpdate)
                 await notifications.NotifyAsync(Lang.Get("lang.kitopia.update"), Lang.Get("lang.kitopia.no_updates"));
@@ -105,23 +76,23 @@ public partial class ApplicationService : IApplicationService {
         Logger.Information("发现新版本:{Version}", update.Version);
         var config = ConfigManger.Config;
         var silent = config.allowSilentUpdates && !toastIfNoUpdate;
-        var releaseNotesStore = ServiceManager.Services.GetService<ReleaseNotesStore>();
         var currentLanguageTag = string.IsNullOrWhiteSpace(config.language)
             ? Lang.Current.Culture.Name
             : config.language.Trim();
-        var notesOverride = await updates.GetReleaseNotesOverrideAsync(
+        var notesOverride = await _updates.GetReleaseNotesOverrideAsync(
             update.Version,
-            string.IsNullOrWhiteSpace(currentLanguageTag) ? "en-US" : currentLanguageTag);
+            string.IsNullOrWhiteSpace(currentLanguageTag) ? "en-US" : currentLanguageTag, stopping);
         var overrideMatchesLanguage = notesOverride is not null &&
                                       OverrideMatchesTargetLanguage(notesOverride.Language, config.language);
         var effectiveOverride = overrideMatchesLanguage ? notesOverride : null;
         var baseOriginalNotes = effectiveOverride?.ReleaseNotes ?? update.ReleaseNotes;
         ReleaseNotesDialogViewModel? dialogViewModel = null;
-        using var translationCts = new CancellationTokenSource();
+        using var translationCts = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         if (!silent) {
             var offerSilent = !config.allowSilentUpdates;
             var decisionTcs = new TaskCompletionSource<UpdatePromptChoice>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = stopping.Register(() => decisionTcs.TrySetResult(UpdatePromptChoice.Cancel));
             var dialogOpened = 0;
             var title = Lang.Format("lang.kitopia.messages.kitopia_update_new_version_value", update.Version);
             dialogViewModel = new ReleaseNotesDialogViewModel(
@@ -219,23 +190,30 @@ public partial class ApplicationService : IApplicationService {
                     Lang.Get("lang.kitopia.update_download_started"), NotificationSeverity.Info);
             var lastProgress = -1;
             var installerArguments = config.createShortcutsOnUpdate ? "--silent" : "--silent --no-shortcuts";
-            await updates.DownloadAndLaunchAsync(update, ServiceManager.Services.GetRequiredService<IDesktopShell>(),
+            await _updates.DownloadAndLaunchAsync(update, _shell,
                 installerArguments, progressToast is null ? null : (downloaded, _) => {
                     var progress = (int)((double)downloaded / update.FileSize * 100);
                     if (progress <= lastProgress) return;
                     lastProgress = progress;
                     progressToast.Report(progress, Lang.Format("lang.kitopia.messages.download_progress_value", progress));
-                });
+                }, stopping);
             var displayNotes = dialogViewModel is not null && dialogViewModel.HasDisplayableOriginalNotes
                 ? dialogViewModel.BestAvailableMarkdown
                 : baseOriginalNotes;
-            releaseNotesStore?.SavePending(update.Version, displayNotes, update.ReleaseNotes, update.PublishedAt);
-            translationCts.Cancel();
-            if (progressToast is not null) {
-                progressToast.Complete(Lang.Get("lang.kitopia.update_launching_installer"));
-                await Task.Delay(2000);
+            try {
+                _releaseNotesStore?.SavePending(update.Version, displayNotes, update.ReleaseNotes, update.PublishedAt);
+                translationCts.Cancel();
+                if (progressToast is not null) {
+                    progressToast.Complete(Lang.Get("lang.kitopia.update_launching_installer"));
+                    await Task.Delay(2000, stopping);
+                }
             }
-            await ExitAsync().ConfigureAwait(false);
+            finally {
+                await _lifetime.ExitAsync().ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
+            return false;
         }
         catch (Exception ex) {
             translationCts.Cancel();

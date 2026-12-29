@@ -156,84 +156,58 @@ public class ConfigManger : IConfigService, IConfigProvider
             Config.hasCompletedFirstRunSetup = true;
         var deferHotKeyRegistration = IsFirstRunSetupPending;
         Lang.Current.UseLanguage(Config.language);
-        Config.GetType()
-            .GetFields(BindingFlags.Instance | BindingFlags.Public)
-            .ToList()
-            .ForEach(x =>
+        var hotKeys = ServiceManager.Services?.GetService<IHotKetImpl>();
+        if (hotKeys is not null)
+        {
+            foreach (var field in Config.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
-                if (x.GetCustomAttribute<ConfigField>() is { } configField)
-                    if (configField.FieldType == ConfigFieldType.快捷键)
-                    {
-                        var hotKeyModel = (HotKeyModel)x.GetValue(Config);
-                        hotkeysMappings[hotKeyModel.UUID] = (Config, x);
-                        if (Config.invokes.TryGetValue(configField.ActionName, out var value))
-                        {
-                            var hotKeys = ServiceManager.Services.GetService<IHotKetImpl>()!;
-                            if (deferHotKeyRegistration)
-                                hotKeys.RegisterDeferred(hotKeyModel, (Action<HotKeyModel>)value);
-                            else
-                                hotKeys.Register(hotKeyModel, value as Action<HotKeyModel>);
-                        }
-                    }
-            });
+                if (field.GetCustomAttribute<ConfigField>() is not
+                        { FieldType: ConfigFieldType.快捷键, ActionName: { } actionName } ||
+                    field.GetValue(Config) is not HotKeyModel hotKeyModel ||
+                    !Config.invokes.TryGetValue(actionName, out var value) || value is not Action<HotKeyModel> callback) continue;
+                if (deferHotKeyRegistration)
+                    hotKeys.RegisterDeferred(hotKeyModel, callback);
+                else
+                    hotKeys.Register(hotKeyModel, callback);
+            }
+        }
         Config.ConfigChanged += (sender, args) =>
         {
             switch (args.Name)
             {
-                case nameof(KitopiaConfig.followSystemAccentColor):
-                {
-                    ServiceManager.Services.GetRequiredService<IThemeChange>()
-                        .SetAccentColor(args.Value is true, Config.accentColor);
+                case nameof(KitopiaConfig.followSystemAccentColor) when args.Value is bool followSystem:
+                    ServiceManager.RequiredServices.GetRequiredService<IThemeChange>()
+                        .SetAccentColor(followSystem, Config.accentColor);
                     break;
-                }
-                case nameof(KitopiaConfig.accentColor):
-                {
-                    ServiceManager.Services.GetRequiredService<IThemeChange>()
-                        .SetAccentColor(Config.followSystemAccentColor, (string)args.Value!);
+                case nameof(KitopiaConfig.accentColor) when args.Value is string color:
+                    ServiceManager.RequiredServices.GetRequiredService<IThemeChange>()
+                        .SetAccentColor(Config.followSystemAccentColor, color);
                     break;
-                }
-                case "mouseCapture":
-                {
-                    Dispatcher.UIThread.Invoke(() =>
-                        ServiceManager.Services.GetRequiredService<IHotKetImpl>().StartHook());
-                    Dispatcher.UIThread.Post(() =>
-                        ServiceManager.Services.GetService<ISelectionTranslationService>()?.Refresh());
-                    break;
-                }
+                case nameof(KitopiaConfig.mouseCapture):
+                    if (hotKeys is null) break;
+                    Dispatcher.UIThread.Invoke(() => hotKeys.StartHook());
+                    goto case nameof(KitopiaConfig.selectionTranslationAutoHotKey);
                 case nameof(KitopiaConfig.selectionTranslationAutoHotKey):
-                {
                     Dispatcher.UIThread.Post(() =>
-                        ServiceManager.Services.GetService<ISelectionTranslationService>()?.Refresh());
+                        ServiceManager.Services?.GetService<ISelectionTranslationService>()?.Refresh());
                     break;
-                }
-                case "themeChoice":
+                case nameof(KitopiaConfig.themeChoice) when args.Value is ThemeEnum choice:
                 {
-                    switch ((ThemeEnum)args.Value)
+                    var theme = ServiceManager.RequiredServices.GetRequiredService<IThemeChange>();
+                    switch (choice)
                     {
                         case ThemeEnum.跟随系统:
-                        {
-                            ServiceManager.Services.GetService<IThemeChange>()!
-                                .followSys(true);
+                            theme.followSys(true);
                             break;
-                        }
                         case ThemeEnum.深色:
-                        {
-                            ServiceManager.Services.GetService<IThemeChange>()!
-                                .followSys(false);
-                            ServiceManager.Services.GetService<IThemeChange>()!
-                                .changeTo("theme_dark");
+                            theme.followSys(false);
+                            theme.changeTo("theme_dark");
                             break;
-                        }
                         case ThemeEnum.浅色:
-                        {
-                            ServiceManager.Services.GetService<IThemeChange>()!
-                                .followSys(false);
-                            ServiceManager.Services.GetService<IThemeChange>()!
-                                .changeTo("theme_light");
+                            theme.followSys(false);
+                            theme.changeTo("theme_light");
                             break;
-                        }
                     }
-
                     break;
                 }
             }
@@ -512,17 +486,27 @@ public class ConfigManger : IConfigService, IConfigProvider
         return JsonSerializer.Serialize(configBase, configBase.GetType(), DefaultOptions);
     }
 
-    private static bool SaveConfigFile(string key, ConfigBase configBase)
+    private static void NotifyAfterSave(ConfigBase config)
+    {
+        // The file was already replaced. An observer cannot undo the commit.
+        try { config.AfterSave(); }
+        catch (Exception error) { Logger.Error(error, "配置 {Key} 保存后回调失败", config.Name); }
+    }
+
+    private static void NotifyConfigSaved()
+    {
+        try { WeakReferenceMessenger.Default.Send<string, string>("ConfigSave", "ConfigSave"); }
+        catch (Exception error) { Logger.Error(error, "配置保存通知失败"); }
+    }
+
+    private static bool SaveConfigFile(string key, ConfigBase configBase, out bool accepted)
     {
         PendingWrites.Remove(key);
         try
         {
             var json = PrepareConfigSave(key, configBase);
-            if (json is null || !WriteConfigFile(key, json, BackupLoadedConfigKeys.Contains(key)))
-                return false;
-
-            configBase.AfterSave();
-            return true;
+            accepted = json is not null;
+            return json is not null && WriteConfigFile(key, json, BackupLoadedConfigKeys.Contains(key));
         }
         catch (Exception exception)
         {
@@ -558,12 +542,49 @@ public class ConfigManger : IConfigService, IConfigProvider
             owner.Field.SetValue(owner.Config, model);
     }
 
-    public static void SaveHotKey(HotKeyModel model)
+    public static bool TrySaveHotKey(HotKeyModel model, HotKeyModel candidate)
     {
-        if (!hotkeysMappings.TryGetValue(model.UUID, out var owner)) return;
-        owner.Field.SetValue(owner.Config, model);
-        Save(owner.Config.Name);
-        owner.Config.OnConfigChanged(model, owner.Field.Name, model);
+        // Registered scenarios own local.json. Commit under their run gate, outside SaveGate.
+        var scenario = CustomScenario.CustomScenarioManger.CustomScenarios.FirstOrDefault(item =>
+            ReferenceEquals(item.RunHotKey, model) || ReferenceEquals(item.StopHotKey, model));
+        if (scenario is not null) return scenario.TrySaveHotKey(model, candidate);
+
+        (ConfigBase Config, FieldInfo Field) owner;
+        bool saved;
+        lock (SaveGate)
+        {
+            // Unmapped shortcuts (including unsaved scenarios) have no file to commit.
+            if (!hotkeysMappings.TryGetValue(model.UUID, out owner))
+            {
+                model.ApplySettings(candidate);
+                return true;
+            }
+
+            var key = owner.Config.Name;
+            if (!Configs.TryGetValue(key, out var current) || !ReferenceEquals(current, owner.Config))
+                return false;
+
+            // Serialize the proposal without publishing property changes on the bound model.
+            var previous = owner.Field.GetValue(current);
+            try
+            {
+                owner.Field.SetValue(current, candidate);
+                if (!TrySave(key, current, out saved)) return false;
+            }
+            finally
+            {
+                owner.Field.SetValue(current, previous);
+            }
+
+            model.ApplySettings(candidate);
+            if (!ReferenceEquals(previous, model)) owner.Field.SetValue(current, model);
+            if (saved) NotifyAfterSave(current);
+        }
+
+        if (saved) NotifyConfigSaved();
+        try { owner.Config.OnConfigChanged(model, owner.Field.Name, model); }
+        catch (Exception error) { Logger.Error(error, "快捷键配置 {Field} 变更通知失败", owner.Field.Name); }
+        return true;
     }
 
     public static void Save()
@@ -576,36 +597,63 @@ public class ConfigManger : IConfigService, IConfigProvider
             foreach (var configsKey in keyCollection)
             {
                 if (!Configs.TryGetValue(configsKey, out var configBase)) continue;
-                try { saved |= SaveConfigFile(configsKey, configBase); }
+                try
+                {
+                    if (!SaveConfigFile(configsKey, configBase, out _)) continue;
+                    saved = true;
+                    NotifyAfterSave(configBase);
+                }
                 catch (Exception exception) { (errors ??= []).Add(exception); }
             }
         }
 
-        if (saved) WeakReferenceMessenger.Default.Send<string, string>("ConfigSave", "ConfigSave");
+        if (saved) NotifyConfigSaved();
         if (errors is not null) throw new AggregateException("One or more configurations could not be saved.", errors);
     }
 
-    public static void Save(string? key)
+    public static void Save(string? key) => SaveSingle(key, throwOnFailure: true);
+
+    public bool TrySave(string key) => SaveSingle(key, throwOnFailure: false);
+
+    private static bool SaveSingle(string? key, bool throwOnFailure)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
             Logger.Warning("尝试保存配置但 key 为 null 或空，跳过保存");
             NotifyConfigIssue(Lang.Get("lang.kitopia.messages.unknown_configuration"), Lang.Get("lang.kitopia.messages.saving_was_skipped_because_the_configuration_identifier_is_missing"), NotificationType.Warning);
-            return;
+            return false;
         }
 
         bool saved;
+        bool accepted;
         lock (SaveGate)
         {
             if (!Configs.TryGetValue(key, out var configBase))
             {
                 Logger.Warning("未找到 key 为 {Key} 的配置，跳过保存", key);
                 NotifyConfigIssue(key, Lang.Get("lang.kitopia.messages.saving_was_skipped_because_the_configuration_has_not_been_loaded"), NotificationType.Warning);
-                return;
+                return false;
             }
-            saved = SaveConfigFile(key, configBase);
+            if (throwOnFailure) saved = SaveConfigFile(key, configBase, out accepted);
+            else accepted = TrySave(key, configBase, out saved);
+            if (saved) NotifyAfterSave(configBase);
         }
-        if (saved) WeakReferenceMessenger.Default.Send<string, string>("ConfigSave", "ConfigSave");
+        if (saved) NotifyConfigSaved();
+        return accepted;
+    }
+
+    private static bool TrySave(string key, ConfigBase config, out bool saved)
+    {
+        try
+        {
+            saved = SaveConfigFile(key, config, out var accepted);
+            return accepted;
+        }
+        catch (Exception) // SaveConfigFile already logged and reported the failure.
+        {
+            saved = false;
+            return false;
+        }
     }
 
     public static async Task SaveAsync(string key)
@@ -647,8 +695,8 @@ public class ConfigManger : IConfigService, IConfigProvider
                 if (!Configs.TryGetValue(key, out var current) || !ReferenceEquals(current, configBase))
                     return;
             }
-            configBase.AfterSave();
-            WeakReferenceMessenger.Default.Send<string, string>("ConfigSave", "ConfigSave");
+            NotifyAfterSave(configBase);
+            NotifyConfigSaved();
         }
         catch (Exception exception)
         {

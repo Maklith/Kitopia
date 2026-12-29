@@ -32,7 +32,8 @@ public class PluginDependencyService
     {
         1 => sdkVersion is null && (!dependencies.TryGetValue("Kitopia", out var range) ||
             VersionInRange(ConfigManger.Version.ToFullString(), range)),
-        2 => VersionRange.TryParse(sdkVersion, out var sdk) && sdk.HasLowerBound && sdk.HasUpperBound &&
+        2 => sdkVersion is not null && VersionRange.TryParse(sdkVersion, out var sdk) &&
+            sdk.HasLowerBound && sdk.HasUpperBound &&
             !sdk.IsFloating && SatisfiesDependency(NuGetVersion.Parse(ServiceManager.SdkVersion), sdk),
         _ => false
     };

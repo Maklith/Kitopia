@@ -26,7 +26,7 @@ public sealed class MobileCommunicationBootstrapper
             new MobileChatPlatformService(sp.GetRequiredService<MobileTopLevelContext>()));
 
         services.AddSingleton(sp => new DeviceCommunicationPageViewModel(
-            sp.GetRequiredService<IDeviceDiscoveryService>(),
+            sp.GetRequiredService<UiThreadDeviceDiscoveryService>(),
             sp.GetRequiredService<IMessageAppService>(),
             sp.GetRequiredService<IChatAttachmentStore>(),
             sp.GetRequiredService<IChatPlatformService>(),

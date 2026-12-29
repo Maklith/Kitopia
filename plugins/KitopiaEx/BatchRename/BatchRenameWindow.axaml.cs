@@ -8,9 +8,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using PluginCore;
 using PluginCore.Localization;
-using PluginCore.Media;
+using PluginCore.Notifications;
 using Ursa.Controls;
 
 namespace KitopiaEx.BatchRename;
@@ -44,7 +43,7 @@ public partial class BatchRenameWindow : UrsaWindow
             catch (Exception exception)
             {
                 if (Current != null) Current.ViewModel.Message = exception.Message;
-                else await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.batch_rename.title"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
+                else await Host.NotifyAsync(Lang.Get("lang.kitopiaex.batch_rename.title"), exception.Message, NotificationSeverity.Error);
             }
         });
     }

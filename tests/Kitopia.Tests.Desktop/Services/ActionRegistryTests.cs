@@ -53,6 +53,261 @@ public sealed class ActionRegistryTests
     }
 
     [TestMethod]
+    public void ActionsChanged_ThrowingSubscriber_DeliversTokenAndNotifiesRemainingSubscribers()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var action = new TestAction("test/throwing");
+        var changes = new List<IAction?>();
+        registry.ActionsChanged += (_, _) => throw new InvalidOperationException("subscriber");
+        registry.ActionsChanged += (_, _) => changes.Add(registry.Find(action.Definition.Id));
+
+        var stale = registry.Register(action);
+        Assert.IsTrue(registry.Unregister(action.Definition.Id));
+        var current = registry.Register(action);
+        stale.Dispose();
+        Assert.AreSame(action, registry.Find(action.Definition.Id));
+        current.Dispose();
+        Assert.IsNull(registry.Find(action.Definition.Id));
+        CollectionAssert.AreEqual(new IAction?[] { action, null, action, null }, changes);
+    }
+
+    [TestMethod]
+    public async Task Stop_PluginAction_CancelsAndDrainsWithoutAdmittingNewExecutions()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var action = new TestAction("test/drain")
+        {
+            Run = async (_, cancellationToken) =>
+            {
+                using var registration = cancellationToken.Register(() => cancelled.TrySetResult());
+                Assert.IsFalse(await PluginManager.EnablePluginAsync("nested-operation"));
+                await finished.Task;
+            }
+        };
+        using var token = registry.Register(action, calls);
+        var execution = registry.ExecuteAsync(action.Definition.Id, new(ActionOrigin.Search)).AsTask();
+        Assert.IsFalse(ActionRegistry.IsExecutingPluginAction);
+        var drain = calls.StopAsync();
+        try
+        {
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(drain.IsCompleted);
+            Assert.IsNull(registry.Find(action.Definition.Id));
+            Assert.IsEmpty(registry.GetActions());
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() =>
+                registry.ExecuteAsync(action.Definition.Id, new(ActionOrigin.Search)).AsTask());
+        }
+        finally { finished.TrySetResult(); }
+        await execution;
+        await drain.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, action.Executions);
+    }
+
+    [TestMethod]
+    [DataRow("all")]
+    [DataRow("filtered")]
+    [DataRow("suggestions")]
+    public async Task Stop_BlockedDefinitionGetter_DrainsAndDiscardsStaleRegistration(string query)
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var action = new TestAction("test/getter")
+        {
+            ReadDefinition = () => Assert.IsTrue(ActionRegistry.IsExecutingPluginAction),
+            Suggestions = () => throw new AssertFailedException("Stopped plugin must not be enumerated.")
+        };
+        using var registration = registry.Register(action, calls);
+        var reads = 0;
+        action.ReadDefinition = () =>
+        {
+            Interlocked.Increment(ref reads);
+            entered.TrySetResult(ActionRegistry.IsExecutingPluginAction);
+            Assert.IsTrue(release.Wait(TimeSpan.FromSeconds(10)));
+        };
+        var lookup = Task.Run(() => query == "suggestions"
+            ? ActionRegistry.GetSearchSuggestions(registry, new(ActionOrigin.Search)).Count()
+            : registry.GetActions(query == "all" ? ActionSurface.None : ActionSurface.Search).Count);
+        Task drain;
+        try
+        {
+            var scoped = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            drain = calls.StopAsync();
+            Assert.IsFalse(drain.IsCompleted);
+            Assert.IsTrue(scoped);
+            Assert.IsEmpty(registry.GetActions());
+            Assert.IsNull(registry.Find("test/getter"));
+        }
+        finally { release.Set(); }
+        Assert.AreEqual(0, await lookup.WaitAsync(TimeSpan.FromSeconds(5)));
+        await drain.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, reads);
+    }
+
+    [TestMethod]
+    public async Task RetainedPluginAction_AfterStop_OnlyExposesMetadataWithoutInvokingPlugin()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        var inputs = new PluginInputs();
+        var action = new TestAction("test/retained", inputs: inputs)
+        {
+            ReadDefinition = () => Assert.IsTrue(ActionRegistry.IsExecutingPluginAction),
+            Suggestions = () => throw new AssertFailedException("Stopped plugin must not be enumerated.")
+        };
+        using var registration = registry.Register(action, calls);
+        var row = registry.GetActions().Single();
+        var lookup = registry.Find("test/retained");
+        Assert.IsNotNull(lookup);
+        Assert.AreEqual(typeof(TestAction), ActionRegistry.ImplementationType(lookup));
+        await calls.StopAsync();
+        action.ReadDefinition = () => throw new AssertFailedException("Stopped plugin must not be invoked.");
+        Assert.AreEqual("test/retained", lookup.Definition.Id);
+        Assert.AreEqual("test/retained", row.Definition.Id);
+        Assert.AreEqual("text", row.Definition.Inputs.Single().Name);
+        Assert.IsFalse(row.GetAvailability(new(ActionOrigin.Search)).IsAvailable);
+        Assert.IsEmpty(row.GetSuggestions(new(ActionOrigin.Search)));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => row.ExecuteAsync(new(ActionOrigin.Search)).AsTask());
+    }
+
+    [TestMethod]
+    public async Task SearchSuggestions_ConsumerPaused_DoesNotHoldPluginLeaseOrReadDefinitionAgain()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        var iconCalls = 0;
+        var action = new TestAction("test/icon")
+        {
+            Suggestions = () => [new ActionSuggestion("icon", GetIconAction: _ =>
+            {
+                Assert.IsTrue(ActionRegistry.IsExecutingPluginAction);
+                iconCalls++;
+                return null;
+            }), new ActionSuggestion("second")]
+        };
+        using var registration = registry.Register(action, calls);
+        var reads = 0;
+        action.ReadDefinition = () =>
+        {
+            Assert.IsTrue(ActionRegistry.IsExecutingPluginAction);
+            reads++;
+        };
+        using var suggestions = ActionRegistry.GetSearchSuggestions(registry, new(ActionOrigin.Search)).GetEnumerator();
+        Assert.IsTrue(suggestions.MoveNext());
+        Assert.IsFalse(ActionRegistry.IsExecutingPluginAction);
+        Assert.AreSame(action, suggestions.Current.Action);
+        Assert.AreEqual("test/icon", suggestions.Current.Definition.Id);
+        Assert.AreEqual(1, reads);
+        var getIcon = suggestions.Current.Suggestion.GetIconAction!;
+        var item = new SearchViewItem { ItemDisplayName = "icon" };
+        getIcon(item);
+        Assert.AreEqual(1, iconCalls);
+        await calls.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsFalse(suggestions.MoveNext());
+        Assert.IsNull(getIcon(item));
+        Assert.AreEqual(1, iconCalls);
+    }
+
+    [TestMethod]
+    public async Task SearchSuggestions_RetainedRow_ReleasesIconClosureWhenPluginUnregisters()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        WeakReference? target = null;
+        IEnumerable<ActionSuggestion> Suggestions()
+        {
+            var pluginState = new object();
+            target = new WeakReference(pluginState);
+            return [new ActionSuggestion("icon", GetIconAction: _ =>
+            {
+                GC.KeepAlive(pluginState);
+                return null;
+            })];
+        }
+        using var registration = registry.Register(new TestAction("test/retained-icon") { Suggestions = Suggestions }, calls);
+        var row = ActionRegistry.GetSearchSuggestions(registry, new(ActionOrigin.Search)).Single().Suggestion;
+        Assert.IsNotNull(target);
+        GC.Collect();
+        Assert.IsTrue(target.IsAlive);
+        await calls.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        registration.Dispose();
+        // A retired ConditionalWeakTable container releases its dependent handles during finalization.
+        for (var i = 0; i < 4 && target.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        Assert.IsFalse(target.IsAlive);
+        Assert.IsNull(row.GetIconAction!(new SearchViewItem { ItemDisplayName = row.DisplayName }));
+    }
+
+    [TestMethod]
+    public async Task Stop_PluginSuggestions_DrainsEnumeratorAndRejectsLateIconsAndNewEnumerations()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new ActionRegistry(services);
+        var calls = new PluginCalls();
+        using var release = new ManualResetEventSlim();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ActionSuggestion? first = null;
+        var disposed = false;
+        var enumerations = 0;
+        IEnumerable<ActionSuggestion> Suggestions()
+        {
+            enumerations++;
+            try
+            {
+                Assert.IsTrue(ActionRegistry.IsExecutingPluginAction);
+                yield return new ActionSuggestion("buffered");
+                blocked.SetResult();
+                Assert.IsTrue(release.Wait(TimeSpan.FromSeconds(10)));
+                yield return new ActionSuggestion("late");
+            }
+            finally { disposed = true; }
+        }
+
+        using var firstRegistration = registry.Register(new TestAction("test/first", order: -1)
+        {
+            Suggestions = () => [new ActionSuggestion("first", GetIconAction: _ => throw new AssertFailedException())]
+        }, calls);
+        using var registration = registry.Register(new TestAction("test/suggestions") { Suggestions = Suggestions }, calls);
+        var context = new ActionContext(ActionOrigin.Search);
+        var search = Task.Run(() =>
+        {
+            foreach (var (_, _, suggestion) in ActionRegistry.GetSearchSuggestions(registry, context))
+            {
+                Assert.AreEqual("first", suggestion.DisplayName);
+                Assert.IsNull(first);
+                first = suggestion;
+            }
+            Assert.IsFalse(ActionRegistry.IsExecutingPluginAction);
+        });
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsNotNull(first);
+        var drain = calls.StopAsync();
+        try
+        {
+            Assert.IsFalse(drain.IsCompleted);
+            Assert.IsEmpty(ActionRegistry.GetSearchSuggestions(registry, context));
+            Assert.IsNull(first.GetIconAction!(new SearchViewItem { ItemDisplayName = first.DisplayName }));
+        }
+        finally { release.Set(); }
+        await Task.WhenAll(search, drain).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(disposed);
+        Assert.AreEqual(1, enumerations);
+    }
+
+    [TestMethod]
     public void Register_DuplicateIdIsRejectedWithoutReplacingOriginalOrNotifying()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
@@ -92,6 +347,22 @@ public sealed class ActionRegistryTests
         Assert.IsFalse(registry.Unregister("test/shared"));
         Assert.AreEqual(4, notifications);
     }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public Task GetActions_ScenarioSurfacesChange_ReevaluatesDefinitionWithoutReregistering() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var registry = new ActionRegistry(services);
+            using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario { ActionSurfaces = ActionSurface.Home };
+            using var token = registry.Register(scenario);
+            Assert.AreSame(scenario, registry.GetActions(ActionSurface.Home).Single());
+            Assert.IsEmpty(registry.GetActions(ActionSurface.Search));
+            scenario.ActionSurfaces = ActionSurface.Search;
+            Assert.IsEmpty(registry.GetActions(ActionSurface.Home));
+            Assert.AreSame(scenario, registry.GetActions(ActionSurface.Search).Single());
+        });
 
     [TestMethod]
     public void GetActions_FiltersIntersectingSurfacesAndOrdersByOrderThenName()
@@ -322,15 +593,44 @@ public sealed class ActionRegistryTests
         }
     }
 
+    private sealed class PluginInputs : IReadOnlyList<ActionInputDefinition>
+    {
+        public int Count => 1;
+        public ActionInputDefinition this[int index]
+        {
+            get
+            {
+                Assert.IsTrue(ActionRegistry.IsExecutingPluginAction, "Input access requires a plugin lease.");
+                return index == 0 ? new("text", ActionInputType.Text) : throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+        public IEnumerator<ActionInputDefinition> GetEnumerator()
+        {
+            yield return this[0];
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class TestAction(string id, string name = "Test", int order = 0,
         ActionSurface surfaces = ActionSurface.Search, IReadOnlyList<ActionInputDefinition>? inputs = null) : IAction
     {
-        public ActionDefinition Definition { get; } = new()
+        public Action? ReadDefinition { get; set; }
+        public ActionDefinition Definition
+        {
+            get
+            {
+                ReadDefinition?.Invoke();
+                return _definition;
+            }
+        }
+        private readonly ActionDefinition _definition = new()
         {
             Id = id, Name = name, Description = "Test action", Category = "Tests", IconSymbol = 1,
             Order = order, Surfaces = surfaces, Inputs = inputs ?? []
         };
         public ActionAvailability Availability { get; init; } = ActionAvailability.Available;
+        public Func<IEnumerable<ActionSuggestion>>? Suggestions { get; init; }
+        public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context) => Suggestions?.Invoke() ?? [];
         public Func<ActionContext, CancellationToken, ValueTask>? Run { get; init; }
         public int Executions { get; private set; }
         public ActionContext? Context { get; private set; }

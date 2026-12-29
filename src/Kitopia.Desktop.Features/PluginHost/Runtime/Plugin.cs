@@ -30,18 +30,27 @@ public class Plugin
     private IPlugin? _pluginService;
     private bool _enabled;
     private readonly IServiceProvider? _hostServices;
-    private readonly IReadOnlyDictionary<string, Plugin>? _enabledPlugins;
+    private readonly IReadOnlyDictionary<string, Plugin> _enabledPlugins;
+    private readonly PluginCalls _calls = new();
+    private Task? _draining;
+    private IServiceProvider? _provider;
+    private IHotKetImpl? _hotKeys;
 
-    public IServiceProvider? ServiceProvider { get; private set; }
+    public IServiceProvider? ServiceProvider
+    {
+        get => _calls.IsStopping ? null : _provider;
+        private set => _provider = value;
+    }
+    internal bool IsStopping => _calls.IsStopping;
     internal AssemblyLoadContextH AssemblyLoadContext => _plugin!;
-    private IServiceProvider? HostServices => _hostServices ?? ServiceManager.Services;
-    private IReadOnlyDictionary<string, Plugin> EnabledPlugins => _enabledPlugins ?? PluginManager.GetEnablePlugins();
     private readonly List<string> _hotKeyIds = new();
     private readonly List<IDisposable> _actionRegistrations = new();
 
     private void AddConfig(string key, ConfigBase defaults)
     {
         var config = ConfigManger.LoadConfig(key, defaults);
+        _hotKeys ??= _hostServices?.GetService<IHotKetImpl>();
+        if (_hotKeys is null) return;
         foreach (var field in config.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
         {
             if (field.GetCustomAttribute<ConfigField>() is not { FieldType: ConfigFieldType.快捷键 } attribute ||
@@ -51,13 +60,16 @@ public class Plugin
                 callback = action as Action<HotKeyModel>;
             if (callback is null)
                 throw new InvalidOperationException($"未找到快捷键 {model.SignName} 的触发方法。");
+            void Invoke(HotKeyModel hotkey)
+            {
+                using var call = _calls.TryEnter();
+                if (call is not null) callback(hotkey);
+            }
             _hotKeyIds.Add(model.UUID);
-            var services = HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。");
-            var hotKeys = services.GetRequiredService<IHotKetImpl>();
             if (ConfigManger.IsFirstRunSetupPending)
-                hotKeys.RegisterDeferred(model, callback);
+                _hotKeys.RegisterDeferred(model, Invoke);
             else
-                hotKeys.Register(model, callback);
+                _hotKeys.Register(model, Invoke);
         }
     }
 
@@ -67,8 +79,8 @@ public class Plugin
         IReadOnlyDictionary<string, Plugin>? enabledPlugins = null)
     {
         PluginInfo = pluginInfo;
-        _hostServices = hostServices;
-        _enabledPlugins = enabledPlugins;
+        _hostServices = hostServices ?? PluginManager.HostServices;
+        _enabledPlugins = enabledPlugins ?? PluginManager.GetEnablePlugins();
     }
 
     internal void Load()
@@ -78,7 +90,8 @@ public class Plugin
             pluginInfo.FullPath,
             pluginInfo.FullPath.Split(Path.DirectorySeparatorChar).Last() + "_plugin",
             pluginInfo.PluginBaseInfo.Dependencies,
-            dependencyName => EnabledPlugins.TryGetValue(dependencyName, out var dependency) ? dependency.AssemblyLoadContext : null);
+            dependencyName => _enabledPlugins.TryGetValue(dependencyName, out var dependency) && !dependency.IsStopping
+                ? dependency.AssemblyLoadContext : null);
 
         Logger.Debug($"加载插件:{pluginInfo.FullPath}");
         PluginCore.Localization.Lang.Lookup = Lang.Get;
@@ -92,10 +105,7 @@ public class Plugin
         List<OnnxModelInfoWrapper> onnxModelInfos = new();
         List<Func<InputDataAnalyzeTimeFlags, string?, IEnumerable<InputData>>> inputDataIdentifier = new();
         Dictionary<string, Func<IInferenceSession>> onnxRuntimes = new();
-        var entryTypes = t.Where(type => type.IsClass && !type.IsAbstract &&
-            typeof(IPlugin).IsAssignableFrom(type)).ToArray();
-        if (entryTypes.Length != 1)
-            throw new InvalidOperationException($"插件 {PluginInfo.ToPlgString()} 必须且只能提供一个 IPlugin 实现。");
+        var entryType = AssemblyLoadContextH.GetEntryType(t, PluginInfo.ToPlgString());
 
         foreach (var type in t)
         {
@@ -104,13 +114,8 @@ public class Plugin
             AddConfig($"{PluginInfo.ToPlgString()}#{type.FullName}", instance);
         }
 
-        var entryType = entryTypes[0];
-        var factory = entryType.GetMethod(nameof(IPlugin.GetServiceProvider), BindingFlags.Public | BindingFlags.Static)
-                      ?? throw new InvalidOperationException($"插件 {entryType.FullName} 缺少 GetServiceProvider。");
-        ServiceProvider = factory.Invoke(null, null) as IServiceProvider
-                          ?? throw new InvalidOperationException($"插件 {entryType.FullName} 未提供服务容器。");
-        _pluginService = ServiceProvider.GetRequiredService(entryType) as IPlugin
-                         ?? throw new InvalidOperationException($"插件入口 {entryType.FullName} 未注册到服务容器。");
+        ServiceProvider = AssemblyLoadContextH.CreateServiceProvider(entryType);
+        _pluginService = AssemblyLoadContextH.ResolveEntry(ServiceProvider, entryType);
 
         pluginMainScenarioMethodCategoryGroup.Name = PluginInfo.PluginBaseInfo.Name;
         var hasScenarioMethods = false;
@@ -132,15 +137,22 @@ public class Plugin
 
             if (typeof(IInferenceSession).IsAssignableFrom(type))
             {
-                var inferenceSession = (IInferenceSession)ServiceProvider.GetService(type);
-
-                onnxRuntimes.Add(inferenceSession.Device, () => (IInferenceSession)ServiceProvider.GetService(type));
+                var inferenceSession = (IInferenceSession)ServiceProvider.GetRequiredService(type);
+                onnxRuntimes.Add(inferenceSession.Device, () =>
+                {
+                    using var call = _calls.Enter();
+                    return new PluginInferenceSession((IInferenceSession)_provider!.GetRequiredService(type), _calls);
+                });
             }
 
             if (typeof(IInputDataIdentifier).IsAssignableFrom(type))
             {
-                var inferenceSession = (IInputDataIdentifier)ServiceProvider.GetService(type);
-                inputDataIdentifier.Add((timeFlag, filePath) => inferenceSession.IdentifyInputData(timeFlag, filePath));
+                var identifier = (IInputDataIdentifier)ServiceProvider.GetRequiredService(type);
+                inputDataIdentifier.Add((timeFlag, filePath) =>
+                {
+                    using var call = _calls.TryEnter();
+                    return call is null ? [] : identifier.IdentifyInputData(timeFlag, filePath).ToArray();
+                });
             }
 
 
@@ -219,7 +231,7 @@ public class Plugin
             foreach (var dependency in PluginInfo.PluginBaseInfo.Dependencies)
             {
                 if (dependency.Key == "Kitopia") continue;
-                if (EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
+                if (_enabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                     plugin.ServiceProvider != null)
                 {
                     dependencyServiceProviders.Add(dependency.Key, plugin.ServiceProvider);
@@ -228,7 +240,7 @@ public class Plugin
         }
 
         foreach (var dependency in PluginInfo.PluginBaseInfo.OptionalDependencies ?? [])
-            if (EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
+            if (_enabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                 PluginDependencyService.VersionInRange(plugin.PluginInfo.PluginBaseInfo.Version, dependency.Value) &&
                 plugin.ServiceProvider != null)
                 dependencyServiceProviders[dependency.Key] = plugin.ServiceProvider;
@@ -236,13 +248,14 @@ public class Plugin
         // Treat a partially completed callback as enabled so the unload path can still clean it up.
         _enabled = true;
         _pluginService!.OnEnabled(ServiceProvider!, dependencyServiceProviders);
-        var actionRegistry = (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
+        var actionRegistry = (_hostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
             .GetRequiredService<IActionRegistry>();
         foreach (var actionType in _dll.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
                      !type.ContainsGenericParameters && typeof(IAction).IsAssignableFrom(type)))
         {
             var action = (IAction)ServiceProvider!.GetRequiredService(actionType);
-            _actionRegistrations.Add(actionRegistry.Register(action));
+            _actionRegistrations.Add(actionRegistry is ActionRegistry registry
+                ? registry.Register(action, _calls) : actionRegistry.Register(action));
         }
     }
 
@@ -252,7 +265,7 @@ public class Plugin
             !dependencies.ContainsKey(changedDependency)) return;
         var providers = new Dictionary<string, IServiceProvider>();
         foreach (var dependency in dependencies)
-            if ((!removing || dependency.Key != changedDependency) && EnabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
+            if ((!removing || dependency.Key != changedDependency) && _enabledPlugins.TryGetValue(dependency.Key, out var plugin) &&
                 PluginDependencyService.VersionInRange(plugin.PluginInfo.PluginBaseInfo.Version, dependency.Value) &&
                 plugin.ServiceProvider != null)
                 providers[dependency.Key] = plugin.ServiceProvider;
@@ -270,9 +283,10 @@ public class Plugin
 
     public Type? GetType(string typeName)
     {
-        foreach (var pluginAssembly in _plugin.Assemblies)
-            if (pluginAssembly.GetType(typeName) != null)
-                return pluginAssembly.GetType(typeName);
+        if (_plugin is not { } context) return null;
+        foreach (var assembly in context.Assemblies)
+            if (assembly.GetType(typeName) is { } type)
+                return type;
 
         return null;
     }
@@ -312,9 +326,9 @@ public class Plugin
             var signature = method._methodAbsolutelyName ?? method.MethodAbsolutelyName;
             if (!signature.StartsWith(saved[0] + "|", StringComparison.Ordinal)) return false;
             var current = signature.Split('|');
-            return current.Length >= saved.Length && current[^1] == saved[^1] &&
+            return method.Method is { } implementation && current.Length >= saved.Length && current[^1] == saved[^1] &&
                    current.AsSpan(0, saved.Length - 1).SequenceEqual(saved.AsSpan(0, saved.Length - 1)) &&
-                   method.Method.GetParameters().Skip(saved.Length - 2).SkipLast(1).All(parameter => parameter.HasDefaultValue);
+                   implementation.GetParameters().Skip(saved.Length - 2).SkipLast(1).All(parameter => parameter.HasDefaultValue);
         }
 
         var legacy = methods.Where(MatchesSignature).Select(method => method.Method).Distinct().Take(2).ToArray();
@@ -322,8 +336,11 @@ public class Plugin
     }
 
 
+    internal void BeginStop() => _draining ??= _calls.StopAsync();
+
     public async ValueTask<(WeakReference Context, bool Succeeded)> UnloadAsync(CancellationToken cancellationToken = default)
     {
+        BeginStop();
         var name = PluginInfo.ToPlgString();
         var succeeded = true;
         void Cleanup(Action action)
@@ -346,25 +363,25 @@ public class Plugin
             }
         }
 
-        foreach (var uuid in _hotKeyIds)
-            Cleanup(() =>
-            {
-                var hotkeys = (HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。"))
-                    .GetRequiredService<IHotKetImpl>();
-                if (!hotkeys.Remove(uuid) && hotkeys.GetByUuid(uuid) is not null)
-                    throw new InvalidOperationException($"快捷键 {uuid} 无法注销。");
-            });
+        _actionRegistrations.ForEach(registration => Cleanup(registration.Dispose));
+        _actionRegistrations.Clear();
+        if (_hotKeys is { } hotkeys)
+            foreach (var uuid in _hotKeyIds)
+                Cleanup(() =>
+                {
+                    if (!hotkeys.Remove(uuid) && hotkeys.GetByUuid(uuid) is not null)
+                        throw new InvalidOperationException($"快捷键 {uuid} 无法注销。");
+                });
         _hotKeyIds.Clear();
-        await CleanupAsync(() => CustomScenarioManger.UnloadWhichUseThePluginAsync(name));
         PluginOverall.OnnxModelInfos.Remove(name);
         PluginOverall.OnnxRuntimes.Remove(name);
         PluginOverall.SearchWindowInputDataIdentifies.TryRemove(name, out _);
+        await CleanupAsync(() => CustomScenarioManger.UnloadWhichUseThePluginAsync(name));
+        await CleanupAsync(() => _draining!);
         Cleanup(() => ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.RemoveMethodsByPluginName(name));
         foreach (var trigger in CustomScenarioGlobe.Triggers.Where(pair => pair.Value.PluginInfo == name)
                      .Select(pair => pair.Key).ToArray())
             CustomScenarioGlobe.Triggers.Remove(trigger);
-        _actionRegistrations.ForEach(registration => Cleanup(registration.Dispose));
-        _actionRegistrations.Clear();
         if (_enabled && _pluginService is not null)
         {
             try { await _pluginService.OnDisabledAsync(cancellationToken); }
@@ -385,8 +402,8 @@ public class Plugin
         _pluginService = null;
         try
         {
-            if (ServiceProvider is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync();
-            else if (ServiceProvider is IDisposable disposable) disposable.Dispose();
+            if (_provider is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync();
+            else if (_provider is IDisposable disposable) disposable.Dispose();
         }
         catch (Exception exception) { succeeded = false; Logger.Error(exception, "释放插件 {Plugin} 服务容器失败", name); }
         finally { ServiceProvider = null; }

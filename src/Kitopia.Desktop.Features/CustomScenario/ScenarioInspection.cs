@@ -63,11 +63,11 @@ public sealed class ScenarioInspection
                         _protected.TryAdd(secret, secret);
                         if (secret is string text) _secrets.Add(text);
                     }
-                if (method.Status == NodeStatus.Running && method.ScenarioMethod.BodyPorts > 1 &&
-                    method.Output[method.ScenarioMethod.BodyPorts - 1].RuntimeValue is int index)
+                if (method.Status == NodeStatus.Running && method.ScenarioMethod is { BodyPorts: > 1 } loop &&
+                    method.Output[loop.BodyPorts - 1].RuntimeValue is int index)
                 {
-                    var progress = Lang.Format("lang.kitopia.editor.debug_iteration", Lang.Get(method.Title),
-                        method.ScenarioMethod.Type == ScenarioMethodType.Try ? index : index + 1);
+                    var progress = Lang.Format("lang.kitopia.editor.debug_iteration", Lang.Get(method.Title ?? loop.MethodTitle),
+                        loop.Type == ScenarioMethodType.Try ? index : index + 1);
                     Iteration = Iteration == null ? progress : $"{Iteration} · {progress}";
                 }
             }
@@ -95,22 +95,21 @@ public sealed class ScenarioInspection
         }
 
         var changes = new List<DebugValue>();
-        var temporary = Variables(frame.TempValue, "temporary");
-        var stored = Variables(frame.Values, "stored");
+        var temporary = Variables(frame.RunTempValue, "temporary");
+        var stored = Variables(frame.RunValues, "stored");
         Add("debug_changes", changes);
         if (node is ScenarioMethodNode current)
         {
             var method = current.ScenarioMethod;
-            var variables = method.Type switch
+            var variables = method?.Type switch
             {
-                ScenarioMethodType.VariableGet or ScenarioMethodType.VariableSet => frame.Values,
-                ScenarioMethodType.TempVariableGet or ScenarioMethodType.TempVariableSet => frame.TempValue,
+                ScenarioMethodType.VariableGet or ScenarioMethodType.VariableSet => frame.RunValues,
+                ScenarioMethodType.TempVariableGet or ScenarioMethodType.TempVariableSet => frame.RunTempValue,
                 ScenarioMethodType.InputVariableGet => inputs,
                 _ => null
             };
-            if (variables != null && variables.TryGetValue(method.ValueName, out var variable))
+            if (variables != null && method?.ValueName is { } name && variables.TryGetValue(name, out var variable))
             {
-                var name = method.ValueName;
                 if (method.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
                 {
                     var before = completed ? previous : variable.Value;
@@ -126,7 +125,7 @@ public sealed class ScenarioInspection
             Add("debug_inputs", current.Input.Where(IsData).Select(Port).ToArray());
             Add("debug_outputs", current.Output.Where(IsData).Select(Port).ToArray());
         }
-        else if (node is KnotNodeViewModel knot) Add("debug_inputs", [Port(knot.Connector)]);
+        else if (node is KnotNodeViewModel { Connector: { } connector }) Add("debug_inputs", [Port(connector)]);
         Add("temporary", temporary);
         Add("stored", stored);
 
@@ -139,7 +138,7 @@ public sealed class ScenarioInspection
                 {
                     // The result stop already has a dedicated group for this assignment.
                     if (completed && write.Writer == node) continue;
-                    var source = $"{Lang.Get("lang.kitopia.editor." + scope)} · {Lang.Get(write.Writer.Title)}";
+                    var source = $"{Lang.Get("lang.kitopia.editor." + scope)} · {Lang.Get(write.Writer.Title ?? "")}";
                     changes.Add(new(name, variable.SerializeType, Inspect(variable.Value), source, Inspect(write.Before)));
                 }
                 else unchanged.Add(new(name, variable.SerializeType, Inspect(variable.Value)));
@@ -188,7 +187,7 @@ public sealed class ScenarioInspection
                 var index = original.Input.IndexOf(canvas);
                 port = index >= 0 ? copy.Input[index] : copy.Output[original.Output.IndexOf(canvas)];
             }
-            else if (local is KnotNodeViewModel knot) port = knot.Connector;
+            else if (local is KnotNodeViewModel { Connector: { } connector }) port = connector;
             else return new(Label(canvas), canvas.EffectiveType, new(Lang.Get("lang.kitopia.editor.debug_outside")));
         }
         if (_ports.TryGetValue(port, out var existing)) return existing;
@@ -197,9 +196,9 @@ public sealed class ScenarioInspection
         var output = port.ConnectorType == ConnectorType.Output;
         var producer = output ? port : source;
         while (producer?.Source is KnotNodeViewModel && _sources.TryGetValue(producer, out var upstream)) producer = upstream;
-        var body = producer?.Source is ScenarioMethodNode loop && loop.ScenarioMethod.BodyPorts > 1 &&
+        var body = producer?.Source is ScenarioMethodNode { ScenarioMethod.BodyPorts: > 1 } loop &&
             loop.Output.IndexOf(producer) < loop.ScenarioMethod.BodyPorts ? loop : null;
-        var entered = body != null && body.Output[body.ScenarioMethod.BodyPorts - 1].RuntimeValue is int;
+        var entered = body?.ScenarioMethod is { } method && body.Output[method.BodyPorts - 1].RuntimeValue is int;
         var ready = producer == null ? IsData(port) || port.Source.Status == NodeStatus.Verified || port.Source == _node :
             producer.Source.Status == NodeStatus.Verified || body?.Status == NodeStatus.Running && entered;
         if (!_completed && port.Source == _node && output && _node.Status != NodeStatus.Running) ready = false;

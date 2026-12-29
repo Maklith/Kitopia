@@ -12,7 +12,8 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 [ScenarioMethodCategory("lang.kitopia.nodes.device.category")]
 public sealed class DeviceScenarioNodes(IDeviceDiscoveryService discovery, IMessageAppService messages)
 {
-    internal static IEnumerable<ScenarioMethod> CreateMethods(IServiceProvider services, Type? host = null)
+    // Catalog checks need only method metadata; the execution path supplies the host provider.
+    internal static IEnumerable<ScenarioMethod> CreateMethods(IServiceProvider? services, Type? host = null)
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         foreach (var method in (host ?? typeof(DeviceScenarioNodes)).GetMethods(flags))

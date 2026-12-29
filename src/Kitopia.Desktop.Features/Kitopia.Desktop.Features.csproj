@@ -104,7 +104,7 @@
         </Content>
     </ItemGroup>
 
-    <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
         <Content Include="$(NuGetPackageRoot)hiraokahypertools.sqlite-vec\0.1.9\runtimes\win-x64\native\vec0.dll">
             <Link>vec0.dll</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

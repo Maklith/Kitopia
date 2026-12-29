@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Kitopia.Desktop.Abstractions;
@@ -76,6 +77,7 @@ internal static class DesktopServiceCollectionExtensions
 {
     public static IServiceCollection AddDesktopCoreServices(this IServiceCollection services)
     {
+        services.AddSingleton<IDesktopLifetime, DesktopLifetime>();
         services.AddDesktopPluginHost();
         services.AddSingleton<DesktopNotificationService>();
         services.AddSingleton<INotificationService>(provider => provider.GetRequiredService<DesktopNotificationService>());
@@ -83,7 +85,6 @@ internal static class DesktopServiceCollectionExtensions
         services.AddSingleton<INotificationInbox>(provider => provider.GetRequiredService<DesktopNotificationService>());
         services.AddSingleton<IWindowFeedbackService, WindowFeedbackService>();
         services.AddSingleton<IPromptService, DesktopPromptService>();
-        services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
         services.AddSingleton<IThemeChange, ThemeChange>();
         services.AddSingleton<IFeatureFilePicker, DesktopFeatureFilePicker>();
         services.AddSingleton<IProcessPicker, DesktopProcessPicker>();
@@ -105,9 +106,9 @@ internal static class DesktopServiceCollectionExtensions
     public static IServiceCollection AddDesktopSearchAndAiServices(this IServiceCollection services)
     {
         services.AddSingleton<ISearchItemChooseService, SearchItemChooseService>();
+        services.AddSingleton<ISearchItemTool, SearchItemTool>();
         services.AddSingleton<IMouseQuickWindowService, MouseQuickWindowService>();
         services.AddTransient<ISearchWindowService, SearchWindowService>();
-        services.AddTransient<IScreenCaptureWindow, ScreenCaptureWindow>();
 
         services.AddSingleton<IndexTranslationService>();
         services.AddSingleton<BingTranslationService>();
@@ -165,6 +166,7 @@ internal static class DesktopServiceCollectionExtensions
             SharedDeviceCommunication.DeviceCommunicationRuntime>();
         services.AddSingleton<SharedApplication.IChatAttachmentStore, DesktopChatAttachmentStore>();
         services.AddSingleton<SharedApplication.IChatPlatformService, DesktopChatPlatformService>();
+        services.AddTransient<SharedApplication.IChatClipboardService, DesktopChatClipboardService>();
 
         services.AddSingleton<DeviceCommunicationPageViewModel>(provider => new DeviceCommunicationPageViewModel(
             provider.GetRequiredService<IDeviceDiscoveryService>(),
@@ -193,16 +195,23 @@ internal static class DesktopServiceCollectionExtensions
 
         services.AddTransient<TaskEditorViewModel>();
         services.AddTransient<TaskEditor>(provider => new TaskEditor { DataContext = provider.GetService<TaskEditorViewModel>() });
+        services.AddSingleton<AppViewModel>();
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>(provider => new MainWindow { DataContext = provider.GetService<MainWindowViewModel>() });
-        services.AddSingleton<SearchWindowViewModel>(_ => new SearchWindowViewModel { IsActive = true });
+        services.AddSingleton(provider => new SearchWindowViewModel(
+            provider.GetRequiredService<IIndexService>(), provider.GetRequiredService<IIndexMaintenanceService>(),
+            provider.GetRequiredService<ISearchItemTool>(), provider.GetService<IEverythingService>(),
+            provider.GetService<IClipboardService>(),
+            provider.GetRequiredService<IActionRegistry>(), provider.GetRequiredService<IProcessUsageService>())
+            { IsActive = true });
         services.AddSingleton<ISearchFeatureService>(provider => provider.GetRequiredService<SearchWindowViewModel>());
         services.AddSingleton<SearchWindow>(provider => new SearchWindow { DataContext = provider.GetService<SearchWindowViewModel>() });
         services.AddTransient<MouseQuickWindowViewModel>();
         services.AddTransient<MouseQuickWindow>(provider => new MouseQuickWindow { DataContext = provider.GetService<MouseQuickWindowViewModel>() });
 
         services.AddSingleton<DesktopStartupRunner>(provider =>
-            new DesktopStartupRunner(provider, LogManager.Logger.ForContext<DesktopStartupRunner>()));
+            new DesktopStartupRunner(provider, LogManager.Logger.ForContext<DesktopStartupRunner>(),
+                provider.GetRequiredService<IDesktopLifetime>()));
         services.AddKeyedTransient<UserControl, OnboardingPage>("OnboardingPage",
             (provider, _) =>
             {
@@ -217,7 +226,7 @@ internal static class DesktopServiceCollectionExtensions
                     hasHotKeySupport: hotKeys is not null,
                     hasAutoStartSupport: provider.GetService<IApplicationService>() is not null,
                     hasExplorerContextMenuSupport: provider.GetService<IExplorerContextMenuService>() is not null,
-                    hasEverythingSupport: provider.GetService<IEverythingAvailabilityService>() is not null,
+                    hasEverythingSupport: provider.GetService<IEverythingService>() is not null,
                     hasSelectionTranslationSupport: provider.GetService<ISelectionTranslationService>() is not null);
                 return new OnboardingPage { DataContext = viewModel };
             });
@@ -230,7 +239,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddSingleton<CustomScenariosManagerPageViewModel>(_ => new CustomScenariosManagerPageViewModel { IsActive = true });
         services.AddKeyedSingleton<UserControl, CustomScenariosManagerPage>("CustomScenariosManagerPage",
             (provider, _) => new CustomScenariosManagerPage { DataContext = provider.GetService<CustomScenariosManagerPageViewModel>() });
-        services.AddSingleton<HotKeyManagerPageViewModel>(_ => new HotKeyManagerPageViewModel());
+        services.AddSingleton<HotKeyManagerPageViewModel>();
         services.AddKeyedSingleton<UserControl, HotKeyManagerPage>("HotKeyManagerPage",
             (provider, _) => new HotKeyManagerPage { DataContext = provider.GetService<HotKeyManagerPageViewModel>() });
         services.AddKeyedTransient<UserControl, PluginManagerPage>("PluginManagerPage",
@@ -238,13 +247,12 @@ internal static class DesktopServiceCollectionExtensions
         services.AddKeyedSingleton<UserControl, PluginSettingSelectPage>("PluginSettingSelectPage",
             (provider, _) => new PluginSettingSelectPage { DataContext = provider.GetService<PluginSettingViewModel>() });
         services.AddKeyedTransient<UserControl, MarketPage>("MarketPage",
-            (provider, _) => new MarketPage { DataContext = provider.GetService<MarketPageViewModel>() });
+            (provider, _) => new MarketPage { DataContext = ActivatorUtilities.CreateInstance<MarketPageViewModel>(provider) });
         services.AddTransient<OnnxModelManagerPageViewModel>();
         services.AddKeyedTransient<UserControl, OnnxModelManagerPage>("OnnxModelManagerPage",
             (provider, _) => new OnnxModelManagerPage { DataContext = provider.GetService<OnnxModelManagerPageViewModel>() });
-        services.AddTransient<IndexStatusPageViewModel>();
         services.AddKeyedTransient<UserControl, IndexStatusPage>("IndexStatusPage",
-            (provider, _) => new IndexStatusPage { DataContext = provider.GetRequiredService<IndexStatusPageViewModel>() });
+            (provider, _) => new IndexStatusPage { DataContext = ActivatorUtilities.CreateInstance<IndexStatusPageViewModel>(provider) });
         services.AddTransient<DownloadCenterPageViewModel>();
         services.AddKeyedTransient<UserControl, DownloadCenterPage>("DownloadCenterPage",
             (provider, _) => new DownloadCenterPage { DataContext = provider.GetRequiredService<DownloadCenterPageViewModel>() });
@@ -256,6 +264,8 @@ internal static class DesktopServiceCollectionExtensions
     public static IServiceCollection AddDesktopPlatformServices(this IServiceCollection services)
     {
 #if WINDOWS
+        services.AddTransient<IHotKeyEditor, HotKeyEditorService>();
+        services.AddTransient<IScreenCaptureWindow, ScreenCaptureWindow>();
         services.AddSingleton<IQuickMenuService, QuickMenuService>();
         services.AddSingleton<ExplorerFileSelection>();
         services.AddSingleton<SimpleGlobalHook>();
@@ -265,13 +275,13 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<IScreenCapture, ScreenCaptureByWgc>();
         services.AddSingleton<IScreenRecordingService, ScreenRecordingService>();
 
-        services.AddTransient<IEverythingAvailabilityService, EverythingAvailabilityService>();
+        services.AddSingleton<IApplicationIndexer, AppIndexer>();
+        if (RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.X86)
+            services.AddSingleton<IEverythingService, EverythingService>();
         services.AddTransient<IAppToolService, AppToolService>();
-        services.AddSingleton<ISearchItemTool, SearchItemTool>();
         services.AddSingleton<IDesktopPlatformInfo, WindowsDesktopPlatformInfo>();
         services.AddSingleton<IDesktopShell, ShellUtils>();
         services.AddTransient<IClipboardService, ClipboardWindow>();
-        services.AddTransient<SharedApplication.IChatClipboardService, DesktopChatClipboardService>();
         services.AddSingleton<IWindowTool, WindowToolServiceWindow>();
         services.AddSingleton<WindowProcessId>(WindowToolServiceWindow.GetWindowProcessId);
         services.AddTransient<IDesktopControl, WindowsDesktopControl>();
@@ -290,11 +300,7 @@ internal static class DesktopServiceCollectionExtensions
             Dispatcher.UIThread.Invoke(() => new LanFileShareWindow()));
 #endif
 #if LINUX
-        services.AddTransient<IAppToolService, AppToolLinuxService>();
-        services.AddSingleton<ISearchItemTool, SearchItemTool>();
-        services.AddSingleton<IDesktopPlatformInfo, LinuxDesktopPlatformInfo>();
-        services.AddSingleton<IDesktopShell, LinuxDesktopShell>();
-        services.AddTransient<IFileLockService, LinuxFileLockService>();
+        services.AddLinuxDesktopServices();
 #endif
         return services;
     }

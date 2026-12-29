@@ -28,7 +28,7 @@ public static class ScenarioDependencies
     private const string AnyVersion = "[0.0.0-0,)";
 
     private static string? ActionId(ScenarioMethodNode node) =>
-        !string.IsNullOrEmpty(node.ScenarioMethod.ValueName) ? node.ScenarioMethod.ValueName :
+        node.ScenarioMethod?.ValueName is { Length: > 0 } name ? name :
         node.Input.Count > 1 && !node.Input[1].IsConnected ? node.Input[1].InputObject.Value as string : null;
 
     internal static (string Name, string Range) LegacyMediaRequirement =>
@@ -57,7 +57,8 @@ public static class ScenarioDependencies
         return new VersionRange(common, filter).ToNormalizedString();
     }
 
-    public static Dictionary<string, string> Collect(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null)
+    public static Dictionary<string, string> Collect(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null,
+        IEnumerable<string>? triggers = null)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var manager = ServiceManager.Services?.GetService<IPluginManger>();
@@ -76,7 +77,7 @@ public static class ScenarioDependencies
             foreach (var argument in type.GenericTypeArguments) AddType(argument);
         }
 
-        foreach (var trigger in graph.AutoTriggers)
+        foreach (var trigger in triggers ?? graph.AutoTriggers)
             if (CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) && !embedded) Add(info.PluginInfo);
         foreach (var value in (inputs ?? graph.InputValue.Values).Concat(graph.Values.Values).Concat(graph.TempValue.Values))
         {
@@ -108,15 +109,16 @@ public static class ScenarioDependencies
                 }
             }
             if (method?.Type == ScenarioMethodType.Action && ActionId(node) is { } id &&
-                registry?.Find(id) is { } action) AddType(action.GetType());
+                registry?.Find(id) is { } action) AddType(ActionRegistry.ImplementationType(action));
             foreach (var port in node.Input.Concat(node.Output)) AddType(port.InputObject?.SerializeType);
         }
         return result;
     }
 
-    public static Dictionary<string, string> Resolve(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null)
+    public static Dictionary<string, string> Resolve(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null,
+        IEnumerable<string>? triggers = null)
     {
-        var result = Collect(graph, inputs);
+        var result = Collect(graph, inputs, triggers);
         foreach (var (name, range) in graph.Dependencies)
         {
             if (name != Host && graph.AutoDependencyNames.Contains(name)) continue;
@@ -226,20 +228,20 @@ public static class ScenarioDependencies
     {
         if (provider == Host)
         {
-            var methods = DeviceScenarioNodes.CreateMethods(ServiceManager.Services)
-                .Concat(DeviceScenarioNodes.CreateMethods(ServiceManager.Services, typeof(HostScenarioNodes))).ToArray();
+            var methods = DeviceScenarioNodes.CreateMethods(null)
+                .Concat(DeviceScenarioNodes.CreateMethods(null, typeof(HostScenarioNodes))).ToArray();
             return ids.Where(id => methods.Count(method => ScenarioMethod.MatchesId(method.Attribute, id)) != 1).ToArray();
         }
         return PluginManager.GetEnablePlugins().TryGetValue(provider, out var plugin)
             ? ids.Where(id => plugin.GetMethod("", id) is null).ToArray() : ids.ToArray();
     }
 
-    public static ScenarioCompatibility Check(CustomScenario graph)
+    public static ScenarioCompatibility Check(CustomScenario graph, IEnumerable<string>? triggers = null)
     {
         // An offline document must be rebound by ReadGraph, even after all providers are installed.
         if (graph.IsOffline)
             return new(graph.Dependencies, [new("OFFLINE_DRAFT", graph.Name, Lang.Get("lang.kitopia.scenarios.offline_help"))]);
-        var requirements = Resolve(graph);
+        var requirements = Resolve(graph, triggers: triggers);
         var issues = CheckVersions(requirements, null, CurrentFormat);
         var registry = ServiceManager.Services?.GetService<IActionRegistry>();
         var integration = ServiceManager.Services?.GetService<ICustomScenarioPluginIntegration>();

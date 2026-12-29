@@ -87,12 +87,7 @@ public sealed partial class ScenarioUploadService(INotificationService notificat
         { Error = exception.Message; NeedsAuthorization = true; }
         catch (Exception exception) { Error = exception.Message; }
         OnPropertyChanged(nameof(HasTags));
-        await OverlayDialog.ShowCustomModal<ScenarioUploadContent, ScenarioUploadService, object>(this, null,
-            new OverlayDialogOptions
-            {
-                TopLevelHashCode = owner?.GetHashCode(), CanLightDismiss = false,
-                CanDragMove = false, IsCloseButtonVisible = false, HorizontalAnchor = HorizontalPosition.Center
-            });
+        await ShowDialogAsync(owner);
     }
 
     public async Task ShowInformationAsync(ScenarioMarketItem item, Window? owner)
@@ -120,13 +115,16 @@ public sealed partial class ScenarioUploadService(INotificationService notificat
         OnPropertyChanged(nameof(HasTags));
         Error = "";
         NeedsAuthorization = false;
-        await OverlayDialog.ShowCustomModal<ScenarioUploadContent, ScenarioUploadService, object>(this, null,
+        await ShowDialogAsync(owner);
+    }
+
+    private Task ShowDialogAsync(Window? owner) =>
+        OverlayDialog.ShowCustomAsync<ScenarioUploadContent, ScenarioUploadService, object>(this, null,
             new OverlayDialogOptions
             {
                 TopLevelHashCode = owner?.GetHashCode(), CanLightDismiss = false,
                 CanDragMove = false, IsCloseButtonVisible = false, HorizontalAnchor = HorizontalPosition.Center
             });
-    }
 
     [RelayCommand]
     public void Close()

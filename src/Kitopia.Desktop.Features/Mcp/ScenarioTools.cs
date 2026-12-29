@@ -132,7 +132,7 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
     private void EnsureCurrent(Scenario saved, string version)
     {
         if (!ReferenceEquals(saved, Saved(saved.Uuid)) || saved.IsRunning || saved.IsRemoteDebugging || Editor.IsEditing(saved) ||
-            version != ScenarioDraft.Version(saved))
+            version != ScenarioDraft.Version(saved) || !CustomScenarioManger.HasCurrentDefinition(saved))
             throw new McpException("REVISION_CONFLICT: close the editor, stop the run and reload the scenario");
     }
 
@@ -256,8 +256,10 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
             throw new McpException("PLAN_NOT_FOUND: repeat dryRun");
         if (!dryRun && draftId == null && _drafts.Count >= 16) throw new McpException("DRAFT_LIMIT: discard an unused draft");
         var original = scenarioId == null ? null : Saved(scenarioId);
-        if (original != null && (original.IsRunning || Editor.IsEditing(original) || original.Nodes.Count < 2))
+        if (original != null && (original.IsRunning || original.IsRemoteDebugging || Editor.IsEditing(original) || original.Nodes.Count < 2))
             throw new McpException("SCENARIO_BUSY_OR_INVALID");
+        if (original != null && !CustomScenarioManger.HasCurrentDefinition(original))
+            throw new McpException("REVISION_CONFLICT: reload the scenario from disk");
         var draft = draftId == null ? new ScenarioDraft(original) : Draft(draftId, expectedRevision);
         try
         {

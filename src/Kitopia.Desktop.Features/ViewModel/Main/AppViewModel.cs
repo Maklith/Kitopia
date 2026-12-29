@@ -1,27 +1,22 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Desktop.Features.Services.Interfaces;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 
 namespace Kitopia.Desktop.Features.ViewModel.Main;
 
 /// <summary>
 /// 应用程序视图模型 / Application view model for global app operations
 /// </summary>
-public partial class AppViewModel : ObservableObject
+public partial class AppViewModel(IDesktopLifetime lifetime, INavigationService navigation, INotificationInbox inbox)
+    : ObservableObject
 {
     [RelayCommand]
-    public async Task Exit()
-    {
-        await ServiceManager.Services.GetService<IApplicationService>()!.StopAsync();
-    }
+    public Task Exit() => lifetime.ExitAsync();
 
     [RelayCommand]
     public void OpenMainWindow()
     {
-        var inbox = ServiceManager.Services.GetService<INotificationInbox>();
-        if (inbox?.HasUnread == true)
+        if (inbox.HasUnread)
         {
             var popupShown = inbox.ToggleInboxWindow();
             if (popupShown)
@@ -29,10 +24,10 @@ public partial class AppViewModel : ObservableObject
                 return;
             }
 
-            ServiceManager.Services.GetService<INavigationService>()?.Navigate("device/chat");
+            navigation.Navigate("device/chat");
             inbox.ClearUnread();
         }
 
-        ServiceManager.Services.GetService<INavigationService>()?.Open("window/main");
+        navigation.Open("window/main");
     }
 }

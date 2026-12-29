@@ -28,7 +28,26 @@ public partial class CustomScenario
         }
     }
 
-    internal void PersistLocalState()
+    internal bool TrySaveHotKey(HotKeyModel model, HotKeyModel candidate)
+    {
+        lock (_runGate)
+        {
+            if (_disposed || _savedTriggers is null || LocalStatePath is null) return false;
+            try
+            {
+                PersistLocalState(candidate);
+                model.ApplySettings(candidate);
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Logger.Warning(error, "无法保存情景快捷键: {Scenario}", Name);
+                return false;
+            }
+        }
+    }
+
+    internal void PersistLocalState(HotKeyModel? candidate = null)
     {
         if (LocalStatePath is not { } path || LastRun == default && RunHotKey is null && StopHotKey is null) return;
         var directory = Path.GetDirectoryName(path)!;
@@ -36,7 +55,9 @@ public partial class CustomScenario
         var temporary = Path.Combine(directory, Path.GetRandomFileName());
         try
         {
-            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(new LocalState(LastRun, RunHotKey, StopHotKey)));
+            var run = candidate is not null && RunHotKey?.UUID == candidate.UUID ? candidate : RunHotKey;
+            var stop = candidate is not null && StopHotKey?.UUID == candidate.UUID ? candidate : StopHotKey;
+            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(new LocalState(LastRun, run, stop)));
             File.Move(temporary, path, overwrite: true);
         }
         finally { File.Delete(temporary); }

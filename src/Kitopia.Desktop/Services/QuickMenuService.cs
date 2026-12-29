@@ -62,7 +62,7 @@ public sealed class QuickMenuService(IConfigService configService, IWindowTool w
                                   (registered.Definition.Surfaces & ActionSurface.QuickMenu) != 0 &&
                                   RequiresSelectedFiles(registered)))
         {
-            selectedFiles = (explorerFileSelection ?? ServiceManager.Services.GetRequiredService<ExplorerFileSelection>())
+            selectedFiles = (explorerFileSelection ?? ServiceManager.RequiredServices.GetRequiredService<ExplorerFileSelection>())
                 .GetSelection(source).Paths;
         }
 

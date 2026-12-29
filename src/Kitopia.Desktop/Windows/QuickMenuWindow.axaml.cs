@@ -11,7 +11,7 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class QuickMenuWindow : Window
+internal partial class QuickMenuWindow : Window
 {
     private readonly Func<QuickMenuAction, bool, Task> _run;
     private readonly Action<string?> _edit;

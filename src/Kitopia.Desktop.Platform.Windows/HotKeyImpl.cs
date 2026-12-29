@@ -29,7 +29,9 @@ public class HotKeyImpl : IHotKetImpl
 
     public class HotkeyInfo
     {
-        public HotKeyModel HotKeyModel;
+        public required HotKeyModel HotKeyModel;
+        // Legacy callers may edit the registered instance before calling Modify.
+        internal HotKeyModel AppliedSettings = null!;
         // 正数为 Win32 热键 ID，0 为共享钩子处理的快捷键，-1 为停用或延迟注册。
         public int Id;
         public bool IsDeferred;
@@ -70,7 +72,7 @@ public class HotKeyImpl : IHotKetImpl
 
         // SharpHook 在同一进程中只能运行一个监听器。
         if (_inputHook is not null) return;
-        _inputHook = ServiceManager.Services.GetRequiredService<SimpleGlobalHook>();
+        _inputHook = ServiceManager.RequiredServices.GetRequiredService<SimpleGlobalHook>();
         _inputHook.MousePressed += OnMousePressed;
         _inputHook.MouseReleased += OnMouseReleased;
         _inputHook.KeyPressed += OnKeyPressed;
@@ -263,7 +265,8 @@ public class HotKeyImpl : IHotKetImpl
         if (msg == (uint)User32.WindowMessage.WM_HOTKEY)
         {
             var int32 = wparam.ToInt32();
-            var hotkey = HotKeys.FirstOrDefault(entry => entry.Value.Id == int32 && entry.Value.HotKeyModel.IsEnabled).Value;
+            var hotkey = HotKeys.FirstOrDefault(entry => entry.Value.Id == int32 && entry.Value.Status.IsActive &&
+                entry.Value.HotKeyModel.IsEnabled).Value;
             if (hotkey is not null && CanExecuteInWindow(hotkey.HotKeyModel, User32.GetForegroundWindow()))
                 InvokeHotkey(hotkey);
         }
@@ -281,6 +284,12 @@ public class HotKeyImpl : IHotKetImpl
     }
 
     
+    private static void NotifyChanged(string uuid, HotKeyChangeKind kind)
+    {
+        try { WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, kind)); }
+        catch (Exception error) { Logger.Error(error, "快捷键 {Uuid} 变更通知 {Kind} 失败", uuid, kind); }
+    }
+
     public bool Register(HotKeyModel model, Action<HotKeyModel> callback, bool initHotKey = true)
     {
         if (!Dispatcher.UIThread.CheckAccess())
@@ -292,9 +301,11 @@ public class HotKeyImpl : IHotKetImpl
         {
             var wasDeferred = existing.IsDeferred;
             existing.IsDeferred = false;
-            if (!Modify(model))
+            var result = ModifyWithResult(model);
+            if (result != HotKeyEditResult.Success)
             {
-                existing.IsDeferred = wasDeferred && ConfigManger.IsFirstRunSetupPending && existing.Id < 0;
+                existing.IsDeferred = wasDeferred && existing.Id < 0 &&
+                                      (ConfigManger.IsFirstRunSetupPending || result == HotKeyEditResult.SaveFailed);
                 return false;
             }
             existing.CallBack = callback;
@@ -306,11 +317,12 @@ public class HotKeyImpl : IHotKetImpl
         HotKeys[model.UUID] = new HotkeyInfo
         {
             HotKeyModel = model,
+            AppliedSettings = new HotKeyModel(model),
             Id = id,
             Status = status,
             CallBack = callback
         };
-        WeakReferenceMessenger.Default.Send(new HotKeyChanged(model.UUID, HotKeyChangeKind.Added));
+        NotifyChanged(model.UUID, HotKeyChangeKind.Added);
         return registered;
     }
 
@@ -330,12 +342,13 @@ public class HotKeyImpl : IHotKetImpl
         HotKeys[model.UUID] = new HotkeyInfo
         {
             HotKeyModel = model,
+            AppliedSettings = new HotKeyModel(model),
             Id = -1,
             IsDeferred = true,
             Status = GetInactiveStatus(model, deferred: true),
             CallBack = callback
         };
-        WeakReferenceMessenger.Default.Send(new HotKeyChanged(model.UUID, HotKeyChangeKind.Added));
+        NotifyChanged(model.UUID, HotKeyChangeKind.Added);
         return true;
     }
 
@@ -387,12 +400,14 @@ public class HotKeyImpl : IHotKetImpl
             return false;
         if (hotkey.IsDeferred || ConfigManger.IsFirstRunSetupPending)
             return false;
+        // A native rollback may have failed. Do not drop that ID or reactivate it on retry.
+        if (hotkey.Id > 0 && !hotkey.Status.IsActive && !StopRegistration(hotkey)) return false;
         if (!hotkey.HotKeyModel.IsEnabled)
         {
             if (hotkey.Status.State != HotKeyRegistrationState.Disabled)
             {
                 hotkey.Status = new HotKeyStatus(HotKeyRegistrationState.Disabled);
-                WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.StatusChanged));
+                NotifyChanged(uuid, HotKeyChangeKind.StatusChanged);
             }
             return false;
         }
@@ -404,7 +419,7 @@ public class HotKeyImpl : IHotKetImpl
         hotkey.Id = registered ? id : -1;
         hotkey.Status = status;
         if (previous != status)
-            WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.StatusChanged));
+            NotifyChanged(uuid, HotKeyChangeKind.StatusChanged);
         return registered;
     }
 
@@ -421,20 +436,20 @@ public class HotKeyImpl : IHotKetImpl
             if (!hotkey.HotKeyModel.IsEnabled)
             {
                 hotkey.Status = new HotKeyStatus(HotKeyRegistrationState.Disabled);
-                WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.StatusChanged));
+                NotifyChanged(uuid, HotKeyChangeKind.StatusChanged);
                 continue;
             }
             if (TryRegister(hotkey.HotKeyModel, out var id, out var status))
             {
                 hotkey.Id = id;
                 hotkey.Status = status;
-                WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.StatusChanged));
+                NotifyChanged(uuid, HotKeyChangeKind.StatusChanged);
                 continue;
             }
 
             hotkey.Id = -1;
             hotkey.Status = status;
-            WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.StatusChanged));
+            NotifyChanged(uuid, HotKeyChangeKind.StatusChanged);
             if (status.NeedsAttention)
                 conflicts.Add(hotkey.HotKeyModel);
         }
@@ -579,17 +594,15 @@ public class HotKeyImpl : IHotKetImpl
 
     public bool UnRegister(HotKeyModel model) => UnRegister(model.UUID);
 
-    public bool UnRegister(string uuid)
+    public bool UnRegister(string uuid) => UnRegisterWithResult(uuid) == HotKeyEditResult.Success;
+
+    public HotKeyEditResult UnRegisterWithResult(string uuid)
     {
         if (!Dispatcher.UIThread.CheckAccess())
-            return Dispatcher.UIThread.Invoke(() => UnRegister(uuid));
-        if (!HotKeys.TryGetValue(uuid, out var hotkey) || !StopRegistration(hotkey)) return false;
-        hotkey.IsDeferred = hotkey.IsDeferred || ConfigManger.IsFirstRunSetupPending;
-        hotkey.Status = new HotKeyStatus(HotKeyRegistrationState.Disabled);
-        hotkey.HotKeyModel.IsEnabled = false;
-        ConfigManger.SaveHotKey(hotkey.HotKeyModel);
-        WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.Updated));
-        return true;
+            return Dispatcher.UIThread.Invoke(() => UnRegisterWithResult(uuid));
+        return HotKeys.TryGetValue(uuid, out var hotkey)
+            ? ModifyWithResult(new HotKeyModel(hotkey.HotKeyModel) { IsEnabled = false })
+            : HotKeyEditResult.RegistrationFailed;
     }
 
     public bool Remove(string uuid)
@@ -600,7 +613,7 @@ public class HotKeyImpl : IHotKetImpl
             !StopRegistration(hotkey)) return false;
         // Removing a registration (e.g. unloading a plugin) must retain its configured enabled intent.
         HotKeys.TryRemove(uuid, out _);
-        WeakReferenceMessenger.Default.Send(new HotKeyChanged(uuid, HotKeyChangeKind.Removed));
+        NotifyChanged(uuid, HotKeyChangeKind.Removed);
         return true;
     }
 
@@ -611,51 +624,70 @@ public class HotKeyImpl : IHotKetImpl
         if (!Dispatcher.UIThread.CheckAccess())
             return Dispatcher.UIThread.Invoke(() => RequestUserModify(uuid, initialValidationMessage, enableOnSave));
         if (!HotKeys.ContainsKey(uuid)) return false;
-        ServiceManager.Services.GetService<IHotKeyEditor>()?.EditByUuid(uuid, null, initialValidationMessage, enableOnSave);
+        ServiceManager.Services?.GetService<IHotKeyEditor>()?.EditByUuid(uuid, null, initialValidationMessage, enableOnSave);
         return true;
     }
 
-    public bool Modify(HotKeyModel candidate)
+    public bool Modify(HotKeyModel candidate) => ModifyWithResult(candidate) == HotKeyEditResult.Success;
+
+    public HotKeyEditResult ModifyWithResult(HotKeyModel candidate)
     {
         if (!Dispatcher.UIThread.CheckAccess())
-            return Dispatcher.UIThread.Invoke(() => Modify(candidate));
-        if (!HotKeys.TryGetValue(candidate.UUID, out var hotkey)) return false;
-        if (hotkey.IsDeferred || ConfigManger.IsFirstRunSetupPending)
-        {
-            if (candidate.IsEnabled && !CheckAvailability(candidate)) return false;
-            if (hotkey.Id > 0 && !StopRegistration(hotkey)) return false;
-            hotkey.IsDeferred = true;
-            hotkey.Id = -1;
-            hotkey.HotKeyModel.ApplySettings(candidate);
-            hotkey.Status = GetInactiveStatus(hotkey.HotKeyModel, deferred: true);
-            ConfigManger.SaveHotKey(hotkey.HotKeyModel);
-            WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.Updated));
-            return true;
-        }
+            return Dispatcher.UIThread.Invoke(() => ModifyWithResult(candidate));
+        if (!HotKeys.TryGetValue(candidate.UUID, out var hotkey)) return HotKeyEditResult.RegistrationFailed;
+
+        var model = hotkey.HotKeyModel;
+        var previousId = hotkey.Id;
         var previousStatus = hotkey.Status;
-        if (!StopRegistration(hotkey)) return false;
-        if (!TryRegister(candidate, out var id, out var status))
+        var wasDeferred = hotkey.IsDeferred;
+        var defer = wasDeferred || ConfigManger.IsFirstRunSetupPending;
+        if ((defer && candidate.IsEnabled && !CheckAvailability(candidate)) || !StopRegistration(hotkey))
         {
-            if (TryRegister(hotkey.HotKeyModel, out hotkey.Id, out var restoreStatus))
-            {
-                hotkey.Status = restoreStatus;
-            }
-            else
-            {
-                hotkey.Id = -1;
-                hotkey.Status = restoreStatus;
-            }
-            if (previousStatus != restoreStatus)
-                WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.StatusChanged));
-            return false;
+            if (ReferenceEquals(candidate, model)) model.ApplySettings(hotkey.AppliedSettings);
+            return HotKeyEditResult.RegistrationFailed;
         }
 
-        hotkey.Id = id;
-        hotkey.Status = status;
-        hotkey.HotKeyModel.ApplySettings(candidate);
-        ConfigManger.SaveHotKey(hotkey.HotKeyModel);
-        WeakReferenceMessenger.Default.Send(new HotKeyChanged(candidate.UUID, HotKeyChangeKind.Updated));
-        return true;
+        var id = -1;
+        var status = GetInactiveStatus(candidate, defer);
+        var registered = defer || TryRegister(candidate, out id, out status);
+        if (registered)
+        {
+            hotkey.Id = id;
+            hotkey.IsDeferred = defer;
+            hotkey.Status = status;
+            if (ConfigManger.TrySaveHotKey(model, candidate))
+            {
+                hotkey.AppliedSettings = new HotKeyModel(model);
+                NotifyChanged(candidate.UUID, HotKeyChangeKind.Updated);
+                return HotKeyEditResult.Success;
+            }
+
+            if (!StopRegistration(hotkey))
+            {
+                // Keep the native ID for cleanup, but suppress dispatch of the rejected chord.
+                Logger.Error("无法撤销未保存的快捷键注册 {Uuid}，ID：{Id}", candidate.UUID, id);
+                if (ReferenceEquals(candidate, model)) model.ApplySettings(hotkey.AppliedSettings);
+                hotkey.Status = new HotKeyStatus(HotKeyRegistrationState.Failed, HotKeyFailureReason.PlatformUnavailable);
+                NotifyChanged(candidate.UUID, HotKeyChangeKind.StatusChanged);
+                return HotKeyEditResult.SaveFailed;
+            }
+        }
+
+        if (ReferenceEquals(candidate, model)) model.ApplySettings(hotkey.AppliedSettings);
+        hotkey.IsDeferred = wasDeferred;
+        if (registered && previousId <= 0)
+        {
+            // A rejected write must not activate a deferred, disabled or previously failed shortcut.
+            hotkey.Id = previousId;
+            hotkey.Status = previousStatus;
+        }
+        else
+        {
+            TryRegister(model, out hotkey.Id, out hotkey.Status);
+            if (previousStatus != hotkey.Status)
+                NotifyChanged(candidate.UUID, HotKeyChangeKind.StatusChanged);
+        }
+        return registered ? HotKeyEditResult.SaveFailed : HotKeyEditResult.RegistrationFailed;
     }
 
     public HotKeyModel? GetByUuid(string uuid)
@@ -668,7 +700,7 @@ public class HotKeyImpl : IHotKetImpl
     public bool IsActive(string uuid)
     {
         if (HotKeys.TryGetValue(uuid, out var hotkeyInfo))
-            return !hotkeyInfo.IsDeferred && hotkeyInfo.Id >= 0 && hotkeyInfo.HotKeyModel.IsEnabled;
+            return !hotkeyInfo.IsDeferred && hotkeyInfo.Id >= 0 && hotkeyInfo.Status.IsActive && hotkeyInfo.HotKeyModel.IsEnabled;
 
         return false;
     }

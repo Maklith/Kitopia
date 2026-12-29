@@ -78,10 +78,10 @@ public partial class MouseQuickWindowViewModel : ObservableObject, IDisposable
     private bool CanGoNext() => _index + 1 < _files.Count;
 
     [RelayCommand(CanExecute = nameof(HasFile))]
-    private void OpenFile() => ServiceManager.Services.GetRequiredService<IDesktopShell>().Open(SelectedPath);
+    private void OpenFile() => ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>().Open(SelectedPath);
 
     [RelayCommand(CanExecute = nameof(HasFile))]
-    private void RevealFile() => ServiceManager.Services.GetRequiredService<IDesktopShell>().OpenFolderAndSelect(SelectedPath);
+    private void RevealFile() => ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>().OpenFolderAndSelect(SelectedPath);
 
     private bool HasFile() => _files.Count > 0;
 

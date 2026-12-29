@@ -6,24 +6,26 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Indexing;
-using Microsoft.Extensions.DependencyInjection;
+using PluginCore.Notifications;
 using PluginCore;
 using Serilog;
 
 namespace Kitopia.Desktop.Features.Search.Services;
 
-public class SearchItemTool : ISearchItemTool
+public class SearchItemTool(IDesktopShell shell, IIndexService index, IIndexMaintenanceService maintenance,
+    IActionRegistry actions, IClipboardService clipboard, INotificationService notifications,
+    ILabelWindowService? labels = null) : ISearchItemTool
 {
     private static ILogger Logger = LogManager.Logger.ForContext<SearchItemTool>();
     
-    private IDesktopShell DesktopShell => ServiceManager.Services.GetRequiredService<IDesktopShell>();
+    private readonly IDesktopShell DesktopShell = shell;
 
     public void OpenFile(SearchViewItem? searchViewItem, params object[] inputValues)
     {
         if (searchViewItem is null) return;
         if (searchViewItem.ActionId is { Length: > 0 } actionId)
         {
-            ServiceManager.Services.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
+            actions.ExecuteAsync(actionId,
                 new ActionContext(ActionOrigin.Search, searchViewItem.ActionValues,
                     searchViewItem.ItemDisplayName)).AsTask().GetAwaiter().GetResult();
             return;
@@ -48,8 +50,7 @@ public class SearchItemTool : ISearchItemTool
                             ?.Run(inputValues: inputValues);
                         break;
                     case FileType.便签:
-                        ((ILabelWindowService)ServiceManager.Services.GetService(typeof(ILabelWindowService))!) 
-                            .Show(searchViewItem.OnlyKey);
+                        labels?.Show(searchViewItem.OnlyKey);
                         break;
                     case FileType.自定义:
                     case FileType.窗口:
@@ -70,12 +71,12 @@ public class SearchItemTool : ISearchItemTool
                         var thread = new Thread(() =>
                         {
                             var remove = searchViewItem.ItemDisplayName.Remove(0, 1);
-                            ServiceManager.Services.GetService<IClipboardService>()!.SetText(remove);
-                            _ = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>()!.NotifyAsync("Kitopia",
+                            if (!clipboard.SetText(remove)) return;
+                            _ = notifications.NotifyAsync("Kitopia",
                                 Lang.Format("lang.kitopia.messages.calculation_result_value_copied_to_clipboard", remove),
                                 PluginCore.Notifications.NotificationSeverity.Success);
                         });
-                        thread.SetApartmentState(ApartmentState.STA);
+                        if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
                         thread.Start();
                         break;
                     }
@@ -120,19 +121,10 @@ public class SearchItemTool : ISearchItemTool
         {
             try
             {
-                var maintenance = ServiceManager.Services.GetService<IIndexMaintenanceService>();
-                if (maintenance is not null)
-                {
-                    await maintenance.StopBackgroundIndexingAsync();
-                }
-
-                var index = ServiceManager.Services.GetRequiredService<IIndexService>();
+                await maintenance.StopBackgroundIndexingAsync();
                 await index.RemoveIgnoredEntriesAsync();
-                if (maintenance is not null)
-                {
-                    await maintenance.RefreshManagedFilesAsync();
-                    await maintenance.RefreshEverythingFilesAsync();
-                }
+                await maintenance.RefreshManagedFilesAsync();
+                await maintenance.RefreshEverythingFilesAsync();
             }
             catch (Exception exception)
             {
@@ -167,8 +159,8 @@ public class SearchItemTool : ISearchItemTool
         }
         Task.Run(() =>
         {
-            Logger.Debug("以管理员身份打开指定内容" + item?.OnlyKey);
-            if (item is { FileType: FileType.UWP应用 })
+            Logger.Debug("以管理员身份打开指定内容 {Path}", item.OnlyKey);
+            if (item.FileType == FileType.UWP应用)
                 // "explorer.exe", $"shell:AppsFolder\{item.OnlyKey}!App"
                 DesktopShell.RunAsAdmin("explorer.exe", $"shell:AppsFolder\\{item.OnlyKey}!App");
             else
@@ -198,8 +190,7 @@ public class SearchItemTool : ISearchItemTool
         }
 
         ConfigManger.Save();
-        _ = ServiceManager.Services.GetService<IIndexMaintenanceService>()?
-            .RefreshManagedFilesAsync()
+        _ = maintenance.RefreshManagedFilesAsync()
             .ContinueWith(task => Logger.Warning(task.Exception, "Failed to refresh managed files after starring {Path}.", item.OnlyKey),
                 TaskContinuationOptions.OnlyOnFaulted);
     }
@@ -214,6 +205,7 @@ public class SearchItemTool : ISearchItemTool
 
     public void Pin(SearchViewItem? item)
     {
+        if (item is null) return;
         if (ConfigManger.Config.alwayShows.Contains(item.OnlyKey))
         {
             item.IsPined = false;
@@ -292,8 +284,7 @@ public class SearchItemTool : ISearchItemTool
 
     public void OpenSearchItemByOnlyKey(string onlyKey, params object[] inputValues)
     {
-        if (ServiceManager.Services.GetRequiredService<IIndexService>()
-            .TryGetValue(onlyKey, out var entry))
+        if (index.TryGetValue(onlyKey, out var entry))
             OpenFile(entry.ToSearchViewItem(), inputValues);
     }
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -618,12 +619,13 @@ public sealed class MouseHotKeyTests
         {
             ServiceManager.Services = services;
             // The headless window has no native Explorer folder; no real keyboard input is emitted.
-            new SearchWindowService().ShowExplorerSearch(new HotKeyModel
+            var search = new SearchWindowService(services);
+            search.ShowExplorerSearch(new HotKeyModel
             {
                 SelectKey = EKey.任意键, TriggerText = "A"
             });
             CollectionAssert.AreEqual(new[] { "A" }, simulator.SimulatedText.ToArray());
-            new SearchWindowService().ShowExplorerSearch(new HotKeyModel { SelectKey = EKey.K });
+            search.ShowExplorerSearch(new HotKeyModel { SelectKey = EKey.K });
             Assert.HasCount(1, simulator.SimulatedText);
         }
         finally
@@ -1160,6 +1162,179 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
+    [DataRow("future", false, false)]
+    [DataRow("broken", true, false)]
+    [DataRow("io", false, false)]
+    [DataRow("io", true, true)]
+    [DataRow("future", false, true)]
+    public Task ModifyAndDisable_MappedSaveFails_PreserveRegistrationAndSuppressUpdates(
+        string failure, bool deferred, bool firstRun) => RunAsync(service =>
+    {
+        var key = $"hotkey-{Guid.NewGuid():N}";
+        var path = KitopiaPaths.GetConfigFilePath(key);
+        var messages = new List<HotKeyChanged>();
+        try
+        {
+            if (firstRun) ConfigManger.Configs[nameof(KitopiaConfig)] = new KitopiaConfig();
+            if (failure == "future") File.WriteAllText(path, "{\"ConfigVersion\":99999,\"unknown\":true}");
+            if (failure == "broken") File.WriteAllText(path, "broken");
+            var config = (KitopiaConfig)ConfigManger.LoadConfig(key, new KitopiaConfig(), useDefaultsOnInvalidJson: true);
+            var originalJson = File.ReadAllText(path);
+            var model = config.selectionTranslationAutoHotKey;
+            var callback = new Action<HotKeyModel>(_ => { });
+            Assert.IsTrue(deferred ? service.RegisterDeferred(model, callback) : service.Register(model, callback));
+            var originalStatus = service.GetStatus(model.UUID);
+            var changes = 0;
+            var saves = 0;
+            var properties = 0;
+            config.ConfigChanged += (_, _) => changes++;
+            model.PropertyChanged += (_, _) => properties++;
+            WeakReferenceMessenger.Default.Register<HotKeyChanged>(messages, static (recipient, message) =>
+                ((List<HotKeyChanged>)recipient).Add(message));
+            WeakReferenceMessenger.Default.Register<string, string>(messages, "ConfigSave", (_, _) => saves++);
+            var candidate = new HotKeyModel(model)
+            {
+                MouseButton = 2, DragDistancePixels = 12, ProcessScope = HotKeyProcessScope.Include,
+                ProcessNames = ["notepad"]
+            };
+            using (failure == "io" ? File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+            {
+                Assert.AreEqual(HotKeyEditResult.SaveFailed, service.ModifyWithResult(candidate));
+                Assert.IsFalse(service.Modify(candidate));
+                Assert.IsFalse(service.UnRegister(model.UUID));
+                Assert.AreEqual(0, properties, "Rejected candidates must not publish bound property changes.");
+                Assert.IsFalse(service.Register(candidate, _ => Assert.Fail("Rejected callback was installed.")));
+                Assert.AreSame(callback, GetHotkey(model.UUID).CallBack);
+                model.MouseButton = 3;
+                Assert.IsFalse(service.Modify(model), "Legacy in-place edits must also roll back.");
+            }
+            Assert.AreSame(model, service.GetByUuid(model.UUID));
+            Assert.AreSame(model, config.selectionTranslationAutoHotKey);
+            Assert.IsTrue(model.IsEnabled);
+            Assert.AreEqual((ushort)1, model.MouseButton);
+            Assert.AreEqual((ushort)4, model.DragDistancePixels);
+            Assert.AreEqual(HotKeyProcessScope.All, model.ProcessScope);
+            Assert.IsEmpty(model.ProcessNames);
+            Assert.AreEqual(originalStatus, service.GetStatus(model.UUID));
+            Assert.AreEqual(deferred, GetHotkey(model.UUID).IsDeferred);
+            Assert.AreEqual(!deferred, service.IsActive(model.UUID));
+            Assert.AreEqual(0, changes);
+            Assert.AreEqual(0, saves);
+            Assert.IsEmpty(messages);
+            Assert.AreEqual(originalJson, File.ReadAllText(path));
+            Assert.IsFalse(File.Exists(path + ".bak"));
+
+            var scenario = new HotKeyModel { MainName = "Kitopia情景", Type = HotKeyType.Mouse, MouseButton = 1, IsEnabled = true };
+            Assert.IsTrue(service.Register(scenario, _ => { }));
+            messages.Clear();
+            Assert.IsTrue(service.Modify(new HotKeyModel(scenario) { MouseButton = 2 }));
+            Assert.AreEqual((ushort)2, scenario.MouseButton);
+            Assert.AreEqual(new HotKeyChanged(scenario.UUID, HotKeyChangeKind.Updated), messages.Single());
+            Assert.AreEqual(0, saves);
+        }
+        finally
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(messages);
+            ConfigManger.RemoveConfig(key);
+            File.Delete(path);
+            File.Delete(path + ".bak");
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task Modify_MappedObserverThrows_KeepsCommittedModelAndRegistration(bool deferred) => RunAsync(service =>
+    {
+        var key = $"hotkey-{Guid.NewGuid():N}";
+        var path = KitopiaPaths.GetConfigFilePath(key);
+        var messages = new List<HotKeyChanged>();
+        try
+        {
+            var config = (KitopiaConfig)ConfigManger.LoadConfig(key, new KitopiaConfig());
+            var model = config.selectionTranslationAutoHotKey;
+            Assert.IsTrue(deferred ? service.RegisterDeferred(model, _ => { }) : service.Register(model, _ => { }));
+            var changes = new List<ConfigChangedArgs>();
+            config.ConfigChanged += (_, args) =>
+            {
+                changes.Add(args);
+                throw new InvalidOperationException("config observer");
+            };
+            WeakReferenceMessenger.Default.Register<HotKeyChanged>(messages, static (recipient, message) =>
+            {
+                ((List<HotKeyChanged>)recipient).Add(message);
+                throw new InvalidOperationException("hotkey observer");
+            });
+            var candidate = new HotKeyModel(model) { MouseButton = 2 };
+            Assert.IsTrue(service.Modify(candidate));
+            Assert.AreSame(model, config.selectionTranslationAutoHotKey);
+            Assert.AreSame(model, service.GetByUuid(model.UUID));
+            Assert.AreEqual((ushort)2, model.MouseButton);
+            Assert.AreEqual(!deferred, service.IsActive(model.UUID));
+            Assert.AreEqual(deferred, GetHotkey(model.UUID).IsDeferred);
+            Assert.AreEqual(nameof(config.selectionTranslationAutoHotKey), changes.Single().Name);
+            Assert.AreSame(model, changes.Single().Value);
+            Assert.AreEqual(new HotKeyChanged(model.UUID, HotKeyChangeKind.Updated), messages.Single());
+            var persisted = JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
+            Assert.AreEqual((ushort)2, persisted.selectionTranslationAutoHotKey.MouseButton);
+            Assert.IsTrue(service.Modify(candidate), "Unchanged JSON is already persisted.");
+            Assert.IsTrue(service.UnRegister(model.UUID));
+            Assert.IsFalse(model.IsEnabled);
+            Assert.IsFalse(service.IsActive(model.UUID));
+            Assert.AreEqual(deferred, GetHotkey(model.UUID).IsDeferred);
+            persisted = JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
+            Assert.IsFalse(persisted.selectionTranslationAutoHotKey.IsEnabled);
+        }
+        finally
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(messages);
+            ConfigManger.RemoveConfig(key);
+            File.Delete(path);
+            File.Delete(path + ".bak");
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
+    public Task Editor_RejectedConfigWrite_ShowsSaveErrorAndKeepsDraftOpen() => RunAsync(service =>
+    {
+        var key = $"hotkey-{Guid.NewGuid():N}";
+        var path = KitopiaPaths.GetConfigFilePath(key);
+        var originalServices = ServiceManager.Services;
+        using var services = new ServiceCollection().AddSingleton<IHotKetImpl>(service).BuildServiceProvider();
+        try
+        {
+            ServiceManager.Services = services;
+            File.WriteAllText(path, "broken");
+            var config = (KitopiaConfig)ConfigManger.LoadConfig(key, new KitopiaConfig(), useDefaultsOnInvalidJson: true);
+            var model = config.selectionTranslationAutoHotKey;
+            Assert.IsTrue(service.Register(model, _ => { }));
+            var editor = new HotKeyEditorWindow(model);
+            try
+            {
+                editor.Show();
+                editor.FindControl<NumericUpDown>("DragDistance")!.Value = 12;
+                editor.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsTrue(editor.IsVisible);
+                Assert.AreEqual(Lang.Get("lang.kitopia.messages.failed_to_save_the_configuration_recent_changes_may_not_be_written_check_the_logs"),
+                    editor.FindControl<TextBlock>("ValidationMessage")!.Text);
+                Assert.AreEqual((ushort)4, model.DragDistancePixels);
+                Assert.IsTrue(service.IsActive(model.UUID));
+            }
+            finally { editor.Close(); }
+        }
+        finally
+        {
+            ServiceManager.Services = originalServices;
+            ConfigManger.RemoveConfig(key);
+            File.Delete(path);
+            File.Delete(path + ".bak");
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
     public Task Modify_InvalidCandidate_RestoresOriginalRegistration() => RunAsync(service =>
     {
         var model = new HotKeyModel { Type = HotKeyType.Mouse, MouseButton = 1, IsEnabled = true };
@@ -1180,7 +1355,7 @@ public sealed class MouseHotKeyTests
         var previousServices = ServiceManager.Services;
         using var provider = new ServiceCollection().AddSingleton<IHotKetImpl>(service).BuildServiceProvider();
         ServiceManager.Services = provider;
-        var viewModel = new HotKeyManagerPageViewModel();
+        var viewModel = new HotKeyManagerPageViewModel(service);
         var collection = viewModel.KeyModels;
         try
         {
@@ -1306,6 +1481,41 @@ public sealed class MouseHotKeyTests
     });
 
     [TestMethod]
+    public Task Modify_ScenarioStateLocked_RollsBackAndCanRetry() => RunAsync(service =>
+    {
+        using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
+        var model = scenario.RunHotKey = new HotKeyModel { Type = HotKeyType.Mouse, MouseButton = 1, IsEnabled = true };
+        var scenarios = Kitopia.Desktop.Features.CustomScenario.CustomScenarioManger.CustomScenarios;
+        var path = Path.Combine(KitopiaPaths.GetScenarioDataDirectory(Guid.Parse(scenario.Uuid)), "local.json");
+        scenario.CommitTriggers(DateTimeOffset.UtcNow);
+        scenarios.Add(scenario);
+        try
+        {
+            scenario.PersistLocalState();
+            var before = File.ReadAllBytes(path);
+            Assert.IsTrue(service.Register(model, _ => { }));
+            var edit = new HotKeyModel(model) { MouseButton = 2 };
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.AreEqual(HotKeyEditResult.SaveFailed, service.ModifyWithResult(edit));
+                Assert.AreEqual(HotKeyEditResult.SaveFailed, service.UnRegisterWithResult(model.UUID));
+            }
+            Assert.AreEqual((ushort)1, model.MouseButton);
+            Assert.IsTrue(service.IsActive(model.UUID));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(path));
+            Assert.AreEqual(HotKeyEditResult.Success, service.ModifyWithResult(edit));
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(path));
+            Assert.AreEqual(2, saved.RootElement.GetProperty("RunHotKey").GetProperty("MouseButton").GetInt32());
+        }
+        finally
+        {
+            scenarios.Remove(scenario);
+            scenario.DeleteLocalState();
+        }
+        return Task.CompletedTask;
+    });
+
+    [TestMethod]
     public Task Modify_UninitializedScenario_DoesNotBreakNotification() => RunAsync(service =>
     {
         using var scenario = new Kitopia.Desktop.Features.CustomScenario.CustomScenario();
@@ -1356,11 +1566,19 @@ public sealed class MouseHotKeyTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            Assert.AreEqual(nameof(IWindowTool.SetWindowTopMost), targetMethod!.Name);
-            Assert.HasCount(3, args!);
-            LastHandle = (nint)args[0]!;
-            Assert.IsTrue((bool)args[1]!);
-            Assert.IsFalse((bool)args[2]!, "Selection translation must not create interactive topmost overlays.");
+            Assert.IsNotNull(targetMethod);
+            Assert.AreEqual(nameof(IWindowTool.SetWindowTopMost), targetMethod.Name);
+            Assert.IsNotNull(args);
+            Assert.HasCount(3, args);
+            var handle = args[0];
+            var topMost = args[1];
+            var showOverlay = args[2];
+            Assert.IsNotNull(handle);
+            Assert.IsNotNull(topMost);
+            Assert.IsNotNull(showOverlay);
+            LastHandle = (nint)handle;
+            Assert.IsTrue((bool)topMost);
+            Assert.IsFalse((bool)showOverlay, "Selection translation must not create interactive topmost overlays.");
             CallCount++;
             return null;
         }
@@ -1845,7 +2063,7 @@ public sealed class MouseHotKeyTests
             .AddSingleton<IHotKetImpl>(service)
             .AddSingleton<PluginCore.Notifications.INotificationService>(toast)
             .BuildServiceProvider();
-        var runner = new DesktopStartupRunner(services, Log.Logger);
+        var runner = new DesktopStartupRunner(services, Log.Logger, new DesktopLifetime(services));
         var completedField = typeof(DesktopStartupRunner).GetField("_startupHotKeySummaryCompleted", BindingFlags.Instance | BindingFlags.NonPublic)!;
         completedField.SetValue(runner, 1);
         runner.RegisterHotKeyIssueListener();

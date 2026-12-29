@@ -53,7 +53,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
             InputTypes.IsVisible = ScopeSettings.IsVisible = false;
             Height = MinHeight = 320;
         }
-        Name.Text = recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(hotKeyModel.SignName);
+        HotKeyTitle.Text = recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(hotKeyModel.SignName);
         _type = hotKeyModel.Type;
         _selectedKey = hotKeyModel.SelectKey;
         AnyKey.IsChecked = _selectedKey == EKey.任意键;
@@ -105,7 +105,8 @@ public partial class HotKeyEditorWindow : UrsaWindow
         if (e.PropertyName != nameof(Lang.Keys)) return;
         Dispatcher.UIThread.Post(() =>
         {
-            Name.Text = _recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(_hotKeyModel.SignName);
+            if (_isClosed) return;
+            HotKeyTitle.Text = _recordOnly ? Lang.Get("lang.kitopia.keyboard_hotkey") : Converter.HotKeySignNameToStringCtr.FormatFriendlyName(_hotKeyModel.SignName);
             KeyName.Content = _type == HotKeyType.Keyboard ? Lang.Get(_selectedKey ?? EKey.未设置) : HotKeyDisplay.MouseButtonName(_selectedMouseButton);
             UpdateCaptureHint();
             ValidationMessage.Text = string.Empty;
@@ -155,7 +156,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
             ShowSaveError(Lang.Get("lang.kitopia.enter_at_least_one_process_name"));
             return;
         }
-        var hotKeys = ServiceManager.Services.GetRequiredService<IHotKetImpl>();
+        var hotKeys = ServiceManager.RequiredServices.GetRequiredService<IHotKetImpl>();
         var candidate = new HotKeyModel(_hotKeyModel)
         {
             IsEnabled = _hotKeyModel.IsEnabled || _enableOnSave,
@@ -174,7 +175,13 @@ public partial class HotKeyEditorWindow : UrsaWindow
             IgnoreTextInput = IgnoreTextInput.IsChecked == true,
             AllowInFullScreen = AllowInFullScreen.IsChecked == true
         };
-        if (!hotKeys.Modify(candidate))
+        var result = hotKeys.ModifyWithResult(candidate);
+        if (result == HotKeyEditResult.SaveFailed)
+        {
+            ShowSaveError(Lang.Get("lang.kitopia.messages.failed_to_save_the_configuration_recent_changes_may_not_be_written_check_the_logs"));
+            return;
+        }
+        if (result == HotKeyEditResult.RegistrationFailed)
         {
             var isInvalidMouse = candidate.Type == HotKeyType.Mouse &&
                                  candidate.MouseTrigger == MouseHotKeyTrigger.DragRelease &&
@@ -312,7 +319,7 @@ public partial class HotKeyEditorWindow : UrsaWindow
 
     private async void PickProcessButton_OnClick(object? sender, RoutedEventArgs e)
     {
-        var processName = await ServiceManager.Services.GetRequiredService<IProcessPicker>()
+        var processName = await ServiceManager.RequiredServices.GetRequiredService<IProcessPicker>()
             .PickProcessAsync(Lang.Get("lang.kitopia.select_process"), this);
         AddProcessTag(processName);
     }

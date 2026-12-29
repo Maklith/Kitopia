@@ -12,9 +12,9 @@ if (reference.FullName != baseline.FullName || current.Name != reference.Name ||
     throw new InvalidOperationException($"Unexpected SDK binding: {reference} / {baseline} / {current}");
 
 // Keep the old SDK beside the plugin: the actual host loader must still share its own PluginCore.
-var type = context.Assembly.GetType("KitopiaTest.PluginSdk.BaselinePlugin", throwOnError: true)!;
-var services = (IServiceProvider)type.GetMethod(nameof(IPlugin.GetServiceProvider))!.Invoke(null, null)!;
-var plugin = (IPlugin)services;
+var type = AssemblyLoadContextH.GetEntryType(context.Assembly.GetExportedTypes(), pluginPath);
+var services = AssemblyLoadContextH.CreateServiceProvider(type);
+var plugin = AssemblyLoadContextH.ResolveEntry(services, type);
 ServiceManager.Version = "fixture-product";
 plugin.OnEnabled(services, []);
 if (services.GetService(typeof(NotificationMessage)) is not NotificationMessage

@@ -6,12 +6,7 @@ public static class PluginAvaloniaResourceManager
 {
     private static Dictionary<string, IStyle> _resources = new();
 
-    public static IStyle GetStyle(string key)
-    {
-        if (_resources.ContainsKey(key)) return _resources[key];
-
-        return null;
-    }
+    public static IStyle? GetStyle(string key) => _resources.GetValueOrDefault(key);
 
     public static IStyle AddStyle(string key, IStyle style)
     {

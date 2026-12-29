@@ -51,8 +51,11 @@ public sealed class ScenarioDependencyTests
             var migrated = JsonNode.Parse(ScenarioDependencies.Serialize(graph))!.AsObject();
             Assert.AreEqual("[1.9.0,2.0.0-0)", migrated["LegacyProductVersion"]!.GetValue<string>());
             using var reopened = CustomScenarioManger.ReadGraph(migrated);
-            var method = reopened.Nodes.OfType<ScenarioMethodNode>().Single(n => n.ScenarioMethod.MethodId == "host.search-apps");
-            Assert.AreEqual(nameof(HostScenarioNodes.SearchAppsAsync), method.ScenarioMethod.Method?.Name);
+            var method = reopened.Nodes.OfType<ScenarioMethodNode>().Single(n =>
+                n.ScenarioMethod is { MethodId: "host.search-apps" });
+            Assert.IsNotNull(method.ScenarioMethod);
+            Assert.IsNotNull(method.ScenarioMethod.Method);
+            Assert.AreEqual(nameof(HostScenarioNodes.SearchAppsAsync), method.ScenarioMethod.Method.Name);
             Assert.AreEqual(20, method.Input.Single(p => p.BindingName == "limit").InputObject.Value);
             ConfigManger.Version = NuGet.Versioning.NuGetVersion.Parse("2.0.0");
             Assert.IsTrue(ScenarioDependencies.Inspect(migrated).Issues.Any(i => i.Code == "HOST_INCOMPATIBLE"));

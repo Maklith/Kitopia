@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.ViewModel.Pages.plugin;
@@ -17,6 +18,7 @@ public class ViewLocator : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
+        if (value is not (null or string)) return BindingOperations.DoNothing;
         var targetKey = value as string ?? "home";
 
         if (_currentPage is not null && string.Equals(_currentPageKey, targetKey, StringComparison.Ordinal))
@@ -37,38 +39,37 @@ public class ViewLocator : IValueConverter
         return nextPage;
     }
 
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        throw new NotImplementedException();
-    }
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 
     private static UserControl? ResolvePage(string args)
     {
+        var services = ServiceManager.RequiredServices;
         switch (args)
         {
             case "home":
-                return ServiceManager.Services.GetKeyedService<UserControl>("HomePage");
+                return services.GetKeyedService<UserControl>("HomePage");
             case "onboarding":
-                return ServiceManager.Services.GetKeyedService<UserControl>("OnboardingPage");
+                return services.GetKeyedService<UserControl>("OnboardingPage");
             case "market":
-                return ServiceManager.Services.GetKeyedService<UserControl>("MarketPage");
+                return services.GetKeyedService<UserControl>("MarketPage");
             case "plugin":
-                return ServiceManager.Services.GetKeyedService<UserControl>("PluginManagerPage");
+                return services.GetKeyedService<UserControl>("PluginManagerPage");
             case "scenario":
-                return ServiceManager.Services.GetKeyedService<UserControl>("CustomScenariosManagerPage");
+                return services.GetKeyedService<UserControl>("CustomScenariosManagerPage");
             case "hotkey":
-                return ServiceManager.Services.GetKeyedService<UserControl>("HotKeyManagerPage");
+                return services.GetKeyedService<UserControl>("HotKeyManagerPage");
             case "onnx/model-manager":
-                return ServiceManager.Services.GetKeyedService<UserControl>("OnnxModelManagerPage");
+                return services.GetKeyedService<UserControl>("OnnxModelManagerPage");
             case "downloads":
-                return ServiceManager.Services.GetKeyedService<UserControl>("DownloadCenterPage");
+                return services.GetKeyedService<UserControl>("DownloadCenterPage");
             case "index/status":
-                return ServiceManager.Services.GetKeyedService<UserControl>("IndexStatusPage");
+                return services.GetKeyedService<UserControl>("IndexStatusPage");
             case "device/chat":
-                return ServiceManager.Services.GetKeyedService<UserControl>("DeviceChatPage");
+                return services.GetKeyedService<UserControl>("DeviceChatPage");
             case "settings":
             {
-                var settingPage = ServiceManager.Services.GetService<SettingPage>();
+                var settingPage = services.GetRequiredService<SettingPage>();
                 settingPage.LoadAllConfigs();
                 return settingPage;
             }
@@ -76,14 +77,15 @@ public class ViewLocator : IValueConverter
             {
                 if (args.StartsWith("plugin/settings/select/"))
                 {
-                    var keyedService = ServiceManager.Services.GetKeyedService<UserControl>("PluginSettingSelectPage");
-                    ((PluginSettingViewModel)keyedService.DataContext).LoadByPluginInfo(args["plugin/settings/select/".Length..]);
+                    var keyedService = services.GetRequiredKeyedService<UserControl>("PluginSettingSelectPage");
+                    if (keyedService.DataContext is not PluginSettingViewModel viewModel) return null;
+                    viewModel.LoadByPluginInfo(args["plugin/settings/select/".Length..]);
                     return keyedService;
                 }
 
                 if (args.StartsWith("plugin/settings/detail/"))
                 {
-                    var settingPage = ServiceManager.Services.GetService<SettingPage>();
+                    var settingPage = services.GetRequiredService<SettingPage>();
                     if (ConfigManger.AllConfigs.TryGetValue(args["plugin/settings/detail/".Length..], out var config))
                         settingPage.ChangeConfig(config);
 
@@ -92,7 +94,7 @@ public class ViewLocator : IValueConverter
 
                 if (args.StartsWith("settings/field/", StringComparison.Ordinal))
                 {
-                    var settingPage = ServiceManager.Services.GetService<SettingPage>();
+                    var settingPage = services.GetRequiredService<SettingPage>();
                     settingPage.LoadAllConfigs(args["settings/field/".Length..]);
                     return settingPage;
                 }

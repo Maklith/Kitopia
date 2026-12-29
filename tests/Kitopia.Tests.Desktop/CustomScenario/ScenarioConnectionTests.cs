@@ -274,7 +274,9 @@ public sealed class ScenarioConnectionTests
         Assert.AreEqual(NodeStatus.Error, branch.Status);
         Assert.IsNotNull(branch.RunError);
         Assert.IsFalse(graph.HasInit);
-        editor.Connect(empty.Output[0], ((KnotNodeViewModel)graph.Nodes[^1]).Connector);
+        var knot = (KnotNodeViewModel)graph.Nodes[^1];
+        Assert.IsNotNull(knot.Connector);
+        editor.Connect(empty.Output[0], knot.Connector);
         Assert.AreEqual(NodeStatus.Error, branch.Status);
         Assert.AreEqual(default, graph.LastRun);
     }
@@ -376,7 +378,7 @@ public sealed class ScenarioConnectionTests
         var editor = new TaskEditorViewModel();
         var input = CreateConnector(typeof(NodeConnectorClass), ConnectorType.Input);
         var picker = new TaskNodeSearchViewModel(input, editor, default);
-        var split = picker.FilteredNodes.Single(n => n.Node.ScenarioMethod.Type == ScenarioMethodType.OneToTwo);
+        var split = picker.FilteredNodes.Single(n => n.Node.ScenarioMethod is { Type: ScenarioMethodType.OneToTwo });
         Assert.AreEqual(split.Ports[0].Title, split.Ports[1].Title);
         StringAssert.StartsWith(split.PortLabel, "#1 ");
         split.NextPort();

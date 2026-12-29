@@ -1,15 +1,17 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
-using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Services;
 using Kitopia.Desktop.Startup;
@@ -24,6 +26,57 @@ internal class Program
 {
     private static readonly Lazy<ILogger> _logger = new(() => LogManager.Logger.ForContext<Program>());
     private static ILogger Logger => _logger.Value;
+
+    private const string RestartArgument = "--restart-after=";
+    private const PipeOptions RestartPipeOptions = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
+    private static readonly TimeSpan RestartConnectTimeout = TimeSpan.FromSeconds(30);
+
+    internal static string RestartArguments(string executable, Guid id)
+    {
+        // When hosted by dotnet, the entry assembly must precede the application's one private argument.
+        var argument = $"{RestartArgument}{id:N}";
+        return string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
+            ? $"\"{typeof(Program).Assembly.Location}\" {argument}"
+            : argument;
+    }
+
+    // Keep the pipe open through shutdown. Only establishing the handoff has a deadline;
+    // the replacement must not abandon an instance that is still draining writes.
+    internal static async Task<NamedPipeServerStream> StartReplacementAsync(IDesktopShell shell, TimeSpan? timeout = null)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing executable path.");
+        var id = Guid.NewGuid();
+        var pipe = new NamedPipeServerStream($"Kitopia.Restart.{id:N}", PipeDirection.Out, 1,
+            PipeTransmissionMode.Byte, RestartPipeOptions);
+        try
+        {
+            shell.LaunchExecutable(executable, RestartArguments(executable, id), AppContext.BaseDirectory);
+            using var deadline = new CancellationTokenSource(timeout ?? RestartConnectTimeout);
+            await pipe.WaitForConnectionAsync(deadline.Token);
+            // An unacknowledged connection (e.g. a late child after timeout) must not take over.
+            await pipe.WriteAsync(new byte[] { 1 }, deadline.Token);
+            return pipe;
+        }
+        catch
+        {
+            pipe.Dispose();
+            throw;
+        }
+    }
+
+    internal static async Task WaitForPreviousInstanceAsync(string argument)
+    {
+        var id = Guid.ParseExact(argument.AsSpan(RestartArgument.Length), "N");
+        using var pipe = new NamedPipeClientStream(".", $"Kitopia.Restart.{id:N}", PipeDirection.In, RestartPipeOptions);
+        var signal = new byte[1];
+        using (var deadline = new CancellationTokenSource(RestartConnectTimeout))
+        {
+            await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
+            await pipe.ReadExactlyAsync(signal, deadline.Token).ConfigureAwait(false);
+        }
+        if (signal[0] != 1 || await pipe.ReadAsync(signal).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Invalid restart handoff.");
+    }
 
     [DllImport("kernel32.dll")]
     private static extern uint SetErrorMode(uint mode);
@@ -49,13 +102,26 @@ internal class Program
             return;
         }
 
+        // A replacement must not forward its empty command to the still-running instance.
+        if (args is [var argument] && argument.StartsWith(RestartArgument, StringComparison.Ordinal))
+        {
+            try { WaitForPreviousInstanceAsync(argument).GetAwaiter().GetResult(); }
+            catch (Exception error)
+            {
+                Logger.Error(error, "Could not acquire the restart handoff");
+                Environment.ExitCode = 1;
+                return;
+            }
+            args = [];
+        }
+
         ReactiveUI.Builder.RxAppBuilder.CreateReactiveUIBuilder()
             .WithExceptionHandler(new MyCoolObservableExceptionHandler())
             .WithPlatformServices()
             .BuildApp();
 
         var services = ConfigureServices();
-        // Retained solely as a backward-compatibility bridge for PluginCore SDK callers.
+        // Compatibility bridge for the SDK and remaining legacy callers.
         ServiceManager.Services = services;
 
         try
@@ -79,21 +145,13 @@ internal class Program
         catch (Exception e)
         {
             Logger.Fatal(e, "");
-            ExitApplication(services, 1);
+            // Once the UI loop has failed, dispatcher-based cleanup can no longer be awaited.
+            Environment.ExitCode = 1;
         }
-    }
-
-    private static void ExitApplication(IServiceProvider? services, int exitCode = 0)
-    {
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime)
+        finally
         {
             LogManager.Logger.Dispose();
-            Environment.Exit(exitCode);
-            return;
         }
-
-        (services ?? ServiceManager.Services)?.GetService<IApplicationService>()!
-            .ExitAsync(exitCode).GetAwaiter().GetResult();
     }
 
     [MemberNotNull]

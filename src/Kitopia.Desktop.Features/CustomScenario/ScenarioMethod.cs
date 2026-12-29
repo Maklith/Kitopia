@@ -14,7 +14,7 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 
 public partial class ScenarioMethod
 {
-    public string _methodAbsolutelyName;
+    public string? _methodAbsolutelyName;
 
     public ScenarioMethod()
     {
@@ -37,7 +37,7 @@ public partial class ScenarioMethod
     }
 
 
-    [JsonIgnore] public IServiceProvider ServiceProvider { get; set; }
+    [JsonIgnore] public IServiceProvider? ServiceProvider { get; set; }
     public bool IsFromPlugin => PluginInfo is not null;
 
     [JsonIgnore]
@@ -47,9 +47,9 @@ public partial class ScenarioMethod
     public ScenarioMethodType Type { get; set; }
 
     //某些特殊的类型需要存储一定的数据，例如（变量读取/设置 需要对应的变量名）
-    public string ValueName { get; set; }
-    [JsonIgnore] public Type ValueDataType { get; set; }
-    [JsonIgnore] public MethodInfo Method { get; set; }
+    public string? ValueName { get; set; }
+    [JsonIgnore] public Type? ValueDataType { get; set; }
+    [JsonIgnore] public MethodInfo? Method { get; set; }
     public PluginLocalInfo? PluginInfo { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -58,7 +58,7 @@ public partial class ScenarioMethod
     internal ScenarioMethodAttribute? PreviousAttribute { get; set; }
 
     [JsonConverter(typeof(ScenarioMethodAttributeJsonCtr))]
-    public ScenarioMethodAttribute Attribute { get; set; }
+    public ScenarioMethodAttribute? Attribute { get; set; }
 
     public string MethodAbsolutelyName
     {
@@ -66,22 +66,24 @@ public partial class ScenarioMethod
         {
             if (Type == ScenarioMethodType.PluginMethod)
             {
-                if (!IsFromPlugin) return MethodId!;
+                if (PluginInfo is not { } plugin)
+                    return MethodId ?? GetMethodId(Attribute) ?? _methodAbsolutelyName ??
+                        throw new InvalidOperationException("A host scenario method requires a stable ID.");
+                if (Method is not { DeclaringType: { } owner } method)
+                    throw new InvalidOperationException(nameof(Method));
                 var sb = new StringBuilder("|");
                 var typeJsonConverter = new TypeJsonConverter();
 
-                foreach (var genericArgument in Method.GetParameters())
+                foreach (var genericArgument in method.GetParameters())
                 {
                     sb.Append(typeJsonConverter.GetTypeName(genericArgument.ParameterType,
-                        type => type.Assembly == Method.DeclaringType!.Assembly
-                            ? PluginInfo!.PluginBaseInfo
-                            : null));
+                        type => type.Assembly == owner.Assembly ? plugin.PluginBaseInfo : null));
                     sb.Append("|");
                 }
 
                 sb.Remove(sb.Length - 1, 1);
                 var methodAbsolutelyName =
-                    $"{PluginInfo}#{Method.DeclaringType!.FullName}#{Method.Name}{sb}";
+                    $"{plugin}#{owner.FullName}#{method.Name}{sb}";
                 _methodAbsolutelyName = methodAbsolutelyName;
                 return methodAbsolutelyName;
             }
@@ -93,11 +95,11 @@ public partial class ScenarioMethod
 
 
     public string MethodTitle => Method is not null
-        ? Attribute.Name
+        ? Attribute?.Name ?? throw new InvalidOperationException(nameof(Attribute))
         : Type.ToString();
 
     internal static string InputLabel(Type type) => type == typeof(ScreenCaptureResult) ? "lang.kitopia.nodes.picture" :
-        type == typeof(string) ? "lang.kitopia.nodes.text" : CustomScenarioGlobe.GetTypeNameKey(type.FullName!);
+        type == typeof(string) ? "lang.kitopia.nodes.text" : CustomScenarioGlobe.GetTypeNameKey(type.FullName ?? type.Name);
 
     public string? DescriptionKey { get; init; }
 
@@ -129,15 +131,15 @@ public partial class ScenarioMethod
             }
         };
         node.Input.Add(new ConnectorItem { Source = node, Title = "lang.kitopia.stream_input",
-            InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!) });
+            InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null) });
         node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
-            Title = "lang.kitopia.stream_output", InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!) });
+            Title = "lang.kitopia.stream_output", InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null) });
         if (ocr) node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
-            Title = "lang.kitopia.nodes.text", InputObject = new CustomScenarioValue(typeof(string), null!) });
+            Title = "lang.kitopia.nodes.text", InputObject = new CustomScenarioValue(typeof(string), null) });
 
         if (action is CustomScenario)
             node.Output.Add(new ConnectorItem { Source = node, ConnectorType = ConnectorType.Output,
-                BindingName = "result", Title = "lang.kitopia.flow.result", InputObject = new CustomScenarioValue(typeof(string), null!) });
+                BindingName = "result", Title = "lang.kitopia.flow.result", InputObject = new CustomScenarioValue(typeof(string), null) });
 
         foreach (var input in definition.Inputs)
         {
@@ -158,7 +160,7 @@ public partial class ScenarioMethod
             {
                 Source = node, Title = named ? input.Name : InputLabel(type), BindingName = input.Name,
                 IsOptional = !input.Required,
-                InputObject = new CustomScenarioValue(type, null!)
+                InputObject = new CustomScenarioValue(type, null)
                 {
                     IsSelf = type == typeof(string) || type == typeof(bool) || type == typeof(int) || type == typeof(double),
                     Value = type.IsValueType && type != typeof(ScreenCaptureResult) && type != typeof(nint)
@@ -178,8 +180,8 @@ public partial class ScenarioMethod
         return string.IsNullOrWhiteSpace(attribute?.Id) ? attribute?.Name : attribute.Id;
     }
 
-    internal static bool MatchesId(ScenarioMethodAttribute attribute, string id) =>
-        GetMethodId(attribute) == id || attribute.Aliases.Contains(id, StringComparer.Ordinal);
+    internal static bool MatchesId(ScenarioMethodAttribute? attribute, string id) =>
+        attribute != null && (GetMethodId(attribute) == id || attribute.Aliases.Contains(id, StringComparer.Ordinal));
 
     internal static bool TryGetReturnValueType(Type returnType, out Type valueType)
     {
@@ -203,6 +205,7 @@ public partial class ScenarioMethod
 
     internal ConnectorItem CreateInput(ScenarioMethodNode node, ParameterInfo parameter)
     {
+        var attribute = Attribute ?? throw new InvalidOperationException(nameof(Attribute));
         var self = parameter.IsDefined(typeof(SelfInput));
         var defaultValue = parameter.HasDefaultValue ? parameter.DefaultValue : null;
         var custom = parameter.GetCustomAttribute<CustomNodeInputType>();
@@ -220,12 +223,13 @@ public partial class ScenarioMethod
                 IsSelf = self,
                 Value = defaultValue
             },
-            Title = Attribute.GetParameterName(parameter.Name ?? Lang.Format("lang.kitopia.messages.parameter_value", parameter.Position + 1))
+            Title = attribute.GetParameterName(parameter.Name ?? Lang.Format("lang.kitopia.messages.parameter_value", parameter.Position + 1))
         };
         if (custom is not null)
         {
             connector.IsPluginInputConnector = true;
-            connector.PluginInputConnector = (INodeInputConnector)ServiceProvider.GetRequiredService(custom.Type);
+            var services = ServiceProvider ?? throw new InvalidOperationException(nameof(ServiceProvider));
+            connector.PluginInputConnector = (INodeInputConnector)services.GetRequiredService(custom.Type);
         }
         return connector;
     }
@@ -239,6 +243,7 @@ public partial class ScenarioMethod
         };
         if (Type == ScenarioMethodType.PluginMethod && Method is not null)
         {
+            if (Attribute is null) throw new InvalidOperationException(nameof(Attribute));
             if (Attribute.SupportsLocalItemInputs)
             {
                 var parameters = Method.GetParameters();
@@ -360,7 +365,7 @@ public partial class ScenarioMethod
                     pointItem.Input.Add(new ConnectorItem
                     {
                         Source = pointItem, Title = "lang.kitopia.stream_input",
-                        InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null!)
+                        InputObject = new CustomScenarioValue(typeof(NodeConnectorClass), null)
                     });
                     if (Type == ScenarioMethodType.ForEach)
                     {
@@ -368,7 +373,7 @@ public partial class ScenarioMethod
                         pointItem.Input.Add(new ConnectorItem
                         {
                             Source = pointItem, Title = "lang.kitopia.nodes.for_each.items", BindingName = "items",
-                            InputObject = new CustomScenarioValue(typeof(System.Collections.IEnumerable), null!)
+                            InputObject = new CustomScenarioValue(typeof(System.Collections.IEnumerable), null)
                         });
                         AddOutput("each", typeof(NodeConnectorClass), "lang.kitopia.nodes.for_each.each");
                         AddOutput("item", typeof(object), "lang.kitopia.nodes.for_each.item");
@@ -379,7 +384,7 @@ public partial class ScenarioMethod
                         void AddOutput(string name, Type type, string title) => pointItem.Output.Add(new ConnectorItem
                         {
                             Source = pointItem, ConnectorType = ConnectorType.Output, BindingName = name,
-                            Title = title, InputObject = new CustomScenarioValue(type, null!)
+                            Title = title, InputObject = new CustomScenarioValue(type, null)
                         });
                     }
                     else
@@ -388,7 +393,7 @@ public partial class ScenarioMethod
                         pointItem.Input.Add(new ConnectorItem
                         {
                             Source = pointItem, Title = "lang.kitopia.nodes.collect.value", BindingName = "value",
-                            InputObject = new CustomScenarioValue(typeof(string), null!)
+                            InputObject = new CustomScenarioValue(typeof(string), null)
                         });
                         pointItem.Input.Add(new ConnectorItem
                         {
@@ -499,7 +504,7 @@ public partial class ScenarioMethod
                             {
                                 SerializeType = typeof(bool)
                             },
-                            Title = CustomScenarioGlobe.GetTypeNameKey(typeof(bool).FullName)
+                            Title = InputLabel(typeof(bool))
                         }
                     };
                     pointItem.Input = StringinItems;
@@ -614,7 +619,7 @@ public partial class ScenarioMethod
                             {
                                 SerializeType = typeof(bool)
                             },
-                            Title = CustomScenarioGlobe.GetTypeNameKey(typeof(bool).FullName),
+                            Title = InputLabel(typeof(bool)),
                             ConnectorType = ConnectorType.Output
                         }
                     };
@@ -637,7 +642,7 @@ public partial class ScenarioMethod
                             {
                                 SerializeType = typeof(object)
                             },
-                            Title = CustomScenarioGlobe.GetTypeNameKey(typeof(object).FullName)
+                            Title = InputLabel(typeof(object))
                         },
                         new ConnectorItem
                         {
@@ -646,7 +651,7 @@ public partial class ScenarioMethod
                             {
                                 SerializeType = typeof(object)
                             },
-                            Title = CustomScenarioGlobe.GetTypeNameKey(typeof(object).FullName)
+                            Title = InputLabel(typeof(object))
                         }
                     };
                     pointItem.Input = StringinItems;
@@ -654,6 +659,7 @@ public partial class ScenarioMethod
                 }
                 case ScenarioMethodType.VariableSet:
                 {
+                    if (ValueDataType is null) throw new InvalidOperationException(nameof(ValueDataType));
                     pointItem.Title = $"{ValueName}";
                     ObservableCollection<ConnectorItem> inpItems = new();
                     inpItems.Add(new ConnectorItem
@@ -693,6 +699,7 @@ public partial class ScenarioMethod
                 }
                 case ScenarioMethodType.VariableGet:
                 {
+                    if (ValueDataType is null) throw new InvalidOperationException(nameof(ValueDataType));
                     pointItem.Title = $"{ValueName}";
                     ObservableCollection<ConnectorItem> inpItems = new();
                     inpItems.Add(new ConnectorItem
@@ -810,6 +817,7 @@ public partial class ScenarioMethod
                 }
                 case ScenarioMethodType.InputVariableGet:
                 {
+                    if (ValueDataType is null) throw new InvalidOperationException(nameof(ValueDataType));
                     pointItem.Title = $"{ValueName}";
                     ObservableCollection<ConnectorItem> inpItems = new();
                     inpItems.Add(new ConnectorItem

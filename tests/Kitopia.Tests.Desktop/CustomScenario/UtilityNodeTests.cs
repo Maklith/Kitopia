@@ -70,6 +70,7 @@ public sealed class UtilityNodeTests
         Assert.IsTrue(ScenarioGraph.CanConnect(save.Output[1], Node(typeof(FileNodes), nameof(FileNodes.CreateText)).Input[1]));
         Assert.IsTrue(ScenarioGraph.CanConnect(multiple.Output[1], Node(typeof(FileManagementNodes), nameof(FileManagementNodes.BatchRenameFiles)).Input[1]));
         Assert.IsFalse(ScenarioGraph.CanConnect(multiple.Output[1], read.Input[1]));
+        Assert.IsNotNull(multiple.ScenarioMethod);
         Assert.AreEqual("interaction.pick-files", multiple.ScenarioMethod.MethodId);
         Assert.AreEqual(true, multiple.Input[1].InputObject.Value);
         Assert.AreEqual(typeof(IReadOnlyList<string>), files.Output[1].InputObject.SerializeType);

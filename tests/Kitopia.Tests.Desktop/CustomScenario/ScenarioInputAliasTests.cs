@@ -31,9 +31,17 @@ public sealed class ScenarioInputAliasTests
 
     private static ScenarioMethodNode CreateNode(string methodName)
     {
-        var method = typeof(ScenarioInputAliasTests).GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
-        return new ScenarioMethod(method, null!, method.GetCustomAttribute<ScenarioMethodAttribute>()!,
-            ScenarioMethodType.PluginMethod, ServiceManager.Services).GenerateNode();
+        var method = typeof(ScenarioInputAliasTests).GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.IsNotNull(method, methodName);
+        var attribute = method.GetCustomAttribute<ScenarioMethodAttribute>();
+        Assert.IsNotNull(attribute, methodName);
+        return new ScenarioMethod(ScenarioMethodType.PluginMethod)
+        {
+            Method = method,
+            Attribute = attribute,
+            MethodId = ScenarioMethod.GetMethodId(attribute),
+            ServiceProvider = ServiceManager.Services
+        }.GenerateNode();
     }
 
     [TestMethod]
@@ -48,6 +56,7 @@ public sealed class ScenarioInputAliasTests
         {
             ServiceManager.Services = services;
             var node = CreateNode(nameof(Join));
+            Assert.IsNotNull(node.ScenarioMethod);
             node.ScenarioMethod.PreviousAttribute = new ScenarioMethodAttribute("Join", $"{alias}=Old label");
             var port = node.Input[1];
             port.BindingName = alias;

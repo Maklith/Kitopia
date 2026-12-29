@@ -15,14 +15,9 @@ public static class ControlHelper
     /// <returns>如果控件在范围内，则返回 true；否则返回 false。</returns>
     public static bool IsControlInBounds(Control control, Rect bounds)
     {
-        var visual = control as Control;
-        if (visual == null)
-            return false;
-
-        // 获取控件的边界框（相对于根容器的坐标）。
-        var controlBounds = visual.Bounds.TransformToAABB(visual.TransformToVisual((Visual)visual.GetPresentationSource().RootVisual).Value);
-
-        return bounds.Intersects(controlBounds);
+        return control.GetPresentationSource()?.RootVisual is Visual root &&
+               control.TransformToVisual(root) is { } transform &&
+               bounds.Intersects(new Rect(control.Bounds.Size).TransformToAABB(transform));
     }
 
     /// <summary>
@@ -38,16 +33,8 @@ public static class ControlHelper
 
         foreach (var visual in visuals)
         {
-            if (visual is Control control)
-            {
-                // 获取控件的边界框（相对于根容器的坐标）。
-                var controlBounds = control.Bounds.TransformToAABB(control.TransformToVisual((Visual)visual.GetPresentationSource().RootVisual).Value);
-
-                if (bounds.Intersects(controlBounds))
-                {
-                    controlsInBounds.Add(control);
-                }
-            }
+            if (visual is Control control && IsControlInBounds(control, bounds))
+                controlsInBounds.Add(control);
         }
 
         return controlsInBounds;

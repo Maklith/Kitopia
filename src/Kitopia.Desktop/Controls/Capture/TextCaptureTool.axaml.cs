@@ -1,11 +1,7 @@
-using System;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.SDKs;
 using Kitopia.Desktop.Windows;
@@ -17,12 +13,12 @@ public class TextCaptureTool : CaptureToolBase
     public bool IsRedoing;
 
     //Text属性
-    public static readonly StyledProperty<string> TextProperty =
-        AvaloniaProperty.Register<TextCaptureTool, string>(nameof(Text));
+    public static readonly StyledProperty<string?> TextProperty =
+        AvaloniaProperty.Register<TextCaptureTool, string?>(nameof(Text));
 
-    public string Text
+    public string? Text
     {
-        get => (string)GetValue(TextProperty);
+        get => GetValue(TextProperty);
         set => SetValue(TextProperty, value);
     }
 
@@ -34,62 +30,36 @@ public class TextCaptureTool : CaptureToolBase
         Focusable = true;
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-        base.OnAttachedToVisualTree(e);
-        TextProperty.Changed.Subscribe(TextChange);
-    }
-    
-
-    private void TextChange(AvaloniaPropertyChangedEventArgs<string> e)
-    {
-        if (e.Sender == this)
+        base.OnPropertyChanged(change);
+        if (change.Property != TextProperty) return;
+        if (IsRedoing)
         {
-            if (IsRedoing)
-            {
-                IsRedoing = false;
-                return;
-            }
-
-            if (this.GetParentOfType<ScreenCaptureWindow>().RedoStack.TryPeek(out var result))
-            {
-                if (result.Type != 截图工具.文本)
-                {
-                    this.GetParentOfType<ScreenCaptureWindow>().RedoStack.Push(new ScreenCaptureRedoInfo
-                    {
-                        EditType = ScreenCaptureEditType.调整大小,
-                        Target = this,
-                        Type = 截图工具.文本,
-                        Data = e.OldValue.Value
-                    });
-                }
-            }
-            else
-            {
-                this.GetParentOfType<ScreenCaptureWindow>().RedoStack.Push(new ScreenCaptureRedoInfo
-                {
-                    EditType = ScreenCaptureEditType.调整大小,
-                    Target = this,
-                    Type = 截图工具.文本,
-                    Data = e.OldValue.Value
-                });
-            }
+            IsRedoing = false;
+            return;
         }
+
+        var history = this.GetParentOfType<ScreenCaptureWindow>()?.RedoStack;
+        if (history == null || (history.TryPeek(out var result) && result.Type == 截图工具.文本))
+            return;
+
+        history.Push(new ScreenCaptureRedoInfo
+        {
+            EditType = ScreenCaptureEditType.调整大小,
+            Target = this,
+            Type = 截图工具.文本,
+            Data = change.GetOldValue<string?>() ?? string.Empty
+        });
     }
 
-
-    public static readonly AvaloniaProperty StartTranslateTransformProperty =
-        AvaloniaProperty.Register<DraggableResizeableControl, TranslateTransform>("_dragTransform");
+    public static readonly StyledProperty<TranslateTransform> StartTranslateTransformProperty =
+        AvaloniaProperty.Register<TextCaptureTool, TranslateTransform>(nameof(_dragTransform));
 
     public TranslateTransform _dragTransform
     {
-        get => (TranslateTransform)GetValue(StartTranslateTransformProperty);
+        get => GetValue(StartTranslateTransformProperty);
         set => SetValue(StartTranslateTransformProperty, value);
-    }
-
-    protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
-    {
-        base.OnApplyTemplate(e);
     }
 
     #region Internal Control: Dragging
@@ -105,15 +75,7 @@ public class TextCaptureTool : CaptureToolBase
         // Make sure clicking the text box area correctly focuses and selects this tool
         Focus();
         
-        var visualParent = (Canvas?)this.GetVisualParent();
-        if (visualParent != null)
-        {
-            foreach (var canvasChild in visualParent.Children)
-                if (canvasChild is CaptureToolBase captureTool)
-                    captureTool.IsSelected = false;
-        }
-
-        IsSelected = true;
+        SelectOnCanvas();
 
         if (e.GetCurrentPoint(TopLevel.GetTopLevel(this)).Properties.IsLeftButtonPressed)
         {
@@ -128,12 +90,6 @@ public class TextCaptureTool : CaptureToolBase
     {
         base.OnPointerMoved(e);
         if (e.Handled) return;
-        if (!Cursor.ToString().Equals("SizeAll"))
-        {
-            Cursor?.Dispose();
-            Cursor = new Cursor(StandardCursorType.SizeAll);
-        }
-
         if (_isDragging)
         {
             var dragDelta = e.GetPosition(TopLevel.GetTopLevel(this)) - _dragStartPoint;

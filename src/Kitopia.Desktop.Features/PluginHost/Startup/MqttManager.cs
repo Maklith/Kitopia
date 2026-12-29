@@ -42,8 +42,7 @@ public class MqttManager
         
     private static FileStream? _portFile;
     private static IServiceProvider? _hostServices;
-    private static IServiceProvider HostServices => _hostServices ?? ServiceManager.Services
-        ?? throw new InvalidOperationException("应用服务尚未初始化。");
+    private static IServiceProvider HostServices => _hostServices ?? ServiceManager.RequiredServices;
 
     /// <summary>
     /// 初始化MQTT服务器
@@ -174,14 +173,13 @@ public class MqttManager
     // Static method to handle local args if we are the server
     public static async Task ProcessLocalArgs(string[] args, IServiceProvider? hostServices = null)
     {
-        if (hostServices is not null) _hostServices = hostServices;
         var result = StartupArgumentManager.Parse(args);
         if (!string.IsNullOrWhiteSpace(result.ActionId))
         {
-            var registry = HostServices.GetService<IActionRegistry>();
+            var registry = (hostServices ?? HostServices).GetRequiredService<IActionRegistry>();
             var values = result.Values.Count > 0 ? result.Values : string.IsNullOrEmpty(result.Value)
                 ? [] : [result.Value];
-            await registry!.ExecuteAsync(result.ActionId, new ActionContext(ActionOrigin.Explorer,
+            await registry.ExecuteAsync(result.ActionId, new ActionContext(ActionOrigin.Explorer,
                 new Dictionary<string, object?> { ["files"] = values }));
             return;
         }
@@ -211,30 +209,14 @@ public class MqttManager
 
         switch (action)
         {
-            case StartupAction.RepeatStartup when value == ExplorerMenuTarget:
+            case StartupAction.RepeatStartup:
             {
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     var navigation = HostServices.GetRequiredService<INavigationService>();
-                    navigation.Navigate("settings/field/" + nameof(KitopiaConfig.checkKitopiaCompanion));
+                    if (value == ExplorerMenuTarget)
+                        navigation.Navigate("settings/field/" + nameof(KitopiaConfig.checkKitopiaCompanion));
                     navigation.Open("window/main");
-                });
-                break;
-            }
-            case StartupAction.RepeatStartup:
-            {
-                Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    if (Application.Current!.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-                    {
-                        if (desktop.MainWindow != null)
-                        {
-                            desktop.MainWindow.Show();
-                            desktop.MainWindow.WindowState = WindowState.Normal;
-                            HostServices.GetService<IWindowTool>()
-                                .SetForegroundWindow(desktop.MainWindow.TryGetPlatformHandle().Handle);
-                        }
-                    }
                 });
                 break;
             }
@@ -603,7 +585,7 @@ public class MqttManager
         {
             var values = array
                 .Values<string>()
-                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .OfType<string>()
                 .Select(path => path.Trim().Trim('"'))
                 .Where(path => !string.IsNullOrWhiteSpace(path))
                 .Distinct(StringComparer.OrdinalIgnoreCase)

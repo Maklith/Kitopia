@@ -5,11 +5,9 @@ using System.Collections.Specialized;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.SDKs;
 using Kitopia.Desktop.Windows;
@@ -18,8 +16,6 @@ namespace Kitopia.Desktop.Controls.Capture;
 
 public class PenCaptureTool : CaptureToolBase
 {
-    private Polyline _currentPolyline;
-
     public static readonly StyledProperty<IBrush?> StrokeProperty =
         AvaloniaProperty.Register<PenCaptureTool, IBrush?>(nameof(Stroke));
 
@@ -34,7 +30,7 @@ public class PenCaptureTool : CaptureToolBase
 
     public ObservableCollection<Point> Points
     {
-        get => (ObservableCollection<Point>)GetValue(PointsProperty);
+        get => GetValue(PointsProperty);
         set => SetValue(PointsProperty, value);
     }
 
@@ -57,12 +53,26 @@ public class PenCaptureTool : CaptureToolBase
     }
 
 
+    static PenCaptureTool()
+    {
+        AffectsGeometry<PenCaptureTool>(PointsProperty, StrokeProperty, FillProperty, StrokeThicknessProperty);
+    }
+
     public PenCaptureTool()
     {
         Points = new ObservableCollection<Point>();
-        Points.CollectionChanged += Update;
-        AffectsGeometry<PenCaptureTool>(PointsProperty, StrokeProperty, FillProperty, StrokeThicknessProperty);
         Focusable = true;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property != PointsProperty) return;
+
+        if (change.OldValue is ObservableCollection<Point> oldPoints)
+            oldPoints.CollectionChanged -= Update;
+        if (change.NewValue is ObservableCollection<Point> newPoints)
+            newPoints.CollectionChanged += Update;
     }
 
     public void Update(object? sender, NotifyCollectionChangedEventArgs notifyCollectionChangedEventArgs)
@@ -76,8 +86,7 @@ public class PenCaptureTool : CaptureToolBase
         // portion changes.
         if (e.Property == BoundsProperty)
         {
-            var oldBounds = (Rect)e.OldValue!;
-            var newBounds = (Rect)e.NewValue!;
+            var (oldBounds, newBounds) = e.GetOldAndNewValue<Rect>();
 
             if (oldBounds.Size == newBounds.Size) return;
         }
@@ -207,23 +216,16 @@ public class PenCaptureTool : CaptureToolBase
     {
         base.OnPointerPressed(e);
         if (e.Handled) return;
-        var visualParent = (Canvas)this.GetVisualParent();
-        foreach (var canvasChild in visualParent.Children)
-            if (canvasChild is CaptureToolBase captureTool)
-                captureTool.IsSelected = false;
-
-        IsSelected = true;
+        SelectOnCanvas();
 
         if (e.GetCurrentPoint(TopLevel.GetTopLevel(this)).Properties.IsLeftButtonPressed)
         {
             _isDragging = true;
-            var points = new List<Point>();
-            foreach (var point in Points) points.Add(point);
-            this.GetParentOfType<ScreenCaptureWindow>().RedoStack.Push(new ScreenCaptureRedoInfo
+            this.GetParentOfType<ScreenCaptureWindow>()?.RedoStack.Push(new ScreenCaptureRedoInfo
             {
                 EditType = ScreenCaptureEditType.移动,
                 Target = this,
-                Points = points,
+                Points = new List<Point>(Points),
                 Type = 截图工具.批准
             });
             e.Pointer.Capture(this);
@@ -235,12 +237,6 @@ public class PenCaptureTool : CaptureToolBase
     {
         base.OnPointerMoved(e);
         if (e.Handled) return;
-        if (!Cursor.ToString().Equals("SizeAll"))
-        {
-            Cursor?.Dispose();
-            Cursor = new Cursor(StandardCursorType.SizeAll);
-        }
-
         if (_isDragging)
         {
             var dragDelta = e.GetPosition(TopLevel.GetTopLevel(this)) - _dragStartPoint;

@@ -26,10 +26,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICustomScenarioPluginIntegration, CustomScenarioPluginIntegration>();
         services.AddSingleton<IStartupMessageBroker, MqttStartupMessageBroker>();
         services.AddTransient<PluginManagerPageViewModel>(provider =>
-            new PluginManagerPageViewModel { IsActive = true });
+            new PluginManagerPageViewModel(provider.GetRequiredService<IDesktopLifetime>(),
+                provider.GetRequiredService<INavigationService>()) { IsActive = true });
         services.AddSingleton<PluginSettingViewModel>(provider =>
             new PluginSettingViewModel { IsActive = true });
-        services.AddTransient<MarketPageViewModel>();
 
         return services;
     }

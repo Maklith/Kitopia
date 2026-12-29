@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -49,7 +48,10 @@ public partial class HomePageViewModel : ObservableRecipient
 
     private void RefreshActions()
     {
+        var context = new ActionContext(ActionOrigin.Home);
         var categories = _actions.GetActions(ActionSurface.Home)
+            // Dynamic availability (for example a running scenario) can change without ActionsChanged.
+            .Where(action => action is not KitopiaActions.BuiltInAction builtIn || builtIn.SupportsPlatform(context))
             .GroupBy(action => action.Definition.Category)
             .OrderBy(group => CategoryOrders.GetValueOrDefault(group.Key, int.MaxValue))
             .ThenBy(group => group.Key, StringComparer.Ordinal)

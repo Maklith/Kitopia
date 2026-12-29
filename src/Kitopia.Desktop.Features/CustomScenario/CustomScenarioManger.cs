@@ -1,5 +1,6 @@
 using Kitopia.Feature.Localization;
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -164,26 +165,24 @@ public class CustomScenarioManger
 
     private static void RunTrigger(string? trigger)
     {
-        if (trigger is null || ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger)) return;
-        //设置当前线程最高优先级
-        Thread.CurrentThread.Priority = ThreadPriority.Highest;
+        // Shutdown is dispatched and awaited by the host, never by the generic plugin event bus.
+        if (trigger is null or "Kitopia_SoftwareShutdown" || ScenarioSchedule.IsReserved(trigger) || ScenarioExternalTrigger.IsReserved(trigger)) return;
+        // Plugins can raise events on worker threads; editor state belongs to the UI thread.
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => RunTrigger(trigger));
+            return;
+        }
         StringBuilder sb = new();
         foreach (var customScenario in CustomScenarios.ToArray())
-            if (customScenario.AutoTriggers.Contains(trigger))
-            {
-                sb.AppendLine(customScenario.Name);
-                if (trigger == "Kitopia_SoftwareShutdown")
-                    ThreadPool.QueueUserWorkItem(o => { customScenario.Run(onExit: true); });
-                else
-                    customScenario.Run();
-            }
+            if (customScenario.RunTrigger(trigger) != null) sb.AppendLine(customScenario.Name);
 
         if (sb.Length != 0)
         {
             var triggerName = CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) ? Lang.Get(info.Name ?? trigger) : trigger;
             sb.Insert(0, Lang.Format("lang.kitopia.scenarios.triggered", triggerName));
             Logger.Information(sb.ToString());
-            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
+            ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.scenarios"),
                 sb.ToString());
         }
         else
@@ -206,7 +205,7 @@ public class CustomScenarioManger
 
     private static void RegisterAction(CustomScenario scenario)
     {
-        var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+        var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
         var definition = scenario.Definition;
         if (ActionRegistrations.TryGetValue(scenario.Uuid, out var current) &&
             ReferenceEquals(current.Scenario, scenario) && DefinitionsEqual(current.Definition, definition))
@@ -396,9 +395,10 @@ public class CustomScenarioManger
         }
     }
 
-    internal static void RegisterImported(CustomScenario graph)
+    internal static void RegisterImported(CustomScenario graph, byte[] definition)
     {
         if (graph.IsOffline) throw new InvalidOperationException(graph.InitError);
+        graph.DefinitionFileVersion = Convert.ToHexString(SHA256.HashData(definition));
         try
         {
             graph.InitHotKey();
@@ -419,11 +419,14 @@ public class CustomScenarioManger
         JsonObject? root = null;
         try
         {
-            root = JsonNode.Parse(File.ReadAllText(fileInfo.FullName),
+            var definition = File.ReadAllBytes(fileInfo.FullName);
+            using var reader = new StreamReader(new MemoryStream(definition, writable: false));
+            root = JsonNode.Parse(reader.ReadToEnd(),
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
                 ?? throw new JsonException();
             name = root["Name"]?.GetValue<string>() ?? uuid;
             var graph = ReadGraph(root);
+            graph.DefinitionFileVersion = Convert.ToHexString(SHA256.HashData(definition));
             graph.RestoreLocalState();
             if (graph.VerifyGraph()) graph.InitHotKey();
             ReplaceScenarioInstance(graph);
@@ -472,14 +475,14 @@ public class CustomScenarioManger
                         }
                         catch (Exception exception)
                         {
-                            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                            ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
                                 Lang.Get("lang.kitopia.plugin_installation_failed"), exception.Message, NotificationSeverity.Error);
                         }
                     }
                 });
             }
             actions.Add(new NotificationAction { Label = Lang.Get("lang.kitopia.got_it") });
-            _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+            _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
             {
                 Title = Lang.Format("lang.kitopia.messages.unable_to_load_custom_scenario_value", name),
                 Body = message,
@@ -567,7 +570,7 @@ public class CustomScenarioManger
         {
             WriteDefinition(scenario, ScenarioDependencies.Serialize(scenario));
             persisted = true;
-            if (!scenario.HasInit) scenario.VerifyGraph();
+            scenario.VerifyGraph();
             var wasRegistered = CustomScenarios.Contains(scenario);
             ReplaceScenarioInstance(scenario);
             if (!wasRegistered)
@@ -576,7 +579,7 @@ public class CustomScenarioManger
                 catch (Exception e)
                 {
                     Logger.Error(e, "情景已保存，但快捷键注册失败: {Scenario}", scenario.Name);
-                    ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                    ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
                         Lang.Get("lang.kitopia.hotkey_registration_failed"), Lang.Format("lang.kitopia.messages.scenario_value_saved_check_its_hotkey_settings", scenario.Name), NotificationSeverity.Warning);
                 }
             }
@@ -606,7 +609,7 @@ public class CustomScenarioManger
                 {
                     var content = Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_missing_serializer_for_value_it_may_belong_to_a_plugin", scenario.Name, e.PluginName);
 
-                    _ = ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
+                    _ = ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(new NotificationMessage
                     {
                         Title = Lang.Format("lang.kitopia.messages.unable_to_save_custom_scenario_value", scenario.Name),
                         Body = content,
@@ -618,7 +621,7 @@ public class CustomScenarioManger
                     break;
                 }
                 default:
-                    ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+                    ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
                         Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.FailedType), NotificationSeverity.Error);
                     break;
             }
@@ -627,36 +630,112 @@ public class CustomScenarioManger
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ScenarioCompatibilityException)
         {
             Logger.Error(e, "情景保存失败: {Scenario}", scenario.Name);
-            ServiceManager.Services.GetService<INotificationService>()?.NotifyAsync(
+            ServiceManager.Services?.GetService<INotificationService>()?.NotifyAsync(
                 Lang.Get("lang.kitopia.scenario_save_failed"), Lang.Format("lang.kitopia.messages.unable_to_save_scenario_value_value", scenario.Name, e.Message), NotificationSeverity.Error);
             return false;
         }
     }
 
+    internal static bool HasCurrentDefinition(CustomScenario scenario)
+    {
+        var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
+        if (scenario.DefinitionFileVersion is not { } version) return !File.Exists(path);
+        try { return version == DefinitionVersion(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string DefinitionVersion(string path)
+    {
+        using var file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
+    }
+
     private static void WriteDefinition(CustomScenario scenario, byte[] json, JsonObject? original = null)
     {
         var path = KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid);
-        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        var expected = scenario.DefinitionFileVersion;
+        var version = Convert.ToHexString(SHA256.HashData(json));
         try
         {
             File.WriteAllBytes(temporaryPath, json);
             if (original != null)
             {
-                var current = JsonNode.Parse(File.ReadAllText(path),
+                // Offline documents compare structurally, but pin the exact bytes accepted for this commit.
+                var bytes = File.ReadAllBytes(path);
+                using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+                var current = JsonNode.Parse(reader.ReadToEnd(),
                     documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
                 if (!JsonNode.DeepEquals(original, current)) throw new IOException(Lang.Get("lang.kitopia.scenarios.file_changed"));
+                expected = Convert.ToHexString(SHA256.HashData(bytes));
             }
-            else if (!scenario.IsOffline) scenario.PersistLocalState();
-            File.Move(temporaryPath, path, overwrite: original != null || !scenario.IsOffline);
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
+            else if (!scenario.IsOffline)
             {
-                try { File.Delete(temporaryPath); }
-                catch (IOException e) { Logger.Warning(e, "清理情景临时文件失败: {Path}", temporaryPath); }
-                catch (UnauthorizedAccessException e) { Logger.Warning(e, "清理情景临时文件失败: {Path}", temporaryPath); }
+                if (!HasCurrentDefinition(scenario)) throw new IOException(Lang.Get("lang.kitopia.scenarios.file_changed"));
+                scenario.PersistLocalState();
             }
+
+            if (expected == null)
+                File.Move(temporaryPath, path);
+            else
+            {
+                var backup = Path.ChangeExtension(temporaryPath, ".bak");
+                if (DefinitionVersion(path) != expected) throw new IOException(Lang.Get("lang.kitopia.scenarios.file_changed"));
+                try { File.Replace(temporaryPath, path, backup); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException && File.Exists(backup))
+                {
+                    // A failed replace can already have moved the original to the backup.
+                    throw new IOException(error.Message + Environment.NewLine + backup, error);
+                }
+                ConfirmDefinitionReplacement(path, backup, expected, version);
+            }
+            scenario.DefinitionFileVersion = scenario.IsOffline ? null : version;
+        }
+        finally { DeleteTemporaryFile(temporaryPath); }
+    }
+
+    internal static void ConfirmDefinitionReplacement(string path, string backup, string expected, string version)
+    {
+        var draft = Path.ChangeExtension(backup, ".draft");
+        try
+        {
+            var replaced = DefinitionVersion(backup);
+            if (DefinitionVersion(path) == version)
+            {
+                if (replaced == expected)
+                {
+                    DeleteTemporaryFile(backup);
+                    return;
+                }
+
+                // A pathname check is not a CAS. Inspect what was actually moved, and never
+                // overwrite a newer file that appears during recovery. Keep both copies on failure.
+                File.Move(path, draft);
+                var restore = draft;
+                try
+                {
+                    if (DefinitionVersion(draft) == version) restore = backup;
+                }
+                finally { File.Move(restore, path); }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(RecoveryMessage(), error);
+        }
+        throw new IOException(RecoveryMessage());
+
+        string RecoveryMessage() => string.Join(Environment.NewLine,
+            new[] { Lang.Get("lang.kitopia.scenarios.file_changed"), path, backup, draft }
+                .Where(item => item != backup && item != draft || File.Exists(item)));
+    }
+
+    private static void DeleteTemporaryFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warning(error, "清理情景临时文件失败: {Path}", path);
         }
     }
 

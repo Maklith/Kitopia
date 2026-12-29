@@ -5,11 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.Account;
-using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
-using Kitopia.Desktop.Abstractions.Shell;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 
 namespace Kitopia.Desktop.Features.ViewModel.Account;
 
@@ -47,6 +43,7 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
         _accountService = accountService;
         _dispatcher = dispatcher ?? DefaultDispatch;
         _accountService.UserStateChanged += OnUserStateChanged;
+        _accountService.BrowserLoginFinished += OnBrowserLoginFinished;
         Lang.Current.PropertyChanged += OnLanguageChanged;
         UpdateFromUser(_accountService.CurrentUser);
     }
@@ -61,6 +58,8 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
 
         Dispatcher.UIThread.Post(action);
     }
+
+    private void OnBrowserLoginFinished() => _dispatcher(() => IsLoggingIn = false);
 
     private void OnUserStateChanged(UserInfo? user)
     {
@@ -79,7 +78,7 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
 
     private void UpdateFromUser(UserInfo? user)
     {
-        IsLoggedIn = user != null;
+        IsLoggedIn = _accountService.IsLoggedIn;
         if (IsLoggedIn)
         {
             IsLoggingIn = false;
@@ -140,6 +139,7 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void CancelLogin()
     {
+        _accountService.CancelBrowserLogin();
         IsLoggingIn = false;
     }
 
@@ -147,7 +147,6 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
     public async Task LogoutAsync()
     {
         await _accountService.LogoutAsync();
-        UpdateFromUser(_accountService.CurrentUser);
     }
 
     [RelayCommand]
@@ -157,16 +156,12 @@ public partial class AccountCardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void OpenWebAccount()
-    {
-        var url = $"{ConfigManger.WebUrl}/account";
-        var desktopShell = ServiceManager.Services.GetService<IDesktopShell>();
-        desktopShell?.Open(url);
-    }
+    public void OpenWebAccount() => _accountService.OpenWebAccount();
 
     public void Dispose()
     {
         _accountService.UserStateChanged -= OnUserStateChanged;
+        _accountService.BrowserLoginFinished -= OnBrowserLoginFinished;
         Lang.Current.PropertyChanged -= OnLanguageChanged;
         var old = AvatarBitmap;
         AvatarBitmap = null;

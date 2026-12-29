@@ -33,7 +33,11 @@ public sealed class DialogNodeTests
             keys.Add(attribute.Name + ".description");
             Assert.AreEqual(typeof(CancellationToken), method.GetParameters()[^1].ParameterType);
             var node = new ScenarioMethod(method, new PluginLocalInfo(), attribute, ScenarioMethodType.PluginMethod, services).GenerateNode();
-            foreach (var port in node.Input.Skip(1).Concat(node.Output.Skip(1))) keys.Add(port.Title);
+            foreach (var port in node.Input.Skip(1).Concat(node.Output.Skip(1)))
+            {
+                Assert.IsNotNull(port.Title, method.Name);
+                keys.Add(port.Title);
+            }
             var timeout = node.Input.Single(port => port.BindingName == "timeout");
             Assert.IsTrue(timeout.InputObject.IsSelf);
             Assert.AreEqual(0, timeout.InputObject.Value);

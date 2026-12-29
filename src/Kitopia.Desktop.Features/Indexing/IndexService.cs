@@ -53,9 +53,11 @@ public sealed class IndexService : IIndexService, IDisposable
     private readonly SemaphoreSlim _pinyinBuildGate = new(1, 1);
     private CandidateSnapshot? _explicitPinyinSnapshot;
     private int _pinyinRebuildVersion;
-    private int _pinyinRebuildQueued;
-    private int _statusPublishQueued;
-    private int _statusPublishVersion;
+    private Task? _pinyinRebuild;
+    private Task _vectorCleanup = Task.CompletedTask;
+    private Task? _statusPublisher;
+    private bool _statusDirty;
+    internal Task StatusPublication { get { lock (_entriesLock) return _statusPublisher ?? Task.CompletedTask; } }
     private Lazy<EmbeddingGemmaEmbeddingService?>? _embeddingService;
     private IndexStatusSnapshot _status = IndexStatusSnapshot.Empty;
     private readonly object _operationStateLock = new();
@@ -64,8 +66,6 @@ public sealed class IndexService : IIndexService, IDisposable
     private TaskCompletionSource<bool>? _resumeSignal;
     private bool _isPaused;
     private bool _isForegroundPaused;
-
-    public static PinyinProcessor SharedPinyinProcessor => ManagedPinyinProcessor.Value;
 
     public event EventHandler<IndexStatusSnapshot>? StatusChanged;
 
@@ -386,38 +386,32 @@ public sealed class IndexService : IIndexService, IDisposable
 
     public void RebuildPinyinSearcher()
     {
-        Interlocked.Increment(ref _pinyinRebuildVersion);
-        if (Interlocked.Exchange(ref _pinyinRebuildQueued, 1) != 0)
+        lock (_entriesLock)
         {
-            return;
-        }
-
-        var rebuildTask = Task.Run(async () =>
-        {
-            while (true)
+            if (_disposed != 0) return;
+            Interlocked.Increment(ref _pinyinRebuildVersion);
+            if (_pinyinRebuild is { IsCompleted: false }) return;
+            var token = _disposeCancellation.Token;
+            _pinyinRebuild = Task.Run(async () =>
             {
-                var targetVersion = Volatile.Read(ref _pinyinRebuildVersion);
-                await BuildPinyinSearcherAsync(targetVersion, CancellationToken.None);
-                if (Volatile.Read(ref _pinyinRebuildVersion) == targetVersion)
+                try
                 {
-                    Volatile.Write(ref _pinyinRebuildQueued, 0);
-                    if (Volatile.Read(ref _pinyinRebuildVersion) == targetVersion)
+                    while (true)
                     {
-                        return;
-                    }
-
-                    if (Interlocked.Exchange(ref _pinyinRebuildQueued, 1) != 0)
-                    {
-                        return;
+                        var targetVersion = Volatile.Read(ref _pinyinRebuildVersion);
+                        await BuildPinyinSearcherAsync(targetVersion, token);
+                        lock (_entriesLock)
+                        {
+                            if (_pinyinRebuildVersion != targetVersion) continue;
+                            _pinyinRebuild = null;
+                            return;
+                        }
                     }
                 }
-            }
-        });
-        _ = rebuildTask.ContinueWith(
-            task => Logger.Warning(task.Exception, "Pinyin index rebuild failed."),
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted,
-            TaskScheduler.Default);
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception error) { Logger.Warning(error, "Pinyin index rebuild failed."); }
+            });
+        }
     }
 
     public Task RebuildPinyinSearcherAsync(CancellationToken cancellationToken = default)
@@ -520,21 +514,22 @@ public sealed class IndexService : IIndexService, IDisposable
     {
         if (string.IsNullOrWhiteSpace(query) || maximumResults <= 0) return [];
         cancellationToken.ThrowIfCancellationRequested();
-        var ignoredPaths = GetIgnoredPathSnapshot();
         pinyinResults ??= SearchPinyinResults(query, PinyinResultLimit, cancellationToken);
+        var semanticResults = ConfigManger.Config?.enableSemanticSearch == true &&
+                              SearchIndex.ShouldSearchSemantically(query, pinyinResults.Count)
+            ? await SearchSemanticAsync(query, maximumResults, cancellationToken)
+            : [];
+        cancellationToken.ThrowIfCancellationRequested();
+        // A prepared lexical result can predate both this call and an ignore change during inference.
+        var ignoredPaths = GetIgnoredPathSnapshot();
         var merged = new Dictionary<string, SearchIndexResult>(EntryKeyComparer);
         for (var index = 0; index < pinyinResults.Count; index++)
         {
             var result = pinyinResults[index];
+            if (IsIgnoredPath(result.Source.OnlyKey, ignoredPaths)) continue;
             merged[result.Source.OnlyKey] = result with { Weight = 1d / (60 + index + 1) };
         }
 
-        if (!SearchIndex.ShouldSearchSemantically(query, pinyinResults.Count))
-        {
-            return merged.Values.OrderByDescending(result => result.Weight).Take(maximumResults).ToList();
-        }
-
-        var semanticResults = await SearchSemanticAsync(query, maximumResults, cancellationToken);
         foreach (var group in semanticResults.SelectMany(matches => matches)
                      .GroupBy(match => match.Key, EntryKeyComparer))
         {
@@ -1727,39 +1722,46 @@ public sealed class IndexService : IIndexService, IDisposable
                 await RunPausableStepAsync(RebuildPinyinSearcherAsync, operationToken);
             }
 
-            // Keep existing vectors intact when the optional model plugin is unavailable.
-            if ((indexDocuments || indexImages) && !TryGetEmbeddingService(out _))
+            if (!indexDocuments && !indexImages) return;
+            if (ConfigManger.Config?.enableSemanticSearch != true) return;
+            if (!await _store.IsVectorAvailableAsync(operationToken))
+            {
+                UpdateStatus(status => status with { LastError = IndexVectorStore.VectorUnavailableMessage });
+                return;
+            }
+            if (!TryGetEmbeddingService(out _))
             {
                 UpdateStatus(status => status with { LastError = "lang.kitopia.semantic_model_missing" });
                 return;
             }
 
-            if (rebuild && indexDocuments)
-            {
-                await WaitIfPausedAsync(operationToken);
-                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.clearing_text_index", CurrentItem = null });
-                await RunPausableStepAsync(
-                    token => _store.ClearAsync(IndexRebuildScope.Documents, token), operationToken);
-            }
-
-            if (rebuild && indexImages)
-            {
-                await WaitIfPausedAsync(operationToken);
-                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.clearing_image_index", CurrentItem = null });
-                await RunPausableStepAsync(
-                    token => _store.ClearAsync(IndexRebuildScope.Images, token), operationToken);
-            }
-
-            if (indexDocuments || indexImages)
-            {
-                await IndexFileVectorsAsync(indexDocuments, indexImages, rebuild, operationToken);
-            }
-
+            // Incremental work commits per file. A rebuild publishes all requested channels together.
+            var sourceVersion = _store.ManagedFileSourceVersion;
+            var entriesVersion = Volatile.Read(ref _entriesVersion);
+            var ignored = rebuild ? GetIgnoredPathSnapshot() : null;
+            await using var staging = rebuild ? await _store.BeginRebuildAsync(operationToken) : null;
+            var (files, complete) = await IndexFileVectorsAsync(indexDocuments, indexImages, staging, operationToken);
+            if (rebuild && !complete) return;
             if (indexDocuments)
             {
                 await WaitIfPausedAsync(operationToken);
                 UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index", CurrentItem = null });
-                await IndexGenericTextEntriesAsync(operationToken);
+                var entries = GetGenericTextEntriesSnapshot();
+                // A managed document can also have an explicit entry. Its chunks take precedence,
+                // including when this attempt failed and the previous chunks are still live.
+                foreach (var (path, kind) in files)
+                    if (kind == IndexFileKind.Document) entries.Remove(path);
+                if (!await IndexGenericTextEntriesAsync(entries.Values, staging, operationToken)) return;
+            }
+
+            if (staging is not null)
+            {
+                bool CanCommit() => ConfigManger.Config?.enableSemanticSearch == true
+                                    && sourceVersion == _store.ManagedFileSourceVersion
+                                    && entriesVersion == Volatile.Read(ref _entriesVersion)
+                                    && ignored!.SequenceEqual(GetIgnoredPathSnapshot(), EntryKeyComparer);
+                await RunPausableStepAsync(token => staging.CommitAsync(scope, CanCommit, token),
+                    operationToken, semantic: true);
             }
         }
         catch (OperationCanceledException) when (operationCancellation.IsCancellationRequested)
@@ -1852,7 +1854,8 @@ public sealed class IndexService : IIndexService, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    internal async Task RunPausableStepAsync(Func<CancellationToken, Task> step, CancellationToken operationToken)
+    internal async Task<bool> RunPausableStepAsync(Func<CancellationToken, Task> step,
+        CancellationToken operationToken, bool semantic = false)
     {
         while (true)
         {
@@ -1869,9 +1872,11 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 if (pauseRequested) stepCancellation.Cancel();
                 stepCancellation.Token.ThrowIfCancellationRequested();
+                // Settings can change while paused. Recheck before every attempt, including destructive rebuild steps.
+                if (semantic && ConfigManger.Config?.enableSemanticSearch != true) return false;
                 await step(stepCancellation.Token);
                 stepCancellation.Token.ThrowIfCancellationRequested();
-                return;
+                return true;
             }
             catch (OperationCanceledException) when (!operationToken.IsCancellationRequested
                                                     && stepCancellation.IsCancellationRequested)
@@ -1889,14 +1894,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private sealed record ImageIndexWorkItem(
-        string Path,
-        FileFingerprint Fingerprint,
-        FileIndexState? Existing,
-        string ContentHash,
-        bool NeedsImageVector);
-
-    private async Task<ImageIndexWorkItem> PrepareImageIndexAsync(
+    private async Task<FileIndexState?> PrepareImageIndexAsync(
         string fullPath,
         bool force,
         CancellationToken cancellationToken)
@@ -1908,18 +1906,13 @@ public sealed class IndexService : IIndexService, IDisposable
 
         var fingerprint = TryGetFileFingerprint(fullPath)
                           ?? throw new FileNotFoundException("Image file was not found.", fullPath);
-        var existing = await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
-        var imageIsCurrent = await _store.HasImageVectorAsync(
+        var existing = force ? null : await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
+        var imageIsCurrent = !force && await _store.HasImageVectorAsync(
             fullPath, imageEmbeddingService.ModelId, cancellationToken);
         var metadataMatches = FileStateMatches(existing, fingerprint);
         if (!force && metadataMatches && imageIsCurrent)
         {
-            return new ImageIndexWorkItem(
-                fullPath,
-                fingerprint,
-                existing,
-                existing!.ContentHash,
-                false);
+            return null;
         }
 
         var contentHash = metadataMatches
@@ -1928,16 +1921,17 @@ public sealed class IndexService : IIndexService, IDisposable
               ?? throw new IOException($"Unable to hash image '{fullPath}'.");
         var contentMatches = existing is not null
                              && string.Equals(existing.ContentHash, contentHash, StringComparison.Ordinal);
-        return new ImageIndexWorkItem(
-            fullPath,
-            fingerprint,
-            existing,
-            contentHash,
-            force || !imageIsCurrent || !contentMatches);
+        var state = new FileIndexState(fullPath, IndexFileKind.Image, fingerprint.Length,
+            fingerprint.LastWriteUtcTicks, contentHash, false, null);
+        if (force || !imageIsCurrent || !contentMatches) return state;
+
+        await _store.UpsertFileStateAsync(state, cancellationToken);
+        return null;
     }
 
     private async Task<HashSet<string>> IndexImageVectorBatchAsync(
-        IReadOnlyList<ImageIndexWorkItem> items,
+        IReadOnlyList<FileIndexState> items,
+        IndexVectorStore.Rebuild? staging,
         CancellationToken cancellationToken)
     {
         if (!TryGetEmbeddingService(out var embeddingService))
@@ -1945,21 +1939,18 @@ public sealed class IndexService : IIndexService, IDisposable
             throw new InvalidOperationException("EmbeddingGemma 2 Q4 model files are unavailable.");
         }
 
+        Task SaveImageAsync(FileIndexState item, float[] vector) => staging is null
+            ? _store.UpsertImageAsync(item.Path, item.ImageFingerprint, embeddingService.ModelId, vector, cancellationToken, item)
+            : staging.StageAsync(item.Path, embeddingService.ModelId, [vector], null, item, cancellationToken);
+
         var failed = new HashSet<string>(EntryKeyComparer);
-        var pending = new List<ImageIndexWorkItem>(items.Count);
+        var pending = new List<FileIndexState>(items.Count);
         foreach (var item in items)
         {
-            if (!item.NeedsImageVector)
-            {
-                continue;
-            }
-
             try
             {
-                var copied = await _store.TryCopyImageVectorForContentHashAsync(
-                    item.Path,
-                    item.Fingerprint.ToImageFingerprint(),
-                    item.ContentHash,
+                var copied = staging is null && await _store.TryCopyImageVectorForContentHashAsync(
+                    item,
                     embeddingService.ModelId,
                     cancellationToken);
                 if (!copied)
@@ -1999,12 +1990,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 try
                 {
                     var vector = (await embeddingService.EmbedImagesAsync([item.Path], cancellationToken))[0];
-                    await _store.UpsertImageAsync(
-                        item.Path,
-                        item.Fingerprint.ToImageFingerprint(),
-                        embeddingService.ModelId,
-                        vector,
-                        cancellationToken);
+                    await SaveImageAsync(item, vector);
                 }
                 catch (Exception itemException) when (itemException is not OperationCanceledException)
                 {
@@ -2021,12 +2007,7 @@ public sealed class IndexService : IIndexService, IDisposable
             var item = pending[index];
             try
             {
-                await _store.UpsertImageAsync(
-                    item.Path,
-                    item.Fingerprint.ToImageFingerprint(),
-                    embeddingService.ModelId,
-                    vectors[index],
-                    cancellationToken);
+                await SaveImageAsync(item, vectors[index]);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -2038,11 +2019,8 @@ public sealed class IndexService : IIndexService, IDisposable
         return failed;
     }
 
-    private async Task IndexFileVectorsAsync(
-        bool indexDocuments,
-        bool indexImages,
-        bool force,
-        CancellationToken cancellationToken)
+    private async Task<(List<(string Path, IndexFileKind Kind)> Files, bool Complete)> IndexFileVectorsAsync(
+        bool indexDocuments, bool indexImages, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken)
     {
         UpdateStatus(status => status with
         {
@@ -2052,6 +2030,7 @@ public sealed class IndexService : IIndexService, IDisposable
             CompletedFileItems = 0
         });
         var fileItems = new List<(string Path, IndexFileKind Kind)>();
+        var complete = true;
         await foreach (var item in EnumerateIndexableFilePathsAsync(indexDocuments, indexImages, cancellationToken))
         {
             await WaitIfPausedAsync(cancellationToken);
@@ -2079,8 +2058,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
         if (indexDocuments)
         {
-            EmbeddingGemmaEmbeddingService? documentEmbeddingService = null;
-            if (ConfigManger.Config.enableSemanticSearch) TryGetEmbeddingService(out documentEmbeddingService);
+            if (!TryGetEmbeddingService(out var documentEmbeddingService)) return (fileItems, false);
             foreach (var (path, _) in fileItems.Where(item => item.Kind == IndexFileKind.Document))
             {
                 await WaitIfPausedAsync(cancellationToken);
@@ -2089,23 +2067,18 @@ public sealed class IndexService : IIndexService, IDisposable
                     CurrentOperation = "lang.kitopia.indexing_documents",
                     CurrentItem = path
                 });
-                if (documentEmbeddingService is not null)
+                if (!await RunPausableStepAsync(async token =>
                 {
-                    await RunPausableStepAsync(
-                        token => IndexDocumentVectorAsync(path, force, documentEmbeddingService, token),
-                        cancellationToken);
-                }
+                    if (!await IndexDocumentVectorAsync(path, staging, documentEmbeddingService, token)) complete = false;
+                }, cancellationToken, semantic: true)) return (fileItems, false);
 
                 MarkCompleted();
             }
         }
 
-        if (!indexImages)
-        {
-            return;
-        }
+        if (!indexImages) return (fileItems, complete);
 
-        var imageWorkItems = new List<ImageIndexWorkItem>();
+        var imageWorkItems = new List<FileIndexState>();
         foreach (var (path, _) in fileItems.Where(item => item.Kind == IndexFileKind.Image))
         {
             await WaitIfPausedAsync(cancellationToken);
@@ -2116,13 +2089,12 @@ public sealed class IndexService : IIndexService, IDisposable
             });
             try
             {
-                ImageIndexWorkItem workItem = null!;
-                await RunPausableStepAsync(async token =>
+                FileIndexState? workItem = null;
+                if (!await RunPausableStepAsync(async token =>
                 {
-                    workItem = await PrepareImageIndexAsync(path, force, token);
-                }, cancellationToken);
-                if (!workItem.NeedsImageVector
-                    && FileStateMatches(workItem.Existing, workItem.Fingerprint))
+                    workItem = await PrepareImageIndexAsync(path, staging is not null, token);
+                }, cancellationToken, semantic: true)) return (fileItems, false);
+                if (workItem is null)
                 {
                     MarkCompleted();
                     continue;
@@ -2132,6 +2104,7 @@ public sealed class IndexService : IIndexService, IDisposable
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
+                complete = false;
                 Logger.Warning(exception, "Failed to index image {ImagePath}.", path);
                 UpdateStatus(status => status with { FailedImages = status.FailedImages + 1, LastError = exception.Message });
             }
@@ -2149,20 +2122,17 @@ public sealed class IndexService : IIndexService, IDisposable
             var failedVectorItems = new HashSet<string>(EntryKeyComparer);
             try
             {
-                await RunPausableStepAsync(async token =>
+                if (!await RunPausableStepAsync(async token =>
                 {
-                    failedVectorItems = await IndexImageVectorBatchAsync(batch, token);
-                }, cancellationToken);
+                    failedVectorItems = await IndexImageVectorBatchAsync(batch, staging, token);
+                }, cancellationToken, semantic: true)) return (fileItems, false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 Logger.Warning(exception, "Failed to run the image vector batch.");
                 foreach (var item in batch)
                 {
-                    if (item.NeedsImageVector)
-                    {
-                        failedVectorItems.Add(item.Path);
-                    }
+                    failedVectorItems.Add(item.Path);
                 }
             }
 
@@ -2176,26 +2146,12 @@ public sealed class IndexService : IIndexService, IDisposable
                 });
                 if (failedVectorItems.Contains(item.Path))
                 {
+                    complete = false;
                     UpdateStatus(status => status with
                     {
                         FailedImages = status.FailedImages + 1,
                         LastError = "图片向量处理失败"
                     });
-                    MarkCompleted();
-                    continue;
-                }
-
-                try
-                {
-                    await RunPausableStepAsync(token => _store.UpsertFileStateAsync(
-                        new FileIndexState(item.Path, IndexFileKind.Image,
-                            item.Fingerprint.Length, item.Fingerprint.LastWriteUtcTicks,
-                            item.ContentHash, false, null), token), cancellationToken);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    Logger.Warning(exception, "Failed to update image index state for {ImagePath}.", item.Path);
-                    UpdateStatus(status => status with { FailedImages = status.FailedImages + 1, LastError = exception.Message });
                 }
 
                 MarkCompleted();
@@ -2203,6 +2159,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         UpdateStatus(status => status with { ProcessingImages = 0, CurrentItem = null });
+        return (fileItems, complete);
     }
 
     public void Dispose()
@@ -2213,23 +2170,18 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         _disposeCancellation.Cancel();
-        Task? loadTask;
+        Task workers;
         lock (_entriesLock)
         {
-            loadTask = _managedFilesLoadTask;
+            workers = Task.WhenAll(_managedFilesLoadTask ?? Task.CompletedTask, _statusPublisher ?? Task.CompletedTask,
+                _pinyinRebuild ?? Task.CompletedTask, _vectorCleanup);
         }
-
-        if (loadTask is not null)
+        try
         {
-            try
-            {
-                loadTask.Wait(TimeSpan.FromSeconds(5));
-            }
-            catch (Exception)
-            {
-                // Disposal waits for in-flight snapshot reads to close sqlite handles before cleanup.
-            }
+            if (!workers.Wait(TimeSpan.FromSeconds(5))) Logger.Warning("Index workers are still draining after disposal.");
         }
+        catch (AggregateException error) when (error.InnerExceptions.All(e => e is OperationCanceledException)) { }
+        catch (AggregateException error) { Logger.Debug(error, "Index workers stopped with an error."); }
 
         _disposeCancellation.Dispose();
         if (_embeddingService is { IsValueCreated: true } initialized)
@@ -2253,18 +2205,19 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private async Task<IReadOnlyList<RankedVectorMatch>[]> SearchSemanticAsync(string query, int maximumResults, CancellationToken cancellationToken)
     {
-        if (!TryGetEmbeddingService(out var embeddingService)) return [];
         try
         {
+            if (!await _store.IsVectorAvailableAsync(cancellationToken)
+                || ConfigManger.Config?.enableSemanticSearch != true
+                || !TryGetEmbeddingService(out var embeddingService)) return [];
             var vector = (await embeddingService.EmbedAsync(
                 [EmbeddingGemmaEmbeddingService.QueryInstruction + query],
                 EmbeddingGemmaEmbeddingService.QueryMaximumTokens,
                 cancellationToken))[0];
+            if (ConfigManger.Config?.enableSemanticSearch != true) return [];
             var tasks = new[]
             {
-                ConfigManger.Config.enableSemanticSearch
-                    ? _store.SearchTextAsync(embeddingService.ModelId, vector, maximumResults, cancellationToken)
-                    : Task.FromResult<IReadOnlyList<VectorMatch>>([]),
+                _store.SearchTextAsync(embeddingService.ModelId, vector, maximumResults, cancellationToken),
                 _store.SearchImagesAsync(embeddingService.ModelId, vector, maximumResults, cancellationToken)
             };
             var matches = await Task.WhenAll(tasks);
@@ -2278,20 +2231,20 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private async Task IndexGenericTextEntriesAsync(CancellationToken cancellationToken)
+    private async Task<bool> IndexGenericTextEntriesAsync(
+        IEnumerable<SearchEntry> entries, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken)
     {
-        if (!ConfigManger.Config.enableSemanticSearch) return;
-        if (!TryGetEmbeddingService(out var embeddingService)) return;
-        var entries = GetGenericTextEntriesSnapshot();
+        if (ConfigManger.Config?.enableSemanticSearch != true) return false;
+        if (!TryGetEmbeddingService(out var embeddingService)) return false;
         foreach (var batch in entries.Chunk(32))
         {
-            await RunPausableStepAsync(async token =>
+            if (!await RunPausableStepAsync(async token =>
             {
                 var pending = new List<string>(batch.Length);
                 var contents = new List<string>(batch.Length);
                 foreach (var item in batch)
                 {
-                    if (!await _store.HasTextVectorAsync(item.OnlyKey, embeddingService.ModelId, token))
+                    if (staging is not null || !await _store.HasTextVectorAsync(item.OnlyKey, embeddingService.ModelId, token))
                     {
                         pending.Add(item.OnlyKey);
                         contents.Add(EmbeddingGemmaEmbeddingService.FormatDocument(CreateTextContent(item), item.DisplayName));
@@ -2302,46 +2255,45 @@ public sealed class IndexService : IIndexService, IDisposable
                 var vectors = await embeddingService.EmbedAsync(
                     contents, EmbeddingGemmaEmbeddingService.MetadataMaximumTokens, token);
                 for (var index = 0; index < pending.Count; index++)
-                    await _store.UpsertTextAsync(pending[index], embeddingService.ModelId, vectors[index], token);
-            }, cancellationToken);
+                {
+                    if (staging is null) await _store.UpsertTextAsync(pending[index], embeddingService.ModelId, vectors[index], token);
+                    else await staging.StageAsync(pending[index], embeddingService.ModelId, [vectors[index]], TextContentKind.Entry, null, token);
+                }
+            }, cancellationToken, semantic: true)) return false;
         }
+        return true;
     }
 
-    private async Task IndexDocumentVectorAsync(
+    private async Task<bool> IndexDocumentVectorAsync(
         string path,
-        bool force,
+        IndexVectorStore.Rebuild? staging,
         EmbeddingGemmaEmbeddingService embeddingService,
         CancellationToken cancellationToken)
     {
+        var force = staging is not null;
         try
         {
             var file = TryGetFileFingerprint(path);
-            if (file is null) return;
+            if (file is null) return false;
             var state = await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
             var vectorExists = await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken);
-            if (!force && FileStateMatches(state, file) && vectorExists)
-            {
-                return;
-            }
-
-            var metadataMatches = FileStateMatches(state, file);
+            var metadataMatches = !force && FileStateMatches(state, file);
+            if (metadataMatches && vectorExists) return true;
             var contentHash = metadataMatches
                 ? state!.ContentHash
                 : await TryComputeFileContentHashAsync(path, cancellationToken)
                   ?? throw new IOException($"Unable to hash document '{path}'.");
             var contentMatches = state is not null
                                  && string.Equals(state.ContentHash, contentHash, StringComparison.Ordinal);
+            var nextState = new FileIndexState(path, IndexFileKind.Document, file.Length, file.LastWriteUtcTicks, contentHash, false, null);
             if (!force && contentMatches && vectorExists)
             {
-                await _store.UpsertFileStateAsync(
-                    new FileIndexState(path, IndexFileKind.Document, file.Length, file.LastWriteUtcTicks, contentHash, false, null),
-                    cancellationToken);
-                return;
+                await _store.UpsertFileStateAsync(nextState, cancellationToken);
+                return true;
             }
 
-            var copied = await _store.TryCopyDocumentTextForContentHashAsync(
-                path,
-                contentHash,
+            var copied = !force && await _store.TryCopyDocumentTextForContentHashAsync(
+                nextState,
                 embeddingService.ModelId,
                 cancellationToken);
             if (!copied)
@@ -2357,7 +2309,8 @@ public sealed class IndexService : IIndexService, IDisposable
                             cancellationToken);
                     }
                     catch (Exception exception)
-                        when (DocumentTextExtractor.IsRecoverableDocumentFormatException(exception))
+                        when ((!force || (state is null && !vectorExists))
+                              && DocumentTextExtractor.IsRecoverableDocumentFormatException(exception))
                     {
                         Logger.Debug(
                             "Could not extract document content for {DocumentPath}; indexing file metadata instead. {ExceptionType}: {ExceptionMessage}",
@@ -2367,26 +2320,26 @@ public sealed class IndexService : IIndexService, IDisposable
                     }
                 }
 
-                if (contentVectors.Count > 0)
+                var kind = TextContentKind.Document;
+                if (contentVectors.Count == 0)
                 {
-                    await _store.UpsertTextChunksAsync(path, embeddingService.ModelId, contentVectors, cancellationToken);
-                }
-                else
-                {
-                    var fallback = (await embeddingService.EmbedAsync(
+                    kind = TextContentKind.Entry;
+                    contentVectors = await embeddingService.EmbedAsync(
                         [EmbeddingGemmaEmbeddingService.FormatDocument(CreateFileTextContent(path), Path.GetFileName(path))],
-                        EmbeddingGemmaEmbeddingService.MetadataMaximumTokens, cancellationToken))[0];
-                    await _store.UpsertTextAsync(path, embeddingService.ModelId, fallback, cancellationToken);
+                        EmbeddingGemmaEmbeddingService.MetadataMaximumTokens, cancellationToken);
                 }
+                if (staging is null)
+                    await _store.UpsertTextChunksAsync(path, embeddingService.ModelId, contentVectors, cancellationToken, kind, nextState);
+                else
+                    await staging.StageAsync(path, embeddingService.ModelId, contentVectors, kind, nextState, cancellationToken);
             }
-
-            await _store.UpsertFileStateAsync(
-                new FileIndexState(path, IndexFileKind.Document, file.Length, file.LastWriteUtcTicks, contentHash, false, null),
-                cancellationToken);
+            return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Logger.Warning(exception, "Failed to index document content for {DocumentPath}.", path);
+            UpdateStatus(status => status with { LastError = exception.Message });
+            return false;
         }
     }
 
@@ -2434,62 +2387,51 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private void PublishStatus()
     {
-        Interlocked.Increment(ref _statusPublishVersion);
-        if (Interlocked.Exchange(ref _statusPublishQueued, 1) != 0)
+        lock (_entriesLock)
         {
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            while (true)
+            if (_disposed != 0) return;
+            if (_statusPublisher is not null)
             {
-                var targetVersion = Volatile.Read(ref _statusPublishVersion);
-                try
-                {
-                    var vectors = await _store.GetCountsAsync(CancellationToken.None);
-                    var (total, applications, documents, images) = await GetEntryCountsAsync(CancellationToken.None);
-                    UpdateStatus(status => new IndexStatusSnapshot(
-                        total,
-                        applications,
-                        documents,
-                        images,
-                        vectors.TextVectors,
-                        vectors.ImageVectors,
-                        status.PendingImages,
-                        status.ProcessingImages,
-                        status.FailedImages,
-                        status.IsRebuilding,
-                        status.IsPaused,
-                        status.TotalFileItems,
-                        status.CompletedFileItems,
-                        EmbeddingGemmaModelPackage.DisplayName,
-                        EmbeddingGemmaModelPackage.DisplayName,
-                        status.CurrentOperation,
-                        status.CurrentItem,
-                        status.LastError,
-                        DateTimeOffset.UtcNow));
-                }
-                catch (Exception exception)
-                {
-                    Logger.Debug(exception, "Unified index status could not read index.db yet.");
-                }
-
-                if (Volatile.Read(ref _statusPublishVersion) == targetVersion)
-                {
-                    Volatile.Write(ref _statusPublishQueued, 0);
-                    if (Volatile.Read(ref _statusPublishVersion) == targetVersion)
-                    {
-                        return;
-                    }
-
-                    if (Interlocked.Exchange(ref _statusPublishQueued, 1) != 0)
-                    {
-                        return;
-                    }
-                }
+                _statusDirty = true;
+                return;
             }
-        });
+            var token = _disposeCancellation.Token;
+            _statusPublisher = Task.Run(() => PublishCountsAsync(token));
+        }
+    }
+
+    private async Task PublishCountsAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                var vectors = await _store.GetCountsAsync(token);
+                var (total, applications, documents, images) = await GetEntryCountsAsync(token);
+                token.ThrowIfCancellationRequested();
+                UpdateStatus(status => status with
+                {
+                    TotalEntries = total, ApplicationEntries = applications,
+                    DocumentEntries = documents, ImageEntries = images,
+                    TextVectorEntries = vectors.TextVectors, ImageVectorEntries = vectors.ImageVectors
+                });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception exception)
+            {
+                Logger.Debug(exception, "Unified index status could not read index.db yet.");
+            }
+
+            lock (_entriesLock)
+            {
+                if (!_statusDirty || token.IsCancellationRequested)
+                {
+                    _statusPublisher = null;
+                    return;
+                }
+                _statusDirty = false;
+            }
+        }
     }
 
     private void UpdateStatus(Func<IndexStatusSnapshot, IndexStatusSnapshot> update)
@@ -2616,7 +2558,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private IReadOnlyList<SearchEntry> GetGenericTextEntriesSnapshot()
+    private Dictionary<string, SearchEntry> GetGenericTextEntriesSnapshot()
     {
         var ignoredPaths = GetIgnoredPathSnapshot();
         lock (_entriesLock)
@@ -2626,8 +2568,7 @@ public sealed class IndexService : IIndexService, IDisposable
                                   && indexed.Source != IndexSource.Image
                                   && (indexed.Source is not (IndexSource.Document or IndexSource.Manual or IndexSource.EverythingManaged)
                                       || TryGetFileFingerprint(indexed.Entry.OnlyKey) is null))
-                .Select(indexed => indexed.Entry)
-                .ToList();
+                .ToDictionary(indexed => indexed.Entry.OnlyKey, indexed => indexed.Entry, EntryKeyComparer);
         }
     }
 
@@ -2693,8 +2634,10 @@ public sealed class IndexService : IIndexService, IDisposable
     internal static bool ShouldAutomaticallyIndexFile(
         string path,
         bool enforceAllowedFileExtensions,
-        IReadOnlyList<string> ignoredPaths)
+        IReadOnlyList<string> ignoredPaths,
+        KitopiaConfig? config = null)
     {
+        config ??= ConfigManger.Config;
         try
         {
             if (IsIgnoredPath(path, ignoredPaths))
@@ -2713,7 +2656,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 return false;
             }
 
-            if (enforceAllowedFileExtensions && !IsAllowedFileExtension(path))
+            if (enforceAllowedFileExtensions && !IsAllowedFileExtension(path, config))
             {
                 return false;
             }
@@ -2726,7 +2669,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
             foreach (var segment in directory.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
             {
-                if (segment.StartsWith('$') || IsTransientDirectoryName(segment))
+                if (segment.StartsWith('$') || IsTransientDirectoryName(segment, config))
                 {
                     return false;
                 }
@@ -2740,14 +2683,10 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private static bool IsAllowedFileExtension(string path)
+    private static bool IsAllowedFileExtension(string path, KitopiaConfig? config)
     {
         var extension = Path.GetExtension(path);
-        IEnumerable<string> configuredExtensions =
-            ConfigManger.Configs.TryGetValue("KitopiaConfig", out var config)
-            && config is KitopiaConfig kitopiaConfig
-                ? kitopiaConfig.allowedFileExtensions ?? KitopiaConfig.DefaultAllowedFileExtensions
-                : KitopiaConfig.DefaultAllowedFileExtensions;
+        IEnumerable<string> configuredExtensions = config?.allowedFileExtensions ?? KitopiaConfig.DefaultAllowedFileExtensions;
         foreach (var configuredExtension in configuredExtensions)
         {
             if (string.IsNullOrWhiteSpace(configuredExtension))
@@ -2784,27 +2723,18 @@ public sealed class IndexService : IIndexService, IDisposable
         return false;
     }
 
-    private static bool IsTransientDirectoryName(string name)
+    private static bool IsTransientDirectoryName(string name, KitopiaConfig? config)
     {
-        IEnumerable<string> configuredNames =
-            ConfigManger.Configs.TryGetValue("KitopiaConfig", out var config)
-            && config is KitopiaConfig kitopiaConfig
-                ? kitopiaConfig.transientDirectoryNames ?? KitopiaConfig.DefaultTransientDirectoryNames
-                : KitopiaConfig.DefaultTransientDirectoryNames;
+        IEnumerable<string> configuredNames = config?.transientDirectoryNames ?? KitopiaConfig.DefaultTransientDirectoryNames;
         return configuredNames.Any(configuredName =>
             !string.IsNullOrWhiteSpace(configuredName)
             && string.Equals(configuredName.Trim(), name, StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static IReadOnlyList<string> GetIgnoredPathSnapshot()
+    internal static IReadOnlyList<string> GetIgnoredPathSnapshot(KitopiaConfig? kitopiaConfig = null)
     {
-        if (!ConfigManger.Configs.TryGetValue("KitopiaConfig", out var config)
-            || config is not KitopiaConfig kitopiaConfig)
-        {
-            return [];
-        }
-
-        if (kitopiaConfig.ignoreItems is null || kitopiaConfig.ignoreItems.Count == 0)
+        kitopiaConfig ??= ConfigManger.Config;
+        if (kitopiaConfig?.ignoreItems is null || kitopiaConfig.ignoreItems.Count == 0)
         {
             return [];
         }
@@ -2978,46 +2908,38 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private void DeleteVectorsInBackground(IEnumerable<string> paths)
     {
-        _ = Task.Run(async () =>
+        lock (_entriesLock)
         {
-            await _rebuildGate.WaitAsync();
-            try
+            if (_disposed != 0) return;
+            var token = _disposeCancellation.Token;
+            var previous = _vectorCleanup;
+            _vectorCleanup = Task.Run(async () =>
             {
-                foreach (var key in paths)
+                await previous;
+                try { await _rebuildGate.WaitAsync(token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                try
                 {
-                    try
+                    foreach (var key in paths)
                     {
                         lock (_entriesLock)
                         {
-                            if (_entries.ContainsKey(key))
-                            {
-                                continue;
-                            }
-
-                            // The store gate makes the manifest check and vector deletion one
-                            // operation. Holding the rebuild gate also excludes file indexing
-                            // from recreating a vector between those two steps.
-                            _store.DeleteIfUnreferenced(key);
+                            if (token.IsCancellationRequested) return;
+                            if (_entries.ContainsKey(key)) continue;
+                            // Do not let an explicit re-add or a file rebuild race the manifest check and deletion.
+                            try { _store.DeleteIfUnreferenced(key, token); }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                            catch (Exception error) { Logger.Warning(error, "Failed to delete stale vector for {OnlyKey}.", key); }
                         }
                     }
-                    catch (Exception exception)
-                    {
-                        Logger.Warning(exception, "Failed to delete stale vector for {OnlyKey}.", key);
-                    }
                 }
-            }
-            finally
-            {
-                _rebuildGate.Release();
-            }
-        });
+                finally { _rebuildGate.Release(); }
+            });
+        }
     }
 
     private sealed record IndexedEntry(SearchEntry Entry, IndexSource Source);
-    private sealed record FileFingerprint(long Length, long LastWriteUtcTicks)
-    {
-        public string ToImageFingerprint() => $"{Length}:{LastWriteUtcTicks}";
-    }
+    private sealed record FileFingerprint(long Length, long LastWriteUtcTicks);
     private sealed record RankedVectorMatch(string Key, double Score, int Rank);
     private sealed class CjkPinyinData(string[] full, uint fullMask, uint firstMask)
     {

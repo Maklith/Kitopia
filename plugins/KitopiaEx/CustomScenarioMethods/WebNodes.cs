@@ -79,7 +79,7 @@ public sealed class WebNodes(HttpClient? httpClient = null)
     {
         ct.ThrowIfCancellationRequested();
         var responseHeaders = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        var response = await KitopiaEx.ServiceProvider.GetRequiredService<WebNodes>()
+        var response = await KitopiaEx.RequiredServices.GetRequiredService<WebNodes>()
             .SendText(url, method, headers, body, contentType, responseHeaders, ct).ConfigureAwait(false);
         return new DetailedResponse(response.Text, response.StatusCode, responseHeaders);
     }
@@ -130,7 +130,7 @@ public sealed class WebNodes(HttpClient? httpClient = null)
             form.Add(part, field, name);
         }
         var responseHeaders = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        var response = await KitopiaEx.ServiceProvider.GetRequiredService<WebNodes>()
+        var response = await KitopiaEx.RequiredServices.GetRequiredService<WebNodes>()
             .Send(request, headers, responseHeaders, token).ConfigureAwait(false);
         return new DetailedResponse(response.Text, response.StatusCode, responseHeaders);
     }

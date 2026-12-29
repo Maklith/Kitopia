@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Services.Config;
 using Microsoft.Data.Sqlite;
 
 namespace KitopiaTest.Indexing;
@@ -26,6 +28,243 @@ public sealed class IndexVectorStoreTests
         {
             Directory.Delete(_directory, recursive: true);
         }
+    }
+
+    [TestMethod]
+    [DataRow("win-arm64", null)]
+    [DataRow("win-x64", "vec0.dll")]
+    [DataRow("linux-x64", "vec0.so")]
+    [DataRow("linux-arm64", "vec0.so")]
+    [DataRow("osx-x64", "vec0.dylib")]
+    [DataRow("osx-arm64", "vec0.dylib")]
+    public void ResolveVectorExtension_UsesOnlyPackagedArchitectures(string rid, string? expected)
+    {
+        Assert.AreEqual(expected, Path.GetFileName(IndexVectorStore.ResolveVectorExtension(rid)));
+    }
+
+    [TestMethod]
+    public async Task MissingVectorExtension_ManifestAndCleanupRemainAvailable()
+    {
+        var token = CancellationToken.None;
+        _store = new IndexVectorStore(Path.Combine(_directory, "index.db"), Path.Combine(_directory, "missing-vec0"));
+        var document = Path.Combine(_directory, "report.md");
+        var image = Path.Combine(_directory, "photo.png");
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [document, image], NoProtectedKeys, token);
+        Assert.IsFalse(await _store.IsVectorAvailableAsync(token));
+        Assert.AreEqual((2, 1, 1), await _store.GetManagedFileCountsAsync(token));
+        Assert.AreEqual((0, 0), await _store.GetCountsAsync(token));
+        Assert.IsTrue(_store.ContainsManagedFilePath(document));
+        CollectionAssert.AreEquivalent(new[] { document, image }, _store.ReadManagedFilePathsSnapshot(token));
+        Assert.IsEmpty(await _store.SearchImagesAsync("model", new float[768], 10, token));
+        await Assert.ThrowsExactlyAsync<PlatformNotSupportedException>(() =>
+            _store.UpsertTextAsync(document, "model", new float[768], token));
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [image], NoProtectedKeys, token);
+        CollectionAssert.AreEqual(new[] { image }, await ReadPathsAsync());
+        await _store.RemoveMatchingPathsAsync(path => path == image, token);
+        Assert.IsEmpty(await ReadPathsAsync());
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [image], NoProtectedKeys, token);
+        await _store.ResetAsync(token);
+        Assert.IsEmpty(await ReadPathsAsync());
+    }
+
+    [TestMethod]
+    public async Task ManagedFileDiscovery_MissingRootAfterStagedBatch_PreservesPreviousGeneration()
+    {
+        var token = CancellationToken.None;
+        var existing = Path.Combine(_directory, "existing.txt");
+        var readable = Directory.CreateDirectory(Path.Combine(_directory, "readable")).FullName;
+        for (var i = 0; i < 260; i++) File.WriteAllText(Path.Combine(readable, $"{i}.md"), "");
+        var config = new KitopiaConfig
+        {
+            managedIndexDirectories = [readable, Path.Combine(_directory, "offline")],
+            transientDirectoryNames = [], allowedFileExtensions = ["*"]
+        };
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [existing], NoProtectedKeys, token);
+        var version = _store.ManagedFileSourceVersion;
+        await Assert.ThrowsExactlyAsync<DirectoryNotFoundException>(() => _store.SynchronizeFileSourceAsync(
+            IndexSource.Manual, ManagedFileDiscovery.Enumerate(config, token), NoProtectedKeys, token));
+        Assert.AreEqual(version, _store.ManagedFileSourceVersion);
+        CollectionAssert.AreEqual(new[] { existing }, await ReadPathsAsync());
+    }
+
+    [TestMethod]
+    [DataRow("chunks")]
+    [DataRow("fallback")]
+    [DataRow("image")]
+    [DataRow("copy-document")]
+    [DataRow("copy-image")]
+    public async Task VectorReplacement_FingerprintWriteFails_RollsBackVectorAndState(string operation)
+    {
+        var token = CancellationToken.None;
+        var image = operation.EndsWith("image", StringComparison.Ordinal);
+        var kind = image ? IndexFileKind.Image : IndexFileKind.Document;
+        var old = new FileIndexState(Path.Combine(_directory, "file"), kind, 1, 1, "old", false, null);
+        var next = old with { Length = 2, LastWriteUtcTicks = 3, ContentHash = "next" };
+        var source = next with { Path = Path.Combine(_directory, "source", "file") };
+        var vector = new float[768];
+        vector[0] = 1;
+        if (image)
+        {
+            await _store.UpsertImageAsync(old.Path, old.ImageFingerprint, "old", vector, token, old);
+            await _store.UpsertImageAsync(source.Path, source.ImageFingerprint, "new", vector, token, source);
+        }
+        else
+        {
+            await _store.UpsertTextChunksAsync(old.Path, "old", [vector, vector], token, state: old);
+            await _store.UpsertTextChunksAsync(source.Path, "new", [vector], token, state: source);
+        }
+        await using (var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}"))
+        {
+            await db.OpenAsync();
+            await ExecuteAsync(db, """
+                CREATE TRIGGER reject_fingerprint BEFORE INSERT ON index_file_states
+                BEGIN SELECT RAISE(ABORT, 'fingerprint rejected'); END;
+                """);
+        }
+        var error = await Assert.ThrowsExactlyAsync<SqliteException>(() => operation switch
+        {
+            "chunks" => _store.UpsertTextChunksAsync(next.Path, "new", [vector], token, state: next),
+            "fallback" => _store.UpsertTextAsync(next.Path, "new", vector, token, next),
+            "image" => _store.UpsertImageAsync(next.Path, next.ImageFingerprint, "new", vector, token, next),
+            "copy-document" => _store.TryCopyDocumentTextForContentHashAsync(next, "new", token),
+            _ => _store.TryCopyImageVectorForContentHashAsync(next, "new", token)
+        });
+        StringAssert.Contains(error.Message, "fingerprint rejected");
+        Assert.AreEqual(old, await _store.GetFileStateAsync(old.Path, kind, token));
+        Assert.AreEqual(image ? (0, 2) : (3, 0), await _store.GetCountsAsync(token));
+        Assert.IsTrue(image ? await _store.IsCurrentImageAsync(old.Path, old.ImageFingerprint, "old", token)
+            : await _store.HasTextVectorAsync(old.Path, "old", token));
+        var matches = image ? await _store.SearchImagesAsync("old", vector, 1, token)
+            : await _store.SearchTextAsync("old", vector, 1, token);
+        Assert.AreEqual(old.Path, matches.Single().Key);
+    }
+
+    [TestMethod]
+    [DataRow("sql")]
+    [DataRow("cancel")]
+    [DataRow("source-changed")]
+    public async Task RebuildCleanup_InterruptedBeforeCommit_RollsBackBothChannelsAndStates(string fault)
+    {
+        var token = CancellationToken.None;
+        var vector = new float[768];
+        vector[0] = 1;
+        var document = new FileIndexState("report.txt", IndexFileKind.Document, 1, 2, "doc", false, null);
+        var image = new FileIndexState("photo.png", IndexFileKind.Image, 3, 4, "img", false, null);
+        await _store.UpsertTextChunksAsync(document.Path, "old", [vector, vector], token, state: document);
+        await _store.UpsertTextAsync("plugin", "old", vector, token);
+        await _store.UpsertTextChunksAsync(image.Path, "ocr", [vector], token, TextContentKind.ImageOcr);
+        await _store.UpsertImageAsync(image.Path, image.ImageFingerprint, "old", vector, token, image);
+        await using var generation = await _store.BeginRebuildAsync(token);
+        await generation.StageAsync(document.Path, "new", [vector], TextContentKind.Document, document with { ContentHash = "next" }, token);
+        await generation.StageAsync(image.Path, "new", [vector], null, image, token);
+        Assert.IsFalse(await _store.HasTextVectorAsync(document.Path, "new", token));
+        Assert.IsFalse(await _store.HasImageVectorAsync(image.Path, "new", token));
+        if (fault == "sql")
+        {
+            await using var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}");
+            await db.OpenAsync();
+            await ExecuteAsync(db, """
+                CREATE TRIGGER reject_cleanup BEFORE INSERT ON index_file_states WHEN NEW.path = 'photo.png'
+                BEGIN SELECT RAISE(ABORT, 'cleanup rejected'); END;
+                """);
+            var error = await Assert.ThrowsExactlyAsync<SqliteException>(() => generation.CommitAsync(IndexRebuildScope.All, () => true, token));
+            StringAssert.Contains(error.Message, "cleanup rejected");
+            await ExecuteAsync(db, "DROP TRIGGER reject_cleanup;");
+        }
+        else
+        {
+            using var cancellation = new CancellationTokenSource();
+            var checks = 0;
+            bool CanCommit()
+            {
+                if (++checks == 1) return true;
+                if (fault == "cancel") cancellation.Cancel();
+                return fault != "source-changed";
+            }
+            var cleanup = generation.CommitAsync(IndexRebuildScope.Files, CanCommit, cancellation.Token);
+            if (fault == "cancel") await Assert.ThrowsAsync<OperationCanceledException>(() => cleanup);
+            else await cleanup;
+            Assert.AreEqual(2, checks);
+        }
+
+        await AssertStoredTextVectorsAsync(4);
+        Assert.AreEqual(document, await _store.GetFileStateAsync(document.Path, document.Kind, token));
+        Assert.AreEqual(image, await _store.GetFileStateAsync(image.Path, image.Kind, token));
+        Assert.AreEqual(image.Path, (await _store.SearchImagesAsync("old", vector, 1, token)).Single().Key);
+        Assert.AreEqual(image.Path, (await _store.SearchTextAsync("ocr", vector, 1, token)).Single().Key);
+        CollectionAssert.AreEquivalent(new[] { document.Path, "plugin" },
+            (await _store.SearchTextAsync("old", vector, 10, token)).Select(match => match.Key).ToArray());
+
+        await _store.ClearAsync(IndexRebuildScope.Files, token);
+        await AssertStoredTextVectorsAsync(0);
+        Assert.IsEmpty(await _store.SearchImagesAsync("old", vector, 1, token));
+        Assert.IsNull(await _store.GetFileStateAsync(document.Path, document.Kind, token));
+        Assert.IsNull(await _store.GetFileStateAsync(image.Path, image.Kind, token));
+    }
+
+    [TestMethod]
+    public async Task RebuildCleanup_StagingFailsAfterBatch_AllowsQueriesAndIgnoresPartialKeysOnRetry()
+    {
+        var token = CancellationToken.None;
+        var vector = new float[768];
+        vector[0] = 1;
+        await _store.UpsertTextAsync("removed", "old", vector, token);
+        await _store.UpsertTextAsync("retained", "old", vector, token);
+        await using (var partial = await _store.BeginRebuildAsync(token))
+        {
+            for (var i = 0; i < 257; i++)
+                await partial.StageAsync($"temporary-{i}", "new", [vector], TextContentKind.Entry, null, token);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Assert.HasCount(2, await _store.SearchTextAsync("old", vector, 10, deadline.Token));
+            Assert.IsEmpty(await _store.SearchTextAsync("new", vector, 10, deadline.Token));
+            deadline.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => partial.CommitAsync(IndexRebuildScope.Documents, () => true, deadline.Token));
+        }
+        await AssertStoredTextVectorsAsync(2);
+        await using var retry = await _store.BeginRebuildAsync(token);
+        await retry.StageAsync("retained", "old", [vector], TextContentKind.Entry, null, token);
+        await retry.CommitAsync(IndexRebuildScope.Documents, () => true, token);
+        await AssertStoredTextVectorsAsync(1);
+        Assert.AreEqual("retained", (await _store.SearchTextAsync("old", vector, 10, token)).Single().Key);
+    }
+
+    [TestMethod]
+    public async Task RebuildCleanup_ScopedPass_KeepsFallbackAndNewModelChunksAndRemovesOnlyStaleData()
+    {
+        var token = CancellationToken.None;
+        var vector = new float[768];
+        vector[0] = 1;
+        var fallback = new FileIndexState("fallback.doc", IndexFileKind.Document, 1, 2, "doc", false, null);
+        var image = new FileIndexState("photo.png", IndexFileKind.Image, 3, 4, "img", false, null);
+        await _store.UpsertTextAsync(fallback.Path, "new", vector, token, fallback);
+        await _store.UpsertTextChunksAsync("report", "old", [vector, vector, vector], token);
+        await _store.UpsertTextChunksAsync("report", "new", [vector, vector], token);
+        await _store.UpsertTextAsync("plugin", "new", vector, token);
+        await _store.UpsertTextAsync("removed", "old", vector, token);
+        await _store.UpsertTextChunksAsync(image.Path, "ocr", [vector], token, TextContentKind.ImageOcr);
+        await _store.UpsertImageAsync(image.Path, image.ImageFingerprint, "new", vector, token, image);
+        await _store.UpsertImageAsync("removed.png", "0:0", "old", vector, token);
+
+        await using var documents = await _store.BeginRebuildAsync(token);
+        await documents.StageAsync(fallback.Path, "new", [vector], TextContentKind.Entry, fallback, token);
+        await documents.StageAsync("report", "new", [vector, vector, vector], TextContentKind.Document, null, token);
+        await documents.StageAsync("report", "new", [vector, vector], TextContentKind.Document, null, token);
+        await documents.StageAsync("plugin", "new", [vector], TextContentKind.Entry, null, token);
+        await documents.CommitAsync(IndexRebuildScope.Documents, () => true, token);
+        Assert.AreEqual((5, 2), await _store.GetCountsAsync(token));
+        Assert.IsEmpty(await _store.SearchTextAsync("old", vector, 10, token));
+        Assert.AreEqual(fallback, await _store.GetFileStateAsync(fallback.Path, fallback.Kind, token));
+        Assert.IsTrue(await _store.HasTextVectorAsync(image.Path, "ocr", token));
+        await using var images = await _store.BeginRebuildAsync(token);
+        await images.StageAsync(image.Path, "new", [vector], null, image, token);
+        await images.CommitAsync(IndexRebuildScope.Images, () => true, token);
+        await AssertStoredTextVectorsAsync(4);
+        Assert.IsEmpty(await _store.SearchTextAsync("ocr", vector, 10, token));
+        Assert.IsEmpty(await _store.SearchImagesAsync("old", vector, 10, token));
+        Assert.AreEqual(image.Path, (await _store.SearchImagesAsync("new", vector, 10, token)).Single().Key);
+        Assert.AreEqual(image, await _store.GetFileStateAsync(image.Path, image.Kind, token));
+        CollectionAssert.AreEquivalent(new[] { fallback.Path, "report", "plugin" },
+            (await _store.SearchTextAsync("new", vector, 10, token)).Select(match => match.Key).ToArray());
     }
 
     [TestMethod]
@@ -247,7 +486,7 @@ public sealed class IndexVectorStoreTests
         {
             await connection.OpenAsync();
             connection.EnableExtensions(true);
-            connection.LoadVector();
+            connection.LoadExtension(IndexVectorStore.ResolveVectorExtension(RuntimeInformation.RuntimeIdentifier)!);
             connection.EnableExtensions(false);
             await ExecuteAsync(connection, """
                 DROP TABLE index_text_vectors;
@@ -286,8 +525,10 @@ public sealed class IndexVectorStoreTests
         otherChunk[1] = 1;
         await _store.UpsertTextChunksAsync(original, "eg2", [vector, otherChunk], CancellationToken.None);
         await _store.UpsertFileStateAsync(new FileIndexState(original, IndexFileKind.Document, 1, 1, "hash", false, null), CancellationToken.None);
-        Assert.IsFalse(await _store.TryCopyDocumentTextForContentHashAsync(renamed, "hash", "eg2", CancellationToken.None));
-        Assert.IsTrue(await _store.TryCopyDocumentTextForContentHashAsync(sameTitle, "hash", "eg2", CancellationToken.None));
+        var destination = new FileIndexState(sameTitle, IndexFileKind.Document, 1, 2, "hash", false, null);
+        Assert.IsFalse(await _store.TryCopyDocumentTextForContentHashAsync(destination with { Path = renamed }, "eg2", CancellationToken.None));
+        Assert.IsTrue(await _store.TryCopyDocumentTextForContentHashAsync(destination, "eg2", CancellationToken.None));
+        Assert.AreEqual(destination, await _store.GetFileStateAsync(sameTitle, IndexFileKind.Document, CancellationToken.None));
         Assert.IsTrue(await _store.HasTextVectorAsync(sameTitle, "eg2", CancellationToken.None));
         await AssertStoredTextVectorsAsync(4);
         await _store.DeleteAsync(original, CancellationToken.None);
@@ -451,7 +692,7 @@ public sealed class IndexVectorStoreTests
         await using var connection = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}");
         await connection.OpenAsync();
         connection.EnableExtensions(true);
-        connection.LoadVector();
+        connection.LoadExtension(IndexVectorStore.ResolveVectorExtension(RuntimeInformation.RuntimeIdentifier)!);
         connection.EnableExtensions(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM index_text_vectors;";

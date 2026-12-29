@@ -28,10 +28,10 @@ public partial class AccountCardControl : UserControl
             return;
         }
 
-        if (ServiceManager.Services != null)
+        if (ServiceManager.Services is { } services)
         {
-            var vm = ServiceManager.Services.GetService<AccountCardViewModel>()
-                     ?? (ServiceManager.Services.GetService<IAccountService>() is { } accountService
+            var vm = services.GetService<AccountCardViewModel>()
+                     ?? (services.GetService<IAccountService>() is { } accountService
                          ? new AccountCardViewModel(accountService)
                          : null);
 

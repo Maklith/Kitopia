@@ -151,7 +151,7 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var (succeeded, update) = await new GitHubUpdateService(client, fixture.Manager).CheckForUpdatesAsync();
+            var (succeeded, update) = await new GitHubUpdateService(client, fixture.Manager, toast).CheckForUpdatesAsync();
             Assert.IsFalse(succeeded);
             Assert.IsNull(handler.ContentRequestUri);
             Assert.AreEqual(1, handler.LatestRequests);
@@ -273,7 +273,7 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var appService = new ApplicationService(vm =>
+            var appService = CreateApplication(services, vm =>
             {
                 openedDialog = vm;
                 dialogPresented.TrySetResult(vm);
@@ -349,7 +349,7 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var appService = new ApplicationService(vm =>
+            var appService = CreateApplication(services, vm =>
             {
                 Assert.AreEqual("## Notes\n* Item", vm.Markdown);
                 switch (choice)
@@ -420,7 +420,9 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var keepChecking = await new ApplicationService().CheckUpdate(manual);
+            var lifetime = new RecordingLifetime();
+            var keepChecking = await CreateApplication(services, lifetime: lifetime).CheckUpdate(manual);
+            Assert.IsFalse(lifetime.ExitRequested);
             Assert.AreEqual(button != 1, keepChecking);
             if (enabled && !manual) Assert.IsEmpty(toast.Requests);
             else
@@ -528,7 +530,7 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var appService = new ApplicationService(vm =>
+            var appService = CreateApplication(services, vm =>
             {
                 opened = vm;
                 vm.Close();
@@ -627,7 +629,7 @@ public sealed class GitHubUpdateServiceTests
         ServiceManager.Services = services;
         try
         {
-            var appService = new ApplicationService(vm =>
+            var appService = CreateApplication(services, vm =>
             {
                 opened = vm;
                 vm.Close();
@@ -697,6 +699,25 @@ public sealed class GitHubUpdateServiceTests
         }
     }
 
+    private static ApplicationService CreateApplication(IServiceProvider services,
+        Func<ReleaseNotesDialogViewModel, Task<bool>>? presenter = null, RecordingLifetime? lifetime = null) =>
+        new(services.GetRequiredService<GitHubUpdateService>(),
+            services.GetRequiredService<PluginCore.Notifications.INotificationService>(),
+            services.GetService<IDesktopShell>() ?? new RecordingShell(), lifetime ?? new RecordingLifetime(),
+            services.GetService<ReleaseNotesStore>(), presenter);
+
+    private sealed class RecordingLifetime : IDesktopLifetime
+    {
+        public bool ExitRequested { get; private set; }
+        public CancellationToken Stopping => CancellationToken.None;
+        public Task RestartAsync() => throw new NotSupportedException();
+        public Task ExitAsync(int exitCode = 0)
+        {
+            ExitRequested = true;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class RecordingShell : IDesktopShell
     {
         public string? OpenedPath { get; private set; }
@@ -704,7 +725,10 @@ public sealed class GitHubUpdateServiceTests
         public bool WasLockedDuringOpen { get; private set; }
         public bool FailLaunch { get; init; }
 
-        public void Open(string path, string? arguments = "", string? workingDirectory = "")
+        public void Open(string path, string? arguments = "", string? workingDirectory = "") =>
+            throw new AssertFailedException("The installer must use a confirmed launch.");
+
+        public void LaunchExecutable(string path, string arguments, string? workingDirectory = null)
         {
             OpenedPath = path;
             Arguments = arguments;

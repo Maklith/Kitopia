@@ -289,8 +289,8 @@ public partial class SearchWindow : Window
             }
         }
         _placementScreen = null;
-        var windowTool = ServiceManager.Services.GetRequiredService<IWindowTool>();
-        windowTool.MoveWindowToMouseScreenCenter(this);
+        var windowTool = ServiceManager.Services?.GetService<IWindowTool>();
+        windowTool?.MoveWindowToMouseScreenCenter(this);
         _placementScreen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         if (_placementScreen is { } screen)
         {
@@ -300,7 +300,9 @@ public partial class SearchWindow : Window
         }
         PositionWindow();
         base.Show();
-        windowTool.SetForegroundWindow(TryGetPlatformHandle()!.Handle);
+        if (windowTool is not null && TryGetPlatformHandle() is { } handle)
+            windowTool.SetForegroundWindow(handle.Handle);
+        else Activate();
         tx.Focus();
         tx.SelectAll();
     }
@@ -328,7 +330,9 @@ public partial class SearchWindow : Window
         }
         PositionWindow();
         base.Show();
-        ServiceManager.Services.GetRequiredService<IWindowTool>().SetForegroundWindow(TryGetPlatformHandle()!.Handle);
+        if (ServiceManager.Services?.GetService<IWindowTool>() is { } windowTool && TryGetPlatformHandle() is { } handle)
+            windowTool.SetForegroundWindow(handle.Handle);
+        else Activate();
         tx.Focus();
         tx.CaretIndex = tx.Text?.Length ?? 0;
         tx.SelectionStart = tx.SelectionEnd = tx.CaretIndex;

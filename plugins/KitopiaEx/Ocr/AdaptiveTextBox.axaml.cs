@@ -180,7 +180,6 @@ public partial class AdaptiveTextBox : TextBlock
     public static readonly DirectProperty<AdaptiveTextBox, bool> CanCopyProperty = TextBox.CanCopyProperty.AddOwner<AdaptiveTextBox>((Func<AdaptiveTextBox, bool>) (o => o.CanCopy));
     public static readonly RoutedEvent<RoutedEventArgs> CopyingToClipboardEvent = RoutedEvent.Register<AdaptiveTextBox, RoutedEventArgs>("CopyingToClipboard", RoutingStrategies.Bubble);
     private bool _canCopy;
-    private int _wordSelectionStart = -1;
 
     static AdaptiveTextBox()
     {
@@ -265,8 +264,8 @@ public partial class AdaptiveTextBox : TextBlock
     /// <summary>Gets or sets the brush that highlights selected text.</summary>
     public IBrush? SelectionBrush
     {
-      get => this.GetValue<IBrush>(SelectionBrushProperty);
-      set => this.SetValue<IBrush>(SelectionBrushProperty, value);
+      get => GetValue(SelectionBrushProperty);
+      set => SetValue(SelectionBrushProperty, value);
     }
 
     /// <summary>
@@ -274,8 +273,8 @@ public partial class AdaptiveTextBox : TextBlock
     /// </summary>
     public IBrush? SelectionForegroundBrush
     {
-      get => this.GetValue<IBrush>(SelectionForegroundBrushProperty);
-      set => this.SetValue<IBrush>(SelectionForegroundBrushProperty, value);
+      get => GetValue(SelectionForegroundBrushProperty);
+      set => SetValue(SelectionForegroundBrushProperty, value);
     }
 
     /// <summary>
@@ -314,29 +313,20 @@ public partial class AdaptiveTextBox : TextBlock
     /// <summary>Copies the current selection to the Clipboard.</summary>
     public async Task Copy()
     {
-      AdaptiveTextBox AdaptiveTextBox = this;
-      if (!AdaptiveTextBox._canCopy)
-        return;
-      string selection = AdaptiveTextBox.GetSelection();
-      if (string.IsNullOrEmpty(selection))
-        return;
-      RoutedEventArgs e = new RoutedEventArgs((RoutedEvent) CopyingToClipboardEvent);
-      // ISSUE: explicit non-virtual call
-      AdaptiveTextBox.RaiseEvent(e);
-      if (e.Handled)
-        return;
-      IClipboard clipboard = TopLevel.GetTopLevel((Visual) AdaptiveTextBox)?.Clipboard;
-      if (clipboard == null)
-        return;
-      await clipboard.SetTextAsync(selection);
+      if (!CanCopy) return;
+      var selection = GetSelection();
+      if (string.IsNullOrEmpty(selection)) return;
+      var e = new RoutedEventArgs(CopyingToClipboardEvent);
+      RaiseEvent(e);
+      if (!e.Handled && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        await clipboard.SetTextAsync(selection);
     }
 
     /// <summary>Select all text in the TextBox</summary>
     public void SelectAll()
     {
-      string text = this.Text;
-      this.SetCurrentValue(SelectionStartProperty, 0);
-      this.SetCurrentValue(SelectionEndProperty, text != null ? text.Length : 0);
+      SetCurrentValue(SelectionStartProperty, 0);
+      SetCurrentValue(SelectionEndProperty, Text?.Length ?? 0);
     }
 
     /// <summary>Clears the current selection</summary>
@@ -347,16 +337,8 @@ public partial class AdaptiveTextBox : TextBlock
 
     internal void SelectText(Point start,Point end)
     {
-      string text = Text;
-      Thickness padding = this.Padding;
-      //Point point = end - new Point(padding.Left, padding.Top);
-      //point = new Point(MathUtilities.Clamp(point.X, 0.0, Math.Max(this.TextLayout.WidthIncludingTrailingWhitespace, 0.0)), MathUtilities.Clamp(point.Y, 0.0, Math.Max(this.TextLayout.Height, 0.0)));
-      int textPosition = this.TextLayout.HitTestPoint(in end).TextPosition;
-     
-      this.SetCurrentValue(SelectableTextBlock.SelectionEndProperty, textPosition);
-      int textPosition2 = this.TextLayout.HitTestPoint(in start).TextPosition;
-     
-      this.SetCurrentValue(SelectableTextBlock.SelectionStartProperty, textPosition2);
+      SetCurrentValue(SelectionEndProperty, TextLayout.HitTestPoint(in end).TextPosition);
+      SetCurrentValue(SelectionStartProperty, TextLayout.HitTestPoint(in start).TextPosition);
     }
     
 
@@ -364,8 +346,7 @@ public partial class AdaptiveTextBox : TextBlock
     {
       int selectionStart = this.SelectionStart;
       int selectionEnd = this.SelectionEnd;
-      IBrush selectionBrush = this.SelectionBrush;
-      if (selectionStart != selectionEnd && selectionBrush != null)
+      if (CanCopy && SelectionBrush is { } selectionBrush)
       {
         int start = Math.Min(selectionStart, selectionEnd);
         int length = Math.Max(selectionStart, selectionEnd) - start;
@@ -396,7 +377,13 @@ public partial class AdaptiveTextBox : TextBlock
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-     
+      base.OnPropertyChanged(change);
+      if (change.Property == SelectionStartProperty || change.Property == SelectionEndProperty ||
+          change.Property == TextProperty)
+      {
+        CanCopy = Text is { } text && SelectionStart != SelectionEnd &&
+                  Math.Min(SelectionStart, SelectionEnd) >= 0 && Math.Max(SelectionStart, SelectionEnd) <= text.Length;
+      }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -415,22 +402,10 @@ public partial class AdaptiveTextBox : TextBlock
  
     }
 
-    private void UpdateCommandStates() => this.CanCopy = !string.IsNullOrEmpty(this.GetSelection());
-
     private string GetSelection()
     {
-      string str =Text;
-      int length1 = str != null ? str.Length : 0;
-      if (length1 == 0)
-        return "";
-      int selectionStart = this.SelectionStart;
-      int selectionEnd = this.SelectionEnd;
-      int startIndex = Math.Min(selectionStart, selectionEnd);
-      int num = Math.Max(selectionStart, selectionEnd);
-      if (startIndex == num || length1 < num)
-        return "";
-      int length2 = Math.Max(0, num - startIndex);
-      return str.Substring(startIndex, length2);
+      if (!CanCopy || Text is not { } text) return string.Empty;
+      return text[Math.Min(SelectionStart, SelectionEnd)..Math.Max(SelectionStart, SelectionEnd)];
     }
   }
 

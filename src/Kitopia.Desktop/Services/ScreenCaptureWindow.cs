@@ -33,7 +33,7 @@ public class ScreenCaptureWindow(IScreenCaptureManager? screenCaptureManager = n
 
     private Windows.ScreenCaptureWindow CreateCaptureWindow()
     {
-        var manager = screenCaptureManager ?? ServiceManager.Services.GetRequiredService<IScreenCaptureManager>();
+        var manager = screenCaptureManager ?? ServiceManager.RequiredServices.GetRequiredService<IScreenCaptureManager>();
         var results = manager.CaptureAllScreenBytes();
         try
         {

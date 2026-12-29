@@ -437,7 +437,7 @@ public sealed class PluginDownloadProgressTests
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                var completion = Ursa.Controls.OverlayDialog.ShowCustomModal<PluginDetail, PluginDetailViewModel, object>(
+                var completion = Ursa.Controls.OverlayDialog.ShowCustomAsync<PluginDetail, PluginDetailViewModel, object>(
                     model, host.HostId, new Ursa.Controls.OverlayDialogOptions
                     {
                         CanLightDismiss = true, CanDragMove = false, IsCloseButtonVisible = false

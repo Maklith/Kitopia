@@ -12,6 +12,31 @@ namespace KitopiaTest.Architecture;
 public sealed class PluginHostRuntimeTests
 {
     [TestMethod]
+    public void RemovalConfirmation_ChangedClosureVersionDirectoryOrInstance_RequiresNewConsent()
+    {
+        static PluginLocalInfo Local(string name) => new()
+        {
+            PluginBaseInfo = new PluginBaseInfo { NameSign = name, Version = "1.0.0", Dependencies = [] },
+            Path = name, FullPath = Path.Combine(name, "entry.dll")
+        };
+        var root = Local("root");
+        var dependent = Local("dependent");
+        var approved = new HashSet<PluginManager.RemovalTarget> { new(root), new(dependent) };
+        Assert.IsTrue(PluginManager.MatchesRemoval(approved, [dependent, root]));
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root, dependent, Local("new-dependent")]));
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root]));
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root, Local("dependent")]));
+        root.PluginBaseInfo = root.PluginBaseInfo with { Version = "2.0.0" };
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root, dependent]));
+        root.PluginBaseInfo = root.PluginBaseInfo with { Version = "1.0.0" };
+        dependent.Path = "elsewhere";
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root, dependent]));
+        var bundled = Local("kitopiaex");
+        approved = [new(root), new(bundled)];
+        Assert.IsFalse(PluginManager.MatchesRemoval(approved, [root, bundled]));
+    }
+
+    [TestMethod]
     [DataRow("1.2.0", "1.0.0", true)]
     [DataRow("2.0.0", "1.0.0", true)]
     [DataRow("0.9.0", "1.0.0", false)]
@@ -321,14 +346,13 @@ public sealed class PluginHostRuntimeTests
                 ["KitopiaConfig"] = config
             };
 
-            // Case 1: No token
-            config.userToken = string.Empty;
-            using var anonymousReq = Kitopia.Desktop.Features.Services.Plugin.PluginNetworkService.CreateAuthorizedGetRequest("all");
+            config.userToken = "stale-persisted-token";
+            var account = new KitopiaTest.Services.AccountServiceTests.FakeAccountService();
+            using var anonymousReq = PluginNetworkService.CreateAuthorizedGetRequest("all", account);
             Assert.IsNull(anonymousReq.Headers.Authorization);
 
-            // Case 2: Token present
-            config.userToken = "test_desktop_token_12345";
-            using var authReq = Kitopia.Desktop.Features.Services.Plugin.PluginNetworkService.CreateAuthorizedGetRequest("all");
+            account.CurrentToken = "test_desktop_token_12345";
+            using var authReq = PluginNetworkService.CreateAuthorizedGetRequest("all", account);
             Assert.IsNotNull(authReq.Headers.Authorization);
             Assert.AreEqual("Bearer", authReq.Headers.Authorization.Scheme);
             Assert.AreEqual("test_desktop_token_12345", authReq.Headers.Authorization.Parameter);
@@ -391,6 +415,7 @@ public sealed class PluginHostRuntimeTests
         CollectionAssert.AreEqual(nodes.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), nodes);
         if (generated.NameSign == "kitopiaex") CollectionAssert.Contains(nodes, "dictionary.keys");
         else Assert.IsEmpty(nodes);
+        Assert.IsNotNull(generated.SdkVersion);
         Assert.AreEqual($"[{sdk.ToNormalizedString()},{nextMajorVersion}-0)", generated.SdkVersion);
         Assert.IsTrue(PluginDependencyService.SupportsHost(generated.ManifestVersion, generated.SdkVersion, generated.Dependencies));
         Assert.IsFalse(PluginDependencyService.VersionInRange(nextMajorVersion + "-rc.1", generated.SdkVersion));

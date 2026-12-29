@@ -5,7 +5,7 @@
         x:Class="Kitopia.Desktop.Windows.TaskEditors.TaskNodeSearchWindow"
         x:DataType="vm:TaskNodeSearchViewModel"
         Title="{DynamicResource lang.kitopia.editor.library}"
-        Width="440" Height="520" SystemDecorations="None" ShowInTaskbar="False"
+        Width="440" Height="520" WindowDecorations="None" ShowInTaskbar="False"
         Topmost="True" WindowStartupLocation="Manual" Classes="acrylic" Background="Transparent">
     <Window.Styles>
         <Style Selector="ListBoxItem">

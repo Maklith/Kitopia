@@ -42,7 +42,7 @@ public partial class OfflineScenarioEditor : UrsaWindow
     private async void ConfirmDiscard(object? sender, WindowClosingEventArgs args)
     {
         if (DataContext is not OfflineScenarioEditorViewModel { IsModified: true } editor ||
-            ServiceManager.Services.GetService<IPromptService>() is not { } prompt) return;
+            ServiceManager.Services?.GetService<IPromptService>() is not { } prompt) return;
         args.Cancel = true;
         if (_confirming) return;
         _confirming = true;

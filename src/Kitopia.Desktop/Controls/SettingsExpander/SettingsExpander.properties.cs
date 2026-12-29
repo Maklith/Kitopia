@@ -16,26 +16,26 @@ public partial class SettingsExpander
     /// <summary>
     /// Defines the <see cref="Description"/> property
     /// </summary>
-    public static readonly StyledProperty<string> DescriptionProperty =
-        AvaloniaProperty.Register<SettingsExpander, string>(nameof(Description));
+    public static readonly StyledProperty<string?> DescriptionProperty =
+        AvaloniaProperty.Register<SettingsExpander, string?>(nameof(Description));
 
     /// <summary>
     /// Defines the <see cref="IconSource"/> property
     /// </summary>
-    public static readonly StyledProperty<object> IconSourceProperty =
-        AvaloniaProperty.Register<SettingsExpander, object>(nameof(IconSource));
+    public static readonly StyledProperty<object?> IconSourceProperty =
+        AvaloniaProperty.Register<SettingsExpander, object?>(nameof(IconSource));
 
     /// <summary>
     /// Defines the <see cref="Footer"/> property
     /// </summary>
-    public static readonly StyledProperty<object> FooterProperty =
-        AvaloniaProperty.Register<SettingsExpander, object>(nameof(Footer));
+    public static readonly StyledProperty<object?> FooterProperty =
+        AvaloniaProperty.Register<SettingsExpander, object?>(nameof(Footer));
 
     /// <summary>
     /// Defines the <see cref="FooterTemplate"/> property
     /// </summary>
-    public static readonly StyledProperty<IDataTemplate> FooterTemplateProperty =
-        AvaloniaProperty.Register<SettingsExpander, IDataTemplate>(nameof(FooterTemplate));
+    public static readonly StyledProperty<IDataTemplate?> FooterTemplateProperty =
+        AvaloniaProperty.Register<SettingsExpander, IDataTemplate?>(nameof(FooterTemplate));
 
     /// <summary>
     /// Defines the <see cref="IsExpanded"/> property
@@ -46,8 +46,8 @@ public partial class SettingsExpander
     /// <summary>
     /// Defines the <see cref="ActionIconSource"/> property
     /// </summary>
-    public static readonly StyledProperty<object> ActionIconSourceProperty =
-        AvaloniaProperty.Register<SettingsExpander, object>(nameof(ActionIconSource));
+    public static readonly StyledProperty<object?> ActionIconSourceProperty =
+        AvaloniaProperty.Register<SettingsExpander, object?>(nameof(ActionIconSource));
 
     /// <summary>
     /// Defines the <see cref="IsClickEnabled"/> property
@@ -58,13 +58,13 @@ public partial class SettingsExpander
     /// <summary>
     /// Defines the <see cref="Command"/> property
     /// </summary>
-    public static readonly StyledProperty<ICommand> CommandProperty =
+    public static readonly StyledProperty<ICommand?> CommandProperty =
         Button.CommandProperty.AddOwner<SettingsExpander>();
 
     /// <summary>
     /// Defines the <see cref="CommandParameter"/> property
     /// </summary>
-    public static readonly StyledProperty<object> CommandParameterProperty =
+    public static readonly StyledProperty<object?> CommandParameterProperty =
         Button.CommandParameterProperty.AddOwner<SettingsExpander>();
 
     // NOTE: Don't use Button.Click event here - when SettingsExpanderItem is in the top-level SettingsExpander
@@ -80,7 +80,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the description text
     /// </summary>
-    public string Description
+    public string? Description
     {
         get => GetValue(DescriptionProperty);
         set => SetValue(DescriptionProperty, value);
@@ -89,7 +89,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the IconSource for the SettingsExpander
     /// </summary>
-    public object IconSource
+    public object? IconSource
     {
         get => GetValue(IconSourceProperty);
         set => SetValue(IconSourceProperty, value);
@@ -98,7 +98,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the Footer content for the SettingsExpander
     /// </summary>
-    public object Footer
+    public object? Footer
     {
         get => GetValue(FooterProperty);
         set => SetValue(FooterProperty, value);
@@ -107,7 +107,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the Footer template for the SettingsExpander
     /// </summary>
-    public IDataTemplate FooterTemplate
+    public IDataTemplate? FooterTemplate
     {
         get => GetValue(FooterTemplateProperty);
         set => SetValue(FooterTemplateProperty, value);
@@ -125,7 +125,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the Action IconSource when <see cref="IsClickEnabled"/> is true
     /// </summary>
-    public object ActionIconSource
+    public object? ActionIconSource
     {
         get => GetValue(ActionIconSourceProperty);
         set => SetValue(ActionIconSourceProperty, value);
@@ -147,7 +147,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the Command that is invoked upon clicking the item
     /// </summary>
-    public ICommand Command
+    public ICommand? Command
     {
         get => GetValue(CommandProperty);
         set => SetValue(CommandProperty, value);
@@ -156,7 +156,7 @@ public partial class SettingsExpander
     /// <summary>
     /// Gets or sets the command parameter
     /// </summary>
-    public object CommandParameter
+    public object? CommandParameter
     {
         get => GetValue(CommandParameterProperty);
         set => SetValue(CommandParameterProperty, value);

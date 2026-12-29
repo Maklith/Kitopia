@@ -25,6 +25,24 @@ public sealed class OnnxRuntimeAvailabilityTests
 {
     private const string Source = "onnx-availability-test";
 
+    [TestMethod]
+    public async Task Stop_InFlightProbe_WaitsForReturnAndRejectsCachedSession()
+    {
+        var calls = new PluginCalls();
+        Task? draining = null;
+        using var backend = new ProbeSession(() =>
+        {
+            draining = calls.StopAsync();
+            Assert.IsFalse(draining.IsCompleted);
+            return true;
+        });
+        using var session = new PluginInferenceSession(backend, calls);
+        Assert.AreEqual(true, session.CheckAvailability());
+        await draining!.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => session.CheckAvailability());
+        Assert.ThrowsExactly<ObjectDisposedException>(() => session.Infer([], CancellationToken.None));
+    }
+
     [TestCleanup]
     public void Cleanup()
     {

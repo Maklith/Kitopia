@@ -42,11 +42,12 @@ public sealed class ExplorerFileSelection
             if (name.ToString() is "Progman" or "WorkerW")
             {
                 object location = (int)CSIDL.CSIDL_DESKTOP;
-                object root = 0;
-                windows.FindWindowSW(ref location, ref root, ShellWindowTypeConstants.SWC_DESKTOP,
+                object? root = 0;
+                windows.FindWindowSW(in location, in root, ShellWindowTypeConstants.SWC_DESKTOP,
                     out _, ShellWindowFindWindowOptions.SWFO_NEEDDISPATCH, out var desktop).ThrowIfFailed();
+                if (desktop is null) return (Array.Empty<string>(), null);
                 try { return ReadSelection(desktop); }
-                finally { if (desktop is not null) Marshal.ReleaseComObject(desktop); }
+                finally { Marshal.ReleaseComObject(desktop); }
             }
 
             for (var index = 0; index < windows.Count; index++)
@@ -84,6 +85,7 @@ public sealed class ExplorerFileSelection
         try
         {
             browser.QueryActiveShellView(out view).ThrowIfFailed();
+            if (view is null) return (Array.Empty<string>(), null);
             view.GetWindow(out var viewWindow).ThrowIfFailed();
             if (!User32.IsWindowVisible(viewWindow)) return (Array.Empty<string>(), null);
             if (directoryOnly)

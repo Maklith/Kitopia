@@ -48,6 +48,7 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     private readonly IDeviceIdentityStore _identityStore;
     private readonly ILocalDataEndpointProvider _localDataEndpointProvider;
 
+    private bool _disposed;
     private CancellationTokenSource? _cts;
     private UdpClient? _udpClientV4;
     private UdpClient? _udpClientV6;
@@ -180,12 +181,23 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
     {
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             StopCore();
             DeviceCommunicationDiagnostics.Info(LogCategory, "Starting discovery service.");
             _cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             var linkedToken = _cts.Token;
-            _ = Task.Run(() => DiscoveryLoopAsync(linkedToken), linkedToken);
-            _ = Task.Run(() => BroadcastLoopAsync(linkedToken), linkedToken);
+            if (_settings.SupportsMulticastDiscovery)
+            {
+                _ = Task.Run(() => DiscoveryLoopAsync(linkedToken), linkedToken);
+                _ = Task.Run(() => BroadcastLoopAsync(linkedToken), linkedToken);
+            }
+            else
+            {
+                DeviceCommunicationDiagnostics.Warning(LogCategory,
+                    "UDP multicast discovery unavailable on this platform; skipping LAN discovery.");
+            }
+
+            // Bluetooth sightings expire independently, even without a multicast entitlement.
             _ = Task.Run(() => CleanupLoopAsync(linkedToken), linkedToken);
         }
 
@@ -205,7 +217,13 @@ public sealed class DeviceDiscoveryService : IDeviceDiscoveryService
 
     public void Dispose()
     {
-        StopAsync().GetAwaiter().GetResult();
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            StopCore();
+        }
+
         Devices.Dispose();
         _devicesView.Dispose();
     }

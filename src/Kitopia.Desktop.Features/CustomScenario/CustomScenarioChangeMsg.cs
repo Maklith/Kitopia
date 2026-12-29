@@ -3,9 +3,9 @@ namespace Kitopia.Desktop.Features.CustomScenario;
 public class CustomScenarioChangeMsg
 {
     public ConnectorItem? ConnectorItem;
-    public CustomScenario CustomScenario;
+    public required CustomScenario CustomScenario;
 
-    public string Name;
+    public required string Name;
     public ScenarioMethodNode? ScenarioMethodNode;
 
     /// <summary>

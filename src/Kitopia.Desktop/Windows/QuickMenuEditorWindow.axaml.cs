@@ -8,7 +8,7 @@ using Kitopia.Desktop.ViewModels;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class QuickMenuEditorWindow : Window
+internal partial class QuickMenuEditorWindow : Window
 {
     private readonly Func<QuickMenuLayout, Task<bool>> _save;
     private readonly QuickMenuEditorViewModel _viewModel;

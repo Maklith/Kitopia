@@ -1,7 +1,6 @@
 using System;
 using Android.App;
 using Android.Content;
-using Android.OS;
 using AndroidX.Core.App;
 using Kitopia.Mobile.Services;
 
@@ -25,34 +24,46 @@ public sealed class AndroidNativeNotifier : INativeNotifier
     public void Show(string title, string message)
     {
         if (OperatingSystem.IsAndroidVersionAtLeast(33)
-            && _context.CheckSelfPermission("android.permission.POST_NOTIFICATIONS")
+            && _context.CheckSelfPermission(Android.Manifest.Permission.PostNotifications)
             != Android.Content.PM.Permission.Granted)
         {
             return;
         }
 
-        var intent = _context.PackageManager!.GetLaunchIntentForPackage(_context.PackageName!);
-        var pendingIntent = PendingIntent.GetActivity(
-            _context,
-            0,
-            intent,
-            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+        var builder = CreateNotificationBuilder(_context, ChannelId, title, message);
+        builder.SetAutoCancel(true);
+        builder.SetPriority(NotificationCompat.PriorityHigh);
 
-        var builder = new NotificationCompat.Builder(_context, ChannelId)
-            .SetSmallIcon(Android.Resource.Drawable.IcDialogInfo)
-            .SetContentTitle(title)
-            .SetContentText(message)
-            .SetContentIntent(pendingIntent)
-            .SetAutoCancel(true)
-            .SetPriority(NotificationCompat.PriorityHigh);
+        if (builder.Build() is { } notification)
+        {
+            NotificationManagerCompat.From(_context)?.Notify(
+                Interlocked.Increment(ref _notificationIdCounter), notification);
+        }
+    }
 
-        var notificationManager = NotificationManagerCompat.From(_context);
-        notificationManager.Notify(Interlocked.Increment(ref _notificationIdCounter), builder.Build());
+    internal static NotificationCompat.Builder CreateNotificationBuilder(
+        Context context, string channelId, string title, string message)
+    {
+        var builder = new NotificationCompat.Builder(context, channelId);
+        builder.SetSmallIcon(Android.Resource.Drawable.IcDialogInfo);
+        builder.SetContentTitle(title);
+        builder.SetContentText(message);
+
+        if (context.PackageName is { } packageName &&
+            context.PackageManager?.GetLaunchIntentForPackage(packageName) is { } intent)
+        {
+            var pendingIntent = PendingIntent.GetActivity(
+                context, 0, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+            if (pendingIntent is not null)
+                builder.SetContentIntent(pendingIntent);
+        }
+
+        return builder;
     }
 
     private void CreateChannel()
     {
-        if (Build.VERSION.SdkInt < BuildVersionCodes.O) return;
+        if (!OperatingSystem.IsAndroidVersionAtLeast(26)) return;
 
         var channel = new NotificationChannel(
             ChannelId,

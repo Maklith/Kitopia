@@ -14,7 +14,6 @@ using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Search.InputProcessing;
 using Kitopia.Desktop.Features.Search.ProcessUsage;
 using Kitopia.Desktop.Features.Indexing;
-using Microsoft.Extensions.DependencyInjection;
 using ObservableCollections;
 using OpenCvSharp;
 using PluginCore;
@@ -45,7 +44,14 @@ public class FileTypeFilter
 public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeatureService
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<SearchWindowViewModel>();
-    private IIndexService Index => ServiceManager.Services.GetRequiredService<IIndexService>();
+    private readonly IIndexQuery Index;
+    private readonly IIndexMaintenanceService Maintenance;
+    private readonly ISearchItemTool _itemTool;
+    private readonly IEverythingService? _everything;
+    public bool SupportsEverything => _everything is not null;
+    private readonly IClipboardService? _clipboard;
+    private readonly IActionRegistry? _actions;
+    private readonly IProcessUsageService? _usage;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEverythingUnavailable))]
@@ -97,7 +103,6 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
     [ObservableProperty] private bool _nowInSelectMode;
 
-    private bool _reloading;
     private int _loadLastRequestId;
     private int _loadLastAppliedId;
     private int _loadLastScheduled;
@@ -117,7 +122,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     public bool IsDirectorySearch => !string.IsNullOrEmpty(DirectorySearchPath);
     public bool IsVerticalEmptySearch => ConfigManger.Config.verticalEmptySearchResults
                                          && string.IsNullOrEmpty(Search) && !IsDirectorySearch;
-    private Action<SearchViewItem?>? _selectAction;
+    private Action<SearchViewItem>? _selectAction;
 
 
     [ObservableProperty] private int? _selectedIndex = -1;
@@ -137,8 +142,17 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         Dispatcher.UIThread.Post(action);
     }
 
-    public SearchWindowViewModel()
+    public SearchWindowViewModel(IIndexQuery index, IIndexMaintenanceService maintenance,
+        ISearchItemTool itemTool, IEverythingService? everything = null,
+        IClipboardService? clipboard = null, IActionRegistry? actions = null, IProcessUsageService? usage = null)
     {
+        Index = index;
+        Maintenance = maintenance;
+        _itemTool = itemTool;
+        _everything = everything;
+        _clipboard = clipboard;
+        _actions = actions;
+        _usage = usage;
         BuiltInSearchInputs.EnsureRegistered();
         ItemsView = Items.CreateView(e => e);
         ItemsViewList = ItemsView.ToNotifyCollectionChanged();
@@ -169,7 +183,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     public async Task CheckEverythingAvailabilityAsync()
     {
         if (!CanCheckEverythingAvailability) return;
-        var service = ServiceManager.Services.GetService<IEverythingAvailabilityService>();
+        var service = _everything;
         if (service is null)
         {
             if (IsEverythingMode) IsEverythingAvailable = false;
@@ -247,83 +261,34 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     }
 
 
-    private readonly Dictionary<object, List<string>> _analyzerIndexedKeys = new();
-
-    public void AddPluginItems(IEnumerable<SearchViewItem> items)
-    {
-        foreach (var item in items)
-        {
-            Index.TryAdd(ToSearchEntry(item), IndexSource.Plugin);
-        }
-
-        Index.RebuildPinyinSearcher();
-    }
+    public void AddPluginItems(IEnumerable<SearchViewItem> items) => Maintenance.AddPluginItems(items);
 
     public void RemovePluginItems(IEnumerable<SearchViewItem> items)
     {
-        foreach (var item in items)
-        {
-            Index.TryRemove(item.OnlyKey);
-            RunOnUiThread(() =>
-            {
-                var indexedItem = Items.FirstOrDefault(candidate => candidate.OnlyKey == item.OnlyKey);
-                if (indexedItem is not null)
-                {
-                    Items.Remove(indexedItem);
-                }
-
-                var pinnedItem = PinnedItems.FirstOrDefault(candidate => candidate.OnlyKey == item.OnlyKey);
-                if (pinnedItem is not null)
-                {
-                    PinnedItems.Remove(pinnedItem);
-                }
-                UpdateSelection();
-            });
-        }
-
-        Index.RebuildPinyinSearcher();
+        var keys = items.Select(item => item.OnlyKey).ToArray();
+        Maintenance.RemovePluginItems(keys);
+        RemoveDisplayedEntries(keys);
     }
 
-    private static SearchEntry ToSearchEntry(SearchViewItem item)
+    public void RemoveAnalyzerIndex(object analyzer) => RemoveDisplayedEntries(Maintenance.RemoveAnalyzerIndex(analyzer));
+
+    private void RemoveDisplayedEntries(IReadOnlyList<string> keys)
     {
-        return new SearchEntry
-        {
-            DisplayName = item.ItemDisplayName,
-            OnlyKey = item.OnlyKey,
-            FileType = item.FileType,
-            IconSymbol = item.IconSymbol,
-            Arguments = item.Arguments,
-            LaunchPath = item.LaunchPath,
-            IconPath = item.IconPath,
-            StartDirectory = item.StartDirectory
-        };
-    }
-    
-    public void RemoveAnalyzerIndex(object analyzer)
-    {
-        if (_analyzerIndexedKeys.TryGetValue(analyzer, out var keys))
+        if (keys.Count == 0) return;
+        RunOnUiThread(() =>
         {
             foreach (var key in keys)
             {
-                if (Index.TryRemove(key))
-                {
-                    Dispatcher.UIThread.InvokeAsync(() =>
-                    {
-                        var svItem = Items.FirstOrDefault(e => e.OnlyKey == key);
-                        if (svItem is not null) Items.Remove(svItem);
-                        svItem = PinnedItems.FirstOrDefault(e => e.OnlyKey == key);
-                        if (svItem is not null) PinnedItems.Remove(svItem);
-                        UpdateSelection();
-                    });
-                }
+                var item = Items.FirstOrDefault(candidate => candidate.OnlyKey == key);
+                if (item is not null) Items.Remove(item);
+                var pinned = PinnedItems.FirstOrDefault(candidate => candidate.OnlyKey == key);
+                if (pinned is not null) PinnedItems.Remove(pinned);
             }
-            _analyzerIndexedKeys.Remove(analyzer);
-            Index.RebuildPinyinSearcher();
-        }
+            UpdateSelection();
+        });
     }
-    
-    public void UpdateIndexOnWindowOpen() =>
-        ServiceManager.Services.GetRequiredService<IIndexMaintenanceService>().RefreshWindowOpenEntries();
+
+    public void UpdateIndexOnWindowOpen() => Maintenance.RefreshWindowOpenEntries();
 
 
     public void LoadLastImmediately()
@@ -462,7 +427,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     public bool PasteClipboardInput()
     {
         if (IsDirectorySearch) return false;
-        var clipboard = ServiceManager.Services.GetService<IClipboardService>();
+        var clipboard = _clipboard;
         if (clipboard is null) return false;
 
         var inputs = new List<InputData>();
@@ -485,7 +450,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 {
                     InputType = InputType.图像,
                     Data = image,
-                    DisposeAction = input => ((Mat)input.Data).Dispose()
+                    DisposeAction = static input => (input.Data as Mat)?.Dispose()
                 });
             }
             else image?.Dispose();
@@ -596,12 +561,14 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         }
         ShowInputData = InputDatas.Count > 0;
         
+        var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
         foreach (var (_, funcs) in PluginOverall.SearchWindowInputDataAnalyzers)
         foreach (var func in funcs)
         {
             var inputDataAnalyzeTimeFlags = func.Item1.Invoke();
             if ((inputDataAnalyzeTimeFlags & nowTimeFlags) == 0) continue; // 如果当前时间标志不匹配，则跳过
-            var enumerable = func.Item2.Invoke(InputDatas).ToList();
+            var enumerable = func.Item2.Invoke(InputDatas)
+                .Where(item => !IndexService.IsIgnoredPath(item.OnlyKey, ignoredPaths)).ToList();
             _lastSearchItems.AddRange(enumerable);
             foreach (var searchViewItem in enumerable)
             {
@@ -621,25 +588,12 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             };
             var actionContext = new ActionContext(ActionOrigin.Search, actionValues, value,
                 text => IndexService.MatchesPinyinText(text, value ?? string.Empty));
-            var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
-            if (actionRegistry is not null)
+            if (_actions is { } actionRegistry)
             {
-                foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
-                foreach (var suggestion in action.GetSuggestions(actionContext))
+                foreach (var (_, definition, suggestion) in ActionRegistry.GetSearchSuggestions(actionRegistry, actionContext))
                 {
-                    var item = new SearchViewItem
-                    {
-                        ItemDisplayName = suggestion.DisplayName,
-                        FileType = suggestion.FileType,
-                        GetIconAction = suggestion.GetIconAction,
-                        OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
-                        IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
-                        IsVisible = true,
-                        ShowAsMiniApp = suggestion.ShowAsMiniApp,
-                        ActionId = action.Definition.Id,
-                        ActionValues = suggestion.Values ?? actionValues,
-                        Arguments = suggestion.Description
-                    };
+                    var item = CreateActionItem(definition, suggestion, actionContext);
+                    if (IndexService.IsIgnoredPath(item.OnlyKey, ignoredPaths)) continue;
                     _lastSearchItems.Add(item);
                     if (item.ShowAsMiniApp && IsQuickAccessContext(value) && !IsVerticalEmptySearch)
                         PinnedItems.Insert(0, item);
@@ -677,8 +631,36 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         UpdateSelection();
     }
 
+    private static SearchViewItem CreateActionItem(ActionDefinition definition, ActionSuggestion suggestion,
+        ActionContext context) => new()
+    {
+        ItemDisplayName = suggestion.DisplayName,
+        FileType = suggestion.FileType,
+        GetIconAction = suggestion.GetIconAction,
+        OnlyKey = suggestion.OnlyKey ?? definition.Id,
+        IconSymbol = suggestion.IconSymbol ?? definition.IconSymbol,
+        IsVisible = true,
+        ShowAsMiniApp = suggestion.ShowAsMiniApp,
+        ActionId = definition.Id,
+        ActionValues = suggestion.Values ?? context.Values,
+        Arguments = suggestion.Description
+    };
+
     private bool IsQuickAccessContext(string? value) =>
         string.IsNullOrEmpty(value) && InputDatas.Count == 0;
+
+    private int InvalidateSearch()
+    {
+        // Cancellation stops workers; the version also rejects publications already in the UI queue.
+        var version = Interlocked.Increment(ref _searchVersion);
+        Interlocked.Exchange(ref _searchCancellation, null)?.Cancel();
+        IsSemanticSearching = false;
+        CancelEverythingAvailabilityCheck();
+        _isEverythingLoading = false;
+        LoadMoreEverythingCommand.NotifyCanExecuteChanged();
+        CheckEverythingAvailabilityCommand.NotifyCanExecuteChanged();
+        return version;
+    }
 
     public void ToSearch(string? value)
     {
@@ -688,17 +670,10 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             return;
         }
 
-        var version = Interlocked.Increment(ref _searchVersion);
-        IsSemanticSearching = false;
-        CancelEverythingAvailabilityCheck();
-        _isEverythingLoading = false;
-        LoadMoreEverythingCommand.NotifyCanExecuteChanged();
-        CheckEverythingAvailabilityCommand.NotifyCanExecuteChanged();
-
+        var version = InvalidateSearch();
         if (string.IsNullOrEmpty(value) && !IsDirectorySearch)
         {
             IsSemanticSearchPending = false;
-            Interlocked.Exchange(ref _searchCancellation, null)?.Cancel();
             LoadLast();
             return;
         }
@@ -711,8 +686,8 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         var originalValue = value;
         value = value.ToLowerInvariant();
         var everythingPrefix = ConfigManger.Config.everythingSearchPrefix;
-        var isEverything = IsDirectorySearch
-            || (!string.IsNullOrEmpty(everythingPrefix) && originalValue.StartsWith(everythingPrefix));
+        var isEverything = SupportsEverything && (IsDirectorySearch
+            || (!string.IsNullOrEmpty(everythingPrefix) && originalValue.StartsWith(everythingPrefix)));
 
         if (isEverything)
         {
@@ -735,8 +710,6 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         {
             IsSemanticSearchPending = false;
             IsEverythingMode = true;
-            var cancellation = new CancellationTokenSource();
-            Interlocked.Exchange(ref _searchCancellation, cancellation)?.Cancel();
 
             if (IsDirectorySearch)
             {
@@ -779,8 +752,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         else
         {
             IsEverythingMode = false;
-            var cancellation = new CancellationTokenSource();
-            Interlocked.Exchange(ref _searchCancellation, cancellation)?.Cancel();
+            var cancellation = _searchCancellation = new CancellationTokenSource();
             var actionValues = new Dictionary<string, object?>
             {
                 ["inputs"] = InputDatas.ToArray(),
@@ -835,9 +807,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var appTool = ServiceManager.Services.GetRequiredService<IAppToolService>();
-
-        var results = appTool.SearchWithEverything(query, offset, count, sortOrder, cancellationToken);
+        var results = _everything!.Search(query, offset, count, sortOrder, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -853,7 +823,9 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
             if (results.Count > 0)
             {
-                Items.AddRange(results);
+                var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
+                Items.AddRange(ignoredPaths.Count == 0 ? results :
+                    results.Where(item => !IndexService.IsIgnoredPath(item.OnlyKey, ignoredPaths)));
             }
 
             _everythingOffset = offset + results.Count;
@@ -877,7 +849,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         var query = _everythingQuery;
         var sortOrder = EverythingSortOrder;
         var offset = _everythingOffset;
-        var token = _searchCancellation?.Token ?? CancellationToken.None;
+        var token = (_searchCancellation ??= new CancellationTokenSource()).Token;
         if (token.IsCancellationRequested) return;
 
         _isEverythingLoading = true;
@@ -923,26 +895,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         HashSet<string>? transientKeys = null;
         List<SearchViewItem>? pathItems = null;
         var suggestionIndex = transientEntries.Count;
-        var actionRegistry = ServiceManager.Services.GetService<IActionRegistry>();
-        if (actionRegistry is not null)
+        if (_actions is { } actionRegistry)
         {
-            foreach (var action in actionRegistry.GetActions(ActionSurface.Search))
-            foreach (var suggestion in action.GetSuggestions(actionContext))
+            foreach (var (action, definition, suggestion) in ActionRegistry.GetSearchSuggestions(
+                         actionRegistry, actionContext, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var item = new SearchViewItem
-                {
-                    ItemDisplayName = suggestion.DisplayName,
-                    FileType = suggestion.FileType,
-                    GetIconAction = suggestion.GetIconAction,
-                    OnlyKey = suggestion.OnlyKey ?? action.Definition.Id,
-                    IconSymbol = suggestion.IconSymbol ?? action.Definition.IconSymbol,
-                    IsVisible = true,
-                    ShowAsMiniApp = suggestion.ShowAsMiniApp,
-                    ActionId = action.Definition.Id,
-                    ActionValues = suggestion.Values ?? actionContext.Values,
-                    Arguments = suggestion.Description
-                };
+                var item = CreateActionItem(definition, suggestion, actionContext);
                 // A resolved path is an exact match, even though its action label only shows the leaf name.
                 if (action is PathAnalyzer)
                 {
@@ -982,37 +941,37 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             transientEntries);
         cancellationToken.ThrowIfCancellationRequested();
         var pinyinItems = CreateSearchItems(pinyinResults, transientItems);
-        if (pathItems is not null)
-        {
-            pinyinItems.InsertRange(0, pathItems);
-        }
-        else if (pinyinItems.Count == 0)
-        {
-            pinyinItems.AddRange([
-                new SearchViewItem
-                {
-                    ItemDisplayName = Lang.Get("lang.kitopia.add_to_note") + originalValue,
-                    FileType = FileType.便签,
-                    OnlyKey = originalValue,
-                    IconSymbol = 0xF6EC,
-                    IsVisible = true
-                },
-                new SearchViewItem
-                {
-                    ItemDisplayName = Lang.Get("lang.kitopia.search_the_web") + originalValue,
-                    FileType = FileType.URL,
-                    OnlyKey = "https://www.bing.com/search?q=" + originalValue,
-                    IconSymbol = 62555,
-                    IsVisible = true
-                }
-            ]);
-        }
+        var hasLexicalMatches = false;
         var willSearchSemantically = ConfigManger.Config.enableSemanticSearch
             && pathItems is null
             && SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (Volatile.Read(ref _searchVersion) != version || cancellationToken.IsCancellationRequested) return;
+            if (pathItems is not null) pinyinItems.InsertRange(0, pathItems);
+            RemoveIgnoredResults(pinyinItems);
+            hasLexicalMatches = pinyinItems.Count > 0;
+            if (!hasLexicalMatches)
+            {
+                pinyinItems.AddRange([
+                    new SearchViewItem
+                    {
+                        ItemDisplayName = Lang.Get("lang.kitopia.add_to_note") + originalValue,
+                        FileType = FileType.便签,
+                        OnlyKey = originalValue,
+                        IconSymbol = 0xF6EC,
+                        IsVisible = true
+                    },
+                    new SearchViewItem
+                    {
+                        ItemDisplayName = Lang.Get("lang.kitopia.search_the_web") + originalValue,
+                        FileType = FileType.URL,
+                        OnlyKey = "https://www.bing.com/search?q=" + originalValue,
+                        IconSymbol = 62555,
+                        IsVisible = true
+                    }
+                ]);
+            }
             IsSemanticSearchPending = willSearchSemantically;
             _resultContexts.Clear();
             PreviewModeOverride = null;
@@ -1039,10 +998,11 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             UpdateDisplayMode();
         });
 
-        if (pathItems is not null || !SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count)) return;
+        if (!willSearchSemantically) return;
         await Task.Delay(
             TimeSpan.FromMilliseconds(Math.Max(100, ConfigManger.Config.semanticSearchDebounceMilliseconds)),
             cancellationToken);
+        if (!ConfigManger.Config.enableSemanticSearch) return;
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (Volatile.Read(ref _searchVersion) == version && !cancellationToken.IsCancellationRequested)
@@ -1050,15 +1010,17 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         });
         var rawResults = await Index.SearchAsync(value, 100, cancellationToken, pinyinResults);
         cancellationToken.ThrowIfCancellationRequested();
-        if (rawResults.Count == 0) return;
+        if (!ConfigManger.Config.enableSemanticSearch || rawResults.Count == 0) return;
 
-        var existingItems = pinyinResults.Count == 0
-            ? null
-            : pinyinItems.ToDictionary(item => item.OnlyKey, StringComparer.Ordinal);
+        var existingItems = hasLexicalMatches
+            ? pinyinItems.ToDictionary(item => item.OnlyKey, StringComparer.Ordinal)
+            : null;
         var resultsToAdd = CreateSearchItems(rawResults, existingItems);
         Dispatcher.UIThread.Post(() =>
         {
             if (Volatile.Read(ref _searchVersion) != version) return;
+            RemoveIgnoredResults(resultsToAdd);
+            if (resultsToAdd.Count == 0 && !hasLexicalMatches) return;
             var selectedItem = SelectedItem;
             var insertionIndex = Items.TakeWhile(item => !pinyinItems.Contains(item)).Count();
             foreach (var item in pinyinItems)
@@ -1082,6 +1044,14 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
                 RefreshFileTypes();
             UpdateDisplayMode(preserveDisplayMode: true);
         });
+    }
+
+    // Both stages can carry an index snapshot taken before the UI ignored a path.
+    private static void RemoveIgnoredResults(List<SearchViewItem> items)
+    {
+        var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
+        if (ignoredPaths.Count == 0) return;
+        items.RemoveAll(item => IndexService.IsIgnoredPath(item.OnlyKey, ignoredPaths));
     }
 
     private List<SearchViewItem> CreateSearchItems(IReadOnlyList<SearchIndexResult> results,
@@ -1144,8 +1114,10 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     private void UpdateResultContexts(IEnumerable<SearchIndexResult> results)
     {
         _resultContexts.Clear();
+        var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
         foreach (var result in results)
         {
+            if (IndexService.IsIgnoredPath(result.Source.OnlyKey, ignoredPaths)) continue;
             _resultContexts[result.Source.OnlyKey] = new SearchResultContext(result.SemanticContentChunkIndex);
         }
     }
@@ -1255,10 +1227,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     /// </summary>
     public void RefreshProcessUsageTargets()
     {
-        var usage = ServiceManager.Services?.GetService<IProcessUsageService>();
-        if (usage is null) return;
-
-        usage.SetTargets(Items
+        _usage?.SetTargets(Items
             .Concat(PinnedItems)
             .Select(item => ProcessUsageService.TryResolveProcessName(item, out var name) ? name : null)
             .OfType<string>());
@@ -1266,15 +1235,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
     public void SetProcessUsageEnabled(bool enabled)
     {
-        var usage = ServiceManager.Services?.GetService<IProcessUsageService>();
-        if (usage is null) return;
-
-        usage.Enabled = enabled;
+        if (_usage is null) return;
+        _usage.Enabled = enabled;
         if (enabled) RefreshProcessUsageTargets();
     }
     
 
-    public void SetSelectMode(bool flag, Action<SearchViewItem?> action)
+    public void SetSelectMode(bool flag, Action<SearchViewItem> action)
     {
         NowInSelectMode = flag;
         _selectAction = action;
@@ -1304,7 +1271,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
             try
             {
-                ServiceManager.Services.GetService<ISearchItemTool>()!.OpenFile(item, search);
+                _itemTool.OpenFile(item, search);
             }
             finally
             {
@@ -1318,12 +1285,32 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     [RelayCommand]
     private void IgnoreItem(SearchViewItem searchViewItem)
     {
-        Dispatcher.UIThread.InvokeAsync(() =>
+        RunOnUiThread(() =>
         {
-            Items.Remove(searchViewItem);
-            UpdateSelection();
+            InvalidateSearch();
+            IsSemanticSearchPending = false;
+            _itemTool.IgnoreItem(searchViewItem);
+            var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
+            bool IsIgnored(SearchViewItem item) => item.OnlyKey == searchViewItem.OnlyKey ||
+                IndexService.IsIgnoredPath(item.OnlyKey, ignoredPaths);
+
+            for (var i = Items.Count - 1; i >= 0; i--)
+            {
+                if (!IsIgnored(Items[i])) continue;
+                _resultContexts.Remove(Items[i].OnlyKey);
+                Items.RemoveAt(i);
+            }
+            for (var i = PinnedItems.Count - 1; i >= 0; i--)
+                if (IsIgnored(PinnedItems[i])) PinnedItems.RemoveAt(i);
+            if (PinnedItems.Count == 0) ShowPinnedItems = false;
+            _lastSearchItems.RemoveAll(IsIgnored);
+            _lastTransientSearchEntries.Clear();
+            _lastTransientSearchItems.Clear();
+            for (var i = FileTypes.Count - 1; i >= 0; i--)
+                if (!Items.Any(item => item.FileType == FileTypes[i].FileType)) FileTypes.RemoveAt(i);
+            ShowFileTypeFilter = FileTypes.Count > 0;
+            UpdateFilter();
         });
-        ServiceManager.Services.GetService<ISearchItemTool>()!.IgnoreItem(searchViewItem);
     }
 
     [RelayCommand]
@@ -1331,7 +1318,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     {
         Search = "";
         WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
-        ServiceManager.Services.GetService<ISearchItemTool>()!.OpenFolder((SearchViewItem?)searchViewItem);
+        _itemTool.OpenFolder((SearchViewItem?)searchViewItem);
     }
 
     [RelayCommand]
@@ -1339,13 +1326,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     {
         Search = "";
         WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
-        ServiceManager.Services.GetService<ISearchItemTool>()!.RunAsAdmin((SearchViewItem?)searchViewItem);
+        _itemTool.RunAsAdmin((SearchViewItem?)searchViewItem);
     }
 
     [RelayCommand]
     private void Star(SearchViewItem item)
     {
-        ServiceManager.Services.GetService<ISearchItemTool>()!.Star(item);
+        _itemTool.Star(item);
     }
 
     [RelayCommand]
@@ -1356,7 +1343,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         Logger.Debug("添加常驻" + item.OnlyKey);
         //Items.ResetItem(index);
 
-        ServiceManager.Services.GetService<ISearchItemTool>()!.Pin(item);
+        _itemTool.Pin(item);
         if (IsVerticalEmptySearch)
         {
             LoadLast();
@@ -1380,7 +1367,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     {
         Search = "";
         WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
-        ServiceManager.Services.GetService<ISearchItemTool>()!.OpenFolderInTerminal((SearchViewItem?)searchViewItem);
+        _itemTool.OpenFolderInTerminal((SearchViewItem?)searchViewItem);
     }
 
 
@@ -1420,8 +1407,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         if (target.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
         target.Add(path);
         ConfigManger.Save();
-        _ = ServiceManager.Services.GetRequiredService<IIndexMaintenanceService>()
-            .RefreshManagedFilesAsync()
+        _ = Maintenance.RefreshManagedFilesAsync()
             .ContinueWith(task => Logger.Warning(task.Exception, "Failed to refresh managed file {Path}.", path),
                 TaskContinuationOptions.OnlyOnFaulted);
     }
@@ -1433,8 +1419,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         if (removed)
         {
             ConfigManger.Save();
-            _ = ServiceManager.Services.GetRequiredService<IIndexMaintenanceService>()
-                .RefreshManagedFilesAsync()
+            _ = Maintenance.RefreshManagedFilesAsync()
                 .ContinueWith(task => Logger.Warning(task.Exception, "Failed to refresh managed files after removing {Path}.", path),
                     TaskContinuationOptions.OnlyOnFaulted);
         }

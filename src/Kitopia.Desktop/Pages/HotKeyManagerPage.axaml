@@ -16,10 +16,12 @@
     <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="16">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <TextBlock Text="{DynamicResource lang.kitopia.hotkey_manager}" Theme="{DynamicResource KitopiaPageTitleText}" />
-            <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SemiColorText1}"
+            <TextBlock Grid.Column="1" IsVisible="{Binding IsSupported}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SemiColorText1}"
                        Text="{lang:Lang 'lang.kitopia.value_hotkeys', Value={Binding KeyModels.Count}}" />
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+        <TextBlock Grid.Row="1" IsVisible="{Binding !IsSupported}" TextWrapping="Wrap"
+                   Text="{DynamicResource lang.kitopia.this_feature_is_unavailable_on_this_platform}" />
+        <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSupported}" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl ItemsSource="{Binding KeyModels}" Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>

@@ -338,6 +338,16 @@ public sealed class McpTransportTests
                 Assert.AreEqual(ActionSurface.Search | ActionSurface.Scenario, loaded.Definition.Surfaces);
                 using var copy = ScenarioDraft.Copy(loaded);
                 Assert.IsEmpty(ScenarioGraphEditing.Validate(copy));
+
+                var another = (await tools.Edit(default, [], scenarioId: original.Uuid)).StructuredContent!.Value;
+                var draftId = another.GetProperty("draftId").GetString()!;
+                File.AppendAllText(path, " ");
+                var external = File.ReadAllText(path);
+                var conflict = await Assert.ThrowsExactlyAsync<ModelContextProtocol.McpException>(() =>
+                    tools.Manage("save", draftId, default, 1));
+                StringAssert.Contains(conflict.Message, "REVISION_CONFLICT");
+                Assert.AreEqual(external, File.ReadAllText(path));
+                await tools.Manage("discard", draftId, default, 1);
             }
             finally
             {

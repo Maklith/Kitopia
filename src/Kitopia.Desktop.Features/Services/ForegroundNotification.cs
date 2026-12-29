@@ -15,12 +15,13 @@ internal static class ForegroundNotification
             Severity = severity,
             Duration = NotificationMessage.GetDefaultDuration(severity)
         };
-        var foreground = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
-        if (foreground is not null && ServiceManager.Services.GetService<IWindowFeedbackService>() is { } feedback)
+        var services = ServiceManager.RequiredServices;
+        var foreground = services.GetService<IWindowTool>()?.GetForegroundWindow();
+        if (foreground is not null && services.GetService<IWindowFeedbackService>() is { } feedback)
         {
             feedback.Show(foreground, message);
             return Task.CompletedTask;
         }
-        return ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(message);
+        return services.GetRequiredService<INotificationService>().NotifyAsync(message);
     }
 }

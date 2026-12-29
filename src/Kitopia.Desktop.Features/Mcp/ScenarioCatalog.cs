@@ -24,14 +24,16 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
         {
             if (_items != null) return _items;
             var items = new Dictionary<string, NodeSearchItemViewModel>(StringComparer.Ordinal);
-            foreach (var group in ScenarioMethodCategoryGroup.ForEditor(registry, graph).Childrens.Values)
+            foreach (var (category, group) in ScenarioMethodCategoryGroup.ForEditor(registry, graph).Childrens)
             foreach (var node in group.Methods.Values)
             {
                 // A registered scenario is itself an action. Do not leak local scenarios via unprivileged searches.
-                if (node.ScenarioMethod.Type == ScenarioMethodType.Action && registry?.Find(node.ScenarioMethod.ValueName) is Scenario)
+                if (node.ScenarioMethod is not { } method) continue;
+                if (method.Type == ScenarioMethodType.Action &&
+                    (string.IsNullOrWhiteSpace(method.ValueName) || registry?.Find(method.ValueName) is Scenario))
                     continue;
                 var id = TypeId(node);
-                items.TryAdd(id, new(node, Lang.Get(group.Name), null));
+                items.TryAdd(id, new(node, Lang.Get(group.Name ?? category), null));
             }
             foreach (var (name, value) in graph.Values)
             {
@@ -55,7 +57,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
 
     internal static string TypeId(ScenarioMethodNode node)
     {
-        var method = node.ScenarioMethod;
+        var method = node.ScenarioMethod ?? throw new McpException("UNKNOWN_NODE: missing method");
         return method.Type switch
         {
             ScenarioMethodType.Action => "action:" + method.ValueName,
@@ -97,11 +99,13 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
     {
         foreach (var node in graph.Nodes.OfType<ScenarioMethodNode>())
         {
-            var method = node.ScenarioMethod;
-            if (method.Type == ScenarioMethodType.PluginMethod && Find(TypeId(node)).Node.ScenarioMethod.Method != method.Method)
+            var method = node.ScenarioMethod ?? throw new McpException("UNKNOWN_NODE: missing method");
+            if (method.Type == ScenarioMethodType.PluginMethod &&
+                (method.Method is null || Find(TypeId(node)).Node.ScenarioMethod?.Method != method.Method))
                 throw new McpException("STALE_PLUGIN: recreate the draft after plugin reload");
             if (method.Type == ScenarioMethodType.Action &&
-                registry?.Find(method.ValueName)?.Definition.Surfaces.HasFlag(ActionSurface.Scenario) != true)
+                (string.IsNullOrWhiteSpace(method.ValueName) ||
+                 registry?.Find(method.ValueName)?.Definition.Surfaces.HasFlag(ActionSurface.Scenario) != true))
                 throw new McpException("ACTION_UNAVAILABLE");
         }
     }
@@ -115,7 +119,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
                 ? $"{type.Name.Split('`')[0]}<{string.Join(',', type.GenericTypeArguments.Select(TypeKey))}>" : type.Name;
 
     private static string? NamingHint(ScenarioMethodNode node) =>
-        node.ScenarioMethod.PluginInfo?.PluginBaseInfo.NameSign == "kitopiaex" &&
+        node.ScenarioMethod?.PluginInfo?.PluginBaseInfo.NameSign == "kitopiaex" &&
         node.ScenarioMethod.MethodId is "ffmpeg.compress_image" or "ffmpeg.compress_images" or "ffmpeg.compress_picture" &&
         node.Input.Any(p => p.BindingName == "outputNameFormat")
             ? "outputNameFormat: {name}_compressed by default; {name} keeps stem, {index:000} starts at 001, {width}x{height} after resize, {date:yyyyMMdd} local. Extension automatic; conflicts get _2, _3. Screenshots have temporary stems."
@@ -160,7 +164,7 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             hash.Add(item.Detail);
             hash.Add(item.Category);
             foreach (var alias in item.Aliases) hash.Add(alias);
-            hash.Add(item.Node.ScenarioMethod.Method);
+            hash.Add(item.Node.ScenarioMethod?.Method);
             foreach (var p in item.Node.Input.Concat(item.Node.Output))
             {
                 hash.Add(p.BindingName);

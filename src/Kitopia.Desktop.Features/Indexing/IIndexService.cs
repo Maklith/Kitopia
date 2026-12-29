@@ -14,7 +14,7 @@ public interface ISearchEntryIndex
     IReadOnlyList<KeyValuePair<string, SearchEntry>> GetEntriesSnapshot();
 }
 
-public interface IIndexService : ISearchEntryIndex
+public interface IIndexService : ISearchEntryIndex, IIndexQuery
 {
     event EventHandler<IndexStatusSnapshot>? StatusChanged;
 
@@ -26,7 +26,6 @@ public interface IIndexService : ISearchEntryIndex
 
     Task RemoveIgnoredEntriesAsync(CancellationToken cancellationToken = default);
 
-    bool TryGetValue(string onlyKey, out SearchEntry entry);
 
     int RemoveWhere(Func<string, SearchEntry, bool> predicate);
 
@@ -44,6 +43,26 @@ public interface IIndexService : ISearchEntryIndex
     void RebuildPinyinSearcher();
 
     Task RebuildPinyinSearcherAsync(CancellationToken cancellationToken = default);
+
+    Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
+
+    Task RebuildAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
+
+    Task ResetAsync(CancellationToken cancellationToken = default);
+
+    void PauseIndexing();
+
+    void ResumeIndexing();
+
+    void SetForegroundPause(bool paused);
+
+    void CancelIndexing();
+}
+
+/// <summary>Read-only search surface. Resolved from the same process-wide index as maintenance.</summary>
+public interface IIndexQuery
+{
+    bool TryGetValue(string onlyKey, out SearchEntry entry);
 
     /// <summary>
     /// Ranks indexed names together with query-local candidates. Transient entries are never
@@ -65,26 +84,12 @@ public interface IIndexService : ISearchEntryIndex
         CancellationToken cancellationToken,
         IReadOnlyList<SearchIndexResult>? pinyinResults = null);
 
-    /// <summary>
-    /// Updates file-backed document and image vectors without clearing the existing index.
-    /// </summary>
-    Task IndexIncrementalAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
+}
 
-    Task RebuildAsync(IndexRebuildScope scope, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Removes all persisted file manifests, vectors, and file fingerprints. Search entries and
-    /// user configuration remain intact and can be discovered again after the reset.
-    /// </summary>
-    Task ResetAsync(CancellationToken cancellationToken = default);
-
-    void PauseIndexing();
-
-    void ResumeIndexing();
-
-    void SetForegroundPause(bool paused);
-
-    void CancelIndexing();
+/// <summary>Optional platform source for applications and shortcuts.</summary>
+public interface IApplicationIndexer
+{
+    void Refresh(IIndexService index);
 }
 
 /// <summary>
@@ -103,6 +108,12 @@ public interface IIndexMaintenanceService
     void QueueBackgroundIndexing();
 
     void RefreshWindowOpenEntries();
+
+    void AddPluginItems(IEnumerable<PluginCore.SearchViewItem> items);
+
+    void RemovePluginItems(IEnumerable<string> keys);
+
+    IReadOnlyList<string> RemoveAnalyzerIndex(object analyzer);
 }
 
 public enum IndexSource

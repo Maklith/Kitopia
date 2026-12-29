@@ -123,10 +123,11 @@ public sealed class WindowsDesktopControl(IScreenCapture capture) : IDesktopCont
             ITransferSource? transfer = null;
             try
             {
-                file = SHCreateItemFromParsingName<IShellItem>(path);
+                file = SHCreateItemFromParsingName<IShellItem>(path) ?? throw new IOException("Cannot resolve the Shell item.");
                 parent = file.GetParent();
                 transfer = parent.BindToHandler<ITransferSource>(null, BHID.BHID_Transfer);
-                bin = SHGetKnownFolderItem<IShellItem>(KNOWNFOLDERID.FOLDERID_RecycleBinFolder);
+                bin = SHGetKnownFolderItem<IShellItem>(KNOWNFOLDERID.FOLDERID_RecycleBinFolder)
+                    ?? throw new IOException("The Shell recycle bin is unavailable.");
                 ct.ThrowIfCancellationRequested();
                 transfer.RecycleItem(file, bin, TRANSFER_SOURCE_FLAGS.TSF_NORMAL, out recycled).ThrowIfFailed();
                 if (recycled is null) throw new IOException("The Shell did not return a recycled item.");

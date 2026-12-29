@@ -13,6 +13,7 @@ using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
+using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Search.ViewModels;
@@ -87,7 +88,7 @@ public static class Renderer
                     context.DrawImage(pdfBitmap,new Avalonia.Rect(origin,host.Bounds.Size));
                 }
                 Directory.CreateDirectory(Output);
-                combined.Save(Path.Combine(Output, english ? "file-preview-en-20261014.png" : "file-preview-20261014.png"));
+                combined.Save(Path.Combine(Output, english ? "file-preview-en-20261014.png" : "file-preview-20261014.png"), PngBitmapEncoderOptions.Default);
                 Console.WriteLine($"PDF preview: {pdfBitmap.PixelSize}; bounds: {origin} {host.Bounds.Size}");
             } catch(Exception error) { failure=error; }
             finally { window?.Close();shutdown.Cancel(); }
@@ -115,18 +116,20 @@ public static class Renderer
             PluginCore.Localization.Lang.Lookup = Lang.Get;
             PluginCore.Localization.Lang.BindingSource = Lang.Current;
             Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
-            PluginOverall.Features.Clear();
             typeof(ConfigManger).GetProperty("Configs", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null,
                 new Dictionary<string, ConfigBase> { ["KitopiaConfig"] = new KitopiaConfig { useEverythingForIndexing = false } });
             using var provider = new ServiceCollection()
+                .AddDesktopPluginHost()
                 .AddSingleton<INavigationService, NavigationService>()
                 .AddSingleton(System.Reflection.DispatchProxy.Create<IWindowTool, RenderProxy>())
                 .AddSingleton<IAppToolService, Kitopia.Desktop.Platform.Windows.AppTools.AppToolService>()
                 .AddSingleton(System.Reflection.DispatchProxy.Create<IClipboardService, RenderProxy>())
                 .AddSingleton(System.Reflection.DispatchProxy.Create<IScreenCaptureManager, RenderProxy>())
                 .AddSingleton(System.Reflection.DispatchProxy.Create<IIndexService, RenderProxy>())
+                .AddSingleton(DispatchProxy.Create<IIndexMaintenanceService, RenderProxy>())
+                .AddSingleton(DispatchProxy.Create<ISearchItemTool, RenderProxy>())
                 .AddSingleton(System.Reflection.DispatchProxy.Create<ICustomScenarioPluginIntegration, RenderProxy>())
-                .AddKeyedTransient<UserControl>("HomePage", (_,_) => new HomePage { DataContext = new HomePageViewModel() })
+                .AddKeyedTransient<UserControl>("HomePage", (services,_) => new HomePage { DataContext = new HomePageViewModel(services.GetRequiredService<IActionRegistry>()) })
                 .BuildServiceProvider();
             ServiceManager.Services = provider;
             if (args.Contains("rename") || args.Contains("rename-en")) {
@@ -151,13 +154,14 @@ public static class Renderer
             CustomScenarioGlobe.TypeNames[typeof(IEnumerable<KitopiaEx.Ocr.OcrResult>).FullName!]="lang.kitopiaex.ocr_result_array";
             CustomScenarioGlobe.TypeNames[typeof(KitopiaEx.Translate.SourceTranslateLang).FullName!]="lang.kitopiaex.source_language";
             CustomScenarioGlobe.TypeNames[typeof(KitopiaEx.Translate.TargetTranslateLang).FullName!]="lang.kitopiaex.target_language";
-            foreach (var type in new[] { typeof(KitopiaFeatures), typeof(ImageCompressionWindow), typeof(VideoCompressionWindow), typeof(BatchRenameWindow), typeof(KitopiaEx.ScreenCaptureExs.QRCode), typeof(KitopiaEx.ScreenCaptureExs.Translate), typeof(KitopiaEx.ScreenCaptureExs.ImagePin) })
-            {
-                var features = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Select(method => (method, attr: method.GetCustomAttribute<FeatureAttribute>())).Where(pair => pair.attr != null)
-                    .Select(pair => PluginOverall.CreateFeature(type == typeof(KitopiaFeatures) ? "Kitopia" : "KitopiaEx", pair.method, pair.attr!, provider)).ToList();
-                if (features.Count > 0) PluginOverall.Features.Add(type.FullName!, features);
-            }
+            var actions = provider.GetRequiredService<IActionRegistry>();
+            actions.Register(new KitopiaEx.Actions.ImageCompressionAction());
+            actions.Register(new KitopiaEx.Actions.VideoCompressionAction());
+            actions.Register(new KitopiaEx.Actions.BatchRenameAction());
+            actions.Register(new KitopiaEx.ScreenCaptureExs.QRCode());
+            actions.Register(new KitopiaEx.ScreenCaptureExs.Translate());
+            actions.Register(new KitopiaEx.ScreenCaptureExs.ImagePin());
+            actions.Register(new KitopiaEx.ScreenCaptureExs.SaveImageToFile());
             var navigation = provider.GetRequiredService<INavigationService>();
             var main = new MainWindow { DataContext = new MainWindowViewModel(navigation), Width = 2400, Height = 1280, WindowState = WindowState.Normal };
             main.Opened -= typeof(MainWindow).GetMethod("FirstOpenEventHandler", BindingFlags.Instance | BindingFlags.NonPublic)!.CreateDelegate<EventHandler>(main);
@@ -229,12 +233,12 @@ public static class Renderer
         if(name is "selection-translation" or "file-preview" or "image-preview-en") {
             using var transparent=new RenderTargetBitmap(PixelSize.FromSize(window.Bounds.Size,1),new Vector(96,96));
             transparent.Render(window);
-            transparent.Save(path);
+            transparent.Save(path, PngBitmapEncoderOptions.Default);
             Console.WriteLine(path+" "+transparent.PixelSize);
             return;
         }
         using var bitmap = window.CaptureRenderedFrame() ?? throw new Exception("No frame: " + name);
-        bitmap.Save(path);
+        bitmap.Save(path, PngBitmapEncoderOptions.Default);
         Console.WriteLine(path + " " + bitmap.PixelSize);
     }
 
@@ -246,7 +250,9 @@ public static class Renderer
         var preview = new MouseQuickWindow { DataContext = previewModel, Width = 900, Height = 650 };
         Capture(preview, english ? "image-preview-en" : "file-preview");
         preview.Close();
-        var model = new SearchWindowViewModel();
+        var model = new SearchWindowViewModel(provider.GetRequiredService<IIndexService>(),
+            provider.GetRequiredService<IIndexMaintenanceService>(), provider.GetRequiredService<ISearchItemTool>(),
+            clipboard: provider.GetRequiredService<IClipboardService>(), actions: provider.GetRequiredService<IActionRegistry>());
         var window = new SearchWindow { DataContext=model };
         window.Closing -= typeof(SearchWindow).GetMethod("Window_OnClosing",BindingFlags.Instance|BindingFlags.NonPublic)!.CreateDelegate<EventHandler<WindowClosingEventArgs>>(window);
         window.Show();
@@ -377,10 +383,6 @@ public static class Renderer
 
     private static void RenderCapture()
     {
-        PluginOverall.ScreenCaptureExMethods["demo"]=new[] {
-            ("lang.kitopia.extract_text",0xea72), ("lang.kitopiaex.read_qr_code",0xf5a1),
-            ("lang.kitopiaex.translate",0xf83b),("lang.kitopiaex.pin_captured_image",0xf602),("lang.kitopiaex.save_image_locally",0xf678)
-        }.Select(action=>new Kitopia.Desktop.Features.Utils.ScreenCaptureExMethod { Description=action.Item1,Symbol=action.Item2,Action=_=>{} }).ToList();
         var source=Path.Combine(Output, English ? "home-en-20261014.png" : "home-20261014.png");
         using var original=OpenCvSharp.Cv2.ImRead(source,OpenCvSharp.ImreadModes.Unchanged);
         using var image=new OpenCvSharp.Mat();

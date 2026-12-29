@@ -8,9 +8,9 @@ namespace Kitopia.Desktop.Controls.Capture;
 
 public class ArrowLine : Control
 {
-    public ArrowLine()
+    static ArrowLine()
     {
-        AffectsGeometry<ArrowLine>(SourceProperty, TargetProperty, StrokeProperty, FillProperty,
+        AffectsGeometry<ArrowLine>(SourceProperty, TargetProperty, ArrowSizeProperty, StrokeProperty, FillProperty,
             StrokeThicknessProperty);
     }
     protected override Size MeasureOverride(Size availableSize)
@@ -39,8 +39,7 @@ public class ArrowLine : Control
         // portion changes.
         if (e.Property == BoundsProperty)
         {
-            var oldBounds = (Rect)e.OldValue!;
-            var newBounds = (Rect)e.NewValue!;
+            var (oldBounds, newBounds) = e.GetOldAndNewValue<Rect>();
 
             if (oldBounds.Size == newBounds.Size) return;
         }
@@ -178,13 +177,13 @@ public class ArrowLine : Control
         context.EndFigure(false);
     }
 
-    public static readonly AvaloniaProperty<Point> SourceProperty =
+    public static readonly StyledProperty<Point> SourceProperty =
         AvaloniaProperty.Register<ArrowLine, Point>(nameof(Source));
 
-    public static readonly AvaloniaProperty<Point> TargetProperty =
+    public static readonly StyledProperty<Point> TargetProperty =
         AvaloniaProperty.Register<ArrowLine, Point>(nameof(Target));
 
-    public static readonly AvaloniaProperty<Size> ArrowSizeProperty =
+    public static readonly StyledProperty<Size> ArrowSizeProperty =
         AvaloniaProperty.Register<ArrowLine, Size>(nameof(ArrowSize), new Size(8, 8));
 
     public static readonly StyledProperty<IBrush?> StrokeProperty =
@@ -225,19 +224,19 @@ public class ArrowLine : Control
 
     public Point Source
     {
-        get => (Point)GetValue(SourceProperty);
+        get => GetValue(SourceProperty);
         set => SetValue(SourceProperty, value);
     }
 
     public Point Target
     {
-        get => (Point)GetValue(TargetProperty);
+        get => GetValue(TargetProperty);
         set => SetValue(TargetProperty, value);
     }
 
     public Size ArrowSize
     {
-        get => (Size)GetValue(ArrowSizeProperty);
+        get => GetValue(ArrowSizeProperty);
         set => SetValue(ArrowSizeProperty, value);
     }
 

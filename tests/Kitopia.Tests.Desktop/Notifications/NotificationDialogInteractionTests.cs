@@ -388,19 +388,19 @@ public sealed class NotificationDialogInteractionTests
             return true;
         });
     }
+}
 
-    private sealed class RecordingNotificationService : INotificationService
+internal sealed class RecordingNotificationService : INotificationService
+{
+    public List<NotificationMessage> Messages { get; } = [];
+    public Task NotifyAsync(string title, string body, NotificationSeverity severity = NotificationSeverity.Info) =>
+        NotifyAsync(new NotificationMessage { Title = title, Body = body, Severity = severity });
+    public Task NotifyAsync(NotificationMessage message)
     {
-        public List<NotificationMessage> Messages { get; } = [];
-        public Task NotifyAsync(string title, string body, NotificationSeverity severity = NotificationSeverity.Info) =>
-            NotifyAsync(new NotificationMessage { Title = title, Body = body, Severity = severity });
-        public Task NotifyAsync(NotificationMessage message)
-        {
-            Messages.Add(message);
-            return Task.CompletedTask;
-        }
-        public INotificationProgress StartProgress(string title, string body,
-            NotificationSeverity severity = NotificationSeverity.Info, double initialPercent = 0,
-            bool isIndeterminate = false) => throw new NotSupportedException();
+        Messages.Add(message);
+        return Task.CompletedTask;
     }
+    public INotificationProgress StartProgress(string title, string body,
+        NotificationSeverity severity = NotificationSeverity.Info, double initialPercent = 0,
+        bool isIndeterminate = false) => throw new NotSupportedException();
 }

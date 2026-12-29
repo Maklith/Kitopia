@@ -17,6 +17,7 @@ using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Features.ViewModel.Account;
+using Kitopia.Desktop.Features.ViewModel.Pages;
 using Kitopia.Desktop.Mcp;
 using Kitopia.Desktop.Pages;
 using Kitopia.Desktop.Services;
@@ -34,6 +35,51 @@ namespace KitopiaTest.Services;
 [DoNotParallelize]
 public sealed class SettingPageVisibilityTests
 {
+    [TestMethod]
+    public async Task WithoutPlatformServices_HidesUnavailableSettingsAndDisablesHotKeyCommands()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var originalServices = ServiceManager.Services;
+            var originalConfigs = ConfigManger.Configs;
+            using var provider = new ServiceCollection().AddSingleton<IAccountService, AccountService>()
+                .AddSingleton<AccountCardViewModel>().BuildServiceProvider();
+            try
+            {
+                ServiceManager.Services = provider;
+                var config = new KitopiaConfig();
+                config.BeforeLoad();
+                ConfigManger.Configs = new() { [config.Name] = config };
+                var page = new SettingPage();
+                page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
+                var rows = page.GetLogicalDescendants().OfType<SettingsExpander>().ToArray();
+                Assert.IsTrue(rows.Any(row => Equals(row.Header, Lang.Get("lang.kitopia.theme"))));
+                foreach (var key in new[] { "start_automatically", "prefer_early_startup", "check_for_updates",
+                             "capture_method", "capture_mouse_input", "check_companion_installation" })
+                    Assert.IsFalse(rows.Any(row => Equals(row.Header, Lang.Get("lang.kitopia." + key))), key);
+                Assert.IsFalse(rows.Any(row => row.Footer is HotKeyShow));
+                Assert.IsEmpty(((Func<IEnumerable<string>>)config.invokes["截图方法列表"])().ToArray());
+                var hotkeys = new HotKeyManagerPageViewModel();
+                Assert.IsFalse(hotkeys.IsSupported);
+                Assert.IsEmpty(hotkeys.KeyModels);
+                var control = new HotKeyShow { HotKeyModel = config.searchHotKey };
+                Assert.IsFalse(control.IsActivated);
+                foreach (var command in new[] { control.EditHotKey, control.RemoveHotKey, control.ToggleHotKey, control.RetryHotKey })
+                {
+                    Assert.IsFalse(command.CanExecute(null));
+                    command.Execute(null);
+                }
+                Assert.IsTrue(config.searchHotKey.IsEnabled);
+                Assert.IsTrue(config.autoStart);
+            }
+            finally
+            {
+                ConfigManger.Configs = originalConfigs;
+                ServiceManager.Services = originalServices;
+            }
+        });
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -474,7 +520,9 @@ public sealed class SettingPageVisibilityTests
         {
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
-            using var provider = new ServiceCollection().BuildServiceProvider();
+            using var provider = new ServiceCollection()
+                .AddSingleton<IApplicationService, Kitopia.Desktop.Platform.Windows.ApplicationService>()
+                .BuildServiceProvider();
             ServiceManager.Services = provider;
             var pluginKey = "test-plugin-" + Guid.NewGuid().ToString("N");
             var pluginConfig = new TestPluginConfig { Name = pluginKey };

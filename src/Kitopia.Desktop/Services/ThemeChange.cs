@@ -29,16 +29,8 @@ public class ThemeChange : IThemeChange, IDisposable
 
         Dispatcher.UIThread.Post(() =>
         {
-            switch (name)
-            {
-                case "theme_light":
-                    Application.Current.RequestedThemeVariant = ThemeVariant.Light;
-                    break;
-
-                default:
-                    Application.Current.RequestedThemeVariant = ThemeVariant.Dark;
-                    break;
-            }
+            if (Application.Current is { } application)
+                application.RequestedThemeVariant = name == "theme_light" ? ThemeVariant.Light : ThemeVariant.Dark;
         });
     }
 
@@ -54,7 +46,7 @@ public class ThemeChange : IThemeChange, IDisposable
 
         Dispatcher.UIThread.Post(() =>
         {
-            var application = Application.Current!;
+            if (Application.Current is not { } application) return;
             application.RequestedThemeVariant = follow ? ThemeVariant.Default : application.ActualThemeVariant;
         });
     }
@@ -63,7 +55,7 @@ public class ThemeChange : IThemeChange, IDisposable
     {
         Logger.Debug(nameof(ThemeChange) + "的接口" + nameof(isDark) + "被调用");
 
-        return Application.Current!.ActualThemeVariant == ThemeVariant.Dark;
+        return Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
     }
 
     public void SetAccentColor(bool followSystem, string color)
@@ -72,7 +64,7 @@ public class ThemeChange : IThemeChange, IDisposable
         {
             if (_accentPlatformSettings is not null)
                 _accentPlatformSettings.ColorValuesChanged -= OnSystemColorsChanged;
-            _accentPlatformSettings = followSystem ? Application.Current!.PlatformSettings : null;
+            _accentPlatformSettings = followSystem ? Application.Current?.PlatformSettings : null;
             if (_accentPlatformSettings is not null)
             {
                 _accentPlatformSettings.ColorValuesChanged += OnSystemColorsChanged;
@@ -101,7 +93,7 @@ public class ThemeChange : IThemeChange, IDisposable
 
     private void UpdateAccentResources(Color color)
     {
-        var application = Application.Current!;
+        if (Application.Current is not { } application) return;
         color = Color.FromRgb(color.R, color.G, color.B);
         var hsl = color.ToHsl();
         foreach (var variant in new[] { ThemeVariant.Default, ThemeVariant.Dark })

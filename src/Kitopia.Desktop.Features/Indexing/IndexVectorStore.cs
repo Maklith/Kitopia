@@ -3,7 +3,9 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Kitopia.Desktop.Features.Search.Semantic;
+using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Utils;
+using Kitopia.Feature.Localization;
 using Microsoft.Data.Sqlite;
 
 namespace Kitopia.Desktop.Features.Indexing;
@@ -31,15 +33,34 @@ internal sealed class IndexVectorStore
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _fileSourceSyncGate = new(1, 1);
     private readonly string _connectionString;
-    private bool _initialized;
+    private volatile bool _initialized;
+    private volatile bool _vectorAvailable = true;
+    private readonly string? _vectorExtensionPath;
+    internal static string VectorUnavailableMessage =>
+        $"sqlite-vec ({RuntimeInformation.RuntimeIdentifier}): {Lang.Get("lang.kitopia.this_feature_is_unavailable_on_this_platform")}";
     private long _fileSourceGeneration;
     private long _fileSourceResetGeneration;
     private long _managedFileSourceVersion;
 
     internal long ManagedFileSourceVersion => Volatile.Read(ref _managedFileSourceVersion);
 
-    public IndexVectorStore(string? databasePath = null)
+    internal static string? ResolveVectorExtension(string rid)
     {
+        var file = rid switch
+        {
+            "win-x64" => "vec0.dll",
+            "linux-x64" or "linux-arm64" => "vec0.so",
+            "osx-x64" or "osx-arm64" => "vec0.dylib",
+            _ => null
+        };
+        if (file is null) return null;
+        var packaged = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", file);
+        return File.Exists(packaged) ? packaged : Path.Combine(AppContext.BaseDirectory, file);
+    }
+
+    public IndexVectorStore(string? databasePath = null, string? vectorExtensionPath = null)
+    {
+        _vectorExtensionPath = vectorExtensionPath ?? ResolveVectorExtension(RuntimeInformation.RuntimeIdentifier);
         databasePath ??= Path.Combine(KitopiaPaths.AppRoot, "index.db");
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -47,6 +68,21 @@ internal sealed class IndexVectorStore
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared
         }.ToString();
+    }
+
+    internal async Task<bool> IsVectorAvailableAsync(CancellationToken cancellationToken)
+    {
+        if (_initialized) return _vectorAvailable;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
+            return _vectorAvailable;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<bool> SynchronizeFileSourceAsync(
@@ -358,7 +394,7 @@ internal sealed class IndexVectorStore
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             await using var command = connection.CreateCommand();
             command.CommandText = $"""
                 SELECT
@@ -397,19 +433,20 @@ internal sealed class IndexVectorStore
         }
     }
 
-    public Task UpsertTextAsync(string key, string modelId, float[] vector, CancellationToken cancellationToken) =>
-        UpsertVectorAsync(TextVectorTable, TextMetadataTable, key, null, modelId, vector, TextContentKind.Entry, cancellationToken);
+    public Task UpsertTextAsync(string key, string modelId, float[] vector, CancellationToken cancellationToken,
+        FileIndexState? state = null) =>
+        UpsertVectorAsync(TextVectorTable, TextMetadataTable, key, null, modelId, vector, TextContentKind.Entry, cancellationToken, state);
 
     public async Task UpsertTextChunksAsync(
         string key, string modelId, IReadOnlyList<float[]> vectors, CancellationToken cancellationToken,
-        TextContentKind contentKind = TextContentKind.Document)
+        TextContentKind contentKind = TextContentKind.Document, FileIndexState? state = null)
     {
         ArgumentNullException.ThrowIfNull(vectors);
         ArgumentOutOfRangeException.ThrowIfZero(vectors.Count);
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, requireVector: true);
             using var transaction = connection.BeginTransaction();
             await DeleteMappedVectorAsync(connection, transaction, TextVectorTable, TextMetadataTable, "key", key, cancellationToken);
             for (var chunkIndex = 0; chunkIndex < vectors.Count; chunkIndex++)
@@ -419,6 +456,7 @@ internal sealed class IndexVectorStore
                 await UpsertMetadataAsync(connection, transaction, TextMetadataTable, "key", key, null,
                     modelId, vector.Length, rowId, contentKind, cancellationToken, chunkIndex);
             }
+            if (state is not null) await WriteFileStateAsync(connection, transaction, state, cancellationToken);
             transaction.Commit();
         }
         finally
@@ -432,8 +470,9 @@ internal sealed class IndexVectorStore
         string fingerprint,
         string modelId,
         float[] vector,
-        CancellationToken cancellationToken) =>
-        UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken);
+        CancellationToken cancellationToken,
+        FileIndexState? state = null) =>
+        UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken, state);
 
     public async Task<FileIndexState?> GetFileStateAsync(
         string path,
@@ -479,9 +518,21 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken, loadVector: false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                INSERT INTO {FileStateTable}(
+            await WriteFileStateAsync(connection, null, state, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static async Task WriteFileStateAsync(SqliteConnection connection, SqliteTransaction? transaction,
+        FileIndexState state, CancellationToken cancellationToken, bool staging = false)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"""
+                INSERT INTO {(staging ? "temp.index_rebuild_states" : FileStateTable)}(
                     path, file_kind, length, last_write_utc_ticks, content_hash, ocr_completed, ocr_model_id, updated_at)
                 VALUES($path, $kind, $length, $lastWriteUtcTicks, $contentHash, $ocrCompleted, $ocrModelId, unixepoch())
                 ON CONFLICT(path) DO UPDATE SET
@@ -493,19 +544,14 @@ internal sealed class IndexVectorStore
                     ocr_model_id = excluded.ocr_model_id,
                     updated_at = excluded.updated_at;
                 """;
-            command.Parameters.AddWithValue("$path", state.Path);
-            command.Parameters.AddWithValue("$kind", (int)state.Kind);
-            command.Parameters.AddWithValue("$length", state.Length);
-            command.Parameters.AddWithValue("$lastWriteUtcTicks", state.LastWriteUtcTicks);
-            command.Parameters.AddWithValue("$contentHash", state.ContentHash);
-            command.Parameters.AddWithValue("$ocrCompleted", state.OcrCompleted ? 1 : 0);
-            command.Parameters.AddWithValue("$ocrModelId", (object?)state.OcrModelId ?? DBNull.Value);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        command.Parameters.AddWithValue("$path", state.Path);
+        command.Parameters.AddWithValue("$kind", (int)state.Kind);
+        command.Parameters.AddWithValue("$length", state.Length);
+        command.Parameters.AddWithValue("$lastWriteUtcTicks", state.LastWriteUtcTicks);
+        command.Parameters.AddWithValue("$contentHash", state.ContentHash);
+        command.Parameters.AddWithValue("$ocrCompleted", state.OcrCompleted ? 1 : 0);
+        command.Parameters.AddWithValue("$ocrModelId", (object?)state.OcrModelId ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public Task<bool> HasTextVectorAsync(string key, string modelId, CancellationToken cancellationToken) =>
@@ -513,27 +559,6 @@ internal sealed class IndexVectorStore
 
     public Task<bool> HasImageVectorAsync(string path, string modelId, CancellationToken cancellationToken) =>
         HasVectorAsync(ImageMetadataTable, "path", path, modelId, cancellationToken);
-
-    public Task<bool> TryCopyDocumentTextForContentHashAsync(
-        string destinationKey,
-        string contentHash,
-        string modelId,
-        CancellationToken cancellationToken) =>
-        TryCopyTextVectorForContentHashAsync(
-            destinationKey,
-            contentHash,
-            modelId,
-            [TextContentKind.Document],
-            TextContentKind.Document,
-            cancellationToken);
-
-    public Task<bool> TryCopyImageVectorForContentHashAsync(
-        string destinationPath,
-        string fingerprint,
-        string contentHash,
-        string modelId,
-        CancellationToken cancellationToken) =>
-        TryCopyImageVectorForContentHashCoreAsync(destinationPath, fingerprint, contentHash, modelId, cancellationToken);
 
     public Task<IReadOnlyList<VectorMatch>> SearchImagesAsync(
         string modelId,
@@ -559,6 +584,7 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken);
+            if (!_vectorAvailable) return false;
             await using var command = connection.CreateCommand();
             command.CommandText = $"""
                 SELECT 1 FROM {ImageMetadataTable}
@@ -586,6 +612,7 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken);
+            if (!_vectorAvailable) return false;
             await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT 1 FROM {metadataTable} WHERE {keyColumn} = $key AND model_id = $modelId;";
             command.Parameters.AddWithValue("$key", key);
@@ -598,26 +625,14 @@ internal sealed class IndexVectorStore
         }
     }
 
-    private async Task<bool> TryCopyTextVectorForContentHashAsync(
-        string destinationKey,
-        string contentHash,
-        string modelId,
-        IReadOnlyList<TextContentKind> sourceKinds,
-        TextContentKind destinationKind,
-        CancellationToken cancellationToken)
+    public async Task<bool> TryCopyDocumentTextForContentHashAsync(
+        FileIndexState destination, string modelId, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            return await TryCopyTextVectorForContentHashCoreAsync(
-                connection,
-                destinationKey,
-                contentHash,
-                modelId,
-                sourceKinds,
-                destinationKind,
-                cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, requireVector: true);
+            return await TryCopyTextVectorForContentHashCoreAsync(connection, destination, modelId, cancellationToken);
         }
         finally
         {
@@ -626,18 +641,14 @@ internal sealed class IndexVectorStore
     }
 
     private static async Task<bool> TryCopyTextVectorForContentHashCoreAsync(
-        SqliteConnection connection,
-        string destinationKey,
-        string contentHash,
-        string modelId,
-        IReadOnlyList<TextContentKind> sourceKinds,
-        TextContentKind destinationKind,
-        CancellationToken cancellationToken)
+        SqliteConnection connection, FileIndexState destination, string modelId, CancellationToken cancellationToken)
     {
-        var kinds = string.Join(',', sourceKinds.Select(kind => (int)kind));
+        var destinationKey = destination.Path;
+        using var transaction = connection.BeginTransaction();
         string? sourceKey = null;
         await using (var source = connection.CreateCommand())
         {
+            source.Transaction = transaction;
             source.CommandText = $"""
                 SELECT DISTINCT metadata.key
                 FROM {FileStateTable} AS state
@@ -646,18 +657,17 @@ internal sealed class IndexVectorStore
                 WHERE state.content_hash = $contentHash
                   AND metadata.model_id = $modelId
                   AND vector.model_id = $modelId
-                  AND metadata.content_kind IN ({kinds})
+                  AND metadata.content_kind = {(int)TextContentKind.Document}
                   AND metadata.key <> $destinationKey
                 """;
-            source.Parameters.AddWithValue("$contentHash", contentHash);
+            source.Parameters.AddWithValue("$contentHash", destination.ContentHash);
             source.Parameters.AddWithValue("$modelId", modelId);
             source.Parameters.AddWithValue("$destinationKey", destinationKey);
             await using var reader = await source.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 // Titled documents with the same body can have different embeddings.
-                if (destinationKind == TextContentKind.Document
-                    && !string.Equals(Path.GetFileName(reader.GetString(0)), Path.GetFileName(destinationKey), StringComparison.Ordinal))
+                if (!string.Equals(Path.GetFileName(reader.GetString(0)), Path.GetFileName(destinationKey), StringComparison.Ordinal))
                     continue;
                 sourceKey = reader.GetString(0);
                 break;
@@ -669,7 +679,6 @@ internal sealed class IndexVectorStore
             return false;
         }
 
-        using var transaction = connection.BeginTransaction();
         await DeleteMappedVectorAsync(
             connection,
             transaction,
@@ -684,7 +693,7 @@ internal sealed class IndexVectorStore
             source.Transaction = transaction;
             source.CommandText = $"""
                 SELECT vector_rowid, chunk_index FROM {TextMetadataTable}
-                WHERE key = $key AND model_id = $modelId AND content_kind IN ({kinds})
+                WHERE key = $key AND model_id = $modelId AND content_kind = {(int)TextContentKind.Document}
                 ORDER BY chunk_index;
                 """;
             source.Parameters.AddWithValue("$key", sourceKey);
@@ -698,26 +707,26 @@ internal sealed class IndexVectorStore
             var vectorRowId = await CopyVectorAsync(connection, transaction, TextVectorTable, modelId, rowId, cancellationToken);
             await UpsertMetadataAsync(connection, transaction, TextMetadataTable, "key", destinationKey, null,
                 modelId, EmbeddingGemmaEmbeddingService.VectorDimensions, vectorRowId,
-                destinationKind, cancellationToken, chunkIndex);
+                TextContentKind.Document, cancellationToken, chunkIndex);
         }
+        await WriteFileStateAsync(connection, transaction, destination, cancellationToken);
         transaction.Commit();
         return true;
     }
 
-    private async Task<bool> TryCopyImageVectorForContentHashCoreAsync(
-        string destinationPath,
-        string fingerprint,
-        string contentHash,
-        string modelId,
-        CancellationToken cancellationToken)
+    public async Task<bool> TryCopyImageVectorForContentHashAsync(
+        FileIndexState destination, string modelId, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, requireVector: true);
+            using var transaction = connection.BeginTransaction();
+            var destinationPath = destination.Path;
             long? sourceRowId;
             await using (var source = connection.CreateCommand())
             {
+                source.Transaction = transaction;
                 source.CommandText = $"""
                     SELECT metadata.vector_rowid
                     FROM {FileStateTable} AS state
@@ -729,7 +738,7 @@ internal sealed class IndexVectorStore
                     LIMIT 1;
                     """;
                 source.Parameters.AddWithValue("$kind", (int)IndexFileKind.Image);
-                source.Parameters.AddWithValue("$contentHash", contentHash);
+                source.Parameters.AddWithValue("$contentHash", destination.ContentHash);
                 source.Parameters.AddWithValue("$modelId", modelId);
                 source.Parameters.AddWithValue("$destinationPath", destinationPath);
                 sourceRowId = await source.ExecuteScalarAsync(cancellationToken) is { } value && value is not DBNull
@@ -742,7 +751,6 @@ internal sealed class IndexVectorStore
                 return false;
             }
 
-            using var transaction = connection.BeginTransaction();
             await DeleteMappedVectorAsync(
                 connection,
                 transaction,
@@ -764,12 +772,13 @@ internal sealed class IndexVectorStore
                 ImageMetadataTable,
                 "path",
                 destinationPath,
-                fingerprint,
+                destination.ImageFingerprint,
                 modelId,
                 EmbeddingGemmaEmbeddingService.VectorDimensions,
                 vectorRowId,
                 null,
                 cancellationToken);
+            await WriteFileStateAsync(connection, transaction, destination, cancellationToken);
             transaction.Commit();
             return true;
         }
@@ -786,8 +795,17 @@ internal sealed class IndexVectorStore
         {
             await using var connection = await OpenAsync(cancellationToken);
             using var transaction = connection.BeginTransaction();
-            await DeleteMappedVectorAsync(connection, transaction, TextVectorTable, TextMetadataTable, "key", key, cancellationToken);
-            await DeleteMappedVectorAsync(connection, transaction, ImageVectorTable, ImageMetadataTable, "path", key, cancellationToken);
+            if (_vectorAvailable)
+            {
+                await DeleteMappedVectorAsync(connection, transaction, TextVectorTable, TextMetadataTable, "key", key, cancellationToken);
+                await DeleteMappedVectorAsync(connection, transaction, ImageVectorTable, ImageMetadataTable, "path", key, cancellationToken);
+            }
+            else
+            {
+                await ExecuteInTransactionAsync(connection, transaction,
+                    $"DELETE FROM {TextMetadataTable} WHERE key = $key; DELETE FROM {ImageMetadataTable} WHERE path = $key;",
+                    cancellationToken, ("$key", key));
+            }
             await using var stateDelete = connection.CreateCommand();
             stateDelete.Transaction = transaction;
             stateDelete.CommandText = $"DELETE FROM {FileStateTable} WHERE path = $path;";
@@ -801,12 +819,12 @@ internal sealed class IndexVectorStore
         }
     }
 
-    public void DeleteIfUnreferenced(string key)
+    public void DeleteIfUnreferenced(string key, CancellationToken cancellationToken = default)
     {
-        _gate.Wait();
+        _gate.Wait(cancellationToken);
         try
         {
-            using var connection = OpenAsync(CancellationToken.None).GetAwaiter().GetResult();
+            using var connection = OpenAsync(cancellationToken).GetAwaiter().GetResult();
             using var transaction = connection.BeginTransaction();
             using (var managed = connection.CreateCommand())
             {
@@ -830,12 +848,13 @@ internal sealed class IndexVectorStore
 
             using var delete = connection.CreateCommand();
             delete.Transaction = transaction;
-            delete.CommandText = $"""
+            delete.CommandText = (_vectorAvailable ? $"""
                 DELETE FROM {TextVectorTable}
                 WHERE rowid IN (SELECT vector_rowid FROM {TextMetadataTable} WHERE key = $key);
-                DELETE FROM {TextMetadataTable} WHERE key = $key;
                 DELETE FROM {ImageVectorTable}
                 WHERE rowid IN (SELECT vector_rowid FROM {ImageMetadataTable} WHERE path = $key);
+                """ : "") + $"""
+                DELETE FROM {TextMetadataTable} WHERE key = $key;
                 DELETE FROM {ImageMetadataTable} WHERE path = $key;
                 DELETE FROM {FileStateTable} WHERE path = $key;
                 """;
@@ -851,28 +870,111 @@ internal sealed class IndexVectorStore
 
     public async Task ClearAsync(IndexRebuildScope scope, CancellationToken cancellationToken)
     {
-        await _gate.WaitAsync(cancellationToken);
+        await using var empty = await BeginRebuildAsync(cancellationToken);
+        await empty.CommitAsync(scope, static () => true, cancellationToken);
+    }
+
+    internal async Task<Rebuild> BeginRebuildAsync(CancellationToken cancellationToken)
+    {
+        if (!await IsVectorAvailableAsync(cancellationToken)) throw new PlatformNotSupportedException(VectorUnavailableMessage);
+        // A private connection owns the scratch tables. No main-database transaction spans inference.
+        var connection = await OpenAsync(cancellationToken, requireVector: true, pooling: false);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
-            if (scope is IndexRebuildScope.All or IndexRebuildScope.Documents)
-            {
-                await DeleteTextByKindAsync(connection, TextContentKind.Entry, cancellationToken);
-                await DeleteTextByKindAsync(connection, TextContentKind.Document, cancellationToken);
-                await DeleteFileStatesAsync(connection, IndexFileKind.Document, cancellationToken);
-            }
-
-            if (scope is IndexRebuildScope.All or IndexRebuildScope.Images)
-            {
-                await ExecuteAsync(connection, $"DELETE FROM {ImageMetadataTable};", cancellationToken);
-                await ExecuteAsync(connection, $"DELETE FROM {ImageVectorTable};", cancellationToken);
-                await DeleteTextByKindAsync(connection, TextContentKind.ImageOcr, cancellationToken);
-                await DeleteFileStatesAsync(connection, IndexFileKind.Image, cancellationToken);
-            }
+            await ExecuteAsync(connection, $"""
+                CREATE TEMP TABLE index_rebuild_vectors(
+                    key TEXT NOT NULL{FilePathCollation}, chunk_index INTEGER NOT NULL,
+                    model_id TEXT NOT NULL, embedding BLOB NOT NULL, content_kind INTEGER, fingerprint TEXT,
+                    channel INTEGER NOT NULL, PRIMARY KEY(key, chunk_index, channel)
+                );
+                CREATE TEMP TABLE index_rebuild_states AS SELECT * FROM {FileStateTable} WHERE 0;
+                CREATE UNIQUE INDEX temp.rebuild_path ON index_rebuild_states(path);
+                """, cancellationToken);
+            return new Rebuild(this, connection);
         }
-        finally
+        catch
         {
-            _gate.Release();
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal sealed class Rebuild(IndexVectorStore store, SqliteConnection connection) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => connection.DisposeAsync();
+
+        internal async Task StageAsync(string key, string modelId, IReadOnlyList<float[]> vectors,
+            TextContentKind? kind, FileIndexState? state, CancellationToken token)
+        {
+            ArgumentOutOfRangeException.ThrowIfZero(vectors.Count);
+            var channel = kind is null ? 1 : 0;
+            using var transaction = connection.BeginTransaction(deferred: true);
+            // A foreground pause can retry an entire batch, including a shorter document.
+            await ExecuteInTransactionAsync(connection, transaction,
+                "DELETE FROM temp.index_rebuild_vectors WHERE key = $key AND channel = $channel;",
+                token, ("$key", key), ("$channel", channel));
+            for (var i = 0; i < vectors.Count; i++)
+            {
+                await ExecuteInTransactionAsync(connection, transaction, """
+                    INSERT INTO temp.index_rebuild_vectors(key, chunk_index, model_id, embedding, content_kind, fingerprint, channel)
+                    VALUES ($key, $chunk, $model, $embedding, $kind, $fingerprint, $channel);
+                    """, token, ("$key", key), ("$chunk", i), ("$model", modelId), ("$embedding", ToBlob(vectors[i])),
+                    ("$kind", kind is null ? DBNull.Value : (int)kind), ("$fingerprint", (object?)state?.ImageFingerprint ?? DBNull.Value),
+                    ("$channel", channel));
+            }
+            if (state is not null) await WriteFileStateAsync(connection, transaction, state, token, staging: true);
+            transaction.Commit();
+        }
+
+        internal async Task CommitAsync(IndexRebuildScope scope, Func<bool> canCommit, CancellationToken token)
+        {
+            var documents = scope is IndexRebuildScope.All or IndexRebuildScope.Files or IndexRebuildScope.Documents;
+            var images = scope is IndexRebuildScope.All or IndexRebuildScope.Files or IndexRebuildScope.Images;
+            if (!documents && !images) return;
+            await store._gate.WaitAsync(token);
+            try
+            {
+                if (!canCommit()) return;
+                using var transaction = connection.BeginTransaction();
+                if (images)
+                {
+                    await DeleteMappedVectorsAsync(connection, transaction, ImageVectorTable, ImageMetadataTable, "1", token);
+                    await DeleteMappedVectorsAsync(connection, transaction, TextVectorTable, TextMetadataTable,
+                        $"content_kind = {(int)TextContentKind.ImageOcr}", token);
+                    await ExecuteInTransactionAsync(connection, transaction, $"""
+                        DELETE FROM {FileStateTable} WHERE file_kind = {(int)IndexFileKind.Image};
+                        INSERT INTO {ImageVectorTable}(rowid, model_id, embedding)
+                            SELECT rowid, model_id, embedding FROM temp.index_rebuild_vectors WHERE channel = 1;
+                        INSERT INTO {ImageMetadataTable}(path, fingerprint, model_id, dimensions, vector_rowid, updated_at)
+                            SELECT key, fingerprint, model_id, length(embedding)/4, rowid, unixepoch()
+                            FROM temp.index_rebuild_vectors WHERE channel = 1;
+                        """, token);
+                }
+                if (documents)
+                {
+                    await DeleteMappedVectorsAsync(connection, transaction, TextVectorTable, TextMetadataTable,
+                        $"content_kind IN ({(int)TextContentKind.Entry}, {(int)TextContentKind.Document})", token);
+                    // A documents-only rebuild must not reuse a surviving OCR row id.
+                    await ExecuteInTransactionAsync(connection, transaction, $"""
+                        DELETE FROM {FileStateTable} WHERE file_kind = {(int)IndexFileKind.Document};
+                        CREATE TEMP TABLE index_rebuild_offset AS SELECT coalesce(max(vector_rowid), 0) AS base FROM {TextMetadataTable};
+                        INSERT INTO {TextVectorTable}(rowid, model_id, embedding)
+                            SELECT v.rowid + base, model_id, embedding FROM temp.index_rebuild_vectors v, temp.index_rebuild_offset WHERE channel = 0;
+                        INSERT INTO {TextMetadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, updated_at)
+                            SELECT key, chunk_index, model_id, length(embedding)/4, v.rowid + base, content_kind, unixepoch()
+                            FROM temp.index_rebuild_vectors v, temp.index_rebuild_offset WHERE channel = 0;
+                        DROP TABLE temp.index_rebuild_offset;
+                        """, token);
+                }
+                await ExecuteInTransactionAsync(connection, transaction, $"""
+                    INSERT INTO {FileStateTable} SELECT * FROM temp.index_rebuild_states
+                    WHERE ($documents AND file_kind = {(int)IndexFileKind.Document}) OR ($images AND file_kind = {(int)IndexFileKind.Image});
+                    """, token, ("$documents", documents), ("$images", images));
+                if (!canCommit()) return;
+                token.ThrowIfCancellationRequested();
+                transaction.Commit();
+            }
+            finally { store._gate.Release(); }
         }
     }
 
@@ -912,7 +1014,7 @@ internal sealed class IndexVectorStore
 
             using var transaction = connection.BeginTransaction();
             await ExecuteInTransactionAsync(connection, transaction,
-                $"CREATE TEMP TABLE index_ignored_paths(path TEXT{FilePathCollation} PRIMARY KEY); DELETE FROM index_ignored_paths;",
+                $"CREATE TEMP TABLE IF NOT EXISTS index_ignored_paths(path TEXT{FilePathCollation} PRIMARY KEY); DELETE FROM index_ignored_paths;",
                 cancellationToken);
             await using (var insert = connection.CreateCommand())
             {
@@ -926,15 +1028,20 @@ internal sealed class IndexVectorStore
                 }
             }
 
+            if (_vectorAvailable)
+            {
+                await ExecuteInTransactionAsync(connection, transaction, $"""
+                    DELETE FROM {TextVectorTable}
+                    WHERE rowid IN (SELECT vector_rowid FROM {TextMetadataTable}
+                                    WHERE key{FilePathCollation} IN (SELECT path FROM index_ignored_paths));
+                    DELETE FROM {ImageVectorTable}
+                    WHERE rowid IN (SELECT vector_rowid FROM {ImageMetadataTable}
+                                    WHERE path{FilePathCollation} IN (SELECT path FROM index_ignored_paths));
+                    """, cancellationToken);
+            }
             await ExecuteInTransactionAsync(connection, transaction, $"""
-                DELETE FROM {TextVectorTable}
-                WHERE rowid IN (SELECT vector_rowid FROM {TextMetadataTable}
-                                WHERE key{FilePathCollation} IN (SELECT path FROM index_ignored_paths));
                 DELETE FROM {TextMetadataTable}
                 WHERE key{FilePathCollation} IN (SELECT path FROM index_ignored_paths);
-                DELETE FROM {ImageVectorTable}
-                WHERE rowid IN (SELECT vector_rowid FROM {ImageMetadataTable}
-                                WHERE path{FilePathCollation} IN (SELECT path FROM index_ignored_paths));
                 DELETE FROM {ImageMetadataTable}
                 WHERE path{FilePathCollation} IN (SELECT path FROM index_ignored_paths);
                 DELETE FROM {FileStateTable}
@@ -959,16 +1066,19 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken);
-            await ExecuteAsync(connection, $"""
-                DELETE FROM {TextVectorTable};
+            using var transaction = connection.BeginTransaction();
+            if (_vectorAvailable)
+                await ExecuteInTransactionAsync(connection, transaction,
+                    $"DELETE FROM {TextVectorTable}; DELETE FROM {ImageVectorTable};", cancellationToken);
+            await ExecuteInTransactionAsync(connection, transaction, $"""
                 DELETE FROM {TextMetadataTable};
                 DELETE FROM {ImageMetadataTable};
-                DELETE FROM {ImageVectorTable};
                 DELETE FROM {FileStateTable};
                 DELETE FROM {FileSourceStagingTable};
                 DELETE FROM {FileSourceScanTable};
                 DELETE FROM {FileSourceTable};
                 """, cancellationToken);
+            transaction.Commit();
             _fileSourceGeneration = 0;
             Interlocked.Increment(ref _fileSourceResetGeneration);
             Interlocked.Increment(ref _managedFileSourceVersion);
@@ -985,6 +1095,7 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken);
+            if (!_vectorAvailable) return (0, 0);
             return (
                 await CountAsync(connection, TextMetadataTable, cancellationToken),
                 await CountAsync(connection, ImageMetadataTable, cancellationToken));
@@ -1003,12 +1114,13 @@ internal sealed class IndexVectorStore
         string modelId,
         float[] vector,
         TextContentKind? textContentKind,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        FileIndexState? state)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, requireVector: true);
             using var transaction = connection.BeginTransaction();
             var keyColumn = metadataTable == ImageMetadataTable ? "path" : "key";
             await DeleteMappedVectorAsync(connection, transaction, vectorTable, metadataTable, keyColumn, key, cancellationToken);
@@ -1025,6 +1137,7 @@ internal sealed class IndexVectorStore
                 vectorRowId,
                 textContentKind,
                 cancellationToken);
+            if (state is not null) await WriteFileStateAsync(connection, transaction, state, cancellationToken);
             transaction.Commit();
         }
         finally
@@ -1047,6 +1160,7 @@ internal sealed class IndexVectorStore
         try
         {
             await using var connection = await OpenAsync(cancellationToken);
+            if (!_vectorAvailable) return [];
             await using var command = connection.CreateCommand();
             var nearestQuery = $"""
                 SELECT metadata.{keyColumn}, vectors.distance
@@ -1126,25 +1240,45 @@ internal sealed class IndexVectorStore
         transaction.Commit();
     }
 
-    private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken, bool loadVector = true)
+    private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken, bool loadVector = true,
+        bool requireVector = false, bool pooling = true)
     {
-        var connection = new SqliteConnection(_connectionString);
+        var connection = new SqliteConnection(pooling ? _connectionString :
+            new SqliteConnectionStringBuilder(_connectionString) { Pooling = false }.ToString());
         try
         {
             await connection.OpenAsync(cancellationToken);
-            if (loadVector || !_initialized)
+            if (_vectorAvailable && (loadVector || !_initialized))
             {
-                connection.EnableExtensions(true);
-                connection.LoadVector();
-                connection.EnableExtensions(false);
+                try
+                {
+                    if (!File.Exists(_vectorExtensionPath)) throw new DllNotFoundException(_vectorExtensionPath);
+                    connection.EnableExtensions(true);
+                    connection.LoadExtension(_vectorExtensionPath);
+                }
+                catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or SqliteException or NotSupportedException)
+                {
+                    _vectorAvailable = false;
+                    LogManager.Logger.Warning(error, "sqlite-vec unavailable on {Rid}; retaining the lexical file index.", RuntimeInformation.RuntimeIdentifier);
+                    // Without vec0 we can invalidate mappings but cannot touch virtual tables.
+                    await ExecuteAsync(connection, "CREATE TABLE IF NOT EXISTS index_pending_vector_cleanup(id INTEGER);", cancellationToken);
+                }
+                finally
+                {
+                    connection.EnableExtensions(false);
+                }
             }
+            if (requireVector && !_vectorAvailable) throw new PlatformNotSupportedException(VectorUnavailableMessage);
             if (!_initialized)
             {
                 await ExecuteAsync(connection, "PRAGMA journal_mode = WAL;", cancellationToken);
-                await EnsureVectorDimensionsAsync(connection, TextVectorTable, TextMetadataTable, cancellationToken);
-                await EnsureVectorDimensionsAsync(connection, ImageVectorTable, ImageMetadataTable, cancellationToken);
-                await ExecuteAsync(connection, $"CREATE VIRTUAL TABLE IF NOT EXISTS {TextVectorTable} USING vec0(embedding float[{EmbeddingGemmaEmbeddingService.VectorDimensions}] distance_metric=cosine, model_id TEXT PARTITION KEY);", cancellationToken);
-                await ExecuteAsync(connection, $"CREATE VIRTUAL TABLE IF NOT EXISTS {ImageVectorTable} USING vec0(embedding float[{EmbeddingGemmaEmbeddingService.VectorDimensions}] distance_metric=cosine, model_id TEXT PARTITION KEY);", cancellationToken);
+                if (_vectorAvailable)
+                {
+                    await EnsureVectorDimensionsAsync(connection, TextVectorTable, TextMetadataTable, cancellationToken);
+                    await EnsureVectorDimensionsAsync(connection, ImageVectorTable, ImageMetadataTable, cancellationToken);
+                    await ExecuteAsync(connection, $"CREATE VIRTUAL TABLE IF NOT EXISTS {TextVectorTable} USING vec0(embedding float[{EmbeddingGemmaEmbeddingService.VectorDimensions}] distance_metric=cosine, model_id TEXT PARTITION KEY);", cancellationToken);
+                    await ExecuteAsync(connection, $"CREATE VIRTUAL TABLE IF NOT EXISTS {ImageVectorTable} USING vec0(embedding float[{EmbeddingGemmaEmbeddingService.VectorDimensions}] distance_metric=cosine, model_id TEXT PARTITION KEY);", cancellationToken);
+                }
                 await ExecuteAsync(connection, $"""
                     CREATE TABLE IF NOT EXISTS {TextMetadataTable} (
                         key TEXT NOT NULL{FilePathCollation},
@@ -1158,7 +1292,7 @@ internal sealed class IndexVectorStore
                     );
                     """, cancellationToken);
                 await EnsureTextContentKindColumnAsync(connection, cancellationToken);
-                await EnsureTextChunksAsync(connection, cancellationToken);
+                if (_vectorAvailable) await EnsureTextChunksAsync(connection, cancellationToken);
                 await ExecuteAsync(connection, $"""
                     CREATE TABLE IF NOT EXISTS {ImageMetadataTable} (
                         path TEXT NOT NULL PRIMARY KEY{FilePathCollation},
@@ -1207,12 +1341,33 @@ internal sealed class IndexVectorStore
                     cancellationToken);
                 if (OperatingSystem.IsWindows())
                 {
-                    await EnsureCaseInsensitiveTableAsync(connection, TextMetadataTable, cancellationToken);
-                    await EnsureCaseInsensitiveTableAsync(connection, ImageMetadataTable, cancellationToken);
+                    if (_vectorAvailable)
+                    {
+                        await EnsureCaseInsensitiveTableAsync(connection, TextMetadataTable, cancellationToken);
+                        await EnsureCaseInsensitiveTableAsync(connection, ImageMetadataTable, cancellationToken);
+                    }
                     await EnsureCaseInsensitiveTableAsync(connection, FileStateTable, cancellationToken);
                 }
                 // OCR is no longer indexed; retain the image/document vectors and file fingerprints.
-                await DeleteTextByKindAsync(connection, TextContentKind.ImageOcr, cancellationToken);
+                if (_vectorAvailable)
+                {
+                    using (var transaction = connection.BeginTransaction())
+                    {
+                        await DeleteMappedVectorsAsync(connection, transaction, TextVectorTable, TextMetadataTable,
+                            $"content_kind = {(int)TextContentKind.ImageOcr}", cancellationToken);
+                        transaction.Commit();
+                    }
+                    await using var pending = connection.CreateCommand();
+                    pending.CommandText = "SELECT 1 FROM sqlite_master WHERE name = 'index_pending_vector_cleanup';";
+                    if (await pending.ExecuteScalarAsync(cancellationToken) is not null)
+                    {
+                        await ExecuteAsync(connection, $"""
+                            DELETE FROM {TextVectorTable} WHERE rowid NOT IN (SELECT vector_rowid FROM {TextMetadataTable});
+                            DELETE FROM {ImageVectorTable} WHERE rowid NOT IN (SELECT vector_rowid FROM {ImageMetadataTable});
+                            DROP TABLE index_pending_vector_cleanup;
+                            """, cancellationToken);
+                    }
+                }
                 await ExecuteAsync(connection, $"""
                     UPDATE {FileStateTable} SET ocr_completed = 0, ocr_model_id = NULL
                     WHERE ocr_completed <> 0 OR ocr_model_id IS NOT NULL;
@@ -1278,7 +1433,7 @@ internal sealed class IndexVectorStore
         transaction.Commit();
     }
 
-    private static async Task<bool> CompleteFileSourceScanAsync(
+    private async Task<bool> CompleteFileSourceScanAsync(
         SqliteConnection connection,
         IndexSource source,
         long generation,
@@ -1309,11 +1464,7 @@ internal sealed class IndexVectorStore
             $"CREATE TEMP TABLE IF NOT EXISTS index_stale_file_paths(path TEXT{FilePathCollation} PRIMARY KEY);",
             cancellationToken);
         await ExecuteInTransactionAsync(connection, transaction,
-            $"CREATE TEMP TABLE IF NOT EXISTS index_protected_file_paths(path TEXT{FilePathCollation} PRIMARY KEY);",
-            cancellationToken);
-        await ExecuteInTransactionAsync(connection, transaction,
-            "DELETE FROM index_stale_file_paths; DELETE FROM index_protected_file_paths;",
-            cancellationToken);
+            "DELETE FROM index_stale_file_paths;", cancellationToken);
 
         await using (var stale = connection.CreateCommand())
         {
@@ -1374,7 +1525,7 @@ internal sealed class IndexVectorStore
         // Remove only vectors belonging to paths that disappeared from every managed source.
         // Explicit application entries are protected so removing a file source cannot erase a
         // vector that is still intentionally searchable through the application index.
-        await ExecuteInTransactionAsync(connection, transaction, $"""
+        if (_vectorAvailable) await ExecuteInTransactionAsync(connection, transaction, $"""
             DELETE FROM {TextVectorTable}
             WHERE rowid IN (
                 SELECT metadata.vector_rowid
@@ -1391,6 +1542,8 @@ internal sealed class IndexVectorStore
                       SELECT 1 FROM index_protected_file_paths AS protected
                       WHERE protected.path = metadata.key{FilePathCollation})
             );
+            """, cancellationToken);
+        await ExecuteInTransactionAsync(connection, transaction, $"""
             DELETE FROM {TextMetadataTable}
             WHERE content_kind IN ({(int)TextContentKind.Entry}, {(int)TextContentKind.Document}, {(int)TextContentKind.ImageOcr})
               AND key IN (SELECT path FROM index_stale_file_paths)
@@ -1403,6 +1556,8 @@ internal sealed class IndexVectorStore
               AND NOT EXISTS (
                   SELECT 1 FROM index_protected_file_paths AS protected
                   WHERE protected.path = {TextMetadataTable}.key{FilePathCollation});
+            """, cancellationToken);
+        if (_vectorAvailable) await ExecuteInTransactionAsync(connection, transaction, $"""
             DELETE FROM {ImageVectorTable}
             WHERE rowid IN (
                 SELECT metadata.vector_rowid
@@ -1418,6 +1573,8 @@ internal sealed class IndexVectorStore
                           SELECT 1 FROM index_protected_file_paths AS protected
                            WHERE protected.path = metadata.path{FilePathCollation})
             );
+            """, cancellationToken);
+        await ExecuteInTransactionAsync(connection, transaction, $"""
             DELETE FROM {ImageMetadataTable}
             WHERE path IN (SELECT path FROM index_stale_file_paths)
               AND NOT EXISTS (
@@ -1490,32 +1647,16 @@ internal sealed class IndexVectorStore
     private static async Task InsertProtectedKeysAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
-        IReadOnlySet<string> protectedKeys,
+        IEnumerable<string> protectedKeys,
         CancellationToken cancellationToken)
     {
-        if (protectedKeys.Count == 0)
+        await ExecuteInTransactionAsync(connection, transaction, $"""
+            CREATE TEMP TABLE IF NOT EXISTS index_protected_file_paths(path TEXT{FilePathCollation} PRIMARY KEY);
+            DELETE FROM temp.index_protected_file_paths;
+            """, cancellationToken);
+        foreach (var batch in protectedKeys.Where(key => !string.IsNullOrWhiteSpace(key)).Chunk(FileSourceBatchSize))
         {
-            return;
-        }
-
-        var batch = new List<string>(FileSourceBatchSize);
-        foreach (var key in protectedKeys)
-        {
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                continue;
-            }
-
-            batch.Add(key);
-            if (batch.Count == FileSourceBatchSize)
-            {
-                await InsertProtectedKeyBatchAsync(connection, transaction, batch, cancellationToken);
-                batch.Clear();
-            }
-        }
-
-        if (batch.Count > 0)
-        {
+            cancellationToken.ThrowIfCancellationRequested();
             await InsertProtectedKeyBatchAsync(connection, transaction, batch, cancellationToken);
         }
     }
@@ -1540,7 +1681,7 @@ internal sealed class IndexVectorStore
             command.Parameters.AddWithValue($"$key{index}", keys[index]);
         }
 
-        command.CommandText = $"INSERT OR IGNORE INTO index_protected_file_paths(path) VALUES {values};";
+        command.CommandText = $"INSERT OR IGNORE INTO temp.index_protected_file_paths(path) VALUES {values};";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -1670,21 +1811,25 @@ internal sealed class IndexVectorStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task DeleteMappedVectorAsync(
+    private static Task DeleteMappedVectorAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string vectorTable,
         string metadataTable,
         string keyColumn,
         string key,
-        CancellationToken cancellationToken)
-    {
-        await ExecuteInTransactionAsync(connection, transaction, $"""
+        CancellationToken cancellationToken) =>
+        DeleteMappedVectorsAsync(connection, transaction, vectorTable, metadataTable,
+            $"{keyColumn} = $key", cancellationToken, ("$key", key));
+
+    private static Task DeleteMappedVectorsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string vectorTable, string metadataTable,
+        string predicate, CancellationToken cancellationToken, params (string Name, object Value)[] parameters) =>
+        ExecuteInTransactionAsync(connection, transaction, $"""
             DELETE FROM {vectorTable}
-            WHERE rowid IN (SELECT vector_rowid FROM {metadataTable} WHERE {keyColumn} = $key);
-            DELETE FROM {metadataTable} WHERE {keyColumn} = $key;
-            """, cancellationToken, ("$key", key));
-    }
+            WHERE rowid IN (SELECT vector_rowid FROM {metadataTable} WHERE {predicate});
+            DELETE FROM {metadataTable} WHERE {predicate};
+            """, cancellationToken, parameters);
 
     private static async Task ExecuteAsync(SqliteConnection connection, string sql, CancellationToken cancellationToken)
     {
@@ -1849,47 +1994,6 @@ internal sealed class IndexVectorStore
         transaction.Commit();
     }
 
-    private static async Task DeleteTextByKindAsync(
-        SqliteConnection connection,
-        TextContentKind contentKind,
-        CancellationToken cancellationToken)
-    {
-        using var transaction = connection.BeginTransaction();
-        await using (var vectorDelete = connection.CreateCommand())
-        {
-            vectorDelete.Transaction = transaction;
-            vectorDelete.CommandText = $"""
-                DELETE FROM {TextVectorTable}
-                WHERE rowid IN (
-                    SELECT vector_rowid FROM {TextMetadataTable} WHERE content_kind = $contentKind
-                );
-                """;
-            vectorDelete.Parameters.AddWithValue("$contentKind", (int)contentKind);
-            await vectorDelete.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        await using (var metadataDelete = connection.CreateCommand())
-        {
-            metadataDelete.Transaction = transaction;
-            metadataDelete.CommandText = $"DELETE FROM {TextMetadataTable} WHERE content_kind = $contentKind;";
-            metadataDelete.Parameters.AddWithValue("$contentKind", (int)contentKind);
-            await metadataDelete.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        transaction.Commit();
-    }
-
-    private static async Task DeleteFileStatesAsync(
-        SqliteConnection connection,
-        IndexFileKind kind,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"DELETE FROM {FileStateTable} WHERE file_kind = $kind;";
-        command.Parameters.AddWithValue("$kind", (int)kind);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
     private static async Task<int> CountAsync(SqliteConnection connection, string table, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
@@ -1909,7 +2013,10 @@ internal sealed record FileIndexState(
     long LastWriteUtcTicks,
     string ContentHash,
     bool OcrCompleted,
-    string? OcrModelId);
+    string? OcrModelId)
+{
+    internal string ImageFingerprint => $"{Length}:{LastWriteUtcTicks}";
+}
 
 internal enum IndexFileKind
 {

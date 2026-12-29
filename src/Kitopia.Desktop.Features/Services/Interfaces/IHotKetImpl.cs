@@ -3,6 +3,13 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Features.Services.Interfaces;
 
+public enum HotKeyEditResult
+{
+    Success,
+    RegistrationFailed,
+    SaveFailed
+}
+
 public interface IHotKetImpl
 {
     public void Init();
@@ -25,11 +32,15 @@ public interface IHotKetImpl
         GetAllRegistered().Where(model => GetStatus(model.UUID).NeedsAttention).ToArray();
     public IReadOnlyList<HotKeyModel> ActivateDeferred() => [];
     public bool UnRegister(string uuid);
+    public HotKeyEditResult UnRegisterWithResult(string uuid) =>
+        UnRegister(uuid) ? HotKeyEditResult.Success : HotKeyEditResult.RegistrationFailed;
     public bool Remove(string uuid);
     public bool RequestUserModify(string uuid);
     public bool RequestUserModify(string uuid, string? initialValidationMessage, bool enableOnSave = false) =>
         RequestUserModify(uuid);
     public bool Modify(HotKeyModel hotKeyModel);
+    public HotKeyEditResult ModifyWithResult(HotKeyModel hotKeyModel) =>
+        Modify(hotKeyModel) ? HotKeyEditResult.Success : HotKeyEditResult.RegistrationFailed;
     public HotKeyModel? GetByUuid(string uuid);
 
     public bool IsActive(string uuid);

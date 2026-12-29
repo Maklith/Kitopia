@@ -53,6 +53,14 @@ public partial class App : Avalonia.Application
         }
     }
 
+    public Task StopBackgroundCommunicationAsync()
+    {
+        // An OS timeout overrides picker suppression, but may race with the activity returning.
+        return _bootstrapper is { TopLevelContext.IsActivityActive: false } bootstrapper
+            ? bootstrapper.MainViewModel.StopAsync()
+            : Task.CompletedTask;
+    }
+
     public Task PauseAsync()
     {
         // Ignore the transient pause caused by our own file picker / save dialog (Android runs it

@@ -17,8 +17,8 @@ public partial class CustomScenario
         DebugCaller = caller;
         DebugCallSite = site;
         DebugFunction = name;
-        foreach (var (key, value) in caller.TempValue) TempValue.Add(key, new(value.SerializeType, null!));
-        foreach (var (key, value) in caller.Values) Values.Add(key, new(value.SerializeType, value.Value!));
+        foreach (var (key, value) in caller.RunTempValue) TempValue.Add(key, new(value.SerializeType, null));
+        foreach (var (key, value) in caller.RunValues) Values.Add(key, new(value.SerializeType, value.Value!));
     }
 
     // A function is a separate connected component, including its constants and lazy data dependencies.
@@ -66,7 +66,7 @@ public partial class CustomScenario
         ObservableDictionary<string, CustomScenarioValue> inputs, CancellationToken token)
     {
         var started = DateTime.Now;
-        var kind = node.ScenarioMethod.Type;
+        var kind = node.ScenarioMethod?.Type ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.invalid"));
         switch (kind)
         {
             case ScenarioMethodType.Function:
@@ -124,7 +124,7 @@ public partial class CustomScenario
             ct.ThrowIfCancellationRequested();
             using var frame = new CustomScenario(this, node, name);
             ScenarioGraph.CopyGraph(phase.Program, frame, null, component);
-            var entry = frame.Nodes.OfType<ScenarioMethodNode>().Single(n => n.ScenarioMethod.Type == ScenarioMethodType.Function);
+            var entry = frame.Nodes.OfType<ScenarioMethodNode>().Single(n => n.ScenarioMethod?.Type == ScenarioMethodType.Function);
             var scope = new ExecutionPhase(phase, frame.GetIterationOwners()!, argument, kind == ScenarioMethodType.ParallelCall);
             try
             {

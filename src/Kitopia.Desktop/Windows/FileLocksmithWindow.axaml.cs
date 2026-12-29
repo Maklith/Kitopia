@@ -31,7 +31,7 @@ public partial class FileLocksmithWindow : Window, IFileLocksmithWindow
     {
         if (DataContext is not FileLocksmithWindowViewModel vm)
         {
-            vm = new FileLocksmithWindowViewModel(ServiceManager.Services.GetRequiredService<IFileLockService>());
+            vm = new FileLocksmithWindowViewModel(ServiceManager.RequiredServices.GetRequiredService<IFileLockService>());
             DataContext = vm;
         }
         return vm;

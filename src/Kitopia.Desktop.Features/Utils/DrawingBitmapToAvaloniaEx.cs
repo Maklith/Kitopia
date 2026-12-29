@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.Versioning;
 using Avalonia;
 using Avalonia.Platform;
 using Bitmap = Avalonia.Media.Imaging.Bitmap;
@@ -9,18 +10,23 @@ namespace Kitopia.Desktop.Features.Utils;
 
 public static class DrawingBitmapToAvaloniaEx
 {
+    /// <summary>Copies the pixels and disposes the source bitmap, including on conversion failure.</summary>
+    [SupportedOSPlatform("windows6.1")]
     public static Bitmap ToAvaloniaBitmap(this System.Drawing.Bitmap bitmapTmp)
     {
-        var bitmapdata = bitmapTmp.LockBits(new Rectangle(0, 0, bitmapTmp.Width, bitmapTmp.Height),
-            ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        var bitmap1 = new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,
-            AlphaFormat.Unpremul,
-            bitmapdata.Scan0,
-            new PixelSize(bitmapdata.Width, bitmapdata.Height),
-            new Vector(96, 96),
-            bitmapdata.Stride);
-        bitmapTmp.UnlockBits(bitmapdata);
-        bitmapTmp.Dispose();
-        return bitmap1;
+        using (bitmapTmp)
+        {
+            var data = bitmapTmp.LockBits(new Rectangle(0, 0, bitmapTmp.Width, bitmapTmp.Height),
+                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                return new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888, AlphaFormat.Unpremul,
+                    data.Scan0, new PixelSize(data.Width, data.Height), new Vector(96, 96), data.Stride);
+            }
+            finally
+            {
+                bitmapTmp.UnlockBits(data);
+            }
+        }
     }
 }

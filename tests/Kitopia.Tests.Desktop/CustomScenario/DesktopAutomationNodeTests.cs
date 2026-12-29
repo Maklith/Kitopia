@@ -22,7 +22,7 @@ public sealed class DesktopAutomationNodeTests
 {
     private readonly Desktop _desktop = new();
     private readonly TestGlobalHook _hook = new() { RaiseMouseClicked = false };
-    private IServiceProvider _original = null!;
+    private IServiceProvider? _original;
     private ServiceProvider _services = null!;
 
     [TestInitialize]
@@ -60,7 +60,11 @@ public sealed class DesktopAutomationNodeTests
                 keys.Add(attribute.Name + ".description");
                 var node = new ScenarioMethod(method, new PluginLocalInfo(), attribute, ScenarioMethodType.PluginMethod, _services)
                     .GenerateNode();
-                foreach (var port in node.Input.Skip(1).Concat(node.Output.Skip(1))) keys.Add(port.Title);
+                foreach (var port in node.Input.Skip(1).Concat(node.Output.Skip(1)))
+                {
+                    Assert.IsNotNull(port.Title, method.Name);
+                    keys.Add(port.Title);
+                }
             }
         }
         CollectionAssert.AreEquivalent(new[] { "window.wait-appear", "window.wait-close", "window.wait-focus", "window.list",

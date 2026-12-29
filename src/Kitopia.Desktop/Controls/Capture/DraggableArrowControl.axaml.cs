@@ -26,6 +26,8 @@ public class DraggableArrowControl : CaptureToolBase
     }
 
 
+    private Rectangle? _startHandle;
+    private Rectangle? _endHandle;
     private bool _isDragging;
     private Point _dragStartPoint;
 
@@ -37,16 +39,26 @@ public class DraggableArrowControl : CaptureToolBase
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
-        var childOfType = this.GetChildOfType<Rectangle>("S");
-        childOfType.PointerPressed += PointOnPointerPressed;
-        childOfType.PointerMoved += PointOnPointerMoved;
-        childOfType.PointerReleased += PointOnPointerReleased;
-        childOfType.PointerCaptureLost += PointOnPointerCaptureLost;
-        var childOfType2 = this.GetChildOfType<Rectangle>("E");
-        childOfType2.PointerPressed += PointOnPointerPressed;
-        childOfType2.PointerMoved += PointOnPointerMoved;
-        childOfType2.PointerReleased += PointOnPointerReleased;
-        childOfType2.PointerCaptureLost += PointOnPointerCaptureLost;
+        ReplaceHandle(ref _startHandle, e.NameScope.Find<Rectangle>("S"));
+        ReplaceHandle(ref _endHandle, e.NameScope.Find<Rectangle>("E"));
+    }
+
+    private void ReplaceHandle(ref Rectangle? handle, Rectangle? replacement)
+    {
+        if (handle != null)
+        {
+            handle.PointerPressed -= PointOnPointerPressed;
+            handle.PointerMoved -= PointOnPointerMoved;
+            handle.PointerReleased -= PointOnPointerReleased;
+            handle.PointerCaptureLost -= PointOnPointerCaptureLost;
+        }
+
+        handle = replacement;
+        if (handle == null) return;
+        handle.PointerPressed += PointOnPointerPressed;
+        handle.PointerMoved += PointOnPointerMoved;
+        handle.PointerReleased += PointOnPointerReleased;
+        handle.PointerCaptureLost += PointOnPointerCaptureLost;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -67,16 +79,8 @@ public class DraggableArrowControl : CaptureToolBase
         PointerMoved -= ContentOnPointerMoved;
         PointerReleased -= ContentOnPointerReleased;
         PointerCaptureLost -= ContentOnPointerCaptureLost;
-        var childOfType = this.GetChildOfType<Rectangle>("S");
-        childOfType.PointerPressed -= PointOnPointerPressed;
-        childOfType.PointerMoved -= PointOnPointerMoved;
-        childOfType.PointerReleased -= PointOnPointerReleased;
-        childOfType.PointerCaptureLost -= PointOnPointerCaptureLost;
-        var childOfType2 = this.GetChildOfType<Rectangle>("E");
-        childOfType2.PointerPressed -= PointOnPointerPressed;
-        childOfType2.PointerMoved -= PointOnPointerMoved;
-        childOfType2.PointerReleased -= PointOnPointerReleased;
-        childOfType2.PointerCaptureLost -= PointOnPointerCaptureLost;
+        _isDragging = false;
+        _isDragingPoint = false;
     }
 
     #region 修改位置
@@ -111,21 +115,14 @@ public class DraggableArrowControl : CaptureToolBase
 
     private void PointOnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.Handled) return;
+        if (e.Handled || sender is not Rectangle handle) return;
         Focus();
         if (e.GetCurrentPoint(TopLevel.GetTopLevel(this)).Properties.IsLeftButtonPressed)
         {
-            e.Pointer.Capture((IInputElement?)sender);
-            this.GetParentOfType<ScreenCaptureWindow>().RedoStack.Push(new ScreenCaptureRedoInfo
-            {
-                EditType = ScreenCaptureEditType.移动,
-                Target = this,
-                Point1 = Source,
-                Point2 = Target,
-                Type = 截图工具.箭头
-            });
+            e.Pointer.Capture(handle);
+            RecordMove();
             _isDragingPoint = true;
-            _nowDragPoint = ((Control)sender).Name != "S";
+            _nowDragPoint = handle == _endHandle;
             e.Handled = true;
         }
     }
@@ -148,38 +145,32 @@ public class DraggableArrowControl : CaptureToolBase
     {
         if (e.Handled) return;
         Focus();
-        var visualParent = (Canvas)this.GetVisualParent();
-        foreach (var canvasChild in visualParent.Children)
-            if (canvasChild is CaptureToolBase captureTool)
-                captureTool.IsSelected = false;
-
-        IsSelected = true;
+        SelectOnCanvas();
 
         if (e.GetCurrentPoint(TopLevel.GetTopLevel(this)).Properties.IsLeftButtonPressed)
         {
             _isDragging = true;
-            e.Pointer.Capture((IInputElement?)sender);
+            e.Pointer.Capture(this);
             _dragStartPoint = e.GetPosition(TopLevel.GetTopLevel(this));
-            this.GetParentOfType<ScreenCaptureWindow>().RedoStack.Push(new ScreenCaptureRedoInfo
-            {
-                EditType = ScreenCaptureEditType.移动,
-                Target = this,
-                Point1 = Source,
-                Point2 = Target,
-                Type = 截图工具.箭头
-            });
+            RecordMove();
         }
+    }
+
+    private void RecordMove()
+    {
+        this.GetParentOfType<ScreenCaptureWindow>()?.RedoStack.Push(new ScreenCaptureRedoInfo
+        {
+            EditType = ScreenCaptureEditType.移动,
+            Target = this,
+            Point1 = Source,
+            Point2 = Target,
+            Type = 截图工具.箭头
+        });
     }
 
     private void ContentOnPointerMoved(object? sender, PointerEventArgs e)
     {
         if (e.Handled) return;
-        if (!Cursor.ToString().Equals("SizeAll"))
-        {
-            Cursor?.Dispose();
-            Cursor = new Cursor(StandardCursorType.SizeAll);
-        }
-
         if (_isDragging)
         {
             var dragDelta = e.GetPosition(TopLevel.GetTopLevel(this)) - _dragStartPoint;
@@ -205,13 +196,13 @@ public class DraggableArrowControl : CaptureToolBase
 
     #endregion
 
-    public static readonly AvaloniaProperty<Point> SourceProperty =
+    public static readonly StyledProperty<Point> SourceProperty =
         AvaloniaProperty.Register<DraggableArrowControl, Point>(nameof(Source));
 
-    public static readonly AvaloniaProperty<Point> TargetProperty =
+    public static readonly StyledProperty<Point> TargetProperty =
         AvaloniaProperty.Register<DraggableArrowControl, Point>(nameof(Target));
 
-    public static readonly AvaloniaProperty<Size> ArrowSizeProperty =
+    public static readonly StyledProperty<Size> ArrowSizeProperty =
         AvaloniaProperty.Register<DraggableArrowControl, Size>(nameof(ArrowSize), new Size(8, 8));
 
     public static readonly StyledProperty<IBrush?> StrokeProperty =
@@ -252,19 +243,19 @@ public class DraggableArrowControl : CaptureToolBase
 
     public Point Source
     {
-        get => (Point)GetValue(SourceProperty);
+        get => GetValue(SourceProperty);
         set => SetValue(SourceProperty, value);
     }
 
     public Point Target
     {
-        get => (Point)GetValue(TargetProperty);
+        get => GetValue(TargetProperty);
         set => SetValue(TargetProperty, value);
     }
 
     public Size ArrowSize
     {
-        get => (Size)GetValue(ArrowSizeProperty);
+        get => GetValue(ArrowSizeProperty);
         set => SetValue(ArrowSizeProperty, value);
     }
 }

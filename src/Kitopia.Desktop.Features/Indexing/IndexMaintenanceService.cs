@@ -1,8 +1,7 @@
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Services;
-using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
-using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.SearchWindow.InputDataAnalyzer;
 using Serilog;
@@ -15,14 +14,11 @@ namespace Kitopia.Desktop.Features.Indexing;
 public sealed class IndexMaintenanceService : IIndexMaintenanceService
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<IndexMaintenanceService>();
-    private static readonly EnumerationOptions ManagedFileEnumerationOptions = new()
-    {
-        RecurseSubdirectories = false,
-        IgnoreInaccessible = true,
-        AttributesToSkip = FileAttributes.ReparsePoint
-    };
+    private readonly IConfigService _config;
+    private readonly IEverythingService? _everything;
+    private readonly CancellationToken _stopping;
     private readonly IIndexService _index;
-    private readonly IAppToolService _appTools;
+    private readonly IApplicationIndexer? _applications;
     private readonly Dictionary<object, List<string>> _analyzerIndexedKeys = new();
     private readonly SemaphoreSlim _everythingRefreshGate = new(1, 1);
     private readonly SemaphoreSlim _managedRefreshGate = new(1, 1);
@@ -32,22 +28,27 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
     private Task? _backgroundIndexingTask;
     private bool _backgroundIndexingRequested;
 
-    public IndexMaintenanceService(IIndexService index, IAppToolService appTools)
+    public IndexMaintenanceService(IIndexService index, IConfigService config, IApplicationIndexer? applications = null,
+        IEverythingService? everything = null, IDesktopLifetime? lifetime = null)
     {
+        _stopping = lifetime?.Stopping ?? default;
         _index = index;
-        _appTools = appTools;
+        _applications = applications;
+        _config = config;
+        _everything = everything;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         // Keep first-use search responsive: applications and pinyin are ready before the
         // potentially long Everything, document, image, and OCR passes are queued.
-        await Task.Run(ReloadApplications, cancellationToken);
+        if (_applications is not null) await Task.Run(ReloadApplications, cancellationToken);
         await Task.Run(() => RefreshWindowOpenEntries(rebuildPinyin: false), cancellationToken);
         // AppIndexer inserts the application batch through TryAdd, which does not rebuild by
         // itself. Publish that batch before the managed-file and semantic indexing passes begin.
         await _index.RebuildPinyinSearcherAsync(cancellationToken);
         await RefreshManagedFilesAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         QueueBackgroundIndexing();
     }
 
@@ -56,28 +57,27 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         await _everythingRefreshGate.WaitAsync(cancellationToken);
         try
         {
-            if (!ConfigManger.Config.useEverythingForIndexing || !OperatingSystem.IsWindows())
+            if (!_config.Config.useEverythingForIndexing)
             {
                 await SynchronizeEverythingFilesAsync([], cancellationToken);
                 return;
             }
 
-            var everything = ServiceManager.Services.GetService<IEverythingAvailabilityService>();
-            if (everything is null)
+            if (_everything is null)
             {
                 UpdateDiscoveryStatus("Everything service is unavailable; keeping the previous managed file manifest.");
                 return;
             }
 
-            if (!everything.IsAvailable())
+            if (!_everything.IsAvailable(cancellationToken))
             {
-                StartEverythingWhenConfigured();
-                for (var attempt = 0; attempt < 12 && !everything.IsAvailable(); attempt++)
+                if (_config.Config.autoStartEverything) _everything.AutoStart(_index);
+                for (var attempt = 0; attempt < 12 && !_everything.IsAvailable(cancellationToken); attempt++)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
                 }
 
-                if (!everything.IsAvailable())
+                if (!_everything.IsAvailable(cancellationToken))
                 {
                     UpdateDiscoveryStatus("Everything is not running; managed file discovery is waiting for it to start.");
                     return;
@@ -88,7 +88,7 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
             {
                 await Task.Run(
                     () => SynchronizeEverythingFilesAsync(
-                        EnumerateFilteredEverythingFiles(cancellationToken),
+                        EnumerateFilteredEverythingFiles(_everything, cancellationToken),
                         cancellationToken),
                     cancellationToken);
             }
@@ -118,12 +118,12 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
     public async Task RefreshManagedFilesAsync(CancellationToken cancellationToken = default)
     {
         await _managedRefreshGate.WaitAsync(cancellationToken);
-        var config = ConfigManger.Config;
         try
         {
+            var config = _config.Config;
             var changed = await Task.Run(
                 () => _index.SynchronizeFilesAsync(
-                    EnumerateManagedFiles(config, cancellationToken),
+                    ManagedFileDiscovery.Enumerate(config, cancellationToken),
                     IndexSource.Manual,
                     cancellationToken),
                 cancellationToken);
@@ -142,10 +142,11 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         }
     }
 
-    private IEnumerable<string> EnumerateFilteredEverythingFiles(CancellationToken cancellationToken)
+    private IEnumerable<string> EnumerateFilteredEverythingFiles(IEverythingService everything, CancellationToken cancellationToken)
     {
-        var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
-        foreach (var path in _appTools.EnumerateEverythingIndexedFiles())
+        var config = _config.Config;
+        var ignoredPaths = IndexService.GetIgnoredPathSnapshot(config);
+        foreach (var path in everything.EnumerateIndexedFiles())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path))
@@ -166,98 +167,48 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
             if (IndexService.ShouldAutomaticallyIndexFile(
                     fullPath,
                     enforceAllowedFileExtensions: false,
-                    ignoredPaths: ignoredPaths))
+                    ignoredPaths: ignoredPaths, config: config))
             {
                 yield return fullPath;
             }
         }
     }
 
-    private IEnumerable<string> EnumerateManagedFiles(KitopiaConfig config, CancellationToken cancellationToken)
+    public void AddPluginItems(IEnumerable<SearchViewItem> items)
     {
-        var ignoredPaths = IndexService.GetIgnoredPathSnapshot();
-        var transientDirectoryNames = config.transientDirectoryNames
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name.Trim())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var roots = config.managedIndexDirectories
-            .Concat(DefaultIndexDirectories())
-            .Distinct(PathComparer);
-        foreach (var root in roots)
+        var changed = false;
+        foreach (var item in items) changed |= _index.TryAdd(ToSearchEntry(item), IndexSource.Plugin);
+        if (changed) _index.RebuildPinyinSearcher();
+    }
+
+    public void RemovePluginItems(IEnumerable<string> keys)
+    {
+        var changed = false;
+        foreach (var key in keys) changed |= _index.TryRemove(key);
+        if (changed) _index.RebuildPinyinSearcher();
+    }
+
+    public IReadOnlyList<string> RemoveAnalyzerIndex(object analyzer)
+    {
+        lock (_analyzerIndexedKeys)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!IndexService.TryNormalizePath(root, out var normalizedRoot)
-                || IndexService.IsIgnoredPath(normalizedRoot, ignoredPaths)
-                || IsTransientDirectory(normalizedRoot, transientDirectoryNames))
-            {
-                continue;
-            }
-
-            var pendingDirectories = new Stack<string>();
-            pendingDirectories.Push(normalizedRoot);
-            while (pendingDirectories.Count > 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var directory = pendingDirectories.Pop();
-                IEnumerable<string> files;
-                IEnumerable<string> childDirectories;
-                try
-                {
-                    files = Directory.EnumerateFiles(directory, "*", ManagedFileEnumerationOptions).ToArray();
-                    childDirectories = Directory.EnumerateDirectories(directory, "*", ManagedFileEnumerationOptions).ToArray();
-                }
-                catch (Exception exception) when (exception is IOException
-                                                 or UnauthorizedAccessException
-                                                 or DirectoryNotFoundException
-                                                 or PathTooLongException
-                                                 or NotSupportedException)
-                {
-                    continue;
-                }
-
-                foreach (var childDirectory in childDirectories)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!IsTransientDirectory(childDirectory, transientDirectoryNames)
-                        && !IndexService.IsIgnoredPath(childDirectory, ignoredPaths))
-                    {
-                        pendingDirectories.Push(childDirectory);
-                    }
-                }
-
-                foreach (var path in files)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (IndexService.ShouldAutomaticallyIndexFile(
-                            path,
-                            enforceAllowedFileExtensions: true,
-                            ignoredPaths: ignoredPaths)
-                        && IndexService.TryNormalizePath(path, out var normalizedPath))
-                    {
-                        yield return normalizedPath;
-                    }
-                }
-            }
-        }
-
-        foreach (var file in config.managedIndexFiles)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(file)
-                && IndexService.TryNormalizePath(file, out var normalizedPath)
-                && !IndexService.IsIgnoredPath(normalizedPath, ignoredPaths))
-            {
-                yield return normalizedPath;
-            }
+            if (!_analyzerIndexedKeys.Remove(analyzer, out var keys)) return [];
+            RemovePluginItems(keys);
+            return keys;
         }
     }
 
-    private static IEnumerable<string> DefaultIndexDirectories()
+    private static SearchEntry ToSearchEntry(SearchViewItem item) => new()
     {
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-    }
+        DisplayName = item.ItemDisplayName,
+        OnlyKey = item.OnlyKey,
+        FileType = item.FileType,
+        IconSymbol = item.IconSymbol,
+        Arguments = item.Arguments,
+        LaunchPath = item.LaunchPath,
+        IconPath = item.IconPath,
+        StartDirectory = item.StartDirectory
+    };
 
     public void RefreshWindowOpenEntries() => RefreshWindowOpenEntries(rebuildPinyin: true);
 
@@ -282,17 +233,7 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
                         continue;
                     }
 
-                    entries.Add(new SearchEntry
-                    {
-                        DisplayName = item.ItemDisplayName,
-                        OnlyKey = item.OnlyKey,
-                        FileType = item.FileType,
-                        IconSymbol = item.IconSymbol,
-                        Arguments = item.Arguments,
-                        LaunchPath = item.LaunchPath,
-                        IconPath = item.IconPath,
-                        StartDirectory = item.StartDirectory
-                    });
+                    entries.Add(ToSearchEntry(item));
                 }
 
                 changed |= SynchronizeAnalyzerEntries(analyzerTuple, entries);
@@ -344,8 +285,7 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
 
         try
         {
-            _appTools.CleanupInvalidItems(_index);
-            _appTools.IndexAllApps(_index, logging: false, ConfigManger.Config.useEverythingForIndexing);
+            _applications!.Refresh(_index);
         }
         catch (Exception exception)
         {
@@ -390,16 +330,12 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         }
     }
 
-    private static bool IsTransientDirectory(string path, IReadOnlySet<string> transientDirectoryNames)
-    {
-        var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        return !string.IsNullOrEmpty(name) && transientDirectoryNames.Contains(name);
-    }
-
     public void QueueBackgroundIndexing()
     {
         lock (_backgroundIndexingLock)
         {
+            // Shutdown cancels the lifetime before it takes this same gate to drain the active pass.
+            if (_stopping.IsCancellationRequested) return;
             if (_backgroundIndexingTask is { IsCompleted: false })
             {
                 _backgroundIndexingRequested = true;
@@ -456,26 +392,9 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
         }
     }
 
-    private void StartEverythingWhenConfigured()
-    {
-        if (!ConfigManger.Config.useEverythingForIndexing || !OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var everything = ServiceManager.Services.GetService<IEverythingAvailabilityService>();
-        if (everything is not null && !everything.IsAvailable())
-        {
-            _appTools.AutoStartEverything(_index, () => { });
-        }
-    }
-
-    private void UpdateDiscoveryStatus(string message)
+    private static void UpdateDiscoveryStatus(string message)
     {
         Logger.Information("{Message}", message);
     }
-
-    private static StringComparer PathComparer =>
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
 }

@@ -11,16 +11,6 @@ public partial class PluginDetail : UserControl
 {
     public static readonly FuncValueConverter<double, double> DialogExtent = new(length => Math.Max(0, length - 40));
 
-    public static AvaloniaProperty<Control> ContentProperty =
-        AvaloniaProperty.Register<PluginDetail, Control>(nameof(Content));
-
-    public Control Content
-    {
-        get => (Control)GetValue(ContentProperty);
-        set => SetValue(ContentProperty, value);
-    }
-
-
     public PluginDetail()
     {
         InitializeComponent();

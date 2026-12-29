@@ -5,7 +5,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Desktop.Features.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
+using PluginCore;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
 
@@ -114,8 +116,11 @@ public sealed class DownloadManager : IDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly string _cacheDirectory = KitopiaPaths.GetTempFilePath("Downloads");
 
-    public DownloadManager(byte[] pinnedRootCertificate, string policyVersionPath)
+    internal IAccountService? Account { get; }
+
+    public DownloadManager(byte[] pinnedRootCertificate, string policyVersionPath, IAccountService? account = null)
     {
+        Account = account;
         _protocol = new ArtifactProtocol(pinnedRootCertificate);
         _policyVersionPath = Path.GetFullPath(policyVersionPath);
     }
@@ -163,7 +168,7 @@ public sealed class DownloadManager : IDisposable
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(manifest);
-        if (manifest.Publication == "private" && string.IsNullOrWhiteSpace(ConfigManger.Config?.userToken))
+        if (manifest.Publication == "private" && string.IsNullOrWhiteSpace(Account?.CurrentToken))
             throw new UnauthorizedAccessException("Sign in before downloading this private resource.");
         if (!_verified.TryGetValue(manifest, out var release) || release.Client != client)
             throw new CryptographicException("Download requires a verified manifest.");
@@ -214,23 +219,39 @@ public sealed class DownloadManager : IDisposable
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
-            File.Delete(partPath);
+            TryDeleteTemporary(partPath);
             task.SetState(DownloadState.Canceled);
             PublishChanged();
             throw;
         }
         catch (Exception ex)
         {
-            if (ex is CryptographicException or InvalidDataException) File.Delete(partPath);
+            if (ex is CryptographicException or InvalidDataException) TryDeleteTemporary(partPath);
             task.SetState(DownloadState.Failed, ex.Message);
             PublishChanged();
             throw;
         }
     }
 
+    internal static void TryDeleteTemporary(string path, bool directory = false)
+    {
+        try
+        {
+            if (!directory) File.Delete(path);
+            else if (Directory.Exists(path)) Directory.Delete(path, true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            LogManager.Logger.Warning(error, "无法清理下载临时文件 {Path}", path);
+        }
+    }
+
     private async Task DownloadCoreAsync(HttpClient client, Uri origin, ArtifactManifest manifest, string fullPath,
         string partPath, DownloadTask task, Action<long, long?>? reportProgress, CancellationToken cancellationToken)
     {
+        var token = manifest.Kind == "client" ? null : Account?.CurrentToken;
+        if (manifest.Publication == "private" && string.IsNullOrWhiteSpace(token))
+            throw new UnauthorizedAccessException("Sign in before downloading this private resource.");
         if (File.Exists(fullPath))
         {
             task.SetState(DownloadState.Verifying);
@@ -244,11 +265,10 @@ public sealed class DownloadManager : IDisposable
         var existingLength = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
         if (existingLength >= manifest.FileSize || existingLength > 0 && File.GetLastWriteTimeUtc(partPath) < DateTime.UtcNow.AddDays(-1))
         {
-            File.Delete(partPath);
+            // FileMode.Create below truncates a stale part without requiring a successful delete.
             existingLength = 0;
         }
         using var request = new HttpRequestMessage(HttpMethod.Get, contentUri);
-        var token = ConfigManger.Config?.userToken;
         if (!string.IsNullOrWhiteSpace(token)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var expectedEtag = $"\"sha256-{manifest.Sha256.ToLowerInvariant()}\"";
         if (existingLength > 0)
@@ -433,6 +453,7 @@ public static class DesktopDownloads
 {
     private static readonly Lazy<DownloadManager> Instance = new(CreateManager, LazyThreadSafetyMode.ExecutionAndPublication);
     public static DownloadManager Manager => Instance.Value;
+    internal static IAccountService? Account => ServiceManager.Services?.GetService<IAccountService>();
 
     private static DownloadManager CreateManager()
     {
@@ -440,6 +461,6 @@ public static class DesktopDownloads
             ?? throw new InvalidOperationException("This build has no pinned Kitopia release root certificate.");
         using var bytes = new MemoryStream();
         resource.CopyTo(bytes);
-        return new DownloadManager(bytes.ToArray(), Path.Combine(KitopiaPaths.ConfigsDirectory, "download-trust.version"));
+        return new DownloadManager(bytes.ToArray(), Path.Combine(KitopiaPaths.ConfigsDirectory, "download-trust.version"), Account);
     }
 }

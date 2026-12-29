@@ -171,12 +171,14 @@ public sealed class EmbeddingGemmaEmbeddingTests
         Assert.HasCount(1, sessions);
         Assert.HasCount(2, sessions[0].Batches);
         Assert.IsFalse(sessions[0].IsDisposed);
-        Assert.AreEqual(1L, sessions[0].FreeDimensionOverrides!["batch_size"]);
-        Assert.AreEqual((long)sessions[0].Batches.First().Length, sessions[0].FreeDimensionOverrides!["sequence_length"]);
-        Assert.AreEqual(1024L, sessions[0].FreeDimensionOverrides["sequence_length"]);
-        Assert.AreEqual(280L, sessions[0].FreeDimensionOverrides["num_image_tokens"]);
+        var overrides = sessions[0].FreeDimensionOverrides;
+        Assert.IsNotNull(overrides);
+        Assert.AreEqual(1L, overrides["batch_size"]);
+        Assert.AreEqual((long)sessions[0].Batches.First().Length, overrides["sequence_length"]);
+        Assert.AreEqual(1024L, overrides["sequence_length"]);
+        Assert.AreEqual(280L, overrides["num_image_tokens"]);
         foreach (var name in new[] { "num_video_tokens", "num_audio_tokens" })
-            Assert.AreEqual(1L, sessions[0].FreeDimensionOverrides![name]);
+            Assert.AreEqual(1L, overrides[name]);
         Assert.IsTrue(sessions[0].FeatureLengths.All(lengths => lengths == (280 * 512, 512, 512)));
 
         await _service.EmbedAsync(["apple", "apple"], 512, CancellationToken.None);
@@ -634,7 +636,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
     {
         var directory = Path.Combine(Path.GetTempPath(), $"kitopia-image-index-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
-        using var index = new IndexService();
+        var index = new IndexService();
         var embeddingField = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
         try
         {
@@ -654,9 +656,9 @@ public sealed class EmbeddingGemmaEmbeddingTests
             typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
             embeddingField.SetValue(index, new Lazy<EmbeddingGemmaEmbeddingService?>(() => _service));
             ConfigManger.Config.enableSemanticSearch = true;
-            var method = typeof(IndexService).GetMethod("IndexFileVectorsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-            await (Task)method.Invoke(index, [false, true, force, CancellationToken.None])!;
+            if (force) await index.RebuildAsync(IndexRebuildScope.Images);
+            else await index.IndexIncrementalAsync(IndexRebuildScope.Images);
+            Assert.IsNull(index.GetStatus().LastError);
 
             Assert.AreEqual((0, 1), await store.GetCountsAsync(CancellationToken.None));
             Assert.AreEqual(0, index.GetStatus().FailedImages);
@@ -669,6 +671,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
         finally
         {
             embeddingField.SetValue(index, null);
+            index.Dispose();
             SqliteConnection.ClearAllPools();
             Directory.Delete(directory, true);
         }

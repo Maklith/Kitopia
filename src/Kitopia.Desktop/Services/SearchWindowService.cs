@@ -12,24 +12,22 @@ using Kitopia.Desktop.Platform.Windows;
 
 namespace Kitopia.Desktop.Services;
 
-public class SearchWindowService(IServiceProvider? services = null) : ISearchWindowService
+public class SearchWindowService(IServiceProvider services) : ISearchWindowService
 {
-    private IServiceProvider Services => services ?? ServiceManager.Services
-        ?? throw new InvalidOperationException("应用服务尚未初始化。");
 
     public void ShowExplorerSearch(HotKeyModel hotKey)
     {
 #if WINDOWS
         Dispatcher.UIThread.Invoke(() =>
         {
-            var context = Services.GetRequiredService<ExplorerFileSelection>().GetSelection(directoryOnly: true);
+            var context = services.GetRequiredService<ExplorerFileSelection>().GetSelection(directoryOnly: true);
             if (context.Paths.Count == 0 || context.Bounds is not { } bounds)
             {
                 if (hotKey.SelectKey == EKey.任意键 && !string.IsNullOrEmpty(hotKey.TriggerText))
-                    Services.GetRequiredService<SharpHook.IEventSimulator>().SimulateTextEntry(hotKey.TriggerText);
+                    services.GetRequiredService<SharpHook.IEventSimulator>().SimulateTextEntry(hotKey.TriggerText);
                 return;
             }
-            Services.GetRequiredService<SearchWindow>().ShowDirectorySearch(context.Paths[0], hotKey.TriggerText ?? string.Empty, bounds);
+            services.GetRequiredService<SearchWindow>().ShowDirectorySearch(context.Paths[0], hotKey.TriggerText ?? string.Empty, bounds);
         });
 #endif
     }
@@ -38,7 +36,7 @@ public class SearchWindowService(IServiceProvider? services = null) : ISearchWin
     {
         Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var searchWindow = Services.GetService<SearchWindow>();
+            var searchWindow = services.GetService<SearchWindow>();
             if (searchWindow is null) return;
             if (searchWindow.IsVisible)
             {
@@ -47,7 +45,7 @@ public class SearchWindowService(IServiceProvider? services = null) : ISearchWin
             }
 
             searchWindow.Show();
-            var maintenance = Services.GetRequiredService<IIndexMaintenanceService>();
+            var maintenance = services.GetRequiredService<IIndexMaintenanceService>();
             _ = Task.Run(() => maintenance.RefreshWindowOpenEntries());
         });
     }

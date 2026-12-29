@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Kitopia.Desktop.Services;
@@ -130,7 +131,7 @@ public sealed class WindowEffectsTests
                 using var frame = main.CaptureRenderedFrame();
                 Assert.IsNotNull(frame);
                 var screenshot = Path.Combine(TestContext.TestRunDirectory!, $"window-effects-{dark}-{initiallyEnabled}.png");
-                frame.Save(screenshot);
+                frame.Save(screenshot, PngBitmapEncoderOptions.Default);
                 TestContext.AddResultFile(screenshot);
                 using var bitmap = SKBitmap.Decode(screenshot);
                 var pixel = bitmap.GetPixel(2, 100);

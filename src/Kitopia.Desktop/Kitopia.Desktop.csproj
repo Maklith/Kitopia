@@ -152,6 +152,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Kitopia.Tests.Desktop" />
+        <InternalsVisibleTo Include="KitopiaDocumentationRender" />
     </ItemGroup>
 
 </Project>

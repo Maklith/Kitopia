@@ -26,9 +26,9 @@ public partial class ScreenCaptureInfoSelfConnector : ObservableObject, PluginCo
                     "INodeInputConnector/ScreenCaptureInfoSelfConnector/ScreenCaptureInfoSelfConnectorDataTemplate.axaml",
                     UriKind.Relative)
             }
-            .TryGetResource("Template", null, out var variant)
-            ? (IDataTemplate)variant
-            : null;
+            .TryGetResource("Template", null, out var resource) && resource is IDataTemplate template
+            ? template
+            : throw new InvalidOperationException("ScreenCaptureInfoSelfConnector requires the Template data template.");
 
     public ObservableValue Value { get; set; } = new()
     {
@@ -42,10 +42,9 @@ public partial class ScreenCaptureInfoSelfConnector : ObservableObject, PluginCo
     [RelayCommand]
     private void GetScreenCaptureInfo()
     {
-        ServiceManager.Services.GetService<IScreenCaptureWindow>()!.RequestUserSelectScreenInfo(e =>
+        Host.Require(ServiceManager.Services).GetRequiredService<IScreenCaptureWindow>().RequestUserSelectScreenInfo(e =>
         {
             Value.SetValue(e);
         });
-       
     }
 }

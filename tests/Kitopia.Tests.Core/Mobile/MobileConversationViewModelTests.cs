@@ -20,6 +20,16 @@ public sealed class MobileConversationViewModelTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void MobileDeviceCommunicationSettings_ReflectsPlatformMulticastCapability(bool supported)
+    {
+        var platform = new FakePlatformRuntimeFeatures("Phone") { SupportsMulticastDiscovery = supported };
+        IDeviceCommunicationSettings settings = new MobileDeviceCommunicationSettings(new MobileConfigService(), platform);
+        Assert.AreEqual(supported, settings.SupportsMulticastDiscovery);
+    }
+
+    [TestMethod]
     public void AddMobileCommunicationRuntime_RegistersEphemeralCertificateStoragePolicy()
     {
         var services = new ServiceCollection();
@@ -77,6 +87,23 @@ public sealed class MobileConversationViewModelTests
     }
 
     [TestMethod]
+    public async Task MobileDeviceCommunicationHost_BackgroundStopFails_ResumeStartsBothServicesAgain()
+    {
+        var runtime = new FakeCommunicationRuntime();
+        using var discovery = new FakeDiscoveryService { StopError = new InvalidOperationException() };
+        var host = new MobileDeviceCommunicationHost(runtime, discovery);
+        await host.StartAsync();
+        host.SetBackgroundMode(true);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => host.StopAsync());
+        Assert.AreEqual(1, runtime.StopCount);
+
+        host.SetBackgroundMode(false);
+        await host.StartAsync();
+        Assert.AreEqual(2, discovery.StartCount);
+        Assert.AreEqual(2, runtime.StartCount);
+    }
+
+    [TestMethod]
     public async Task MobileDeviceCommunicationHost_DiscoveryStartFails_RollsBackAndCanRetry()
     {
         var runtime = new FakeCommunicationRuntime();
@@ -125,6 +152,7 @@ public sealed class MobileConversationViewModelTests
 
         public string DefaultDeviceName { get; }
         public string OperatingSystemName { get; }
+        public bool SupportsMulticastDiscovery { get; init; } = true;
 
         public IMobileCommunicationRuntime WrapCommunicationRuntime(IMobileCommunicationRuntime innerRuntime)
         {
@@ -146,6 +174,7 @@ public sealed class MobileConversationViewModelTests
         public int StartCount { get; private set; }
         public int StopCount { get; private set; }
         public int StartFailuresRemaining { get; set; }
+        public Exception? StopError { get; init; }
         public NotifyCollectionChangedSynchronizedViewList<DiscoveredDevice> Devices { get; }
 
         public Task StartAsync(CancellationToken token)
@@ -164,7 +193,7 @@ public sealed class MobileConversationViewModelTests
         public Task StopAsync()
         {
             StopCount++;
-            return Task.CompletedTask;
+            return StopError is null ? Task.CompletedTask : Task.FromException(StopError);
         }
 
         public void Dispose()

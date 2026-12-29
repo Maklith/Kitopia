@@ -52,8 +52,8 @@ public class NodeInputDataTemplateSelector : IDataTemplate
             var editor = BuildEditor(pointItem);
             if (editor is null) return GetTemplate("InputTemplate").Build(item);
             if (pointItem.OnlySelfInput) return editor;
-            var port = (NodeInput)GetTemplate("InputTemplate").Build(item)!;
-            var label = (Control)port.Header!;
+            if (GetTemplate("InputTemplate").Build(item) is not NodeInput { Header: Control label } port)
+                throw new InvalidOperationException("InputTemplate must create a NodeInput with a control header.");
             label.Bind(Control.IsVisibleProperty, new Binding(nameof(ConnectorItem.IsConnected)) { Source = pointItem });
             editor.Bind(Control.IsVisibleProperty, new Binding("!IsConnected") { Source = pointItem });
             port.Header = new Grid { Children = { label, editor } };
@@ -68,26 +68,28 @@ public class NodeInputDataTemplateSelector : IDataTemplate
 
             if (pointItem.IsPluginInputConnector)
             {
-                var control = pointItem.PluginInputConnector.IDataTemplate.Build(item);
-                control.DataContext = pointItem.PluginInputConnector;
+                if (pointItem.PluginInputConnector is not { } connector ||
+                    connector.IDataTemplate.Build(item) is not { } control) return null;
+                control.DataContext = connector;
                 IDisposable? subscription = null;
                 control.AttachedToVisualTree += (_, _) =>
-                    subscription = pointItem.PluginInputConnector.Value.Subscribe(
+                    subscription = connector.Value.Subscribe(
                         x => { pointItem.InputObject.Value = x.Value; });
                 control.DetachedFromVisualTree += (_, _) =>
                 {
                     subscription?.Dispose();
                     subscription = null;
                 };
-                pointItem.InputObject.Value = pointItem.PluginInputConnector.Value.Value.Value;
-                control!.Styles.Add(pointItem.PluginInputConnector.Style);
+                pointItem.InputObject.Value = connector.Value.Value.Value;
+                control.Styles.Add(connector.Style);
                 return control;
             }
 
             if (pointItem.InputObject.ShowType.IsEnum)
             {
                 var control = GetTemplate("EnumTemplate").Build(item);
-                var childOfType = control.GetChildOfType<ComboBox>("ComboBox");
+                if (control?.GetChildOfType<ComboBox>("ComboBox") is not { } childOfType)
+                    throw new InvalidOperationException("EnumTemplate must contain a ComboBox named ComboBox.");
                 childOfType.ItemsSource = pointItem.InputObject.ShowType.GetEnumValues();
                 // ComboBox opens on release. Do not let NodeInput capture the pointer on press.
                 childOfType.PointerPressed += static (_, e) =>
@@ -122,15 +124,16 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                 };
             }
 
-            switch (pointItem.InputObject.ShowType.FullName!)
+            switch (pointItem.InputObject.ShowType.FullName)
             {
                 case "System.String":
-                    var text = (Grid)GetTemplate("StringTemplate").Build(item)!;
-                    if (pointItem.Source is not ScenarioMethodNode node) return text;
-                    var method = node.ScenarioMethod.Method;
-                    if (method is null && node.ScenarioMethod.Type != ScenarioMethodType.Default) return text;
+                    if (GetTemplate("StringTemplate").Build(item) is not Grid text)
+                        throw new InvalidOperationException("StringTemplate must create a Grid.");
+                    if (pointItem.Source is not ScenarioMethodNode { ScenarioMethod: { } descriptor }) return text;
+                    var method = descriptor.Method;
+                    if (method is null && descriptor.Type != ScenarioMethodType.Default) return text;
                     var name = pointItem.BindingName;
-                    if (name == "gesture" && node.ScenarioMethod.Attribute?.Id == "keyboard.chord")
+                    if (name == "gesture" && descriptor.Attribute?.Id == "keyboard.chord")
                     {
                         var record = CreateCompactButton("…", new Thickness(8, 0));
                         ToolTip.SetTip(record, Lang.Get("lang.kitopia.hotkeys.capture_keyboard_hint"));
@@ -150,11 +153,11 @@ public class NodeInputDataTemplateSelector : IDataTemplate
                         (method.Name.StartsWith("Save", StringComparison.Ordinal) || method.Name.StartsWith("Create", StringComparison.Ordinal));
                     if (!folder && !save && name is not ("path" or "source") && name?.EndsWith("Path", StringComparison.Ordinal) != true) return text;
 
-                    if (node.ScenarioMethod.Type == ScenarioMethodType.Default)
-                        text.GetChildOfType<TextBlock>()!.IsVisible = false;
-                    var path = text.GetChildOfType<TextBox>()!;
+                    if (descriptor.Type == ScenarioMethodType.Default && text.GetChildOfType<TextBlock>() is { } label)
+                        label.IsVisible = false;
+                    var path = text.GetChildOfType<TextBox>() ?? throw new InvalidOperationException("StringTemplate requires a TextBox.");
                     path.MinWidth = 124;
-                    var newDirectory = name == "directory" && node.ScenarioMethod.Attribute?.Id == "zip.extract";
+                    var newDirectory = name == "directory" && descriptor.Attribute?.Id == "zip.extract";
                     var hint = newDirectory ? "lang.kitopia.nodes.enter_new_directory" : "lang.kitopia.nodes.enter_path";
                     BindLabel(path, TextBox.PlaceholderTextProperty, hint);
                     path.Bind(ToolTip.TipProperty, new Binding("InputObject.Value") { Source = item });
@@ -259,10 +262,8 @@ public class NodeInputDataTemplateSelector : IDataTemplate
             templateName = TemplateType == "show" ? "ShowInputTemplate" : templateName;
         }
 
-        if (Templates.TryGetResource(templateName, null, out var template))
-        {
-            return (IDataTemplate)template;
-        }
+        if (Templates.TryGetResource(templateName, null, out var template) && template is IDataTemplate dataTemplate)
+            return dataTemplate;
 
         throw new InvalidOperationException($"Template '{templateName}' not found in resources.");
     }

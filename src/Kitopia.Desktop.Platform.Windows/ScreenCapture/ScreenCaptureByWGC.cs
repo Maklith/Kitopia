@@ -255,25 +255,26 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 ? GetHdrToSdrMatrix(adapterForMonitor.Item2)
                 : null;
             var sourceFormat = hdr ? Format.FormatR16G16B16A16Float : Format.FormatR8G8B8A8Unorm;
-            D3D11ColorConverter? colorConverter = stage < WgcScreenshotStage.InitializeConverter ? null : new D3D11ColorConverter(d3DDevice, context,
-                (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
-                screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
             const int frameBufferCount = 2;
             using var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphicsDevice,
                 hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized, frameBufferCount, size);
             if (framePoolOnly)
                 return new ScreenCaptureResult { Info = screenCaptureInfo, Source = new Mat() };
-            var session = framePool.CreateCaptureSession(item);
-            session.IsCursorCaptureEnabled = cursor;
-
             // The WinRT callbacks only signal; the caller owns all D3D context access.
             var frames = Channel.CreateBounded<bool>(1);
             void FrameArrived(Direct3D11CaptureFramePool _, object args) => frames.Writer.TryWrite(true);
             void ItemClosed(GraphicsCaptureItem _, object args) => frames.Writer.TryComplete(
                 new InvalidOperationException("The capture target was closed or disconnected."));
-            item.Closed += ItemClosed;
-            framePool.FrameArrived += FrameArrived;
+            D3D11ColorConverter? colorConverter = null;
+            var session = framePool.CreateCaptureSession(item);
             try {
+                session.IsCursorCaptureEnabled = cursor;
+                item.Closed += ItemClosed;
+                framePool.FrameArrived += FrameArrived;
+                if (stage >= WgcScreenshotStage.InitializeConverter)
+                    colorConverter = new D3D11ColorConverter(d3DDevice, context,
+                        (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
+                        screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
                 session.StartCapture();
                 var startTime = System.Diagnostics.Stopwatch.StartNew();
                 TimeSpan? finishObservedAt = null;
@@ -334,6 +335,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                                 hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized,
                                 frameBufferCount, size);
                             colorConverter?.Dispose();
+                            colorConverter = null;
                             colorConverter = new D3D11ColorConverter(d3DDevice, context,
                                 (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
                                 screenCaptureInfo.SdrWhiteLevelScale, 0, 0, size.Width, size.Height,
@@ -375,16 +377,20 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 }
             }
             finally {
-                framePool.FrameArrived -= FrameArrived;
-                item.Closed -= ItemClosed;
-                colorConverter?.Dispose();
                 try {
-                    session.Dispose();
+                    framePool.FrameArrived -= FrameArrived;
+                    item.Closed -= ItemClosed;
                 }
                 finally {
-                    while (framePool.TryGetNextFrame() is { } pendingFrame) {
-                        pendingFrame.Dispose();
-                        ((IWinRTObject)pendingFrame).NativeObject.Dispose();
+                    colorConverter?.Dispose();
+                    try {
+                        session.Dispose();
+                    }
+                    finally {
+                        while (framePool.TryGetNextFrame() is { } pendingFrame) {
+                            pendingFrame.Dispose();
+                            ((IWinRTObject)pendingFrame).NativeObject.Dispose();
+                        }
                     }
                 }
             }

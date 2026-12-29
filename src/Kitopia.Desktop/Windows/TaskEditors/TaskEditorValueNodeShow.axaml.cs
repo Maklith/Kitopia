@@ -71,7 +71,7 @@ public partial class TaskEditorValueNodeShow : UserControl
 
                 var type = x.ValueTypeToAdd?.Type ?? typeof(object);
                 var counter = x.ValueType == ValueType.StoredValue && type == typeof(System.Numerics.BigInteger);
-                values1.Add(x.ValueNameToAdd, new CustomScenarioValue(type, counter ? System.Numerics.BigInteger.Zero : null!));
+                values1.Add(x.ValueNameToAdd, new CustomScenarioValue(type, counter ? System.Numerics.BigInteger.Zero : null));
 
                 x.ValueNameToAdd = null!;
             }, () =>

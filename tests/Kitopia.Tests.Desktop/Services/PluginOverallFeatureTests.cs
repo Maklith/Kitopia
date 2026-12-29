@@ -7,6 +7,7 @@ using Kitopia.Desktop.Features.PluginHost;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.ViewModel.Pages;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 
@@ -131,6 +132,27 @@ public sealed class PluginOverallFeatureTests
         finally
         {
             ServiceManager.Services = originalServices;
+        }
+    }
+
+    [TestMethod]
+    public async Task BuiltInActions_WithoutPlatformServices_AreUnavailableBeforeInteraction()
+    {
+        using var services = new ServiceCollection().AddDesktopPluginHost()
+            .AddSingleton<IScreenCaptureWindow>(_ => throw new AssertFailedException("Must not create a window without a capture manager."))
+            .BuildServiceProvider();
+        var registry = services.GetRequiredService<IActionRegistry>();
+        var home = new HomePageViewModel(registry);
+        var visible = home.ActionCategories.SelectMany(category => category.Actions).Select(action => action.Definition.Id).ToArray();
+        CollectionAssert.Contains(visible, "kitopia/settings");
+        foreach (var id in new[] { "kitopia/hotkey", "kitopia/screenshot", "kitopia/ocr", "kitopia/window-topmost", "kitopia/lan-file-share" })
+        {
+            var action = registry.Find(id)!;
+            var context = new ActionContext(ActionOrigin.Search, query: id);
+            Assert.IsFalse(action.GetAvailability(context).IsAvailable, id);
+            Assert.IsEmpty(action.GetSuggestions(context).ToArray(), id);
+            CollectionAssert.DoesNotContain(visible, id);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => registry.ExecuteAsync(id, context).AsTask());
         }
     }
 

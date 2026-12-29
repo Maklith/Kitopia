@@ -23,14 +23,13 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     public void NewCustomScenarios()
     {
-        ((ITaskEditorOpenService)ServiceManager.Services.GetService(typeof(ITaskEditorOpenService))!).Open();
+        ServiceManager.RequiredServices.GetRequiredService<ITaskEditorOpenService>().Open();
     }
 
     [RelayCommand]
     private void ToTaskEditPage(Scenario scenario)
     {
-        ((ITaskEditorOpenService)ServiceManager.Services.GetService(typeof(ITaskEditorOpenService))!).Open(
-            scenario);
+        ServiceManager.RequiredServices.GetRequiredService<ITaskEditorOpenService>().Open(scenario);
     }
 
     [RelayCommand]
@@ -43,7 +42,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     private async Task RunCustomScenario(Scenario scenario, CancellationToken cancellationToken)
     {
         if (scenario.IsOffline || !scenario.CanRunManually) return;
-        await ServiceManager.Services.GetRequiredService<ActionRegistry>()
+        await ServiceManager.RequiredServices.GetRequiredService<ActionRegistry>()
             .RunScenarioManuallyAsync(scenario, cancellationToken);
     }
 
@@ -51,7 +50,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     private void RetryScenario(Scenario scenario)
     {
         // Reload disposes the registered graph; never replace it under an open editor.
-        var editor = ServiceManager.Services.GetRequiredService<ITaskEditorOpenService>();
+        var editor = ServiceManager.RequiredServices.GetRequiredService<ITaskEditorOpenService>();
         if (editor.IsEditing(scenario))
         {
             editor.Open(scenario);
@@ -63,7 +62,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private void OpenScenarioFile(Scenario scenario)
     {
-        ServiceManager.Services.GetRequiredService<IDesktopShell>()
+        ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>()
             .Open(KitopiaPaths.GetCustomScenarioFilePath(scenario.Uuid));
     }
 
@@ -71,8 +70,9 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
     private async Task UploadScenario(Scenario scenario)
     {
         if (scenario.IsOffline) return;
-        var account = ServiceManager.Services.GetRequiredService<IAccountService>();
-        var dialogWindow = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+        var services = ServiceManager.RequiredServices;
+        var account = services.GetRequiredService<IAccountService>();
+        var dialogWindow = services.GetService<IWindowTool>()?.GetForegroundWindow();
         if (!account.IsLoggedIn)
         {
             var signInAction = new PluginCore.Notifications.NotificationAction
@@ -81,7 +81,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
                 IsPrimary = true,
                 Callback = account.OpenBrowserLogin
             };
-            if (dialogWindow is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+            if (dialogWindow is not null && services.GetService<IPromptService>() is { } prompt)
             {
                 await prompt.ShowDialogAsync(dialogWindow, new NoticeDialogRequest
                 {
@@ -92,7 +92,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
             }
             else
             {
-                await ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+                await services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
                     new PluginCore.Notifications.NotificationMessage
                     {
                         Title = Lang.Get("lang.kitopia.upload_scenario"),
@@ -103,13 +103,13 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
             }
             return;
         }
-        await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowAsync(scenario, dialogWindow);
+        await services.GetRequiredService<IScenarioUploadService>().ShowAsync(scenario, dialogWindow);
     }
 
     [RelayCommand]
     private void OpenMyScenarios()
     {
-        ServiceManager.Services.GetRequiredService<IDesktopShell>().Open($"{ConfigManger.WebUrl}/developer/scenarios");
+        ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>().Open($"{ConfigManger.WebUrl}/developer/scenarios");
     }
 
     [RelayCommand]
@@ -119,9 +119,10 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
         var body = Lang.Get("lang.kitopia.delete_this_scenario_this_cannot_be_undone");
         var okLabel = Lang.Get("lang.kitopia.ok");
         var cancelLabel = Lang.Get("lang.kitopia.cancel");
-        var owner = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+        var services = ServiceManager.RequiredServices;
+        var owner = services.GetService<IWindowTool>()?.GetForegroundWindow();
         var confirmed = false;
-        if (owner is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        if (owner is not null && services.GetService<IPromptService>() is { } prompt)
         {
             confirmed = await prompt.ConfirmAsync(owner, new ConfirmationRequest
             {
@@ -133,7 +134,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
         }
         else
         {
-            _ = ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+            _ = services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
                 new PluginCore.Notifications.NotificationMessage
                 {
                     Title = title,
@@ -165,7 +166,7 @@ public partial class CustomScenariosManagerPageViewModel : ObservableRecipient
         try { await CustomScenarioManger.RemoveAsync(scenario); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            await ServiceManager.Services.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
+            await ServiceManager.RequiredServices.GetRequiredService<PluginCore.Notifications.INotificationService>().NotifyAsync(
                 Lang.Get("lang.kitopia.scenarios"),
                 Lang.Format("lang.kitopia.messages.delete_failed_value", error.Message),
                 PluginCore.Notifications.NotificationSeverity.Error);

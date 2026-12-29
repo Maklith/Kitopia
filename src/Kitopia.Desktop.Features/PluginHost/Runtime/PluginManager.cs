@@ -29,16 +29,17 @@ public static class PluginManager
     public static IReadOnlyDictionary<string, PluginDownloadProgress> Downloads => ActiveDownloads;
     private static readonly Dictionary<string, (WeakReference Context, bool Succeeded)> PendingUnloads = new();
     private static IServiceProvider? _hostServices;
-    private static IServiceProvider? HostServices => _hostServices ?? ServiceManager.Services;
-    // All mutations run on the UI dispatcher. This flag rejects overlapping async operations.
-    private static bool _operationInProgress;
+    internal static IServiceProvider? HostServices => _hostServices ?? ServiceManager.Services;
+    // All mutations run on the UI dispatcher. Shutdown closes admission before awaiting the current transaction.
+    private static TaskCompletionSource? _operation;
+    private static Task? _shutdown;
 
     public static Task InitAsync(CancellationToken cancellationToken = default) => InitAsync(null, cancellationToken);
 
     public static async Task InitAsync(IServiceProvider? hostServices, CancellationToken cancellationToken = default)
     {
-        var services = hostServices ?? ServiceManager.Services
-            ?? throw new InvalidOperationException("应用服务尚未初始化。");
+        if (_shutdown is not null) return;
+        var services = hostServices ?? ServiceManager.RequiredServices;
         _hostServices = services;
         PluginKitopia.ServiceProvider = services;
         PluginKitopia.ISearchItemTool = services.GetRequiredService<ISearchItemTool>();
@@ -47,7 +48,9 @@ public static class PluginManager
         PluginKitopia.WindowFeedback = services.GetRequiredService<IWindowFeedbackService>();
         PluginKitopia.Prompts = services.GetRequiredService<IPromptService>();
         PluginKitopia.TypeNames = CustomScenarioGlobe.TypeNames;
-        PluginKitopia._i18n = CustomScenarioGlobe.TypeNames;
+        // Older plugin binaries read this optional SDK field instead of TypeNames.
+        typeof(PluginKitopia).GetField("_i18n", BindingFlags.Public | BindingFlags.Static)
+            ?.SetValue(null, PluginKitopia.TypeNames);
         PluginKitopia.ToolTipConverters = CustomScenarioGlobe.ToolTipConverters;
         PluginKitopia.JsonConverters = CustomScenarioGlobe.JsonConverters;
         PluginKitopia.InferenceSessionManager = services.GetRequiredService<IInferenceSessionManager>();
@@ -99,7 +102,7 @@ public static class PluginManager
 
     public static PluginLocalInfo? GetPluginLocalInfoOnlyOnEnableByPlgStr(string plgStr)
     {
-        return EnablePlugins.TryGetValue(plgStr, out var value) ? value.PluginInfo : null;
+        return EnablePlugins.TryGetValue(plgStr, out var value) && !value.IsStopping ? value.PluginInfo : null;
     }
 
     public static PluginBaseInfo? GetPluginBaseInfoByType(Type type)
@@ -128,12 +131,13 @@ public static class PluginManager
 
     public static IServiceProvider GetServiceProvider(string plgStr)
     {
-        return EnablePlugins[plgStr].ServiceProvider!;
+        return EnablePlugins[plgStr].ServiceProvider ?? throw new ObjectDisposedException(plgStr);
     }
 
     public static MethodInfo GetMethodInfo(string plgStr, string methodAbsolutelyName, string? methodId = null)
     {
         var plugin = EnablePlugins[plgStr];
+        ObjectDisposedException.ThrowIf(plugin.IsStopping, plugin);
         return plugin.GetMethod(methodAbsolutelyName, methodId) ??
                throw new CustomScenarioLoadFromJsonException(CustomScenarioLoadFromJsonFailedType.方法未找到, plgStr,
                    methodAbsolutelyName);
@@ -141,7 +145,7 @@ public static class PluginManager
 
     public static Type GetType(string[] strings)
     {
-        if (EnablePlugins.TryGetValue(strings[0], out var value))
+        if (EnablePlugins.TryGetValue(strings[0], out var value) && !value.IsStopping)
             return value.GetType(strings[1]) ??
                    throw new CustomScenarioLoadFromJsonException(CustomScenarioLoadFromJsonFailedType.类未找到, strings[0],
                        strings[1]);
@@ -159,16 +163,23 @@ public static class PluginManager
 
     private static async Task<bool> RunOperationAsync(Func<Task<bool>> operation, Func<bool>? refreshScenarios = null)
     {
+        // An action cannot await a transaction which may in turn have to drain that same action.
+        if (ActionRegistry.IsExecutingPluginAction) return false;
         if (!Dispatcher.UIThread.CheckAccess())
             return await Dispatcher.UIThread.InvokeAsync(() => RunOperationAsync(operation, refreshScenarios));
-        if (_operationInProgress)
+        if (_shutdown is not null) return false;
+        if (_operation is not null)
         {
             HostServices?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.plugin_operation_in_progress"), Lang.Get("lang.kitopia.wait_for_the_current_plugin_operation_to_finish"), NotificationSeverity.Warning);
             return false;
         }
-        _operationInProgress = true;
-        var semanticWasAvailable = EmbeddingGemmaModelPackage.IsComplete();
-        try { return await operation(); }
+        var completion = _operation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var semanticWasAvailable = false;
+        try
+        {
+            semanticWasAvailable = EmbeddingGemmaModelPackage.IsComplete();
+            return await operation();
+        }
         catch (OperationCanceledException) { return false; }
         catch (Exception exception)
         {
@@ -184,7 +195,7 @@ public static class PluginManager
                     ReportDownloadProgress(progress with { IsDownloading = false });
                 foreach (var info in AllPluginInfos) info.NotifyStatusChanged();
                 WeakReferenceMessenger.Default.Send(new PluginsReloaded());
-                if (refreshScenarios?.Invoke() != false)
+                if (_shutdown is null && refreshScenarios?.Invoke() != false)
                 {
                     CustomScenarioManger.ReCheck(true);
                     if (!semanticWasAvailable && EmbeddingGemmaModelPackage.IsComplete())
@@ -192,7 +203,64 @@ public static class PluginManager
                 }
             }
             catch (Exception exception) { Logger.Error(exception, "刷新插件界面或情景失败"); }
-            finally { _operationInProgress = false; }
+            finally
+            {
+                _operation = null;
+                completion.SetResult();
+            }
+        }
+    }
+
+    public static Task ShutdownAsync(TimeSpan? scenarioTimeout = null, Func<Task>? beforePluginUnload = null)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        return _shutdown ??= ShutdownCoreAsync(scenarioTimeout, beforePluginUnload);
+    }
+
+    private static async Task ShutdownCoreAsync(TimeSpan? scenarioTimeout, Func<Task>? beforePluginUnload)
+    {
+        // Publish the shutdown task before any callback can reenter shutdown or start another operation.
+        await Task.Yield();
+        if (_operation is { } running) await running.Task;
+        if (scenarioTimeout is { } timeout)
+        {
+            try { await RunShutdownScenariosAsync(timeout); }
+            catch (Exception exception) { Logger.Error(exception, "退出时运行情景失败"); }
+        }
+        // UnloadAllAsync stops both dispatcher timers and external watches before draining runs.
+        try { await CustomScenarioManger.UnloadAllAsync(); }
+        catch (Exception exception) { Logger.Error(exception, "退出时卸载情景失败"); }
+
+        if (beforePluginUnload is not null) await beforePluginUnload();
+        var (sorted, cyclic) = PluginDependencyService.SafeTopologicalSort(
+            EnablePlugins.Values.Select(plugin => plugin.PluginInfo).ToList());
+        foreach (var info in sorted.Concat(cyclic).Reverse())
+        {
+            try { await UnloadCoreAsync(info, verifyCollection: false); }
+            catch (Exception exception) { Logger.Error(exception, "退出时卸载插件 {Plugin} 失败", info.ToPlgString()); }
+        }
+        _hostServices = null;
+    }
+
+    private static async Task RunShutdownScenariosAsync(TimeSpan timeout)
+    {
+        using var deadline = new CancellationTokenSource(timeout);
+        await Task.WhenAll(CustomScenarioManger.CustomScenarios.ToArray().Select(RunAsync));
+
+        async Task RunAsync(CustomScenario.CustomScenario scenario)
+        {
+            try
+            {
+                if (scenario.RunTrigger("Kitopia_SoftwareShutdown") is not { } run) return;
+                try { await run.WaitAsync(deadline.Token); }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                    if (run.IsCompleted || !scenario.IsLatestRun(run)) return;
+                    Logger.Warning("退出情景 {Scenario} 超时，请求停止", scenario.Name);
+                    scenario.Stop();
+                }
+            }
+            catch (Exception exception) { Logger.Error(exception, "退出情景 {Scenario} 执行失败", scenario.Name); }
         }
     }
 
@@ -214,7 +282,7 @@ public static class PluginManager
         for (var index = 0; index < discovered.Count; index++)
         {
             var info = discovered[index];
-            if (old.TryGetValue(info.ToPlgString(), out var current) && current.FullPath == info.FullPath &&
+            if (old.TryGetValue(info.ToPlgString(), out var current) && current.Path == info.Path && current.FullPath == info.FullPath &&
                 SameContract(current, info))
                 discovered[index] = current;
             discovered[index].UnloadFailed = PendingUnloads.TryGetValue(info.ToPlgString(), out var pending) &&
@@ -279,15 +347,17 @@ public static class PluginManager
                 : $"{error.Key}：{error.Value}")));
     }
 
-    internal static async Task<bool> UnloadCoreAsync(PluginLocalInfo info)
+    internal static async Task<bool> UnloadCoreAsync(PluginLocalInfo info, bool verifyCollection = true)
     {
         var name = info.ToPlgString();
         if (EnablePlugins.TryGetValue(name, out var plugin))
         {
+            plugin.BeginStop();
             foreach (var enabled in EnablePlugins.Values)
                 if (enabled != plugin) enabled.RefreshOptionalDependencies(name, removing: true);
             var cleanup = await plugin.UnloadAsync();
             EnablePlugins.TryRemove(name, out _);
+            if (!verifyCollection) return cleanup.Succeeded;
             PendingUnloads[name] = cleanup;
         }
         if (PendingUnloads.TryGetValue(name, out var pending))
@@ -395,7 +465,8 @@ public static class PluginManager
     }
 
     private static async Task<bool> ApplyAsync(string name, PluginPackage? replacement, bool enable,
-        CancellationToken cancellationToken, ScenarioRepair? repair = null)
+        CancellationToken cancellationToken, ScenarioRepair? repair = null,
+        IReadOnlyList<PluginLocalInfo>? expectedInstalled = null)
     {
         var packages = new List<PluginPackage>();
         if (replacement is not null) packages.Add(replacement);
@@ -404,12 +475,15 @@ public static class PluginManager
         var started = new List<PluginLocalInfo>();
         var stopped = new List<PluginLocalInfo>();
         var updatePending = false;
+        var applying = false;
         string? updateDirectory = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             RefreshInstalled();
             var installedBefore = AllPluginInfos;
+            if (expectedInstalled is not null && !MatchesInstalled(expectedInstalled))
+                throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
             if (replacement is not null)
                 updateDirectory = GetPluginLocalInfoByPlgStr(name)?.Path ?? KitopiaPaths.GetPluginDirectory(name);
             else if (GetPluginLocalInfoByPlgStr(name) is { IsCompatible: false } incompatible)
@@ -471,20 +545,29 @@ public static class PluginManager
                     return true;
                 }
                 if (!await ScenarioRepair.ConfirmAsync(changes, cancellationToken)) return false;
+            }
 
-                // Keep the same staged packages and ordering. Never resolve a different version after consent.
-                // RefreshInstalled retains object identity only for unchanged local plugin contracts.
+            // Downloads, confirmation and async unload can all yield to external changes. Never expand a staged plan.
+            void ValidatePlan()
+            {
                 RefreshInstalled();
-                if (installedBefore.Count != AllPluginInfos.Count || installedBefore.Except(AllPluginInfos).Any() ||
-                    !runningBefore.SetEquals(EnablePlugins.Keys) || !desiredBefore.SequenceEqual(ConfigManger.Config.EnabledPluginInfos) ||
+                if (!MatchesInstalled(installedBefore) ||
+                    !desiredBefore.Select(item => (item.NameSign, item.Version)).SequenceEqual(
+                        ConfigManger.Config.EnabledPluginInfos.Select(item => (item.NameSign, item.Version))) ||
                     candidates.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != candidates.Count ||
                     packages.Any(package => !SameContract(package.Info, PluginDiscoveryService.ReadPlugin(package.Info.Path)) ||
                         GetPluginLocalInfoByPlgStr(package.Info.ToPlgString()) is null &&
-                        Directory.Exists(KitopiaPaths.GetPluginDirectory(package.Info.ToPlgString()))))
+                        Directory.Exists(KitopiaPaths.GetPluginDirectory(package.Info.ToPlgString())) &&
+                        !(expectedInstalled is null && ReferenceEquals(package, replacement) &&
+                          File.Exists(Path.Combine(updateDirectory!, ".update")))))
                     throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
-                cancellationToken.ThrowIfCancellationRequested();
-                repair.Applying = true;
             }
+            if (packages.Count != 0 || repair is not null) ValidatePlan();
+            if (!runningBefore.SetEquals(EnablePlugins.Keys))
+                throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
+            cancellationToken.ThrowIfCancellationRequested();
+            applying = true;
+            if (repair is not null) repair.Applying = true;
             foreach (var dependent in stopOrder)
             {
                 stopped.Add(dependent);
@@ -505,6 +588,7 @@ public static class PluginManager
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
+            if (replaced.Length != 0) ValidatePlan();
             try
             {
                 foreach (var package in packages)
@@ -521,7 +605,7 @@ public static class PluginManager
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var installed = GetPluginLocalInfoByPlgStr(candidate.ToPlgString())!;
-                if (repair is not null && (installed is null || !SameContract(candidate, installed)))
+                if (installed is null || !SameContract(candidate, installed))
                     throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
                 if (EnablePlugins.ContainsKey(candidate.ToPlgString())) continue;
                 await EnableOneAsync(installed);
@@ -540,7 +624,7 @@ public static class PluginManager
             foreach (var package in packages) package.Complete();
             return true;
         }
-        catch when (repair is null || repair.Applying)
+        catch when (applying)
         {
             for (var index = started.Count - 1; index >= 0; index--) await UnloadCoreAsync(started[index]);
             for (var index = packages.Count - 1; index >= 0; index--)
@@ -618,6 +702,7 @@ public static class PluginManager
     {
         if (PluginReleaseRules.IsHostBundled(pluginSign) &&
             !PluginReleaseRules.IsBundledPluginUpdateAllowed(pluginSign)) return false;
+        var expectedInstalled = AllPluginInfos;
         var info = GetPluginLocalInfoByPlgStr(pluginSign)?.PluginBaseInfo ?? new PluginBaseInfo
         {
             NameSign = pluginSign, Name = pluginSign, Version = targetVersion ?? string.Empty
@@ -631,7 +716,7 @@ public static class PluginManager
         if (online is not null) info = online.ToPluginBaseInfo();
         ReportDownloadProgress(new PluginDownloadProgress(info, targetVersion));
         var package = await DownloadPackageAsync(pluginSign, targetVersion, cancellationToken);
-        return await ApplyAsync(pluginSign, package, enable, cancellationToken);
+        return await ApplyAsync(pluginSign, package, enable, cancellationToken, expectedInstalled: expectedInstalled);
     }
 
     private static async Task<PluginPackage> DownloadPackageAsync(string pluginSign, string version,
@@ -681,6 +766,19 @@ public static class PluginManager
         if (GetPluginLocalInfoByPlgStr(name) is { } info) DeletePlugin(info);
     }
 
+    private static bool MatchesInstalled(IReadOnlyList<PluginLocalInfo> before) =>
+        before.Count == AllPluginInfos.Count && !before.Except(AllPluginInfos).Any();
+
+    internal readonly record struct RemovalTarget(PluginLocalInfo Plugin, string Sign, string Version, string Path, string Entry)
+    {
+        internal RemovalTarget(PluginLocalInfo info)
+            : this(info, info.ToPlgString(), info.PluginBaseInfo.Version, info.Path, info.FullPath) { }
+    }
+
+    internal static bool MatchesRemoval(IReadOnlySet<RemovalTarget> approved, IEnumerable<PluginLocalInfo> affected) =>
+        approved.SetEquals(affected.Select(info => new RemovalTarget(info))) &&
+        !approved.Any(item => PluginReleaseRules.IsHostBundled(item.Sign));
+
     private static void RequestRemoval(PluginLocalInfo info, bool delete)
     {
         if (!Dispatcher.UIThread.CheckAccess())
@@ -688,10 +786,13 @@ public static class PluginManager
             Dispatcher.UIThread.Post(() => RequestRemoval(info, delete));
             return;
         }
+        var name = info.ToPlgString();
+        if (_shutdown is not null || !ReferenceEquals(info, GetPluginLocalInfoByPlgStr(name))) return;
         var affected = GetAffectedPlugins(info);
+        var approved = affected.Select(item => new RemovalTarget(item)).ToHashSet();
         if (!delete && affected.Count == 1)
         {
-            _ = RemovePluginsAsync(info.ToPlgString(), false);
+            _ = RemovePluginsAsync(name, false, approved);
             return;
         }
         var host = HostServices ?? throw new InvalidOperationException("应用服务尚未初始化。");
@@ -708,20 +809,29 @@ public static class PluginManager
                 {
                     Label = Lang.Get("lang.kitopia.ok"),
                     IsPrimary = true,
-                    Callback = () => _ = RemovePluginsAsync(info.ToPlgString(), delete)
+                    Callback = () => _ = RemovePluginsAsync(name, delete, approved)
                 },
                 new NotificationAction { Label = Lang.Get("lang.kitopia.cancel") }
             ]
         });
     }
 
-    private static Task<bool> RemovePluginsAsync(string name, bool delete) => RunOperationAsync(async () =>
+    private static Task<bool> RemovePluginsAsync(string name, bool delete, IReadOnlySet<RemovalTarget> approved) => RunOperationAsync(async () =>
     {
-        if (GetPluginLocalInfoByPlgStr(name) is not { } root) return false;
-        var affected = GetAffectedPlugins(root);
+        List<PluginLocalInfo> Revalidate()
+        {
+            RefreshInstalled();
+            var current = GetPluginLocalInfoByPlgStr(name) is { } root ? GetAffectedPlugins(root) : [];
+            if (!MatchesRemoval(approved, current))
+                throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
+            return current;
+        }
+        var affected = Revalidate();
+        foreach (var info in affected) await UnloadCoreAsync(info);
+        Revalidate();
         foreach (var info in affected)
         {
-            var unloaded = await UnloadCoreAsync(info);
+            var unloaded = !info.UnloadFailed;
             ConfigManger.Config.EnabledPluginInfos.RemoveAll(item => item.NameSign == info.ToPlgString());
             if (!unloaded)
                 HostServices?.GetService<INotificationService>()?.NotifyAsync(Lang.Get("lang.kitopia.plugin_unload_failed"),

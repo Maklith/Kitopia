@@ -32,6 +32,43 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
+    public async Task Dispose_CancelsAndDrainsPendingStatusReadsWhileStoreIsBusy()
+    {
+        using var index = new IndexService();
+        var store = (IndexVectorStore)typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(index)!;
+        var gate = (SemaphoreSlim)typeof(IndexVectorStore).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+        await gate.WaitAsync();
+        try
+        {
+            Assert.IsTrue(index.TryAdd(new SearchEntry { OnlyKey = "app:status", DisplayName = "Status", FileType = FileType.应用程序 }));
+            var pending = index.StatusPublication;
+            Assert.IsFalse(pending.IsCompleted);
+            index.Dispose();
+            Assert.IsTrue(pending.IsCompletedSuccessfully);
+        }
+        finally { gate.Release(); }
+    }
+
+    [TestMethod]
+    public void Dispose_DrainsQueuedRemovalsAndPinyinRebuildBeforeDisposingGates()
+    {
+        using var index = new IndexService();
+        T Field<T>(string name) => (T)typeof(IndexService).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(index)!;
+        Assert.IsTrue(Field<SemaphoreSlim>("_rebuildGate").Wait(0));
+        Assert.IsTrue(Field<SemaphoreSlim>("_pinyinBuildGate").Wait(0));
+        foreach (var key in new[] { "app:first", "app:second" })
+            Assert.IsTrue(index.TryAdd(new SearchEntry { OnlyKey = key, DisplayName = key, FileType = FileType.应用程序 }));
+        Assert.IsTrue(index.TryRemove("app:first"));
+        var first = Field<Task>("_vectorCleanup");
+        Assert.IsTrue(index.TryRemove("app:second"));
+        var second = Field<Task>("_vectorCleanup");
+        var pinyin = Field<Task>("_pinyinRebuild");
+        Assert.IsFalse(first.IsCompleted || second.IsCompleted || pinyin.IsCompleted);
+        index.Dispose();
+        Assert.IsTrue(first.IsCompletedSuccessfully && second.IsCompletedSuccessfully && pinyin.IsCompletedSuccessfully);
+    }
+
+    [TestMethod]
     public async Task RebuildFiles_WithoutSemanticPlugin_PreservesVectorsAndReportsDownloadGuidance()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"kitopia-missing-semantic-{Guid.NewGuid():N}");
@@ -53,16 +90,72 @@ public sealed class IndexServiceTests
         }
         finally
         {
-            var queuedField = typeof(IndexService).GetField("_statusPublishQueued", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while ((int)queuedField.GetValue(index)! != 0 && DateTime.UtcNow < deadline)
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("cancel")]
+    [DataRow("disable")]
+    [DataRow("document-error")]
+    [DataRow("image-error")]
+    public async Task RebuildFiles_InterruptedAfterPreflight_KeepsPreviousSearchableVectors(string interruption)
+    {
+        ConfigManger.Config.enableSemanticSearch = true;
+        var directory = Directory.CreateTempSubdirectory("kitopia-rebuild-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        var index = new IndexService();
+        var token = CancellationToken.None;
+        try
+        {
+            // A real tokenizer passes model initialization; all faults occur before ONNX is needed.
+            await File.WriteAllTextAsync(Path.Combine(directory, "tokenizer.json"), """
+                {"version":"1.0","model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}}
+                """);
+            var embedding = new Lazy<EmbeddingGemmaEmbeddingService?>(() => new EmbeddingGemmaEmbeddingService(directory));
+            typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, embedding);
+            typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+            var model = embedding.Value!.ModelId;
+            var document = Path.Combine(directory, "report.txt");
+            var image = Path.Combine(directory, "photo.png");
+            var path = interruption == "image-error" ? image : document;
+            await using var locked = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, [path], new HashSet<string>(), token);
+            var vector = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
+            vector[0] = 1;
+            var state = new FileIndexState(document, IndexFileKind.Document, 1, 2, "old", false, null);
+            await store.UpsertTextChunksAsync(document, model, [vector, vector], token, state: state);
+            await store.UpsertImageAsync(image, "1:2", model, vector, token);
+            var reachedScan = false;
+            void Interrupt(object? sender, IndexStatusSnapshot status)
             {
-                await Task.Delay(10);
+                if (status.CurrentOperation != "lang.kitopia.counting_files_to_index") return;
+                reachedScan = true;
+                if (interruption == "cancel") index.CancelIndexing();
+                if (interruption == "disable") ConfigManger.Config.enableSemanticSearch = false;
             }
 
-            index.Dispose();
-            SqliteConnection.ClearAllPools();
-            Directory.Delete(directory, recursive: true);
+            index.StatusChanged += Interrupt;
+            await index.RebuildAsync(IndexRebuildScope.Files);
+            index.StatusChanged -= Interrupt;
+            Assert.IsTrue(reachedScan);
+            Assert.IsFalse(index.GetStatus().IsRebuilding);
+            if (interruption is "document-error" or "image-error") Assert.IsNotNull(index.GetStatus().LastError);
+            Assert.AreEqual((2, 1), await store.GetCountsAsync(token));
+            Assert.AreEqual(state, await store.GetFileStateAsync(document, IndexFileKind.Document, token));
+            Assert.AreEqual(document, (await store.SearchTextAsync(model, vector, 1, token)).Single().Key);
+            Assert.AreEqual(image, (await store.SearchImagesAsync(model, vector, 1, token)).Single().Key);
+
+            // Once discovery confirms removal, a complete empty pass must also prune the orphan
+            // from the other channel. Nothing from the interrupted scan may protect it.
+            ConfigManger.Config.enableSemanticSearch = true;
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, [], new HashSet<string>(), token);
+            await index.RebuildAsync(IndexRebuildScope.Files);
+            Assert.AreEqual((0, 0), await store.GetCountsAsync(token));
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
         }
     }
 
@@ -132,16 +225,7 @@ public sealed class IndexServiceTests
         }
         finally
         {
-            var queuedField = typeof(IndexService).GetField("_statusPublishQueued", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while ((int)queuedField.GetValue(index)! != 0 && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(10);
-            }
-
-            index.Dispose();
-            SqliteConnection.ClearAllPools();
-            Directory.Delete(directory, recursive: true);
+            await DisposeAndDeleteAsync(index, directory);
         }
     }
 
@@ -528,34 +612,81 @@ public sealed class IndexServiceTests
         }
         finally
         {
-            if (index2 is not null)
-            {
-                var queuedField = typeof(IndexService).GetField("_statusPublishQueued", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var deadline = DateTime.UtcNow.AddSeconds(5);
-                while ((int)queuedField.GetValue(index2)! != 0 && DateTime.UtcNow < deadline)
-                {
-                    await Task.Delay(10);
-                }
-
-                index2.Dispose();
-            }
-
+            index2?.Dispose();
             await DisposeAndDeleteAsync(index1, directory);
         }
     }
 
     private static async Task DisposeAndDeleteAsync(IndexService index, string directory)
     {
-        var queuedField = typeof(IndexService).GetField("_statusPublishQueued", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while ((int)queuedField.GetValue(index)! != 0 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
-
-        index.Dispose();
+        try { await index.StatusPublication.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { index.Dispose(); }
         SqliteConnection.ClearAllPools();
         Directory.Delete(directory, recursive: true);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task SemanticUnavailable_QueryAndRebuild_DoNotInitializeEmbedding(bool enabled, bool missingExtension)
+    {
+        ConfigManger.Config.enableSemanticSearch = enabled;
+        var directory = Directory.CreateTempSubdirectory("kitopia-lexical-only-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"),
+            missingExtension ? Path.Combine(directory, "missing-vec0") : null);
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        var embedding = new Lazy<EmbeddingGemmaEmbeddingService?>(() => null);
+        typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, embedding);
+        try
+        {
+            var path = Path.Combine(directory, "coffee.png");
+            await File.WriteAllTextAsync(path, "fixture");
+            await index.SynchronizeFilesAsync([path], IndexSource.Manual);
+            var results = await index.SearchAsync("coffee", 10, CancellationToken.None);
+            Assert.AreEqual(path, results.Single().Source.OnlyKey);
+            await index.RebuildAsync(IndexRebuildScope.Files);
+            Assert.IsFalse(embedding.IsValueCreated);
+            if (missingExtension) StringAssert.Contains(index.GetStatus().LastError!, "sqlite-vec");
+            else Assert.IsNull(index.GetStatus().LastError);
+            Assert.IsTrue(store.ContainsManagedFilePath(path));
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SearchAsync_PreparedResults_FilterPathsIgnoredBeforeOrDuringQuery(bool duringQuery)
+    {
+        using var index = new IndexService();
+        ConfigManger.Config.enableSemanticSearch = duringQuery;
+        var store = (IndexVectorStore)typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(index)!;
+        var gate = (SemaphoreSlim)typeof(IndexVectorStore).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+        var directory = Path.Combine(Path.GetTempPath(), "reports");
+        SearchIndexResult[] lexical = [
+            new(new SearchEntry { OnlyKey = Path.Combine(directory, "report.txt"), DisplayName = "report" }, 1, null),
+            new(new SearchEntry { OnlyKey = "visible.txt", DisplayName = "report" }, 1, null)
+        ];
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        if (!duringQuery) ConfigManger.Config.ignoreItems.Add(directory);
+        await gate.WaitAsync(cancellation.Token);
+        Task<IReadOnlyList<SearchIndexResult>> search;
+        try
+        {
+            search = index.SearchAsync("report", 1, cancellation.Token, lexical);
+            if (duringQuery)
+            {
+                Assert.IsFalse(search.IsCompleted);
+                ConfigManger.Config.ignoreItems.Add(directory);
+                ConfigManger.Config.enableSemanticSearch = false;
+            }
+        }
+        finally { gate.Release(); }
+        Assert.AreEqual(lexical[1].Source.OnlyKey, (await search.WaitAsync(cancellation.Token)).Single().Source.OnlyKey);
     }
 
     [TestMethod]
@@ -692,8 +823,13 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
-    public async Task RunPausableStepAsync_ForegroundPause_CancelsAndRetriesCurrentStep()
+    [DataRow(false, false, 2)]
+    [DataRow(true, true, 2)]
+    [DataRow(true, false, 1)]
+    public async Task RunPausableStepAsync_ForegroundPause_RetriesOnlyEnabledSteps(
+        bool semantic, bool enabledOnResume, int expectedAttempts)
     {
+        ConfigManger.Config.enableSemanticSearch = true;
         using var index = new IndexService();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -711,16 +847,17 @@ public sealed class IndexServiceTests
                 cancelled.SetResult();
                 throw;
             }
-        }, CancellationToken.None);
+        }, CancellationToken.None, semantic);
 
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         index.SetForegroundPause(true);
         await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsFalse(operation.IsCompleted);
 
+        ConfigManger.Config.enableSemanticSearch = enabledOnResume;
         index.SetForegroundPause(false);
-        await operation.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.AreEqual(2, attempts);
+        Assert.AreEqual(!semantic || enabledOnResume, await operation.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(expectedAttempts, attempts);
     }
 
     [TestMethod]

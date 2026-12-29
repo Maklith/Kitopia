@@ -12,6 +12,7 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
     private readonly ObservableList<DiscoveredDevice> _uiSource = [];
     private readonly ISynchronizedView<DiscoveredDevice, DiscoveredDevice> _uiView;
     private readonly Dictionary<DiscoveredDevice, DiscoveredDevice> _deviceMap = [];
+    private bool _disposed;
 
     public UiThreadDeviceDiscoveryService(IDeviceDiscoveryService innerService)
     {
@@ -46,6 +47,8 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         ((INotifyCollectionChanged)_innerService.Devices).CollectionChanged -= OnDevicesChanged;
 
         foreach (var device in _deviceMap.Keys.ToArray())
@@ -57,7 +60,6 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         _uiSource.Clear();
         Devices.Dispose();
         _uiView.Dispose();
-        _innerService.Dispose();
     }
 
     private void OnDevicesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -65,6 +67,7 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         _ = sender;
         Dispatcher.UIThread.Post(() =>
         {
+            if (_disposed) return;
             if (e.Action is NotifyCollectionChangedAction.Reset)
             {
                 foreach (var device in _deviceMap.Keys.ToArray())
@@ -103,12 +106,13 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         _ = e;
-        if (sender is not DiscoveredDevice device || !_deviceMap.TryGetValue(device, out var mirroredDevice))
-        {
-            return;
-        }
+        if (sender is not DiscoveredDevice device) return;
 
-        Dispatcher.UIThread.Post(() => CopyDevice(device, mirroredDevice));
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_deviceMap.TryGetValue(device, out var mirroredDevice))
+                CopyDevice(device, mirroredDevice);
+        });
     }
 
     private void AddDevice(DiscoveredDevice device)
@@ -119,9 +123,9 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         }
 
         var mirroredDevice = new DiscoveredDevice();
-        CopyDevice(device, mirroredDevice);
         _deviceMap[device] = mirroredDevice;
         device.PropertyChanged += OnDevicePropertyChanged;
+        CopyDevice(device, mirroredDevice);
         _uiSource.Add(mirroredDevice);
     }
 

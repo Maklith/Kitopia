@@ -55,7 +55,7 @@ public partial class ConnectorItem : ObservableRecipient
     [JsonIgnore]
     public PropertyChangedEventHandler? InputObjectHandler { get; set; }
     [ObservableProperty] private bool _isConnected;
-    [ObservableProperty] private bool _isNotUsed;
+    [ObservableProperty, JsonIgnore] [property: JsonIgnore] private bool _isNotUsed;
     [ObservableProperty] private ConnectorType _connectorType = ConnectorType.Input;
 
     /// <summary>
@@ -119,6 +119,7 @@ public partial class ConnectorItem : ObservableRecipient
             switch (source.Source)
             {
                 case KnotNodeViewModel knot:
+                    if (knot.Connector is null) return true;
                     literal = knot.Connector;
                     break;
                 case ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Default, Input: [var constant] }:

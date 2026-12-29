@@ -91,7 +91,7 @@ public sealed class HeadlessSessionTests
     [TestMethod]
     public async Task HotKeyShow_ModelSharedAcrossDispatches_RefreshesOnlyCurrentControl()
     {
-        var model = new HotKeyModel { IsEnabled = false };
+        var model = new HotKeyModel { IsEnabled = true, Type = HotKeyType.Keyboard };
         HotKeyShow? previous = null;
         var staleUpdates = 0;
         await HeadlessTest.RunAsync(() =>
@@ -99,7 +99,7 @@ public sealed class HeadlessSessionTests
             previous = new HotKeyShow { HotKeyModel = model };
             previous.PropertyChanged += (_, e) =>
             {
-                if (e.Property == HotKeyShow.IsActivatedProperty) staleUpdates++;
+                if (e.Property == HotKeyShow.IsMouseHotKeyProperty) staleUpdates++;
             };
         });
         await HeadlessTest.RunAsync(async () =>
@@ -109,15 +109,15 @@ public sealed class HeadlessSessionTests
             try
             {
                 window.Show();
-                await Task.Run(() => model.IsEnabled = true);
+                await Task.Run(() => model.Type = HotKeyType.Mouse);
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsTrue(current.IsActivated);
+                Assert.IsTrue(current.IsMouseHotKey);
                 Assert.AreEqual(0, staleUpdates);
                 window.Content = null;
-                model.IsEnabled = false;
-                Assert.IsTrue(current.IsActivated, "A detached control must not receive model changes.");
+                model.Type = HotKeyType.Keyboard;
+                Assert.IsTrue(current.IsMouseHotKey, "A detached control must not receive model changes.");
                 window.Content = current;
-                Assert.IsFalse(current.IsActivated, "Reattaching must refresh the model.");
+                Assert.IsFalse(current.IsMouseHotKey, "Reattaching must refresh the model.");
             }
             finally
             {

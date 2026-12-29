@@ -61,7 +61,7 @@ public partial class PluginDetailViewModel : ObservableObject, IDialogContext
         try
         {
             var success = await PluginManager.DownloadPluginAndEnable(PluginInfo.PluginBaseInfo.NameSign, version);
-            var notifications = ServiceManager.Services.GetService<PluginCore.Notifications.INotificationService>();
+            var notifications = ServiceManager.Services?.GetService<PluginCore.Notifications.INotificationService>();
             if (success)
             {
                 if (notifications != null)

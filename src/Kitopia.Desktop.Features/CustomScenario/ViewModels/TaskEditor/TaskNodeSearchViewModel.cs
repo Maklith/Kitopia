@@ -48,8 +48,9 @@ public sealed partial class TaskNodeSearchViewModel : ObservableObject
         var used = _editor.Graph.Nodes.OfType<ScenarioMethodNode>().Select(Key).ToHashSet();
         var recent = _editor.RecentNodeKeys;
         var flow = _source?.InputObject.SerializeType == typeof(NodeConnectorClass);
-        var candidates = _editor.ScenarioMethodCategoryGroup.Childrens.Values.SelectMany(group =>
-            group.Methods.Values.Select(node => new NodeSearchItemViewModel(node, Lang.Get(group.DisplayName ?? group.Name), _source, _editor)))
+        var candidates = _editor.ScenarioMethodCategoryGroup.Childrens.SelectMany(group =>
+            group.Value.Methods.Values.Select(node => new NodeSearchItemViewModel(node,
+                Lang.Get(group.Value.DisplayName ?? group.Value.Name ?? group.Key), _source, _editor)))
             .Where(item => _source is null || item.Port != null)
             .Select(item =>
             {

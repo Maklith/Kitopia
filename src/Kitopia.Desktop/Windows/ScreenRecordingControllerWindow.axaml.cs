@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -9,17 +8,17 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class ScreenRecordingControllerWindow : Window
+internal partial class ScreenRecordingControllerWindow : Window
 {
     private bool _stopRequested;
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock;
-    private readonly Func<Task> _stop;
+    private readonly Action _stop;
     private readonly IScreenRecordingService _recordingService;
     private readonly IntPtr _targetWindowHandle;
     private DispatcherTimer? _positionTimer;
 
-    public ScreenRecordingControllerWindow(ScreenCaptureInfo captureInfo, Stopwatch clock, Func<Task> stop,
+    public ScreenRecordingControllerWindow(ScreenCaptureInfo captureInfo, Stopwatch clock, Action stop,
         IScreenRecordingService recordingService)
     {
         ArgumentNullException.ThrowIfNull(clock);
@@ -45,7 +44,7 @@ public partial class ScreenRecordingControllerWindow : Window
         {
             _timer.Stop();
             _positionTimer?.Stop();
-            if (!_stopRequested) _ = _stop();
+            RequestStop();
         };
     }
 
@@ -106,12 +105,14 @@ public partial class ScreenRecordingControllerWindow : Window
         Position = new PixelPoint((int)toolbarX, (int)toolbarY);
     }
 
-    private async void StopButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private void StopButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => RequestStop();
+
+    private void RequestStop()
     {
-        StopButton.IsEnabled = false;
+        if (_stopRequested) return;
         _stopRequested = true;
+        StopButton.IsEnabled = false;
         _clock.Stop();
-        await _stop();
-        Close();
+        _stop();
     }
 }

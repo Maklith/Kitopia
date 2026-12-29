@@ -55,7 +55,7 @@ public class Image
             throw new ArgumentException(Lang.Get("lang.kitopiaex.cannot_save_an_empty_image"), nameof(captureResult));
         if (!Enum.IsDefined(conflict)) throw new ArgumentOutOfRangeException(nameof(conflict));
         path = path is null ? ScreenCaptureExs.SaveImageToFile.GetSavePath() : Path.GetFullPath(path);
-        var imageTool = Kitopia.ServiceProvider.GetRequiredService<IImageTool>();
+        var imageTool = Host.Services.GetRequiredService<IImageTool>();
         if (conflict == ImageSaveConflict.Overwrite)
         {
             var saved = openFolder ? imageTool.SaveImageAndOpenTheFolder(captureResult.Source, path)
@@ -101,14 +101,33 @@ public class Image
     public async Task CopyImageToClipboard(ScreenCaptureResult captureResult, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (captureResult.Source == null)
+        if (captureResult.Source is not { } source)
         {
             throw new ArgumentException(Lang.Get("lang.kitopiaex.cannot_copy_an_empty_image_to_the_clipboard"), nameof(captureResult));
         }
-        var clipboardService = Kitopia.ServiceProvider.GetRequiredService<IClipboardService>();
-        if (!await clipboardService.SetImageAsync(captureResult).WaitAsync(ct).ConfigureAwait(false))
+        var clipboardService = Host.Services.GetRequiredService<IClipboardService>();
+        var write = ct.CanBeCanceled ? WriteSnapshotAsync() : clipboardService.SetImageAsync(captureResult);
+        var copied = await write.WaitAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!copied)
         {
             throw new InvalidOperationException(Lang.Get("lang.kitopiaex.unable_to_copy_the_image_to_the_clipboard"));
+        }
+
+        async Task<bool> WriteSnapshotAsync()
+        {
+            // Cancellation ends the scenario's wait, not the OS write or its borrow of the pixels.
+            using var pixels = source.Clone();
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return await clipboardService.SetImageAsync(captureResult with { Source = pixels }).ConfigureAwait(false);
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                // Observe a late clipboard failure after the scenario has stopped waiting.
+                throw new OperationCanceledException(ct);
+            }
         }
     }
 
@@ -127,7 +146,7 @@ public class Image
         {
             // Both cropped inputs and the locked bitmap can have padding between rows.
             using var pixels = bitmap.Lock();
-            using var destination = Mat.FromPixelData(source.Height, source.Width, MatType.CV_8UC4,
+            using var destination = Mat.WrapPixelData(source.Height, source.Width, MatType.CV_8UC4,
                 pixels.Address, pixels.RowBytes);
             if (source.Channels() == 4) source.CopyTo(destination);
             else Cv2.CvtColor(source, destination,

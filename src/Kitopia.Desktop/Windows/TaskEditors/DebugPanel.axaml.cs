@@ -27,6 +27,6 @@ public partial class DebugPanel : UserControl
     private void Copy(object? sender, RoutedEventArgs args)
     {
         if (sender is Button { DataContext: DebugValue { Preview.CopyText: { } text } })
-            ServiceManager.Services.GetService<IClipboardService>()?.SetText(text);
+            ServiceManager.Services?.GetService<IClipboardService>()?.SetText(text);
     }
 }

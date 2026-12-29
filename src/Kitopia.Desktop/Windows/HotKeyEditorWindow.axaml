@@ -28,7 +28,7 @@
     <Grid Margin="24,12,24,20" RowDefinitions="Auto,*,Auto" RowSpacing="16">
         <StackPanel Spacing="4">
             <TextBlock Text="{DynamicResource 'lang.kitopia.hotkey_settings'}" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Name="Name" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Name="HotKeyTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </StackPanel>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="16">

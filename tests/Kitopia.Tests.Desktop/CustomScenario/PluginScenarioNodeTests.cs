@@ -165,6 +165,38 @@ public sealed class PluginScenarioNodeTests
     }
 
     [TestMethod]
+    public async Task CopyImageToClipboard_CancellationReleasesScenarioButKeepsPendingPixelsAlive()
+    {
+        var previousServices = PluginHost.ServiceProvider;
+        var clipboard = new PendingClipboard();
+        using var services = new ServiceCollection().AddSingleton<IClipboardService>(clipboard).BuildServiceProvider();
+        using var cancellation = new CancellationTokenSource();
+        using var image = new Mat(1, 1, MatType.CV_8UC4, new Scalar(1, 2, 3, 4));
+        try
+        {
+            PluginHost.ServiceProvider = services;
+            var copy = new ImageNode().CopyImageToClipboard(new ScreenCaptureResult { Source = image }, cancellation.Token);
+            var pending = clipboard.Written;
+            Assert.IsNotNull(pending);
+            cancellation.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => copy.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.IsFalse(clipboard.Completion.Task.IsCompleted);
+            Assert.IsFalse(image.IsDisposed);
+            image.Dispose();
+            Assert.IsFalse(pending.IsDisposed);
+            Assert.AreEqual(new Vec4b(1, 2, 3, 4), pending.At<Vec4b>(0, 0));
+
+            clipboard.Completion.SetResult(true);
+            Assert.IsTrue(SpinWait.SpinUntil(() => pending.IsDisposed, TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            clipboard.Completion.TrySetResult(false);
+            PluginHost.ServiceProvider = previousServices;
+        }
+    }
+
+    [TestMethod]
     public async Task InteractiveCapture_CancelledScenario_StopsWaitingAndDisposesLateResult()
     {
         var previousServices = ServiceManager.Services;
@@ -418,8 +450,8 @@ public sealed class PluginScenarioNodeTests
         public int SaveCalls { get; private set; }
         public int SaveAndOpenCalls { get; private set; }
         public string? Path { get; private set; }
-        public bool SaveImage(Mat image, string filePath = null!) { Path = filePath; SaveCalls++; return Succeeds; }
-        public bool SaveImageAndOpenTheFolder(Mat image, string filePath = null!) { Path = filePath; SaveAndOpenCalls++; return Succeeds; }
+        public bool SaveImage(Mat image, string? filePath = null) { Path = filePath; SaveCalls++; return Succeeds; }
+        public bool SaveImageAndOpenTheFolder(Mat image, string? filePath = null) { Path = filePath; SaveAndOpenCalls++; return Succeeds; }
     }
 
     private sealed class RecordingShell : IDesktopShell
@@ -433,7 +465,12 @@ public sealed class PluginScenarioNodeTests
     private sealed class PendingClipboard : IClipboardService
     {
         public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<bool> SetImageAsync(ScreenCaptureResult result) => Completion.Task;
+        public Mat? Written { get; private set; }
+        public Task<bool> SetImageAsync(ScreenCaptureResult result)
+        {
+            Written = result.Source;
+            return Completion.Task;
+        }
         public bool TextSucceeds { get; init; }
         public string? Text { get; private set; }
         public bool HasText() => throw new NotSupportedException();

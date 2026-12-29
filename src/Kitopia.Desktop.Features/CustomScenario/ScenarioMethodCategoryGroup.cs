@@ -105,20 +105,21 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
             foreach (var child in source.Childrens.Values) AddMethods(child);
         }
         AddMethods(RootScenarioMethodCategoryGroup);
-        if (ServiceManager.Services?.GetService<IServiceProviderIsService>()?.IsService(typeof(DeviceScenarioNodes)) == true)
+        var services = ServiceManager.Services;
+        if (services?.GetService<IServiceProviderIsService>()?.IsService(typeof(DeviceScenarioNodes)) == true)
         {
             const string devices = "lang.kitopia.nodes.device.category";
             if (!root.Childrens.TryGetValue(devices, out var deviceGroup))
                 root.Childrens[devices] = deviceGroup = new ScenarioMethodCategoryGroup { Name = devices, Parent = root };
-            foreach (var method in DeviceScenarioNodes.CreateMethods(ServiceManager.Services))
+            foreach (var method in DeviceScenarioNodes.CreateMethods(services))
                 deviceGroup.Methods[method.MethodId!] = method.GenerateNode();
         }
-        if (ServiceManager.Services?.GetService<IServiceProviderIsService>()?.IsService(typeof(HostScenarioNodes)) == true)
+        if (services?.GetService<IServiceProviderIsService>()?.IsService(typeof(HostScenarioNodes)) == true)
         {
             const string host = "lang.kitopia.nodes.host.category";
             if (!root.Childrens.TryGetValue(host, out var hostGroup))
                 root.Childrens[host] = hostGroup = new ScenarioMethodCategoryGroup { Name = host, Parent = root };
-            foreach (var method in DeviceScenarioNodes.CreateMethods(ServiceManager.Services, typeof(HostScenarioNodes)))
+            foreach (var method in DeviceScenarioNodes.CreateMethods(services, typeof(HostScenarioNodes)))
                 hostGroup.Methods[method.MethodId!] = method.GenerateNode();
         }
         if (registry is null) return root;
@@ -170,7 +171,7 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
 
     public List<MixinInfo> MixinInfos = new();
     public ScenarioMethodCategoryGroup? Parent { get; set; }
-    public string Name { get; set; }
+    public string? Name { get; set; }
 
     public string? DisplayName { get; set; }
 
@@ -195,7 +196,7 @@ public class ScenarioMethodCategoryGroup : INotifyPropertyChanged
         {
             var removed = false;
             foreach (var (key, node) in group.Methods.ToArray())
-                if (node.ScenarioMethod.PluginInfo?.ToPlgString() == pluginName)
+                if (node.ScenarioMethod?.PluginInfo?.ToPlgString() == pluginName)
                     removed |= group.Methods.Remove(key);
 
             foreach (var (key, child) in group.Childrens.ToArray())

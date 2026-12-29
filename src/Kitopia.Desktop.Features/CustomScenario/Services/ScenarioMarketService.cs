@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Downloads;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Downloads;
@@ -21,11 +22,12 @@ public static class ScenarioMarketService
     private static readonly JsonSerializerOptions ApiOptions = new(JsonSerializerDefaults.Web);
 
     public static async Task<ScenarioMarketPage> GetScenariosAsync(int page, int pageSize, string keyword,
-        bool own = false, CancellationToken cancellationToken = default, string? sourceUuid = null)
+        bool own = false, CancellationToken cancellationToken = default, string? sourceUuid = null,
+        IAccountService? account = null, HttpClient? httpClient = null)
     {
         using var request = CreateRequest(HttpMethod.Get,
-            $"{(own ? "allself" : "all")}?page={page}&pageSize={pageSize}&query={Uri.EscapeDataString(keyword.Trim())}{(sourceUuid is null ? "" : $"&sourceUuid={Uri.EscapeDataString(sourceUuid)}")}");
-        return await SendAsync<ScenarioMarketPage>(request, cancellationToken);
+            $"{(own ? "allself" : "all")}?page={page}&pageSize={pageSize}&query={Uri.EscapeDataString(keyword.Trim())}{(sourceUuid is null ? "" : $"&sourceUuid={Uri.EscapeDataString(sourceUuid)}")}", account ?? DesktopDownloads.Account);
+        return await SendAsync<ScenarioMarketPage>(request, cancellationToken, httpClient);
     }
 
     public static async Task<ScenarioMarketItem> GetScenarioAsync(long id, CancellationToken cancellationToken = default,
@@ -104,11 +106,15 @@ public static class ScenarioMarketService
         await SendFlagAsync(request, cancellationToken);
     }
 
-    private static HttpRequestMessage CreateRequest(HttpMethod method, string path)
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string path) =>
+        CreateRequest(method, path, DesktopDownloads.Account);
+
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string path, IAccountService? account)
     {
         var request = new HttpRequestMessage(method, $"{ConfigManger.ApiUrl.TrimEnd('/')}/api/v1/scenario/{path}");
-        if (!string.IsNullOrWhiteSpace(ConfigManger.Config?.userToken))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ConfigManger.Config.userToken);
+        var token = account?.CurrentToken;
+        if (!string.IsNullOrWhiteSpace(token))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return request;
     }
 
@@ -192,7 +198,7 @@ public static class ScenarioMarketService
         DownloadManager manager, CancellationToken cancellationToken)
     {
         using var request = CreateRequest(HttpMethod.Get,
-            $"{id}/manifest{(version is null ? "" : $"?version={Uri.EscapeDataString(version)}")}");
+            $"{id}/manifest{(version is null ? "" : $"?version={Uri.EscapeDataString(version)}")}", manager.Account);
         var download = KitopiaPaths.GetTempFilePath($"scenario-{Guid.NewGuid():N}");
         var path = Path.Combine(download, "scenario.json");
         try
@@ -223,7 +229,7 @@ public static class ScenarioMarketService
         }
         finally
         {
-            if (Directory.Exists(download)) Directory.Delete(download, true);
+            DownloadManager.TryDeleteTemporary(download, directory: true);
         }
     }
 
@@ -288,7 +294,7 @@ public static class ScenarioMarketService
                 file.Write(json);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            CustomScenarioManger.RegisterImported(graph);
+            CustomScenarioManger.RegisterImported(graph, json);
             return graph;
         }
         catch

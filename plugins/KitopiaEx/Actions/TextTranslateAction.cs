@@ -23,14 +23,16 @@ public sealed class TextTranslateAction : IAction
     public IEnumerable<ActionSuggestion> GetSuggestions(ActionContext context)
     {
         var text = context.GetValue<string>("text") ?? context.Query;
-        if (text != null && (text.StartsWith(Config.INSTANCE.TranslatePreString, StringComparison.Ordinal) ||
-                             text.Length > Config.INSTANCE.TranslateMinCount))
+        if (text != null && Config.INSTANCE is { } config)
         {
-            var translatedText = text.StartsWith(Config.INSTANCE.TranslatePreString, StringComparison.Ordinal)
-                ? text[Config.INSTANCE.TranslatePreString.Length..] : text;
-            yield return new ActionSuggestion(Definition.Name, ActionInputs.Bind(context, "text", translatedText),
-                IconSymbol: Definition.IconSymbol);
-            yield break;
+            var hasPrefix = text.StartsWith(config.TranslatePreString, StringComparison.Ordinal);
+            if (hasPrefix || text.Length > config.TranslateMinCount)
+            {
+                var translatedText = hasPrefix ? text[config.TranslatePreString.Length..] : text;
+                yield return new ActionSuggestion(Definition.Name, ActionInputs.Bind(context, "text", translatedText),
+                    IconSymbol: Definition.IconSymbol);
+                yield break;
+            }
         }
         foreach (var suggestion in ActionInputs.Named(Definition, context))
             yield return suggestion;

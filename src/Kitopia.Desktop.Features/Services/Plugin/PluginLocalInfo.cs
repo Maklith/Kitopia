@@ -9,8 +9,24 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 public partial class PluginLocalInfo : ObservableObject
 {
     public PluginBaseInfo PluginBaseInfo { set; get; }
-    [JsonIgnore] public string FullPath { set; get; }
-    [JsonIgnore] public string Path { set; get; }
+    // Scenario metadata can exist without an installation. Only discovered plugins have local paths.
+    private string? _fullPath;
+    private string? _path;
+
+    [JsonIgnore]
+    public string FullPath
+    {
+        get => _fullPath ?? throw new InvalidOperationException($"插件 {ToPlgString()} 缺少入口路径。");
+        set => _fullPath = value;
+    }
+
+    [JsonIgnore]
+    public string Path
+    {
+        get => _path ?? throw new InvalidOperationException($"插件 {ToPlgString()} 缺少安装目录。");
+        set => _path = value;
+    }
+
     [JsonIgnore] public IReadOnlyList<string> SupportedPlatforms { set; get; } = [];
     [JsonIgnore] public bool IsPlatformCompatible { set; get; } = true;
     [JsonIgnore] public string? HostCompatibilityError { get; init; }

@@ -27,7 +27,7 @@ public sealed class ClipboardDebugNodeTests
 {
     private const string Secret = "private-clipboard-value";
     private readonly TestClipboard _clipboard = new();
-    private readonly IServiceProvider _previousHost = PluginHost.ServiceProvider;
+    private readonly IServiceProvider? _previousHost = PluginHost.ServiceProvider;
     private ServiceProvider _services = null!;
 
     [TestInitialize]

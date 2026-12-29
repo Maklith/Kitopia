@@ -14,6 +14,6 @@ public class SearchItemScenarioMethod
     {
         System.ArgumentException.ThrowIfNullOrWhiteSpace(item);
         cancellationToken.ThrowIfCancellationRequested();
-        Kitopia.ISearchItemTool.OpenSearchItemByOnlyKey(item, inputValues ?? System.Array.Empty<object>());
+        Host.Require(Kitopia.ISearchItemTool).OpenSearchItemByOnlyKey(item, inputValues ?? System.Array.Empty<object>());
     }
 }

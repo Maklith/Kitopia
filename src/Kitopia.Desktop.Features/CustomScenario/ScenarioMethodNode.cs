@@ -47,7 +47,7 @@ public partial class ScenarioNodeBase : ObservableRecipient,INodePosition
     [ObservableProperty]
     private Point _location;
 
-    [ObservableProperty] private string _title;
+    [ObservableProperty] private string? _title;
     [ObservableProperty, JsonIgnore] [property: JsonIgnore] private NodeStatus status = NodeStatus.Unverified;
     [ObservableProperty, JsonIgnore] [property: JsonIgnore] private string? _runError;
 
@@ -103,7 +103,7 @@ public partial class ScenarioNodeBase : ObservableRecipient,INodePosition
         return false;
     }
 
-    public virtual ScenarioNodeBase Copy()
+    public virtual ScenarioNodeBase? Copy()
     {
         return null;
     }
@@ -111,7 +111,7 @@ public partial class ScenarioNodeBase : ObservableRecipient,INodePosition
 
 public partial class KnotNodeViewModel : ScenarioNodeBase
 {
-    [ObservableProperty] private ConnectorItem connector;
+    [ObservableProperty] private ConnectorItem? connector;
 
     public override bool InputDataIsEnough(ObservableCollection<ConnectionItem> connections)
     {
@@ -123,7 +123,8 @@ public partial class KnotNodeViewModel : ScenarioNodeBase
         ObservableDictionary<string, CustomScenarioValue> tempValues,
         ObservableDictionary<string, CustomScenarioValue> inputValues)
     {
-        foreach (var b in connections.Where(e => e.Source == connector))
+        if (Connector is not { } port) return false;
+        foreach (var b in connections.Where(e => e.Source == port))
             b.Target.Receive(b.Source.InputObject.Value, b.Source.Preview);
 
         return true;
@@ -132,22 +133,25 @@ public partial class KnotNodeViewModel : ScenarioNodeBase
     public override IEnumerable<ScenarioNodeBase> GetForwardNodes(
         ObservableCollection<ConnectionItem> connections)
     {
+        if (Connector is null) yield break;
         foreach (var sourceSource in Connector.GetSourceOrNextPointItems(connections, false)) yield return sourceSource;
     }
 
     public override IEnumerable<ScenarioNodeBase> GetBackwardNodes(
         ObservableCollection<ConnectionItem> connections)
     {
+        if (Connector is null) yield break;
         foreach (var sourceSource in Connector.GetSourceOrNextPointItems(connections, true)) yield return sourceSource;
     }
 
     public override bool IsUsed(ObservableCollection<ConnectionItem> connections)
     {
-        return connections.Any(e => e.Source == connector || e.Target == connector);
+        return Connector is { } port && connections.Any(e => e.Source == port || e.Target == port);
     }
 
     public override ScenarioNodeBase Copy()
     {
+        if (Connector is null) throw new InvalidOperationException(nameof(Connector));
         var item = new KnotNodeViewModel
         {
             Title = Title,
@@ -178,7 +182,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     [ObservableProperty] private ObservableCollection<ConnectorItem> output = new();
 
     [JsonConverter(typeof(ScenarioMethodJsonCtr))]
-    public ScenarioMethod ScenarioMethod { get; set; }
+    public ScenarioMethod? ScenarioMethod { get; set; }
 
     [ObservableProperty] private bool _pinPreview;
     [ObservableProperty] private bool _showAdvanced;
@@ -214,8 +218,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
     void IJsonOnDeserialized.OnDeserialized()
     {
         if (ScenarioMethod is not { Type: ScenarioMethodType.PluginMethod }) return;
-        var method = ScenarioMethod.Method;
-        var current = ScenarioMethod.Attribute;
+        var method = ScenarioMethod.Method ?? throw new JsonException(nameof(ScenarioMethod.Method));
+        var current = ScenarioMethod.Attribute ?? throw new JsonException(nameof(ScenarioMethod.Attribute));
         var previous = ScenarioMethod.PreviousAttribute ?? current;
 
         var methodInfo = $"{method.DeclaringType?.FullName}.{method.Name} (ID: {ScenarioMethod.MethodId ?? "<none>"})";
@@ -360,7 +364,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 {
                     Source = this, ConnectorType = ConnectorType.Output, AutoUnboxIndex = 1,
                     AutoUnboxPropertyName = confirmed.Name, Title = current.GetParameterName(confirmed.Name),
-                    InputObject = new CustomScenarioValue(confirmed.PropertyType, null!)
+                    InputObject = new CustomScenarioValue(confirmed.PropertyType, null)
                 });
                 savedOutputs = Output.Skip(1).ToArray();
             }
@@ -415,6 +419,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         ObservableDictionary<string, CustomScenarioValue> tempValues,
         ObservableDictionary<string, CustomScenarioValue> inputValues)
     {
+        if (ScenarioMethod is null) return false;
         var start = DateTime.Now;
         //生成本节点所有数据
         switch (ScenarioMethod.Type)
@@ -423,9 +428,9 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             {
                 if (!string.IsNullOrEmpty(ScenarioMethod.ValueName))
                 {
-                    var registry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                    var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
                     var id = ScenarioMethod.ValueName;
-                    var targetAction = registry.Find(id) ?? throw new KeyNotFoundException(Lang.Get(Title));
+                    var targetAction = registry.Find(id) ?? throw new KeyNotFoundException(Lang.Get(Title ?? id));
                     var definition = targetAction.Definition;
                     var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
                     foreach (var parameter in definition.Inputs)
@@ -460,7 +465,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                     _ => throw new InvalidOperationException("情景动作输入必须是 JSON 对象或字符串键的字典.")
                 };
 
-                var actionRegistry = ServiceManager.Services.GetRequiredService<IActionRegistry>();
+                var actionRegistry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
                 var action = actionRegistry.Find(actionId) ??
                              throw new KeyNotFoundException($"统一动作 '{actionId}' 未注册。");
                 var actionInputs = configuredInputs is null
@@ -488,9 +493,10 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.PluginMethod:
             {
+                if (ScenarioMethod.Method is not { } method) return false;
                 List<object?> list = new();
                 var index = 1;
-                foreach (var parameterInfo in ScenarioMethod.Method.GetParameters())
+                foreach (var parameterInfo in method.GetParameters())
                 {
                     if (parameterInfo.ParameterType == typeof(CancellationToken) ||
                         Nullable.GetUnderlyingType(parameterInfo.ParameterType) == typeof(CancellationToken))
@@ -556,15 +562,17 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                         return false;
                 }
 
-                var target = ScenarioMethod.Method.IsStatic
-                    ? null
-                    : ScenarioMethod.ServiceProvider.GetService(ScenarioMethod.Method.DeclaringType!) ??
-                      throw new InvalidOperationException(
-                          $"未注册插件情景方法类型 {ScenarioMethod.Method.DeclaringType!.FullName}");
-                var invoke = ScenarioMethod.Method.Invoke(target, list.ToArray());
+                object? target = null;
+                if (!method.IsStatic)
+                {
+                    if (method.DeclaringType is not { } owner) throw new InvalidOperationException(nameof(method.DeclaringType));
+                    target = ScenarioMethod.ServiceProvider?.GetService(owner) ??
+                        throw new InvalidOperationException($"未注册插件情景方法类型 {owner.FullName}");
+                }
+                var invoke = method.Invoke(target, list.ToArray());
 
                 var hasReturnValue = ScenarioMethod.TryGetReturnValueType(
-                    ScenarioMethod.Method.ReturnParameter.ParameterType, out var returnValueType);
+                    method.ReturnParameter.ParameterType, out var returnValueType);
                 var result = invoke is null && !hasReturnValue
                     ? null
                     : await AwaitInvocationResultAsync(invoke).ConfigureAwait(false);
@@ -596,7 +604,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 CustomScenario.PublishTriggerContext(this, inputValues);
                 break;
             case ScenarioMethodType.Throw:
-                throw new InvalidOperationException(Input[1].RuntimeValue is string { Length: > 0 } message ? message : Lang.Get(Title));
+                throw new InvalidOperationException(Input[1].RuntimeValue is string { Length: > 0 } message ? message : Lang.Get(Title ?? ScenarioMethod.MethodTitle));
             case ScenarioMethodType.Return:
                 (inputValues as ScenarioRunInputs)?.ReturnResult?.Invoke(Input[1].RuntimeValue as string ?? "");
                 break;
@@ -726,7 +734,7 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             case ScenarioMethodType.ReadValue:
             case ScenarioMethodType.StoreValue:
             case ScenarioMethodType.DeleteValue:
-                await AccessStoredValueAsync((ScenarioRunInputs)inputValues, cancellationToken).ConfigureAwait(false);
+                await AccessStoredValueAsync(ScenarioMethod.Type, (ScenarioRunInputs)inputValues, cancellationToken).ConfigureAwait(false);
                 break;
             case ScenarioMethodType.Function:
             case ScenarioMethodType.FunctionReturn:
@@ -764,7 +772,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.VariableSet:
             {
-                if (values.TryGetValue(ScenarioMethod.ValueName, out var variable))
+                if (ScenarioMethod.ValueName is not { } name) return false;
+                if (values.TryGetValue(name, out var variable))
                 {
                     var value = Input[1].RuntimeValue;
                     // A dynamic function or collection output must not corrupt a persisted variable.
@@ -776,28 +785,31 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.VariableGet:
             {
-                if (values.ContainsKey(ScenarioMethod.ValueName))
-                    Output[1].InputObject.Value = values[ScenarioMethod.ValueName].Value;
+                if (ScenarioMethod.ValueName is not { } name) return false;
+                if (values.TryGetValue(name, out var variable))
+                    Output[1].InputObject.Value = variable.Value;
 
                 break;
             }
             case ScenarioMethodType.TempVariableSet:
             {
-                if (tempValues.ContainsKey(ScenarioMethod.ValueName))
-                    tempValues[ScenarioMethod.ValueName].Value = Input[1].RuntimeValue!;
+                if (ScenarioMethod.ValueName is not { } name) return false;
+                if (tempValues.TryGetValue(name, out var variable))
+                    variable.Value = Input[1].RuntimeValue;
 
                 break;
             }
             case ScenarioMethodType.TempVariableGet:
             {
-                if (tempValues.ContainsKey(ScenarioMethod.ValueName))
-                    Output[1].InputObject.Value = tempValues[ScenarioMethod.ValueName].Value;
+                if (ScenarioMethod.ValueName is not { } name) return false;
+                if (tempValues.TryGetValue(name, out var variable))
+                    Output[1].InputObject.Value = variable.Value;
 
                 break;
             }
             case ScenarioMethodType.InputVariableGet:
             {
-                if (!inputValues.TryGetValue(ScenarioMethod.ValueName, out var input)) return false;
+                if (ScenarioMethod.ValueName is not { } name || !inputValues.TryGetValue(name, out var input)) return false;
                 Output[1].InputObject.Value = input.Value;
 
                 break;
@@ -814,20 +826,19 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             }
             case ScenarioMethodType.OpenRunLocalProject:
             {
-                if (Input.Count<ConnectorItem>() >= 3)
+                if (Input[1].RuntimeValue is not string itemKey) return false;
+                var search = ServiceManager.RequiredServices.GetRequiredService<ISearchItemTool>();
+                if (Input.Count >= 3)
                 {
                     List<object> parameterList = new();
                     for (var index = 2; index < Input.Count; index++)
                         parameterList.Add(Input[index].RuntimeValue!);
 
-                    ServiceManager.Services.GetService<ISearchItemTool>()
-                        .OpenSearchItemByOnlyKey((string)Input[1].RuntimeValue!,
-                            parameterList.ToArray());
+                    search.OpenSearchItemByOnlyKey(itemKey, parameterList.ToArray());
                 }
                 else
                 {
-                    ServiceManager.Services.GetService<ISearchItemTool>()
-                        .OpenSearchItemByOnlyKey((string)Input[1].RuntimeValue!);
+                    search.OpenSearchItemByOnlyKey(itemKey);
                 }
 
                 break;
@@ -1151,7 +1162,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         if (connectorItem.InputObject is null || connectorItem.InputObject.ShowType == typeof(NodeConnectorClass)) return;
         if (connectorItem.IsPluginInputConnector)
         {
-            var connector = (INodeInputConnector)ScenarioMethod.ServiceProvider.GetRequiredService(
+            var services = ScenarioMethod?.ServiceProvider ?? throw new InvalidOperationException(nameof(ScenarioMethod.ServiceProvider));
+            var connector = (INodeInputConnector)services.GetRequiredService(
                 connectorItem.InputObject.ShowType);
             connector.Value = new ObservableValue
             {
@@ -1168,9 +1180,10 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
 
     public override bool IsUseThePlugin(string plugStr)
     {
-        var pluginManger = ServiceManager.Services.GetService<IPluginManger>()!;
-        return ScenarioMethod.PluginInfo?.ToPlgString() == plugStr ||
-               Input.Any<ConnectorItem>(e =>
+        if (ScenarioMethod?.PluginInfo?.ToPlgString() == plugStr) return true;
+        if (Input.Count == 0 && Output.Count == 0) return false;
+        var pluginManger = ServiceManager.RequiredServices.GetRequiredService<IPluginManger>();
+        return Input.Any<ConnectorItem>(e =>
                    pluginManger.IsTypeFromThePlugin(e.InputObject.ShowType, plugStr) ||
                    pluginManger.IsTypeFromThePlugin(e.InputObject.SerializeType, plugStr)) ||
                Output.Any<ConnectorItem>(e =>

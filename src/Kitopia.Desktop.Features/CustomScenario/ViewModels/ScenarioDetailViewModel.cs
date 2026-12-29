@@ -203,7 +203,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
         {
             var imported = CustomScenarioManger.ImportOfflineDraft(_verifiedDraft!, Compatibility!);
             ClearCompatibility();
-            ServiceManager.Services.GetRequiredService<ITaskEditorOpenService>().Open(imported);
+            ServiceManager.RequiredServices.GetRequiredService<ITaskEditorOpenService>().Open(imported);
         }
         catch (Exception exception) { Error = exception.Message; }
     }
@@ -219,16 +219,18 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
             return;
         }
 
-        await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowAsync(
-            local, ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+        var services = ServiceManager.RequiredServices;
+        await services.GetRequiredService<IScenarioUploadService>().ShowAsync(
+            local, services.GetService<IWindowTool>()?.GetForegroundWindow());
         await LoadAsync();
     }
 
     [RelayCommand]
     private async Task EditInformation()
     {
-        await ServiceManager.Services.GetRequiredService<IScenarioUploadService>().ShowInformationAsync(
-            Scenario, ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow());
+        var services = ServiceManager.RequiredServices;
+        await services.GetRequiredService<IScenarioUploadService>().ShowInformationAsync(
+            Scenario, services.GetService<IWindowTool>()?.GetForegroundWindow());
         await LoadAsync();
     }
 
@@ -311,15 +313,16 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
     private void WithdrawRelease(ScenarioRelease? release)
     {
         if (release is not { CanWithdraw: true }) return;
-        var foreground = ServiceManager.Services.GetService<IWindowTool>()?.GetForegroundWindow();
+        var services = ServiceManager.RequiredServices;
+        var foreground = services.GetService<IWindowTool>()?.GetForegroundWindow();
         var title = Lang.Get("lang.kitopia.withdraw_scenario_version");
         var body = Lang.Format("lang.kitopia.withdraw_value_this_version_will_no_longer_be_downloadable", release.DisplayVersion);
-        if (foreground is not null && ServiceManager.Services.GetService<IPromptService>() is { } prompt)
+        if (foreground is not null && services.GetService<IPromptService>() is { } prompt)
         {
             _ = ConfirmWithdrawAsync(prompt, foreground, title, body, release);
             return;
         }
-        _ = ServiceManager.Services.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
+        _ = services.GetRequiredService<INotificationService>().NotifyAsync(new NotificationMessage
         {
             Title = title,
             Body = body,

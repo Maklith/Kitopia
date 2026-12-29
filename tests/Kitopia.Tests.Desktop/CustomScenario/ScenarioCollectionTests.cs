@@ -42,7 +42,8 @@ public sealed class ScenarioCollectionTests
             var json = JsonSerializer.Serialize(graph, ConfigManger.DefaultOptions);
             Assert.DoesNotContain("transient", json);
             using var loaded = JsonSerializer.Deserialize<Scenario>(json, ConfigManger.DefaultOptions)!;
-            var restored = loaded.Nodes.OfType<ScenarioMethodNode>().Single(node => node.ScenarioMethod.Type == ScenarioMethodType.ForEach);
+            var restored = loaded.Nodes.OfType<ScenarioMethodNode>().Single(node =>
+                node.ScenarioMethod is { Type: ScenarioMethodType.ForEach });
             Assert.IsTrue(loaded.VerifyGraph());
             await loaded.ExecutePhaseAsync(loaded.Nodes[0], new(), CancellationToken.None);
             CollectionAssert.AreEqual(new[] { "a.txt", "a.txt" }, ((IReadOnlyList<string>)restored.Output[4].RuntimeValue!).ToArray());
@@ -53,7 +54,7 @@ public sealed class ScenarioCollectionTests
         }
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(0)]
     [DataRow(257)]
     public async Task ForEach_AsyncMap_AwaitsEachItemThenContinuesOnce(int count)
@@ -79,7 +80,7 @@ public sealed class ScenarioCollectionTests
         CollectionAssert.AreEqual(items.Select((item, index) => $"{index}/{item}").ToArray(), probe.Results);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task ForEach_Interrupted_DoesNotPublishPartialResultsOrContinue(bool cancel)
@@ -600,7 +601,7 @@ public sealed class ScenarioCollectionTests
             Assert.AreEqual(BigInteger.Zero, loaded.Values["a"].Value);
             Assert.AreEqual(initial + 3, loaded.Values["b"].Value);
             Assert.AreEqual(4, loaded.Nodes.OfType<ScenarioMethodNode>()
-                .Single(n => n.ScenarioMethod.Type == ScenarioMethodType.While).Output[3].RuntimeValue);
+                .Single(n => n.ScenarioMethod is { Type: ScenarioMethodType.While }).Output[3].RuntimeValue);
         }
         finally { ServiceManager.Services = previous; }
     }
@@ -703,7 +704,7 @@ public sealed class ScenarioCollectionTests
     private static ScenarioMethodNode Add(Scenario graph, ScenarioMethodType type)
     {
         var template = ScenarioMethodCategoryGroup.ForEditor(null, graph).Childrens.Values
-            .SelectMany(group => group.Methods.Values).Single(node => node.ScenarioMethod.Type == type);
+            .SelectMany(group => group.Methods.Values).Single(node => node.ScenarioMethod is { } method && method.Type == type);
         var node = (ScenarioMethodNode)template.Copy();
         graph.Nodes.Add(node);
         return node;

@@ -3,13 +3,19 @@ using PluginCore.Notifications;
 
 namespace KitopiaTest.PluginSdk;
 
-public sealed class BaselinePlugin : IPlugin, IServiceProvider
+public sealed class BaselinePlugin : IPlugin
 {
     private NotificationMessage? _message;
 
-    public static IServiceProvider GetServiceProvider() => new BaselinePlugin();
+    public static IServiceProvider GetServiceProvider() => new Services();
 
-    public object? GetService(Type serviceType) => serviceType == typeof(NotificationMessage) ? _message : null;
+    private sealed class Services : IServiceProvider
+    {
+        private readonly BaselinePlugin _plugin = new();
+
+        public object? GetService(Type serviceType) => serviceType == typeof(BaselinePlugin) ? _plugin :
+            serviceType == typeof(NotificationMessage) ? _plugin._message : null;
+    }
 
     public void OnEnabled(IServiceProvider serviceProvider, Dictionary<string, IServiceProvider> dependencyServiceProviders)
     {

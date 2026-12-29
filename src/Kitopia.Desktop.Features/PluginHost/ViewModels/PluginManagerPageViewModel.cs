@@ -10,8 +10,6 @@ using Kitopia.Desktop.Features.Services;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.UI.UiControls.Plugin;
-using Microsoft.Extensions.DependencyInjection;
-using PluginCore;
 using Serilog;
 using Ursa.Controls;
 using PluginInfoUiHelper = Kitopia.Desktop.Features.Services.Plugin.PluginInfoUiHelper;
@@ -25,8 +23,13 @@ public partial class PluginManagerPageViewModel : ObservableRecipient
     private static ILogger Logger = LogManager.Logger.ForContext<PluginManagerPageViewModel>();
     public ObservableCollection<PluginInfoUiHelper> Items { get; } = new();
 
-    public PluginManagerPageViewModel()
+    private readonly IDesktopLifetime? _lifetime;
+    private readonly INavigationService? _navigation;
+
+    public PluginManagerPageViewModel(IDesktopLifetime? lifetime = null, INavigationService? navigation = null)
     {
+        _lifetime = lifetime;
+        _navigation = navigation;
         RefreshItems();
         WeakReferenceMessenger.Default.Register<PluginsReloaded>(this, static (recipient, _) =>
         {
@@ -76,19 +79,19 @@ public partial class PluginManagerPageViewModel : ObservableRecipient
     [RelayCommand]
     private async Task RestartApp()
     {
-        await ServiceManager.Services.GetService<IApplicationService>()!.RestartAsync();
+        if (_lifetime is not null) await _lifetime.RestartAsync();
     }
 
     [RelayCommand]
     private void Delete(PluginInfoUiHelper pluginInfoEx)
     {
-        PluginManager.DeletePlugin(pluginInfoEx.PluginLocalInfo);
+        if (pluginInfoEx.PluginLocalInfo is { } local) PluginManager.DeletePlugin(local);
     }
 
     [RelayCommand]
     public async Task Switch(PluginInfoUiHelper pluginInfoUi)
     {
-        var pluginInfoEx = pluginInfoUi.PluginLocalInfo;
+        if (pluginInfoUi.PluginLocalInfo is not { } pluginInfoEx) return;
         Logger.Debug(pluginInfoEx.IsEnabled.ToString());
         if (pluginInfoEx.IsEnabled)
             //卸载插件
@@ -113,7 +116,7 @@ public partial class PluginManagerPageViewModel : ObservableRecipient
     {
         if (pluginInfoEx.PluginLocalInfo?.IsEnabled != true) return;
 
-        ServiceManager.Services?.GetService<INavigationService>()?.Navigate(
+        _navigation?.Navigate(
             "plugin/settings/select",
             new Dictionary<string, object?>
             {
@@ -135,7 +138,7 @@ public partial class PluginManagerPageViewModel : ObservableRecipient
             CanDragMove = false,
             IsCloseButtonVisible = false,
         };
-        await OverlayDialog.ShowCustomModal<PluginDetail, PluginDetailViewModel, object>(
+        await OverlayDialog.ShowCustomAsync<PluginDetail, PluginDetailViewModel, object>(
             new PluginDetailViewModel(pluginInfoUiHelper), "LocalHost", overlayDialogOptions);
     }
 }

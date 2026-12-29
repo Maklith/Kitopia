@@ -43,7 +43,7 @@ public sealed class MobileDeviceCommunicationHost
                     try { await _bluetooth.StartAsync(cancellationToken); }
                     catch (Exception error) when (error is not OperationCanceledException)
                     {
-                        DeviceCommunicationDiagnostics.Warning("Bluetooth", $"Bluetooth unavailable; WLAN remains active: {error.Message}");
+                        DeviceCommunicationDiagnostics.Warning("Bluetooth", $"Bluetooth unavailable: {error.Message}");
                     }
                 }
                 _started = true;
@@ -106,12 +106,11 @@ public sealed class MobileDeviceCommunicationHost
                     : new AggregateException(stopError, exception);
             }
 
+            _started = false;
             if (stopError is not null)
             {
                 throw stopError;
             }
-
-            _started = false;
         }
         finally
         {

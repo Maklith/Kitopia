@@ -15,7 +15,8 @@ internal static class ControlHelper
             if (visual is not Control control || control.GetPresentationSource()?.RootVisual is not { } rootVisual)
                 continue;
 
-            var controlBounds = control.Bounds.TransformToAABB(control.TransformToVisual(rootVisual).Value);
+            if (control.TransformToVisual(rootVisual) is not { } transform) continue;
+            var controlBounds = new Rect(control.Bounds.Size).TransformToAABB(transform);
             if (bounds.Intersects(controlBounds))
                 controls.Add(control);
         }

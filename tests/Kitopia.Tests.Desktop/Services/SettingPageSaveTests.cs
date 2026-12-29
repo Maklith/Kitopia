@@ -102,6 +102,39 @@ public sealed class SettingPageSaveTests
         });
     }
 
+    [TestMethod]
+    public async Task Settings_ConfigReplacedBeforeFlush_DoesNotSaveReplacement()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var originalConfigs = ConfigManger.Configs;
+            var key = "test-settings-replace-" + Guid.NewGuid().ToString("N");
+            var path = KitopiaPaths.GetConfigFilePath(key);
+            var original = new SavingConfig { Name = key };
+            var replacement = new SavingConfig { Name = key };
+            try
+            {
+                ConfigManger.Configs = new() { [key] = original };
+                var page = new SettingPage();
+                page.ChangeConfig(original);
+                var row = page.GetLogicalDescendants().OfType<SettingsExpander>().Single(row => Equals(row.Header, "Title"));
+                ((TextBox)row.Footer!).Text = "pending";
+                Assert.AreEqual("pending", original.Title);
+                ConfigManger.Configs[key] = replacement;
+                page.ChangeConfig(replacement);
+                Assert.AreEqual(0, original.SaveCount);
+                Assert.AreEqual(0, replacement.SaveCount);
+                Assert.IsFalse(File.Exists(path));
+            }
+            finally
+            {
+                ConfigManger.RemoveConfig(key);
+                ConfigManger.Configs = originalConfigs;
+                File.Delete(path);
+            }
+        });
+    }
+
     private sealed class SettingsServer : IMcpServer
     {
         public int Restarts { get; private set; }

@@ -159,7 +159,8 @@ public sealed class LocalizationTests
             var page = new SettingPage();
             var window = new Window { Content = page, Width = 1100, Height = 760 };
             var path = KitopiaPaths.GetConfigFilePath(key);
-            var application = Application.Current!;
+            var application = Application.Current;
+            Assert.IsNotNull(application);
             var resourceChangeCount = 0;
             EventHandler<ResourcesChangedEventArgs> onResourcesChanged = (_, _) => resourceChangeCount++;
             application.ResourcesChanged += onResourcesChanged;
@@ -199,7 +200,7 @@ public sealed class LocalizationTests
                 Assert.AreEqual("Theme", themeRow.Header);
                 Assert.AreEqual("3 plugins", liveLabel.Text);
                 Assert.AreEqual("No release notes", fallbackLabel.Text);
-                Assert.AreEqual("Cancel", Application.Current!.FindResource("lang.kitopia.cancel"));
+                Assert.AreEqual("Cancel", application.FindResource("lang.kitopia.cancel"));
                 page.ChangeConfig(config);
                 var restored = JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(path), ConfigManger.DefaultOptions)!;
                 Assert.AreEqual("en-US", restored.language);
@@ -225,7 +226,7 @@ public sealed class LocalizationTests
                 Assert.AreEqual(1, resourceChangeCount);
                 Assert.AreEqual("共 3 个插件", liveLabel.Text);
                 Assert.AreEqual("未填写说明", fallbackLabel.Text);
-                Assert.AreEqual("取消", Application.Current.FindResource("lang.kitopia.cancel"));
+                Assert.AreEqual("取消", application.FindResource("lang.kitopia.cancel"));
                 foreach (var resourceKey in Lang.Current.Keys)
                     Assert.AreEqual(Lang.Get(resourceKey), application.FindResource("" + resourceKey), resourceKey);
 
@@ -347,7 +348,7 @@ public sealed class LocalizationTests
                     Assert.IsTrue(hotkeys.Register(model, _ => { }, false));
                     model.IsEnabled = true;
                 }
-                viewModel = new HotKeyManagerPageViewModel();
+                viewModel = new HotKeyManagerPageViewModel(hotkeys);
                 window.Content = new HotKeyManagerPage { DataContext = viewModel };
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
@@ -400,6 +401,8 @@ public sealed class LocalizationTests
     {
         await HeadlessTest.RunAsync(() =>
         {
+            var application = Application.Current;
+            Assert.IsNotNull(application);
             var previousLanguage = Lang.Current.Language;
             var context = new AssemblyLoadContext("localization-fixture", isCollectible: true);
             var assembly = context.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "PluginFixture", "PluginLifecycle.dll"));
@@ -414,7 +417,7 @@ public sealed class LocalizationTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual("Lifecycle plugin", label.Text);
                 Assert.AreEqual("仅默认语言", PluginCore.Localization.Lang.Get("lang.pluginlifecycle.only_default"));
-                Assert.AreEqual("Lifecycle plugin", Application.Current!.FindResource("lang.pluginlifecycle.title"));
+                Assert.AreEqual("Lifecycle plugin", application.FindResource("lang.pluginlifecycle.title"));
                 Lang.Current.UseLanguage("zh-CN");
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual("生命周期插件", label.Text);
@@ -422,7 +425,7 @@ public sealed class LocalizationTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(Lang.Current.Keys.Contains("lang.pluginlifecycle.title"));
                 Assert.AreEqual("lang.pluginlifecycle.title", label.Text);
-                Assert.IsNull(Application.Current.FindResource("lang.pluginlifecycle.title"));
+                Assert.IsNull(application.FindResource("lang.pluginlifecycle.title"));
             }
             finally
             {

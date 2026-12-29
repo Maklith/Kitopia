@@ -3,8 +3,8 @@ using System.Threading.Tasks;
 using System.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using PluginCore;
 using PluginCore.Localization;
+using PluginCore.Notifications;
 
 namespace KitopiaEx.Translate;
 
@@ -37,7 +37,7 @@ public partial class TranslateWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             TargetText = string.Empty;
-            await Kitopia.Notifications.NotifyAsync(Lang.Get("lang.kitopiaex.translate"), exception.Message, PluginCore.Notifications.NotificationSeverity.Error);
+            await Host.NotifyAsync(Lang.Get("lang.kitopiaex.translate"), exception.Message, NotificationSeverity.Error);
         }
     }
     [RelayCommand]

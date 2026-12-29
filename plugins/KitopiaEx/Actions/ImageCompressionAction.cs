@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using KitopiaEx.ImageCompression;
@@ -46,10 +45,7 @@ public sealed class ImageCompressionAction : IAction
         {
             var paths = ActionInputs.Files(context);
             byte[]? bytes = null;
-            if (paths.Count == 0 && (context.GetValue<Mat>("image") != null ||
-                context.GetValue("capture") is ScreenCaptureResult { Source: not null } ||
-                context.GetValue<IReadOnlyList<PluginCore.SearchWindow.InputData.InputData>>("inputs")?.Any(
-                    input => input.InputType == PluginCore.SearchWindow.InputData.InputType.图像) == true))
+            if (paths.Count == 0 && ActionInputs.HasImage(context))
                 Cv2.ImEncode(".png", ActionInputs.Image(context), out bytes);
             await ImageCompressionWindow.OpenFilesAsync(paths, bytes);
             cancellationToken.ThrowIfCancellationRequested();

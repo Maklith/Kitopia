@@ -40,7 +40,7 @@ public sealed class DesktopInteractionNodes
     public ScreenCaptureResult ClipboardImage(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        var clipboard = Kitopia.ServiceProvider.GetService<IClipboardService>() ??
+        var clipboard = Kitopia.ServiceProvider?.GetService<IClipboardService>() ??
             throw new NotSupportedException(Lang.Get("lang.kitopiaex.utility.clipboard_unavailable"));
         var image = clipboard.GetImage() ?? throw new InvalidOperationException(Lang.Get("lang.kitopiaex.utility.no_clipboard_image"));
         if (image.Empty())
@@ -508,7 +508,7 @@ public sealed class WaitDebugNodes
     public string LogText([SelfInput] string text = "", CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        Kitopia.Logger.Information("[Scenario] {Text}", text);
+        Host.Require(Kitopia.Logger).Information("[Scenario] {Text}", text);
         return text;
     }
 }

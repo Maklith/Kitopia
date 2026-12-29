@@ -14,7 +14,7 @@ using PluginCore;
 
 namespace Kitopia.Desktop.Windows;
 
-public partial class SelectionTranslationWindow : Window
+internal partial class SelectionTranslationWindow : Window
 {
     private const double DefaultWidth = 440;
     private const double DefaultMinWidth = 360;
