@@ -8,7 +8,7 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
 {
     private const int MaximumPendingIncomingOffers = 128;
     private const int MaximumResumableSessions = 128;
-    private static readonly TimeSpan IncomingOfferLifetime = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(10);
     private readonly object _sync = new();
     private readonly Dictionary<Guid, FileTransferSession> _sessions = new();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
@@ -26,38 +26,14 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
 
             if (session.IsIncoming && session.State == FileTransferState.Offered)
             {
-                var now = DateTimeOffset.UtcNow;
-                List<Guid>? expired = null;
-                var pendingCount = 0;
-                foreach (var pair in _sessions)
-                {
-                    var existing = pair.Value;
-                    if (!existing.IsIncoming || existing.State != FileTransferState.Offered)
-                    {
-                        continue;
-                    }
-
-                    if (now - existing.CreatedAt >= IncomingOfferLifetime)
-                    {
-                        (expired ??= []).Add(pair.Key);
-                        continue;
-                    }
-
-                    pendingCount++;
-                }
-
-                if (expired is not null)
-                {
-                    foreach (var id in expired)
-                    {
-                        _sessions.Remove(id);
-                    }
-                }
-
-                if (pendingCount >= MaximumPendingIncomingOffers)
-                {
+                var remaining = OfferLifetime - (_timeProvider.GetUtcNow() - session.CreatedAt);
+                if (remaining <= TimeSpan.Zero || _sessions.Values.Count(existing =>
+                        existing.IsIncoming && existing.State == FileTransferState.Offered) >= MaximumPendingIncomingOffers)
                     return false;
-                }
+
+                _sessions.Add(session.TransferId, session);
+                ArmExpiry(session, remaining);
+                return true;
             }
 
             return _sessions.TryAdd(session.TransferId, session);
@@ -86,15 +62,17 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
                 return false;
             }
 
-            if (DateTimeOffset.UtcNow - session.CreatedAt >= IncomingOfferLifetime)
+            if (_timeProvider.GetUtcNow() - session.CreatedAt >= OfferLifetime)
             {
-                _sessions.Remove(transferId);
+                TryRemove(transferId, out _);
                 return false;
             }
 
             session.SavePath = savePath;
             session.OpenWriteStreamAsync = openWriteStreamAsync;
             session.State = FileTransferState.Accepted;
+            // The save target belongs to this reservation until a receiver takes it over.
+            ArmExpiry(session, AttachmentTransfer.IdleLifetime);
             return true;
         }
     }
@@ -116,6 +94,8 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
                 return false;
             }
 
+            session.AttachmentExpiry?.Dispose();
+            session.AttachmentExpiry = null;
             session.ReceiveCancellation = new CancellationTokenSource();
             session.State = FileTransferState.Receiving;
             cancellationToken = session.ReceiveCancellation.Token;
@@ -132,7 +112,6 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
             {
                 if (_resumableSessions >= MaximumResumableSessions) return AttachmentTransfer.Busy;
                 RegisterAttachment(session);
-                ArmAttachmentExpiry(session);
             }
             return status;
         }
@@ -177,7 +156,6 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
             if (_resumableSessions >= MaximumResumableSessions) return AttachmentTransfer.Busy;
             _sessions.Add(session.TransferId, session);
             RegisterAttachment(session);
-            ArmAttachmentExpiry(session);
             return 0;
         }
     }
@@ -220,7 +198,7 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
                 return completed;
             }
             if (completed) DeleteStagingFile(session);
-            ArmAttachmentExpiry(session);
+            ArmExpiry(session, AttachmentTransfer.IdleLifetime - _timeProvider.GetElapsedTime(session.LastAttachmentProgress));
             return true;
         }
     }
@@ -242,16 +220,17 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
         session.IsResumable = true;
         session.LastAttachmentProgress = _timeProvider.GetTimestamp();
         _resumableSessions++;
+        ArmExpiry(session, AttachmentTransfer.IdleLifetime);
     }
 
-    private void ArmAttachmentExpiry(FileTransferSession session)
+    private void ArmExpiry(FileTransferSession session, TimeSpan remaining)
     {
+        session.AttachmentExpiry?.Dispose();
         // Identify each lease so a callback already queued when receive started cannot expire a newer lease.
         ITimer? lease = null;
         lease = _timeProvider.CreateTimer(_ => ExpireAttachment(session, lease!), null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         session.AttachmentExpiry = lease;
-        var remaining = AttachmentTransfer.IdleLifetime - _timeProvider.GetElapsedTime(session.LastAttachmentProgress);
         lease.Change(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
 
@@ -268,7 +247,8 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
         {
             _ = incomingMessageSink.PublishEventAsync(new FileTransferUpdatedEvent(session.ConversationId,
                 session.TransferId, FileTransferDirection.Download, FileTransferStatus.Timeout, session.FileName,
-                session.ReceivedBytes, session.SizeBytes, "resume_expired", _timeProvider.GetUtcNow())).AsTask();
+                session.ReceivedBytes, session.SizeBytes, session.State == FileTransferState.Offered ? "offer_expired" : "resume_expired",
+                _timeProvider.GetUtcNow())).AsTask();
         }
     }
 
@@ -289,7 +269,7 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
                    session.IsIncoming &&
                    session.State == FileTransferState.Offered &&
                    string.Equals(session.ConversationId, conversationId, StringComparison.Ordinal) &&
-                   _sessions.Remove(transferId);
+                   TryRemove(transferId, out _);
         }
     }
 
@@ -331,16 +311,21 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
 
     public void Dispose()
     {
+        FileTransferSession[] sessions;
         lock (_sync)
         {
             if (_disposed) return;
             _disposed = true;
-            foreach (var session in _sessions.Values.ToArray())
+            sessions = _sessions.Values.ToArray();
+            foreach (var session in sessions)
             {
                 if (session.State == FileTransferState.Receiving) session.ReceiveCancellation?.Cancel();
                 else TryRemove(session.TransferId, out _);
             }
         }
+
+        // Send cancellation can run caller-owned stream callbacks synchronously.
+        foreach (var session in sessions) session.CancelSend?.Invoke();
     }
 
     public bool TryRemove(Guid transferId, out FileTransferSession session)
@@ -348,11 +333,11 @@ public sealed class FileTransferSessionStore(IIncomingMessageSink? incomingMessa
         lock (_sync)
         {
             if (!_sessions.Remove(transferId, out session!)) return false;
+            session.AttachmentExpiry?.Dispose();
+            session.AttachmentExpiry = null;
             if (session.IsResumable)
             {
                 _resumableSessions--;
-                session.AttachmentExpiry?.Dispose();
-                session.AttachmentExpiry = null;
                 if (session.State == FileTransferState.Receiving) session.ReceiveCancellation?.Cancel();
                 else DeleteStagingFile(session);
             }

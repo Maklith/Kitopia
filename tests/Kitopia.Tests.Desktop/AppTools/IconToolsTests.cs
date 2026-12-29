@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Desktop.Platform.Windows.AppTools;
 using PluginCore;
+using Vanara.PInvoke;
 
 namespace KitopiaTest.AppTools;
 
@@ -24,6 +26,76 @@ public sealed class IconToolsTests
         Assert.IsNotNull(icon);
         using var bitmap = icon.ToBitmap();
         Assert.IsTrue(bitmap.Width > 0 && bitmap.Height > 0);
+    }
+
+    [TestMethod]
+    public async Task LoadIconBitmap_UncachedWindowsSources_ReleaseUserAndGdiObjects()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Icon handle accounting requires Windows.");
+            return;
+        }
+
+        await HeadlessTest.RunAsync(() =>
+        {
+            var root = Directory.CreateTempSubdirectory("Kitopia-IconTools-");
+            try
+            {
+                var image = Path.Combine(root.FullName, "image.png");
+                var console = Path.Combine(root.FullName, "console.msc");
+                var shell = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+                var pe = typeof(Kitopia.Desktop.App).Assembly.Location;
+                using var process = Process.GetCurrentProcess();
+                using var probe = System.Drawing.Icon.ExtractIcon(shell, 0, 48);
+                Assert.IsNotNull(probe);
+                Assert.IsTrue(User32.GetGuiResources(process.Handle, User32.GR.GR_USEROBJECTS) > 0,
+                    "The USER counter must see a live HICON.");
+
+                // Failed decodes must not keep the files open or prevent a later successful load.
+                File.WriteAllText(image, "invalid image");
+                File.WriteAllText(console, "<MMC_ConsoleFile>");
+                Assert.IsNull(IconTools.LoadIconBitmap(image, image));
+                Assert.IsNull(IconTools.LoadIconBitmap(console, console));
+                using (var source = new System.Drawing.Bitmap(96, 32))
+                    source.Save(image, System.Drawing.Imaging.ImageFormat.Png);
+                File.WriteAllText(console, """
+                    <MMC_ConsoleFile><VisualAttributes><Icon File="shell32.dll" Index="0" /></VisualAttributes></MMC_ConsoleFile>
+                    """);
+
+                CheckBalance("PNG", () => IconTools.LoadIconBitmap(image, image));
+                CheckBalance("MSC", () => IconTools.LoadIconBitmap(console, console));
+                CheckBalance("indexed DLL", () => IconTools.LoadIconBitmap(shell + ",0", shell));
+                CheckBalance("PE fallback", () => IconTools.GetIconByPe(pe));
+                CheckBalance("image list", () => IconTools.LoadIconBitmap(root.FullName, root.FullName));
+
+                void CheckBalance(string name, Func<Avalonia.Media.Imaging.Bitmap?> load)
+                {
+                    // Load below the shared cache so each iteration really acquires and releases its resources.
+                    void LoadOnce()
+                    {
+                        using var bitmap = load();
+                        Assert.IsNotNull(bitmap, name);
+                        Assert.AreEqual(new PixelSize(64, 64), bitmap.PixelSize, name);
+                    }
+
+                    LoadOnce();
+                    var user = User32.GetGuiResources(process.Handle, User32.GR.GR_USEROBJECTS);
+                    var gdi = User32.GetGuiResources(process.Handle, User32.GR.GR_GDIOBJECTS);
+                    for (var i = 0; i < 16; i++) LoadOnce();
+                    Assert.IsTrue(User32.GetGuiResources(process.Handle, User32.GR.GR_USEROBJECTS) <= user + 2,
+                        $"{name} retained USER objects after repeated extraction.");
+                    Assert.IsTrue(User32.GetGuiResources(process.Handle, User32.GR.GR_GDIOBJECTS) <= gdi + 2,
+                        $"{name} retained GDI objects after repeated extraction.");
+                }
+            }
+            finally
+            {
+                root.Delete(true);
+            }
+
+            return Task.CompletedTask;
+        }, HeadlessTest.Profile.Icons);
     }
 
     [TestMethod]

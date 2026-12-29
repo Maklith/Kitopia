@@ -197,7 +197,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddTransient<TaskEditor>(provider => new TaskEditor { DataContext = provider.GetService<TaskEditorViewModel>() });
         services.AddSingleton<AppViewModel>();
         services.AddSingleton<MainWindowViewModel>();
-        services.AddSingleton<MainWindow>(provider => new MainWindow { DataContext = provider.GetService<MainWindowViewModel>() });
+        services.AddSingleton(provider => new MainWindow(provider.GetRequiredService<MainWindowViewModel>));
         services.AddSingleton(provider => new SearchWindowViewModel(
             provider.GetRequiredService<IIndexService>(), provider.GetRequiredService<IIndexMaintenanceService>(),
             provider.GetRequiredService<ISearchItemTool>(), provider.GetService<IEverythingService>(),
@@ -206,14 +206,15 @@ internal static class DesktopServiceCollectionExtensions
             { IsActive = true });
         services.AddSingleton<ISearchFeatureService>(provider => provider.GetRequiredService<SearchWindowViewModel>());
         services.AddSingleton<SearchWindow>(provider => new SearchWindow { DataContext = provider.GetService<SearchWindowViewModel>() });
-        services.AddTransient<MouseQuickWindowViewModel>();
-        services.AddTransient<MouseQuickWindow>(provider => new MouseQuickWindow { DataContext = provider.GetService<MouseQuickWindowViewModel>() });
+        // The preview window disposes its own model. A disposable transient resolved from the
+        // root container would also be retained by that container until application exit.
+        services.AddTransient(_ => new MouseQuickWindow { DataContext = new MouseQuickWindowViewModel() });
 
         services.AddSingleton<DesktopStartupRunner>(provider =>
             new DesktopStartupRunner(provider, LogManager.Logger.ForContext<DesktopStartupRunner>(),
                 provider.GetRequiredService<IDesktopLifetime>()));
-        services.AddKeyedTransient<UserControl, OnboardingPage>("OnboardingPage",
-            (provider, _) =>
+        services.AddKeyedSingleton<Func<UserControl>>("OnboardingPage",
+            (provider, _) => () =>
             {
                 var runner = provider.GetRequiredService<DesktopStartupRunner>();
                 var hotKeys = provider.GetService<IHotKetImpl>();
@@ -288,6 +289,7 @@ internal static class DesktopServiceCollectionExtensions
         services.AddSingleton<ITextSelectionService, WindowsTextSelectionService>();
         services.AddSingleton<SelectionTranslationWindowViewModel>();
         services.AddSingleton<SelectionTranslationWindow>();
+        services.AddSingleton<Func<SelectionTranslationWindow>>(provider => provider.GetRequiredService<SelectionTranslationWindow>);
         services.AddSingleton<ISelectionTranslationService, SelectionTranslationService>();
         services.AddSingleton<IApplicationService, ApplicationService>();
         services.AddTransient<IImageTool, ImageTool>();

@@ -1,5 +1,4 @@
 using Kitopia.Bluetooth;
-using Kitopia.Feature.DeviceCommunication.Transport;
 using Microsoft.Extensions.DependencyInjection;
 using Shiny;
 using Shiny.Infrastructure;
@@ -14,8 +13,7 @@ public static class LinuxBluetoothServices
         services.AddShinyCoreServices();
         services.AddLinuxBluetoothLE();
         services.AddBluetoothLeHosting();
-        services.AddSingleton<IBluetoothNearbyTransport, ShinyBluetoothNearbyTransport>();
-        services.AddSingleton<IBluetoothTextChatService, BluetoothTextChatService>();
+        services.AddNearbyBluetoothChat();
         var host = Shiny.HostBuilder.Create(services).Build();
         host.Run();
         return host.Services;

@@ -15,11 +15,15 @@ public partial class ImagePin : UrsaWindow
 
     protected override void OnClosed(EventArgs e)
     {
-        base.OnClosed(e);
-        if (Image.Source is Bitmap bitmap)
+        // Closed handlers may still hold this window and submit a scenario result.
+        if (Content is Avalonia.Controls.Image target)
         {
-            bitmap.Dispose();
+            Content = null;
+            var bitmap = target.Source as Bitmap;
+            target.Source = null;
+            bitmap?.Dispose();
         }
+        base.OnClosed(e);
     }
 
     protected override void OnOpened(EventArgs e)

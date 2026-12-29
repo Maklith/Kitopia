@@ -321,8 +321,15 @@ public static class FilePreviewLoader
     {
         var encoding = DetectTextEncoding(stream);
         using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
-        var buffer = new char[TextLimit + 1];
+        // Even a tiny preview used to allocate a 512 KiB array. Keep the extra character
+        // for truncation detection; the shared file can grow after sampling its length.
+        var buffer = new char[(int)Math.Min(stream.Length, TextLimit) + 1];
         var count = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken);
+        if (count == buffer.Length && count <= TextLimit)
+        {
+            Array.Resize(ref buffer, TextLimit + 1);
+            count += await reader.ReadBlockAsync(buffer.AsMemory(count), cancellationToken);
+        }
         if (buffer.AsSpan(0, count).Contains('\0')) return null;
         return new FilePreviewContent(
             name,

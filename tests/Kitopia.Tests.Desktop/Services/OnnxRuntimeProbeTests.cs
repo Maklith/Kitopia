@@ -180,6 +180,31 @@ public sealed class OnnxRuntimeProbeTests
     }
 
     [TestMethod]
+    public async Task Session_DisposeDetachesBackendAndUnloadReclaimsIdleSession()
+    {
+        await WithEnabledPluginAsync(async (probe, info) =>
+        {
+            using var disposed = OpenSession();
+            var backendInputs = CaptureInputs(disposed);
+            disposed.Dispose();
+            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = disposed.Device);
+            GC.Collect();
+            Assert.IsFalse(backendInputs.IsAlive, "A disposed session is still rooted by plugin DI.");
+
+            using var idle = OpenSession();
+            Assert.AreEqual("legacy", idle.Device);
+            Assert.IsTrue(await PluginManager.UnloadCoreAsync(info), "Idle handles must not pin the plugin assembly.");
+            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = idle.Device);
+        });
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CaptureInputs(PluginCore.Onnx.IInferenceSession session) => new(session.InputNames);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static PluginCore.Onnx.IInferenceSession OpenSession() => PluginOverall.GetOnnxRuntime("legacy")!();
+    }
+
+    [TestMethod]
     public async Task CheckAsync_PluginDisabledAndReloaded_DropsOldCachedResult()
     {
         await WithEnabledPluginAsync(async (probe, info) =>

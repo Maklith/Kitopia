@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -17,15 +16,8 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 public class PluginNetworkService
 {
     private const string PluginApiPath = "api/v1/plugin";
-    private static readonly TimeSpan PluginInfoCacheDuration = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AvatarCacheDuration = TimeSpan.FromDays(1);
     private static readonly ILogger Logger = LogManager.Logger.ForContext<PluginNetworkService>();
-    private static readonly ConcurrentDictionary<string, CacheEntry<OnlinePluginInfo>> OnlinePluginInfoCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, CacheEntry<byte[]>> PluginAvatarCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, CacheEntry<byte[]>> AuthorAvatarCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, Task<OnlinePluginInfo?>> PendingOnlinePluginInfo = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, Task<byte[]?>> PendingPluginAvatars = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, Task<byte[]?>> PendingAuthorAvatars = new(StringComparer.OrdinalIgnoreCase);
 
     internal static HttpRequestMessage CreateAuthorizedGetRequest(string path, IAccountService? account)
     {
@@ -58,35 +50,15 @@ public class PluginNetworkService
         }
     };
 
-    public static async Task<OnlinePluginInfo?> GetOnlinePluginInfo(
+    private static readonly RequestCache<OnlinePluginInfo> OnlinePluginInfoCache = new(256, TimeSpan.FromMinutes(5),
+        static sign => GetPluginDataAsync<OnlinePluginInfo>(Uri.EscapeDataString(sign), CancellationToken.None));
+    private static readonly RequestCache<byte[]> PluginAvatarCache = new(64, AvatarCacheDuration,
+        static sign => FetchPluginAvatarAsync(sign, HttpClient, DesktopDownloads.Account));
+    private static readonly RequestCache<byte[]> AuthorAvatarCache = new(64, AvatarCacheDuration, FetchAuthorAvatarAsync);
+
+    public static Task<OnlinePluginInfo?> GetOnlinePluginInfo(
         string pluginSignName,
-        CancellationToken cancellationToken = default)
-    {
-        var cacheKey = NormalizeCacheKey(pluginSignName);
-        if (OnlinePluginInfoCache.TryGetValue(cacheKey, out var cached))
-        {
-            if (cached.ExpiresAt > DateTimeOffset.UtcNow) return cached.Value;
-            OnlinePluginInfoCache.TryRemove(cacheKey, out _);
-        }
-
-        var pending = PendingOnlinePluginInfo.GetOrAdd(
-            cacheKey,
-            _ => GetPluginDataAsync<OnlinePluginInfo>(Uri.EscapeDataString(pluginSignName), CancellationToken.None));
-        var result = await pending.WaitAsync(cancellationToken);
-        if (result is not null)
-        {
-            OnlinePluginInfoCache[cacheKey] = new CacheEntry<OnlinePluginInfo>(
-                result,
-                DateTimeOffset.UtcNow.Add(PluginInfoCacheDuration));
-            PendingOnlinePluginInfo.TryRemove(new KeyValuePair<string, Task<OnlinePluginInfo?>>(cacheKey, pending));
-        }
-        else
-        {
-            PendingOnlinePluginInfo.TryRemove(new KeyValuePair<string, Task<OnlinePluginInfo?>>(cacheKey, pending));
-        }
-
-        return result;
-    }
+        CancellationToken cancellationToken = default) => OnlinePluginInfoCache.GetAsync(pluginSignName, cancellationToken);
 
     public static async Task<PluginPage?> GetPluginsAsync(
         int page = 1,
@@ -117,9 +89,7 @@ public class PluginNetworkService
         {
             foreach (var plugin in items)
             {
-                OnlinePluginInfoCache[NormalizeCacheKey(plugin.NameSign)] = new CacheEntry<OnlinePluginInfo>(
-                    plugin,
-                    DateTimeOffset.UtcNow.Add(PluginInfoCacheDuration));
+                OnlinePluginInfoCache.Publish(plugin.NameSign, plugin);
             }
         }
 
@@ -239,29 +209,9 @@ public class PluginNetworkService
         }
     }
 
-    public static async Task<byte[]?> GetAvatarBytesAsync(
+    public static Task<byte[]?> GetAvatarBytesAsync(
         string pluginSignName,
-        CancellationToken cancellationToken = default)
-    {
-        var cacheKey = NormalizeCacheKey(pluginSignName);
-        if (PluginAvatarCache.TryGetValue(cacheKey, out var cached))
-        {
-            if (cached.ExpiresAt > DateTimeOffset.UtcNow) return cached.Value;
-            PluginAvatarCache.TryRemove(cacheKey, out _);
-        }
-
-        var pending = PendingPluginAvatars.GetOrAdd(
-            cacheKey,
-            _ => FetchPluginAvatarAsync(pluginSignName, HttpClient, DesktopDownloads.Account));
-        var result = await pending.WaitAsync(cancellationToken);
-        if (result is { Length: > 0 })
-        {
-            PluginAvatarCache[cacheKey] = new CacheEntry<byte[]>(result, DateTimeOffset.UtcNow.Add(AvatarCacheDuration));
-        }
-        PendingPluginAvatars.TryRemove(new KeyValuePair<string, Task<byte[]?>>(cacheKey, pending));
-
-        return result;
-    }
+        CancellationToken cancellationToken = default) => PluginAvatarCache.GetAsync(pluginSignName, cancellationToken);
 
     public static async Task<string?> GetAuthorNameAsync(int authorId, CancellationToken cancellationToken = default)
     {
@@ -285,31 +235,11 @@ public class PluginNetworkService
         }
     }
 
-    public static async Task<byte[]?> GetAuthorAvatarBytesAsync(
+    public static Task<byte[]?> GetAuthorAvatarBytesAsync(
         string userName,
-        CancellationToken cancellationToken = default)
-    {
-        var normalizedUserName = userName.Trim();
-        var cacheKey = NormalizeCacheKey(normalizedUserName);
-        if (string.IsNullOrWhiteSpace(cacheKey)) return null;
-        if (AuthorAvatarCache.TryGetValue(cacheKey, out var cached))
-        {
-            if (cached.ExpiresAt > DateTimeOffset.UtcNow) return cached.Value;
-            AuthorAvatarCache.TryRemove(cacheKey, out _);
-        }
-
-        var pending = PendingAuthorAvatars.GetOrAdd(
-            cacheKey,
-            _ => FetchAuthorAvatarAsync(normalizedUserName));
-        var result = await pending.WaitAsync(cancellationToken);
-        if (result is { Length: > 0 })
-        {
-            AuthorAvatarCache[cacheKey] = new CacheEntry<byte[]>(result, DateTimeOffset.UtcNow.Add(AvatarCacheDuration));
-        }
-        PendingAuthorAvatars.TryRemove(new KeyValuePair<string, Task<byte[]?>>(cacheKey, pending));
-
-        return result;
-    }
+        CancellationToken cancellationToken = default) => string.IsNullOrWhiteSpace(userName)
+        ? Task.FromResult<byte[]?>(null)
+        : AuthorAvatarCache.GetAsync(userName.Trim(), cancellationToken);
 
     internal static async Task<byte[]?> FetchPluginAvatarAsync(string pluginSignName, HttpClient client,
         IAccountService? account = null)
@@ -502,9 +432,56 @@ public class PluginNetworkService
 
     private static string GetPluginApiUrl(string path) => $"{ConfigManger.ApiUrl}/{PluginApiPath}/{path}";
 
-    private static string NormalizeCacheKey(string value) => value.Trim();
+    internal sealed class RequestCache<T>(int capacity, TimeSpan lifetime, Func<string, Task<T?>> fetch) where T : class
+    {
+        private readonly OrderedDictionary<string, (T Value, DateTimeOffset ExpiresAt)> _entries = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Lazy<Task<T?>>> _pending = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly record struct CacheEntry<T>(T Value, DateTimeOffset ExpiresAt);
+        internal Task<T?> GetAsync(string name, CancellationToken cancellationToken = default)
+        {
+            var key = name.Trim();
+            Lazy<Task<T?>> request;
+            lock (_entries)
+            {
+                if (_entries.TryGetValue(key, out var cached))
+                {
+                    if (cached.ExpiresAt > DateTimeOffset.UtcNow) return Task.FromResult<T?>(cached.Value);
+                    _entries.Remove(key);
+                }
+                // Register before starting: even a synchronous response must remove its own pending entry.
+                if (!_pending.TryGetValue(key, out request!))
+                    _pending.Add(key, request = new(() => FetchAsync(name, key)));
+            }
+            return request.Value.WaitAsync(cancellationToken);
+        }
+
+        private async Task<T?> FetchAsync(string name, string key)
+        {
+            try
+            {
+                var value = await fetch(name).ConfigureAwait(false);
+                if (value is not null) Publish(key, value);
+                return value;
+            }
+            finally
+            {
+                lock (_entries) _pending.Remove(key);
+            }
+        }
+
+        internal void Publish(string name, T value)
+        {
+            // Each avatar cache owns at most 64 × 512 KiB. Larger responses still reach the caller.
+            if (value is byte[] { Length: 0 or > 512 * 1024 }) return;
+            var key = name.Trim();
+            lock (_entries)
+            {
+                _entries.Remove(key);
+                if (_entries.Count == capacity) _entries.RemoveAt(0);
+                _entries.Add(key, (value, DateTimeOffset.UtcNow.Add(lifetime)));
+            }
+        }
+    }
 
     public static bool SupportsCurrentPlatform(IReadOnlyCollection<string>? availablePlatforms, bool allowEmpty = false) =>
         SupportsRuntimeIdentifier(availablePlatforms, GetCurrentRuntimeIdentifier(), allowEmpty);

@@ -50,7 +50,7 @@ public class ViewLocator : IValueConverter
             case "home":
                 return services.GetKeyedService<UserControl>("HomePage");
             case "onboarding":
-                return services.GetKeyedService<UserControl>("OnboardingPage");
+                return services.GetRequiredKeyedService<Func<UserControl>>("OnboardingPage")();
             case "market":
                 return services.GetKeyedService<UserControl>("MarketPage");
             case "plugin":

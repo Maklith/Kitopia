@@ -1,5 +1,6 @@
 #region
 
+using System.Collections.Concurrent;
 using Kitopia.Feature.Localization;
 using System.Reflection;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -32,6 +33,7 @@ public class Plugin
     private readonly IServiceProvider? _hostServices;
     private readonly IReadOnlyDictionary<string, Plugin> _enabledPlugins;
     private readonly PluginCalls _calls = new();
+    private ConcurrentDictionary<PluginInferenceSession, IServiceScope>? _sessionScopes;
     private Task? _draining;
     private IServiceProvider? _provider;
     private IHotKetImpl? _hotKeys;
@@ -137,11 +139,30 @@ public class Plugin
 
             if (typeof(IInferenceSession).IsAssignableFrom(type))
             {
-                var inferenceSession = (IInferenceSession)ServiceProvider.GetRequiredService(type);
-                onnxRuntimes.Add(inferenceSession.Device, () =>
+                var scopes = ServiceProvider.GetService<IServiceScopeFactory>();
+                using var probe = scopes?.CreateScope();
+                var device = ((IInferenceSession)(probe?.ServiceProvider ?? ServiceProvider).GetRequiredService(type)).Device;
+                if (scopes is not null) _sessionScopes ??= new();
+                onnxRuntimes.Add(device, () =>
                 {
                     using var call = _calls.Enter();
-                    return new PluginInferenceSession((IInferenceSession)_provider!.GetRequiredService(type), _calls);
+                    // Non-DI providers retain their original session ownership contract.
+                    if (scopes is null)
+                        return new PluginInferenceSession((IInferenceSession)_provider!.GetRequiredService(type), _calls);
+
+                    var scope = scopes.CreateScope();
+                    try
+                    {
+                        var backend = (IInferenceSession)scope.ServiceProvider.GetRequiredService(type);
+                        var session = new PluginInferenceSession(backend, _calls, _sessionScopes);
+                        _sessionScopes![session] = scope;
+                        return session;
+                    }
+                    catch
+                    {
+                        scope.Dispose();
+                        throw;
+                    }
                 });
             }
 
@@ -378,6 +399,9 @@ public class Plugin
         PluginOverall.SearchWindowInputDataIdentifies.TryRemove(name, out _);
         await CleanupAsync(() => CustomScenarioManger.UnloadWhichUseThePluginAsync(name));
         await CleanupAsync(() => _draining!);
+        // No new sessions or calls can enter. Detach idle clients before disposing plugin services.
+        if (_sessionScopes is not null)
+            foreach (var session in _sessionScopes.Keys) Cleanup(session.Release);
         Cleanup(() => ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup.RemoveMethodsByPluginName(name));
         foreach (var trigger in CustomScenarioGlobe.Triggers.Where(pair => pair.Value.PluginInfo == name)
                      .Select(pair => pair.Key).ToArray())

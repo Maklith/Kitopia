@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
 using Silk.NET.Core.Contexts;
@@ -69,6 +70,12 @@ internal static unsafe class ColorShaderProbe
         }
     }
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_outputResource")]
+    private static extern ref ComPtr<ID3D11Resource> OutputResource(D3D11ColorConverter converter);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_stagingResource")]
+    private static extern ref ComPtr<ID3D11Resource> StagingResource(D3D11ColorConverter converter);
+
     private static void VerifyRenderTarget(ComPtr<ID3D11Device> device,
         ComPtr<ID3D11DeviceContext> context, ComPtr<ID3D11Texture2D> sourceTexture, Format sourceFormat,
         bool hdr, float[,]? matrix, float whiteScale, byte b, byte g, byte r, byte a, string label)
@@ -110,6 +117,8 @@ internal static unsafe class ColorShaderProbe
                         {
                             converter.CopySource(source);
                             converter.RenderTo(output.Handle, 1, 1);
+                            if (OutputResource(converter).Handle != null || StagingResource(converter).Handle != null)
+                                throw new InvalidOperationException($"{label} allocated CPU readback textures during direct rendering.");
                             context.Handle->CopyResource(staging.Handle, output.Handle);
                             context.Handle->Flush();
                             var mapped = new MappedSubresource();
@@ -125,6 +134,17 @@ internal static unsafe class ColorShaderProbe
                             {
                                 context.Handle->Unmap(staging.Handle, 0);
                             }
+
+                            using var fallback = converter.Convert();
+                            AssertPixel(fallback.At<Vec4b>(0, 0), b, g, r, a, $"{label} CPU fallback");
+                            var readbackOutput = OutputResource(converter).Handle;
+                            var readbackStaging = StagingResource(converter).Handle;
+                            converter.CopySource(source);
+                            using var repeated = converter.Convert();
+                            AssertPixel(repeated.At<Vec4b>(0, 0), b, g, r, a, $"{label} repeated readback");
+                            if (OutputResource(converter).Handle != readbackOutput ||
+                                StagingResource(converter).Handle != readbackStaging)
+                                throw new InvalidOperationException($"{label} did not reuse its readback textures.");
                         }
                     }
                 }

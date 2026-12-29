@@ -13,7 +13,7 @@ namespace Kitopia.Desktop.Windows;
 
 public partial class MouseQuickWindow : Window
 {
-    private MouseQuickWindowViewModel? _viewModel;
+    private MouseQuickWindowViewModel? ViewModel => DataContext as MouseQuickWindowViewModel;
     public PixelRect? AnchorBounds { get; set; }
     public nint OriginalWindowHandle { get; set; }
 
@@ -24,10 +24,6 @@ public partial class MouseQuickWindow : Window
         Focusable = true;
         Deactivated += (_, _) => Close();
         Activated += (_, _) => Focus();
-        DataContextChanged += (_, _) =>
-        {
-            _viewModel = DataContext as MouseQuickWindowViewModel;
-        };
     }
 
     public void ActivateAndFocus()
@@ -98,26 +94,27 @@ public partial class MouseQuickWindow : Window
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
+        var model = ViewModel;
         switch (e.Key)
         {
             case Key.Escape:
                 Close();
                 e.Handled = true;
                 break;
-            case Key.Back when _viewModel?.NavigateUpCommand.CanExecute(null) == true:
-                _viewModel.NavigateUpCommand.Execute(null);
+            case Key.Back when model?.NavigateUpCommand.CanExecute(null) == true:
+                model.NavigateUpCommand.Execute(null);
                 e.Handled = true;
                 break;
-            case Key.Left when _viewModel?.PreviousCommand.CanExecute(null) == true:
-                _viewModel.PreviousCommand.Execute(null);
+            case Key.Left when model?.PreviousCommand.CanExecute(null) == true:
+                model.PreviousCommand.Execute(null);
                 e.Handled = true;
                 break;
-            case Key.Right when _viewModel?.NextCommand.CanExecute(null) == true:
-                _viewModel.NextCommand.Execute(null);
+            case Key.Right when model?.NextCommand.CanExecute(null) == true:
+                model.NextCommand.Execute(null);
                 e.Handled = true;
                 break;
-            case Key.Enter when _viewModel?.OpenFileCommand.CanExecute(null) == true:
-                _viewModel.OpenFileCommand.Execute(null);
+            case Key.Enter when model?.OpenFileCommand.CanExecute(null) == true:
+                model.OpenFileCommand.Execute(null);
                 Close();
                 e.Handled = true;
                 break;
@@ -126,11 +123,9 @@ public partial class MouseQuickWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        PreviewSurface.DataContext = null;
-        if (_viewModel is not null)
-        {
-            _viewModel.Dispose();
-        }
+        var model = ViewModel;
+        DataContext = null;
+        model?.Dispose();
         RestoreOriginalWindowFocus();
         base.OnClosed(e);
     }

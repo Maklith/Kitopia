@@ -234,6 +234,33 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    public Task Search_HidingEndsPreviewAndSelectionWithoutDiscardingResults() =>
+        RunAsync(async (window, model, _) =>
+        {
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
+            index.Results = [new SearchIndexResult(new SearchEntry
+            {
+                OnlyKey = "preview.docx", DisplayName = "preview", FileType = FileType.Word文档
+            }, 1, null)];
+            model.Search = "preview";
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            // A single non-semantic hit requires an explicit switch to preview mode.
+            model.TogglePreviewModeCommand.Execute(null);
+            Assert.AreEqual("preview.docx", model.FilePreview.SelectedPath);
+            window.Hide();
+            Assert.AreEqual("", model.FilePreview.SelectedPath);
+            Assert.HasCount(1, model.Items);
+            model.SelectedItem = null;
+            model.SelectedItem = model.Items[0];
+            Assert.AreEqual("", model.FilePreview.SelectedPath);
+            window.Show();
+            Assert.AreEqual("preview.docx", model.FilePreview.SelectedPath);
+            model.SetSelectMode(true, _ => Assert.Fail("Cancelled selection was invoked."));
+            window.Hide();
+            Assert.IsFalse(model.NowInSelectMode);
+        });
+
+    [TestMethod]
     [DataRow(FileType.URL, false)]
     [DataRow(FileType.Word文档, true)]
     public async Task Search_ResultsArrive_SelectsFirstResultAndEnterOpensIt(FileType fileType, bool preview)

@@ -15,6 +15,7 @@ using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Messages;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
+using Kitopia.Feature.DeviceCommunication.Sessions;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 using PluginCore.Notifications;
@@ -31,6 +32,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
     private readonly INavigationService _navigationService;
     private readonly IChatAttachmentStore _attachmentStore;
     private readonly IServiceProvider _serviceProvider;
+    private readonly Dictionary<(string ConversationId, Guid TransferId), CancellationTokenSource> _incomingOfferToasts = [];
     private readonly Dictionary<Guid, (string ConversationId, INotificationProgress Handle)> _incomingTransferToasts = [];
     private readonly DispatcherTimer _transferToastContextTimer = new(DispatcherPriority.Background, Dispatcher.UIThread)
         { Interval = TimeSpan.FromMilliseconds(300) };
@@ -80,8 +82,16 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
 
         try
         {
-            CloseIncomingTransferToastsInCurrentConversation();
             var conversationId = messageEvent.ConversationId;
+            // A peer's FileCancelChatMessage is classified as Upload before the chat consumer resolves it.
+            if (messageEvent is FileTransferUpdatedEvent { Status: not FileTransferStatus.WaitingForAccept } transfer &&
+                (transfer.Direction == FileTransferDirection.Download || transfer.Status == FileTransferStatus.Cancelled) &&
+                _incomingOfferToasts.Remove((conversationId, transfer.TransferId), out var offer))
+            {
+                offer.Cancel();
+            }
+
+            CloseIncomingTransferToastsInCurrentConversation();
             var messageAppService = _serviceProvider.GetRequiredService<IMessageAppService>();
             if (string.IsNullOrWhiteSpace(conversationId) ||
                 messageAppService.ResolveIncomingDisplayMode(conversationId) !=
@@ -106,8 +116,8 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                 case ChatMessageReceivedEvent { Message: ImageChatMessage }:
                     ShowDeviceChatToast(conversationId, displayName, Lang.Get("lang.kitopia.image_message"));
                     break;
-                case FileTransferUpdatedEvent { Status: FileTransferStatus.WaitingForAccept } fileOffer:
-                    ShowIncomingFileOfferToast(
+                case FileTransferUpdatedEvent { Direction: FileTransferDirection.Download, Status: FileTransferStatus.WaitingForAccept } fileOffer:
+                    _ = ShowIncomingFileOfferToastAsync(
                         conversationId,
                         displayName,
                         fileOffer.TransferId,
@@ -161,19 +171,22 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
         });
     }
 
-    private void ShowIncomingFileOfferToast(
+    private async Task ShowIncomingFileOfferToastAsync(
         string conversationId,
         string displayName,
         Guid transferId,
         string? fileName,
         long? totalBytes)
     {
+        var key = (conversationId, transferId);
+        if (_incomingOfferToasts.ContainsKey(key)) return;
+
         var resolvedFileName = string.IsNullOrWhiteSpace(fileName) ? transferId.ToString("D") : fileName;
-        _ = _notifications.NotifyAsync(new NotificationMessage
+        var message = new NotificationMessage
         {
             Title = Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
             Body = Lang.Format("lang.kitopia.messages.file_value_value", resolvedFileName, FormatFileSize(totalBytes ?? 0)),
-            Duration = null,
+            Duration = FileTransferSessionStore.OfferLifetime,
             Severity = NotificationSeverity.Info,
             DismissOnClick = true,
             OnClick = () => OpenConversationFromToast(conversationId),
@@ -202,7 +215,26 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                     Callback = () => OpenConversationFromToast(conversationId)
                 }
             ]
-        });
+        };
+
+        if (_notifications is not DesktopNotificationService desktop)
+        {
+            await _notifications.NotifyAsync(message);
+            return;
+        }
+
+        using var lifetime = new CancellationTokenSource();
+        _incomingOfferToasts.Add(key, lifetime);
+        try
+        {
+            await desktop.NotifyAsync(message, lifetime.Token);
+        }
+        finally
+        {
+            // The previous card's close animation can finish after a new offer has reused the key.
+            if (_incomingOfferToasts.GetValueOrDefault(key) == lifetime)
+                _incomingOfferToasts.Remove(key);
+        }
     }
 
     private async Task AcceptIncomingOfferFromToastAsync(
@@ -319,7 +351,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                         Lang.Format("lang.kitopia.messages.device_chat_value", displayName),
                         TimeSpan.FromSeconds(5));
                 }
-                else
+                else if (transferEvent.Status != FileTransferStatus.Rejected && transferEvent.Reason != "offer_expired")
                 {
                     ShowDeviceChatToast(
                         transferEvent.ConversationId,

@@ -79,6 +79,43 @@ public sealed class DesktopDependencyInjectionTests
     }
 
     [TestMethod]
+    public Task WindowOwners_TrayDefersNavigationAndClosedPreviewsLeaveRootProvider() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            ConfigManger.Configs = new Dictionary<string, ConfigBase>
+            {
+                ["KitopiaConfig"] = new KitopiaConfig { hasCompletedFirstRunSetup = true }
+            };
+            using var services = new ServiceCollection().AddDesktopCoreServices().AddDesktopSearchAndAiServices()
+                .AddDesktopDeviceCommunication().AddDesktopUiAndScenarios().AddDesktopPlatformServices().BuildServiceProvider();
+            ServiceManager.Services = services;
+            var main = services.GetRequiredService<Kitopia.Desktop.Windows.MainWindow>();
+            main.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.IsNull(main.DataContext);
+            main.Show();
+            Assert.AreSame(services.GetRequiredService<MainWindowViewModel>(), main.DataContext);
+            main.Hide();
+
+            var model = OpenPreview(services);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            GC.Collect();
+            Assert.IsFalse(model.IsAlive, "Root DI must not own a closed window's transient model.");
+            GC.KeepAlive(services);
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            static WeakReference OpenPreview(IServiceProvider services)
+            {
+                var preview = services.GetRequiredService<Kitopia.Desktop.Windows.MouseQuickWindow>();
+                var reference = new WeakReference(preview.DataContext);
+                Assert.IsInstanceOfType<MouseQuickWindowViewModel>(preview.DataContext);
+                preview.Show();
+                preview.Close();
+                return reference;
+            }
+        });
+
+    [TestMethod]
     public void RequiredServices_ThrowsUntilBound_ThenReturnsBoundProvider()
     {
         var originalServices = ServiceManager.Services;

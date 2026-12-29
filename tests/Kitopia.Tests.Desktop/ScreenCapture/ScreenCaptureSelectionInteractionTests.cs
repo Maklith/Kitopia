@@ -897,6 +897,70 @@ public sealed class ScreenCaptureSelectionInteractionTests
 #endif
 
     [TestMethod]
+    public Task Mosaic_UndoLastStroke_ReleasesImagesAndAllowsRedrawing()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(300, 200), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var toolbar = window.FindControl<Border>("ToolBar")!;
+            var mosaic = toolbar.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.mosaic")));
+            var undo = toolbar.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.undo")));
+            var image = window.FindControl<Image>("MosaicImage")!;
+            var points = window.FindControl<PenCaptureTool>("MosaicCanvas")!.Points;
+            mosaic.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var start = new Point(140, 130);
+            var end = new Point(180, 170);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            var source = image.Source;
+            var mask = image.OpacityMask;
+            Assert.IsNotNull(source);
+            Assert.IsNotNull(mask);
+            var firstStroke = points.ToArray();
+            Assert.AreEqual(new Point(-1, -1), firstStroke[^1]);
+
+            // A shared coordinate must not cause undo to remove a point from the first stroke.
+            window.MouseDown(end, MouseButton.Left);
+            window.MouseMove(new Point(230, 155), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(230, 155), MouseButton.Left);
+            Assert.HasCount(2, window.RedoStack);
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            CollectionAssert.AreEqual(firstStroke, points.ToArray());
+            Assert.AreSame(source, image.Source);
+            Assert.AreSame(mask, image.OpacityMask);
+
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsEmpty(points);
+            Assert.IsNull(image.Source);
+            Assert.IsNull(image.OpacityMask);
+
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsNotNull(image.Source);
+            Assert.IsNotNull(image.OpacityMask);
+            Assert.AreNotSame(source, image.Source);
+            Assert.AreNotSame(mask, image.OpacityMask);
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsEmpty(window.RedoStack);
+            Assert.IsEmpty(points);
+            Assert.IsNull(image.Source);
+            Assert.IsNull(image.OpacityMask);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public Task SelectionWindow_Close_DetachesOwnedDisplayImages()
     {
         return RunSelectionTestAsync(window =>

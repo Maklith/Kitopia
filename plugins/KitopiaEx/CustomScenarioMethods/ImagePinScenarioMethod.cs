@@ -33,7 +33,8 @@ public class ImagePinScenarioMethod
         Dispatcher.UIThread.Invoke(() =>
         {
             ct.ThrowIfCancellationRequested();
-            Image.UpdateWindowImage(imagePin.Image, source);
+            if (imagePin.Content is Avalonia.Controls.Image target)
+                Image.UpdateWindowImage(target, source);
         });
     }
 }

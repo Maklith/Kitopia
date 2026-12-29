@@ -183,7 +183,7 @@ public partial class SearchWindow : Window
         {
             if (DataContext is SearchWindowViewModel model)
             {
-                model.SetProcessUsageEnabled(visible);
+                model.SetWindowVisible(visible);
                 if (visible) _ = model.CheckEverythingAvailabilityAsync();
                 else
                 {

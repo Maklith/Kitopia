@@ -94,10 +94,6 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
             _packet = ffmpeg.av_packet_alloc();
             if (_frame == null || _packet == null)
                 throw new InvalidOperationException("FFmpeg could not allocate a D3D11 frame or packet.");
-            _frame->format = (int)AVPixelFormat.AV_PIX_FMT_D3D11;
-            _frame->width = _encoder->width;
-            _frame->height = _encoder->height;
-            _frame->hw_frames_ctx = ffmpeg.av_buffer_ref(_framesRef);
             _output = new FileStream(rawPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
                 1 << 20, FileOptions.SequentialScan);
         }
@@ -111,6 +107,7 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
     public void WriteFrame(D3D11ColorConverter converter)
     {
         if (_finished) throw new InvalidOperationException("The NVENC encoder is already finished.");
+        // FFmpeg fills the empty frame and attaches its own reference to the hardware frame pool.
         Check(ffmpeg.av_hwframe_get_buffer(_framesRef, _frame, 0), "allocate D3D11 frame");
         var texture = (D3D11Texture2D*)_frame->data[0];
         converter.RenderTo((D3D11Resource*)texture, (uint)_encoder->width, (uint)_encoder->height);

@@ -7,8 +7,6 @@ using Silk.NET.DXGI;
 namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
 
 internal sealed unsafe class D3D11ColorConverter : IDisposable {
-    private const string ShaderTarget = "cs_5_0";
-
     [DllImport("d3dcompiler_47.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Ansi)]
     private static extern int D3DCompile(
         byte* sourceData,
@@ -28,12 +26,10 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private readonly ComPtr<ID3D11Texture2D> _sourceTexture = new();
     private readonly ComPtr<ID3D11Resource> _sourceResource = new();
     private readonly ComPtr<ID3D11ShaderResourceView> _sourceView = new();
-    private readonly ComPtr<ID3D11Texture2D> _outputTexture = new();
-    private readonly ComPtr<ID3D11Resource> _outputResource = new();
-    private readonly ComPtr<ID3D11UnorderedAccessView> _outputView = new();
-    private readonly ComPtr<ID3D11Texture2D> _stagingTexture = new();
-    private readonly ComPtr<ID3D11Resource> _stagingResource = new();
-    private readonly ComPtr<ID3D11ComputeShader> _shader = new();
+    private ComPtr<ID3D11Resource> _outputResource;
+    private ComPtr<ID3D11UnorderedAccessView> _outputView;
+    private ComPtr<ID3D11Resource> _stagingResource;
+    private ComPtr<ID3D11ComputeShader> _shader;
     private readonly ComPtr<ID3D11VertexShader> _vertexShader = new();
     private readonly ComPtr<ID3D11PixelShader> _pixelShader = new();
     private readonly int _startX;
@@ -80,11 +76,18 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
                 SampleDesc = { Count = 1, Quality = 0 },
                 Usage = Usage.Default
             };
-        Marshal.ThrowExceptionForHR(device.CreateTexture2D(&sourceDesc, null, ref _sourceTexture));
-        Marshal.ThrowExceptionForHR(_sourceTexture.QueryInterface(out _sourceResource));
-        Marshal.ThrowExceptionForHR(_device1.CreateShaderResourceView(_sourceResource.Handle,
-            (ShaderResourceViewDesc*)null, _sourceView.GetAddressOf()));
+            Marshal.ThrowExceptionForHR(device.CreateTexture2D(&sourceDesc, null, ref _sourceTexture));
+            Marshal.ThrowExceptionForHR(_sourceTexture.QueryInterface(out _sourceResource));
+            Marshal.ThrowExceptionForHR(_device1.CreateShaderResourceView(_sourceResource.Handle,
+                (ShaderResourceViewDesc*)null, _sourceView.GetAddressOf()));
+        }
+        catch {
+            Dispose();
+            throw;
+        }
+    }
 
+    private void CreateReadbackResources() {
         var outputDesc = new Texture2DDesc {
             BindFlags = (uint)BindFlag.UnorderedAccess,
             Format = Format.FormatR8G8B8A8Unorm,
@@ -95,52 +98,36 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
             SampleDesc = { Count = 1, Quality = 0 },
             Usage = Usage.Default
         };
-        Marshal.ThrowExceptionForHR(device.CreateTexture2D(&outputDesc, null, ref _outputTexture));
-        Marshal.ThrowExceptionForHR(_outputTexture.QueryInterface(out _outputResource));
-        Marshal.ThrowExceptionForHR(_device1.CreateUnorderedAccessView(_outputResource.Handle,
-            (UnorderedAccessViewDesc*)null, _outputView.GetAddressOf()));
-
         var stagingDesc = outputDesc;
         stagingDesc.BindFlags = (uint)BindFlag.None;
         stagingDesc.CPUAccessFlags = (uint)CpuAccessFlag.Read;
         stagingDesc.Usage = Usage.Staging;
-        Marshal.ThrowExceptionForHR(device.CreateTexture2D(&stagingDesc, null, ref _stagingTexture));
-        Marshal.ThrowExceptionForHR(_stagingTexture.QueryInterface(out _stagingResource));
 
-        var shaderSource = BuildShader();
-        var sourceBytes = System.Text.Encoding.ASCII.GetBytes(shaderSource);
-        var entryBytes = "main\0"u8;
-        var targetBytes = "cs_5_0\0"u8;
-        IntPtr shaderCode = IntPtr.Zero;
-        IntPtr shaderErrors = IntPtr.Zero;
-        fixed (byte* sourcePointer = sourceBytes)
-        fixed (byte* entryPointer = entryBytes)
-        fixed (byte* targetPointer = targetBytes) {
-            var result = D3DCompile(sourcePointer, (nuint)sourceBytes.Length, null, null, null,
-                entryPointer, targetPointer, 0, 0, out shaderCode, out shaderErrors);
-            try {
-                if (result < 0) {
-                    var error = shaderErrors == IntPtr.Zero
-                        ? "Unknown D3DCompile error."
-                        : Marshal.PtrToStringAnsi(GetBlobPointer(shaderErrors)) ?? "Unknown D3DCompile error.";
-                    throw new InvalidOperationException($"Failed to compile D3D11 color shader: {error}",
-                        Marshal.GetExceptionForHR(result));
-                }
-
-                var codePointer = GetBlobPointer(shaderCode);
-                var codeSize = GetBlobSize(shaderCode);
-                Marshal.ThrowExceptionForHR(_device1.CreateComputeShader((void*)codePointer, (nuint)codeSize,
-                    (ID3D11ClassLinkage*)null, _shader.GetAddressOf()));
-            }
-            finally {
-                if (shaderCode != IntPtr.Zero) Marshal.Release(shaderCode);
-                if (shaderErrors != IntPtr.Zero) Marshal.Release(shaderErrors);
-            }
-        }
+        ComPtr<ID3D11Texture2D> output = default;
+        ComPtr<ID3D11Texture2D> staging = default;
+        try {
+            Marshal.ThrowExceptionForHR(_device1.CreateTexture2D(&outputDesc, (SubresourceData*)null, output.GetAddressOf()));
+            Marshal.ThrowExceptionForHR(output.QueryInterface(out _outputResource));
+            Marshal.ThrowExceptionForHR(_device1.CreateUnorderedAccessView(_outputResource.Handle,
+                (UnorderedAccessViewDesc*)null, _outputView.GetAddressOf()));
+            Marshal.ThrowExceptionForHR(_device1.CreateTexture2D(&stagingDesc, (SubresourceData*)null, staging.GetAddressOf()));
+            Marshal.ThrowExceptionForHR(staging.QueryInterface(out _stagingResource));
+            Compile(BuildShader(), "main\0"u8, "cs_5_0\0"u8, (code, size) =>
+                Marshal.ThrowExceptionForHR(_device1.CreateComputeShader((void*)code, size,
+                    (ID3D11ClassLinkage*)null, _shader.GetAddressOf())));
         }
         catch {
-            Dispose();
+            ReleaseReadbackResources();
+            // The converter still owns its source and may be retried or disposed by the caller.
+            _shader = default;
+            _stagingResource = default;
+            _outputView = default;
+            _outputResource = default;
             throw;
+        }
+        finally {
+            staging.Dispose();
+            output.Dispose();
         }
     }
 
@@ -159,8 +146,9 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     }
 
     internal void DispatchShader() {
-        if (_context == null || _sourceView.Handle == null || _outputView.Handle == null)
+        if (_context == null || _sourceView.Handle == null)
             throw new InvalidOperationException("The D3D11 color converter was not fully initialized.");
+        if (_shader.Handle == null) CreateReadbackResources();
         _context->CSSetShader(_shader.Handle, null, 0);
         var sourceView = _sourceView.Handle;
         var outputView = _outputView.Handle;
@@ -175,6 +163,8 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     }
 
     internal OpenCvSharp.Mat? ReadBack(bool copyPixels) {
+        if (_stagingResource.Handle == null)
+            throw new InvalidOperationException("Dispatch the color shader before reading back pixels.");
         _context->CopyResource(_stagingResource.Handle, _outputResource.Handle);
         _context->Flush();
 
@@ -339,16 +329,18 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private static nuint GetBlobSize(IntPtr blob) =>
         ((delegate* unmanaged[Stdcall]<IntPtr, nuint>)((void**)(*(void***)blob))[4])(blob);
 
+    private void ReleaseReadbackResources() {
+        _shader.Dispose();
+        _stagingResource.Dispose();
+        _outputView.Dispose();
+        _outputResource.Dispose();
+    }
+
     public void Dispose() {
         _device1.Dispose();
         _pixelShader.Dispose();
         _vertexShader.Dispose();
-        _shader.Dispose();
-        _stagingResource.Dispose();
-        _stagingTexture.Dispose();
-        _outputView.Dispose();
-        _outputResource.Dispose();
-        _outputTexture.Dispose();
+        ReleaseReadbackResources();
         _sourceView.Dispose();
         _sourceResource.Dispose();
         _sourceTexture.Dispose();

@@ -1,6 +1,5 @@
 using Kitopia.Mobile.Services;
 using Kitopia.Bluetooth;
-using Kitopia.Feature.DeviceCommunication.Transport;
 using Microsoft.Extensions.DependencyInjection;
 using Shiny;
 using UIKit;
@@ -20,8 +19,7 @@ public sealed class IosPlatformRuntimeFeatures : IMobilePlatformRuntimeFeatures
         services.AddLogging();
         services.AddBluetoothLE();
         services.AddBluetoothLeHosting();
-        services.AddSingleton<IBluetoothNearbyTransport, ShinyBluetoothNearbyTransport>();
-        services.AddSingleton<IBluetoothTextChatService, BluetoothTextChatService>();
+        services.AddNearbyBluetoothChat();
         var host = Shiny.HostBuilder.Create(services).Build();
         host.Run();
         return host.Services;

@@ -945,7 +945,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             var conversation = GetOrCreateConversation(conversationId);
             var timestamp = timestampUtc.ToLocalTime();
             var imageItem = DeviceChatMessageItem.CreateImage(payloadBytes, isOutgoing: false, timestamp);
-            if (imageItem.ImagePreview is null) {
+            if (!imageItem.HasImage) {
                 imageItem.Text = Lang.Format("lang.kitopia.image_value", FileChatMessageItem.FormatFileSizeLabel(message.SizeBytes));
             }
 
@@ -1488,39 +1488,21 @@ public partial class DeviceChatMessageItem : ObservableObject {
         _timestamp = timestamp;
     }
 
-    public static DeviceChatMessageItem CreateImage(byte[]? imageBytes, bool isOutgoing, DateTimeOffset timestamp) {
-        var item = new DeviceChatMessageItem(string.Empty, isOutgoing, timestamp);
-        if (imageBytes is null || imageBytes.Length == 0) {
-            return item;
-        }
+    public static DeviceChatMessageItem CreateImage(byte[]? imageBytes, bool isOutgoing, DateTimeOffset timestamp) =>
+        new(string.Empty, isOutgoing, timestamp) { ImageBytes = imageBytes };
 
-        item.ImageBytes = imageBytes;
-
-        try {
-            using var stream = new MemoryStream(imageBytes, writable: false);
-            item.ImagePreview = new Bitmap(stream);
-        }
-        catch {
-            item.ImagePreview = null;
-        }
-
-        return item;
-    }
+    public byte[]? ImageBytes { get; private init; }
 
     [ObservableProperty] private string _text;
     [ObservableProperty] private bool _isOutgoing;
     [ObservableProperty] private DateTimeOffset _timestamp;
     [ObservableProperty] private bool _isPending;
     [ObservableProperty] private bool _isFailed;
-    [ObservableProperty] private Bitmap? _imagePreview;
-    [ObservableProperty] private byte[]? _imageBytes;
-    [ObservableProperty] private System.Windows.Input.ICommand? _previewImageCommand;
-    [ObservableProperty] private System.Windows.Input.ICommand? _copyTextCommand;
 
     public System.Windows.Input.ICommand? CopyImageCommand { get; set; }
 
     public bool IsIncoming => !IsOutgoing;
-    public bool HasImage => ImagePreview is not null;
+    public bool HasImage => ImageBytes is { Length: > 0 };
     public bool HasText => !string.IsNullOrWhiteSpace(Text);
     public string TimeText => Timestamp.ToLocalTime().ToString("HH:mm");
     public string StateText => IsFailed
@@ -1537,7 +1519,6 @@ public partial class DeviceChatMessageItem : ObservableObject {
     partial void OnIsOutgoingChanged(bool value) => OnPropertyChanged(nameof(IsIncoming));
     partial void OnTimestampChanged(DateTimeOffset value) => OnPropertyChanged(nameof(TimeText));
     partial void OnTextChanged(string value) => OnPropertyChanged(nameof(HasText));
-    partial void OnImagePreviewChanged(Bitmap? value) => OnPropertyChanged(nameof(HasImage));
 
     partial void OnIsPendingChanged(bool value)
     {

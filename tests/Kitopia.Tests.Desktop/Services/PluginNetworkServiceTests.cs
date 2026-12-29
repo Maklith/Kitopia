@@ -16,6 +16,77 @@ namespace KitopiaTest.Services;
 public sealed class PluginNetworkServiceTests
 {
     [TestMethod]
+    public async Task RequestCache_CanceledWaiter_DoesNotCancelOrReplaceSharedRequest()
+    {
+        var response = new TaskCompletionSource<OnlinePluginInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        var cache = new PluginNetworkService.RequestCache<OnlinePluginInfo>(2, TimeSpan.FromMinutes(5), _ =>
+        {
+            calls++;
+            return response.Task;
+        });
+        var canceled = cache.GetAsync("demo", cancellation.Token);
+        var remaining = cache.GetAsync(" DEMO ");
+        cancellation.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => canceled);
+        Assert.IsFalse(remaining.IsCompleted);
+        var late = cache.GetAsync("demo");
+        var info = new OnlinePluginInfo { NameSign = "demo" };
+        response.SetResult(info);
+        Assert.AreSame(info, await remaining);
+        Assert.AreSame(info, await late);
+        Assert.AreSame(info, await cache.GetAsync("demo"));
+        Assert.AreEqual(1, calls);
+    }
+
+    [TestMethod]
+    public async Task RequestCache_CancellationBeforeAvatarCompletion_PublishesAndReleasesPendingEntry()
+    {
+        var response = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        byte[] first = [1], replacement = [2];
+        var calls = 0;
+        var cache = new PluginNetworkService.RequestCache<byte[]>(1, TimeSpan.FromDays(1), _ =>
+            ++calls == 1 ? response.Task : Task.FromResult<byte[]?>(replacement));
+        var waiter = cache.GetAsync("demo", cancellation.Token);
+        // Keep the producer task only as a completion barrier; no active wait when the response arrives.
+        var producer = cache.GetAsync("demo");
+        cancellation.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => waiter);
+        response.SetResult(first);
+        await producer;
+        Assert.AreSame(first, await cache.GetAsync("demo"));
+        cache.Publish("other", [3]);
+        Assert.AreSame(replacement, await cache.GetAsync("demo"), "Eviction must not expose a stale pending task.");
+        Assert.AreEqual(2, calls);
+    }
+
+    [TestMethod]
+    public async Task RequestCache_SynchronousCompletionAndFailures_AllowRetryWithoutRetainingUncacheableResults()
+    {
+        var calls = 0;
+        byte[] oversized = new byte[512 * 1024 + 1], valid = [1];
+        var cache = new PluginNetworkService.RequestCache<byte[]>(1, TimeSpan.FromDays(1), _ => ++calls switch
+        {
+            1 => throw new InvalidOperationException(),
+            2 => Task.FromException<byte[]?>(new IOException()),
+            3 => Task.FromResult<byte[]?>(null),
+            4 => Task.FromResult<byte[]?>([]),
+            5 => Task.FromResult<byte[]?>(oversized),
+            _ => Task.FromResult<byte[]?>(valid)
+        });
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => cache.GetAsync("demo"));
+        await Assert.ThrowsExactlyAsync<IOException>(() => cache.GetAsync("demo"));
+        Assert.IsNull(await cache.GetAsync("demo"));
+        Assert.AreEqual(0, (await cache.GetAsync("demo"))!.Length);
+        Assert.AreSame(oversized, await cache.GetAsync("demo"));
+        Assert.AreSame(valid, await cache.GetAsync("demo"));
+        Assert.AreSame(valid, await cache.GetAsync("demo"));
+        Assert.AreEqual(6, calls);
+    }
+
+    [TestMethod]
     public async Task FetchPluginAvatarAsync_PngResponseReturnsOriginalBytesWithAuthorizedRequest()
     {
         var png = Convert.FromBase64String(

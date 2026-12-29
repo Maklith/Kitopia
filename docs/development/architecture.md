@@ -14,6 +14,12 @@ These rules are enforced by `tests/Kitopia.Tests.Architecture/`, especially `Pro
 - Windows and Linux adapters must not depend on each other or mobile hosts. The desktop composition root must not depend on a mobile host.
 - Inject platform behavior through the owning contracts and register implementations in the host. Keep reusable logic in its existing feature layer.
 
+## Desktop resource ownership
+
+- The initial minimized `MainWindow` supplies the native owner. Resolve its navigation model on the first visible show (immediately for onboarding); the translation popup and Markdown styles belong to the features that display them.
+- A disposable transient resolved from the root DI container stays tracked until host shutdown, even after the window calls `Dispose`. Construct short-lived, window-owned models in the window factory, as for `MouseQuickWindow`; the window ends their lifetime. A reused `SearchWindow` keeps results but relinquishes preview content and selection callbacks when hidden. Onboarding pages are created by the keyed factory in `ViewLocator`.
+- A screenshot or pin window owns its display bitmap, not the caller's scenario image. The Windows recording/capture owner retains the converter and its D3D resources only for that session. Do not use forced collections or periodically scan for orphaned resources.
+
 ## Contracts
 
 Consult the source for exact signatures instead of maintaining a duplicate method catalog.

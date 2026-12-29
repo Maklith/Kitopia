@@ -122,6 +122,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     public bool IsDirectorySearch => !string.IsNullOrEmpty(DirectorySearchPath);
     public bool IsVerticalEmptySearch => ConfigManger.Config.verticalEmptySearchResults
                                          && string.IsNullOrEmpty(Search) && !IsDirectorySearch;
+    private bool _previewEnabled = true;
     private Action<SearchViewItem>? _selectAction;
 
 
@@ -237,6 +238,10 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         if (value)
         {
             PreviewModeOverride = null;
+        }
+        else
+        {
+            _selectAction = null;
         }
 
         UpdateDisplayMode();
@@ -1153,7 +1158,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
 
     private void UpdatePreview(SearchViewItem? item)
     {
-        if (!IsPreviewMode || item is null || !SearchDisplayPolicy.IsPreviewCandidate(item))
+        if (!_previewEnabled || !IsPreviewMode || item is null || !SearchDisplayPolicy.IsPreviewCandidate(item))
         {
             if (FilePreview.SelectedPath.Length > 0) _ = FilePreview.SetFilesAsync([]);
             return;
@@ -1233,18 +1238,21 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             .OfType<string>());
     }
 
-    public void SetProcessUsageEnabled(bool enabled)
+    public void SetWindowVisible(bool visible)
     {
+        _previewEnabled = visible;
+        if (!visible) NowInSelectMode = false;
+        UpdatePreview(SelectedItem);
         if (_usage is null) return;
-        _usage.Enabled = enabled;
-        if (enabled) RefreshProcessUsageTargets();
+        _usage.Enabled = visible;
+        if (visible) RefreshProcessUsageTargets();
     }
     
 
     public void SetSelectMode(bool flag, Action<SearchViewItem> action)
     {
+        _selectAction = flag ? action : null;
         NowInSelectMode = flag;
-        _selectAction = action;
     }
 
     [RelayCommand]
@@ -1256,16 +1264,15 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         }
         var search = Search;
         var inputs = PastedInputs.ToArray();
-        if (!NowInSelectMode)
-            WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
+        var select = _selectAction;
+        WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
+        NowInSelectMode = false;
 
         Task.Run(() =>
         {
-            if (NowInSelectMode)
+            if (select is not null)
             {
-                _selectAction?.Invoke(item);
-                NowInSelectMode = false;
-                WeakReferenceMessenger.Default.Send("a", "SearchWindowClose");
+                select(item);
                 return;
             }
 

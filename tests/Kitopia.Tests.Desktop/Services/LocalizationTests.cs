@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
@@ -115,6 +116,28 @@ public sealed class LocalizationTests
                 Assert.AreNotEqual(key, lang[key], $"{language}: {value}");
             }
         }
+    }
+
+    [TestMethod]
+    public void UseLanguage_SingleSource_ReusesKeysAndIdenticalValuesAcrossDictionaries()
+    {
+        var lang = new Lang();
+        // Keys exposes the union, which would hide duplicate strings in the selected dictionary.
+        var selected = typeof(Lang).GetField("_translations", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        lang.UseLanguage(Lang.DefaultLanguage);
+        var chinese = (Dictionary<string, string>)selected.GetValue(lang)!;
+        lang.UseLanguage("en-US");
+        var english = (Dictionary<string, string>)selected.GetValue(lang)!;
+
+        const string cancel = "lang.kitopia.cancel";
+        Assert.AreSame(chinese.Keys.Single(key => key == cancel), english.Keys.Single(key => key == cancel));
+        Assert.AreEqual("取消", chinese[cancel]);
+        Assert.AreEqual("Cancel", english[cancel]);
+        const string client = "lang.kitopia.download_kind_client";
+        Assert.AreSame(chinese[client], english[client]);
+
+        lang.UseLanguage(Lang.DefaultLanguage);
+        Assert.AreSame(chinese, selected.GetValue(lang));
     }
 
     [TestMethod]
@@ -426,6 +449,10 @@ public sealed class LocalizationTests
                 Assert.IsFalse(Lang.Current.Keys.Contains("lang.pluginlifecycle.title"));
                 Assert.AreEqual("lang.pluginlifecycle.title", label.Text);
                 Assert.IsNull(application.FindResource("lang.pluginlifecycle.title"));
+                Lang.Current.UseLanguage("en-US");
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("lang.pluginlifecycle.title", label.Text);
+                Assert.AreEqual("lang.pluginlifecycle.only_default", PluginCore.Localization.Lang.Get("lang.pluginlifecycle.only_default"));
             }
             finally
             {

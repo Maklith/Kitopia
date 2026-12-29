@@ -21,6 +21,36 @@ namespace KitopiaTest.CustomScenario;
 public sealed class ScenarioImageFlowTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task SetImagePin_AfterWindowClosed_CannotPublishToDetachedImage(bool setBeforeClose) =>
+        HeadlessTest.RunAsync(() =>
+        {
+            using var pixels = new Mat(8, 16, MatType.CV_8UC4, Scalar.Black);
+            var capture = new ScreenCaptureResult { Source = pixels };
+            var node = new KitopiaEx.CustomScenarioMethods.ImagePinScenarioMethod();
+            var pin = node.OcrResultShow(CancellationToken.None)!;
+            Image? target;
+            try
+            {
+                target = pin.FindControl<Image>("Image");
+                Assert.IsNotNull(target);
+                if (setBeforeClose)
+                {
+                    node.SetImagePin(pin, capture, CancellationToken.None);
+                    Assert.IsInstanceOfType<Avalonia.Media.Imaging.WriteableBitmap>(target.Source);
+                }
+                pin.Closed += (_, _) => node.SetImagePin(pin, capture, CancellationToken.None);
+            }
+            finally { pin.Close(); }
+
+            Assert.IsNull(target.Source);
+            node.SetImagePin(pin, capture, CancellationToken.None);
+            Assert.IsNull(target.Source);
+            Assert.IsFalse(pixels.IsDisposed);
+        });
+
+    [TestMethod]
     public async Task Entry_ToOcr_UsesOneImageWithoutClipboardOrSecondCapture()
     {
         await HeadlessTest.RunAsync(async () =>

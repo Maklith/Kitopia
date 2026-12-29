@@ -249,8 +249,8 @@ public sealed class MouseHotKeyTests
             model.ProcessNames = scope == HotKeyProcessScope.Include ? ["WINWORD.exe", "code"] : ["notepad"];
             service.Register(model, _ => { });
             using var hook = new SimpleGlobalHook();
-            var window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
-            var translation = new SelectionTranslationService(hook, service, null!, null!, window);
+            var translation = new SelectionTranslationService(hook, service, null!, null!,
+                () => throw new InvalidOperationException("Excluding a process should not create a window."));
             typeof(SelectionTranslationService).GetField("_currentSelection", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(translation, new TextSelectionSnapshot("selected text", 1, "WINWORD.EXE", null));
             typeof(SelectionTranslationService).GetMethod("ExcludeCurrentProcess", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -261,7 +261,6 @@ public sealed class MouseHotKeyTests
                 model.ProcessScope);
             Assert.IsTrue(model.CanExecuteInProcess("code"));
             Assert.AreEqual(scope == HotKeyProcessScope.All, model.CanExecuteInProcess("notepad"));
-            window.Close();
             return Task.CompletedTask;
         });
 
@@ -300,16 +299,23 @@ public sealed class MouseHotKeyTests
         var foreground = (nint)User32.GetForegroundWindow();
         if (foreground == 0) foreground = 0x1234;
         var backend = new SelectionTranslationBackend { SourceWindow = foreground };
-        var window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
-        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, window)
+        SelectionTranslationWindow? window = null;
+        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, () =>
+        {
+            Assert.IsTrue(Dispatcher.UIThread.CheckAccess());
+            Assert.IsNull(window, "Reopening a hidden window should not resolve it a second time.");
+            return window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
+        })
         {
             GetForegroundWindow = () => foreground
         };
         service.Start();
         try
         {
+            Assert.IsNull(window);
             await service.TriggerAutomaticAsync(config.selectionTranslationAutoHotKey).WaitAsync(TimeSpan.FromSeconds(5));
             Dispatcher.UIThread.RunJobs();
+            Assert.IsNotNull(window);
             Assert.IsTrue(window.IsVisible);
             Assert.AreEqual("translated text", window.ViewModel.TranslatedText);
 
@@ -329,7 +335,7 @@ public sealed class MouseHotKeyTests
         {
             service.Stop();
             Dispatcher.UIThread.RunJobs();
-            window.Close();
+            window?.Close();
         }
     });
 
@@ -344,7 +350,7 @@ public sealed class MouseHotKeyTests
         if (foreground == 0) foreground = 0x1234;
         var backend = new SelectionTranslationBackend { SourceWindow = foreground, Translate = _ => Task.FromResult(dictionary) };
         var window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
-        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, window)
+        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, () => window)
         {
             GetForegroundWindow = () => foreground
         };
@@ -436,7 +442,7 @@ public sealed class MouseHotKeyTests
         if (foreground == 0) foreground = 0x1234;
         var backend = new SelectionTranslationBackend { SourceWindow = foreground };
         var window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
-        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, window)
+        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, () => window)
         {
             GetForegroundWindow = () => foreground
         };
@@ -485,7 +491,7 @@ public sealed class MouseHotKeyTests
             }
         };
         var window = new SelectionTranslationWindow(new SelectionTranslationWindowViewModel(null!), new WindowToolServiceWindow());
-        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, window)
+        var service = new SelectionTranslationService(hook, hotkeys, backend, backend, () => window)
         {
             GetForegroundWindow = () => foreground
         };

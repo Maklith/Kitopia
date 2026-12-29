@@ -458,7 +458,7 @@ public sealed class IndexService : IIndexService, IDisposable
         {
             if (Touched(current.Paths[i]))
             {
-                if (IsSupportedDocument(Path.GetExtension(current.Paths[i]))) documents--;
+                if (IsSupportedDocument(Path.GetExtension(current.Paths[i].AsSpan()))) documents--;
                 else if (HasSupportedImageExtension(current.Paths[i])) images--;
                 continue;
             }
@@ -467,10 +467,11 @@ public sealed class IndexService : IIndexService, IDisposable
         }
         foreach (var path in additions)
         {
-            if (!TryGetManagedFileDisplayName(path, out var name)) return;
+            var name = ManagedFileDisplayName(path);
+            if (name.Span.IsWhiteSpace()) return;
             paths[next] = path;
             candidates[next++] = BuildSearchCandidate(name);
-            if (IsSupportedDocument(Path.GetExtension(path))) documents++;
+            if (IsSupportedDocument(Path.GetExtension(path.AsSpan()))) documents++;
             else if (HasSupportedImageExtension(path)) images++;
         }
         lock (_entriesLock)
@@ -544,7 +545,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = entries[index];
-                    candidates[index] = BuildSearchCandidate(entry.DisplayName);
+                    candidates[index] = BuildSearchCandidate(entry.DisplayName.AsMemory());
                     paths[index] = entry.OnlyKey;
                     explicitEntries[index] = entry;
                 }
@@ -597,7 +598,7 @@ public sealed class IndexService : IIndexService, IDisposable
         if (keywords.Length == 0) return false;
 
         var queryContext = CreateQueryContext(keywords);
-        var candidate = BuildSearchCandidate(text);
+        var candidate = BuildSearchCandidate(text.AsMemory());
         return MatchesPrefilter(in candidate, in queryContext)
                && TryMatchPinyin(candidate.DisplayName, in queryContext, candidate.HasComplexChars,
                    null, double.NegativeInfinity, out _);
@@ -685,7 +686,7 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = transientEntries[index];
-                candidates[index] = BuildSearchCandidate(entry.DisplayName);
+                candidates[index] = BuildSearchCandidate(entry.DisplayName.AsMemory());
                 paths[index] = entry.OnlyKey;
                 entries[index] = entry;
             }
@@ -1087,11 +1088,12 @@ public sealed class IndexService : IIndexService, IDisposable
                 }
 
                 var path = paths[index];
-                if (TryGetManagedFileDisplayName(path, out var displayName))
+                var displayName = ManagedFileDisplayName(path);
+                if (!displayName.Span.IsWhiteSpace())
                 {
                     candidates[validCount] = BuildSearchCandidate(displayName);
                     candidatePaths[validCount] = path;
-                    if (IsSupportedDocument(Path.GetExtension(path))) documents++;
+                    if (IsSupportedDocument(Path.GetExtension(path.AsSpan()))) documents++;
                     else if (HasSupportedImageExtension(path)) images++;
                     validCount++;
                 }
@@ -1147,7 +1149,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 continue;
             }
 
-            searchItems[count++] = new PinyinSearchItem<T>(item, BuildSearchCandidate(text));
+            searchItems[count++] = new PinyinSearchItem<T>(item, BuildSearchCandidate(text.AsMemory()));
         }
 
         if (count != searchItems.Length)
@@ -1211,11 +1213,11 @@ public sealed class IndexService : IIndexService, IDisposable
         return results;
     }
 
-    private static SearchCandidate BuildSearchCandidate(string displayName)
+    private static SearchCandidate BuildSearchCandidate(ReadOnlyMemory<char> displayName)
     {
         uint letterMask = 0;
         uint startLetterMask = 0;
-        foreach (var ch in displayName)
+        foreach (var ch in displayName.Span)
         {
             if (ch is >= 'a' and <= 'z')
             {
@@ -1451,7 +1453,7 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     private static bool TryMatchPinyin(
-        string text,
+        ReadOnlySpan<char> text,
         in QueryContext query,
         bool hasComplexChars,
         bool[]? charMatchResults,
@@ -1514,7 +1516,7 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     private static bool IsPinyinMatchSequence(
-        string text,
+        ReadOnlySpan<char> text,
         int startPos,
         string keyword,
         bool[]? charMatchResults,
@@ -1673,7 +1675,7 @@ public sealed class IndexService : IIndexService, IDisposable
     private static char ToLowerAsciiOrInvariant(char ch) =>
         ch is >= 'A' and <= 'Z' ? (char)(ch + 32) : (ch > 127 ? char.ToLowerInvariant(ch) : ch);
 
-    private static int FindNonCjkTokenEnd(string text, int start)
+    private static int FindNonCjkTokenEnd(ReadOnlySpan<char> text, int start)
     {
         if (IsPinyinProcessorSplitChar(text[start]))
         {
@@ -1705,7 +1707,7 @@ public sealed class IndexService : IIndexService, IDisposable
         _ => false
     };
 
-    private static bool MatchesKeywordsInOrderIgnoreCase(string displayName, string[] keywords)
+    private static bool MatchesKeywordsInOrderIgnoreCase(ReadOnlySpan<char> displayName, string[] keywords)
     {
         var index = 0;
         foreach (var keyword in keywords)
@@ -1730,7 +1732,7 @@ public sealed class IndexService : IIndexService, IDisposable
         return true;
     }
 
-    private static int IndexOfIgnoreCase(string text, char lowerChar, int startIndex)
+    private static int IndexOfIgnoreCase(ReadOnlySpan<char> text, char lowerChar, int startIndex)
     {
         var upperAscii = lowerChar is >= 'a' and <= 'z' ? (char)(lowerChar - 32) : lowerChar;
         for (var i = startIndex; i < text.Length; i++)
@@ -2792,8 +2794,8 @@ public sealed class IndexService : IIndexService, IDisposable
                 return false;
             }
 
-            var fileName = Path.GetFileName(path);
-            if (fileName.StartsWith('$') || fileName.StartsWith("~$", StringComparison.Ordinal))
+            var fileName = Path.GetFileName(path.AsSpan());
+            if (fileName.StartsWith("$") || fileName.StartsWith("~$", StringComparison.Ordinal))
             {
                 return false;
             }
@@ -2803,15 +2805,11 @@ public sealed class IndexService : IIndexService, IDisposable
                 return false;
             }
 
-            var directory = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(directory))
+            var directory = Path.GetDirectoryName(path.AsSpan());
+            foreach (var range in directory.SplitAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]))
             {
-                return true;
-            }
-
-            foreach (var segment in directory.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (segment.StartsWith('$') || IsTransientDirectoryName(segment, config))
+                var segment = directory[range];
+                if (!segment.IsEmpty && (segment[0] == '$' || IsTransientDirectoryName(segment, config)))
                 {
                     return false;
                 }
@@ -2865,12 +2863,12 @@ public sealed class IndexService : IIndexService, IDisposable
         return false;
     }
 
-    private static bool IsTransientDirectoryName(string name, KitopiaConfig? config)
+    private static bool IsTransientDirectoryName(ReadOnlySpan<char> name, KitopiaConfig? config)
     {
-        IEnumerable<string> configuredNames = config?.transientDirectoryNames ?? KitopiaConfig.DefaultTransientDirectoryNames;
-        return configuredNames.Any(configuredName =>
-            !string.IsNullOrWhiteSpace(configuredName)
-            && string.Equals(configuredName.Trim(), name, StringComparison.OrdinalIgnoreCase));
+        IReadOnlyList<string> names = config?.transientDirectoryNames ?? KitopiaConfig.DefaultTransientDirectoryNames;
+        for (var i = 0; i < names.Count; i++)
+            if (name.Equals(names[i].AsSpan().Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     internal static IReadOnlyList<string> GetIgnoredPathSnapshot(KitopiaConfig? kitopiaConfig = null)
@@ -2988,18 +2986,11 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private static bool TryGetManagedFileDisplayName(string path, out string displayName)
+    // The snapshot already owns the full path. Keep a slice until a result is materialized.
+    private static ReadOnlyMemory<char> ManagedFileDisplayName(string path)
     {
-        displayName = string.Empty;
-        try
-        {
-            displayName = Path.GetFileNameWithoutExtension(path);
-            return !string.IsNullOrWhiteSpace(displayName);
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
+        var file = Path.GetFileName(path.AsSpan());
+        return path.AsMemory(path.Length - file.Length, Path.GetFileNameWithoutExtension(file).Length);
     }
 
     private static bool TryGetManagedFileEntry(string path, out SearchEntry entry)
@@ -3032,15 +3023,14 @@ public sealed class IndexService : IIndexService, IDisposable
             return false;
         }
 
-        var segments = path.Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length > 0
-               && (segments[^1].StartsWith("._", StringComparison.Ordinal)
-                   || segments.Any(part => part.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)));
+        var remaining = path.AsSpan().TrimEnd([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        if (Path.GetFileName(remaining).StartsWith("._", StringComparison.Ordinal)) return true;
+        foreach (var range in remaining.SplitAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]))
+            if (remaining[range].Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
-    private static bool IsSupportedDocument(string extension) =>
+    private static bool IsSupportedDocument(ReadOnlySpan<char> extension) =>
         extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
         || extension.Equals(".md", StringComparison.OrdinalIgnoreCase)
         || extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
@@ -3094,10 +3084,11 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     internal readonly record struct SearchCandidate(
-        string DisplayName,
+        ReadOnlyMemory<char> Name,
         uint LetterMaskAndFlags,
         uint StartLetterMask)
     {
+        public ReadOnlySpan<char> DisplayName => Name.Span;
         public bool HasComplexChars => (LetterMaskAndFlags & ComplexCharsFlag) != 0;
     }
 

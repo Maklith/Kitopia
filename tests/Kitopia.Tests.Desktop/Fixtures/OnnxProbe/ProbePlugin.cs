@@ -19,7 +19,7 @@ public sealed class ProbePlugin : IPlugin
 public class LegacySession : IInferenceSession
 {
     public virtual string Device => "legacy";
-    public IReadOnlyList<string> InputNames => [];
+    public IReadOnlyList<string> InputNames { get; } = ["fixture-input"];
     public IReadOnlyList<int[]> OutputShape => [];
     public void InitSession(string modelPath) => throw new NotSupportedException();
     public void InitSession(byte[] modelData) => throw new NotSupportedException();

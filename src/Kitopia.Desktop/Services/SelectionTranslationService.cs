@@ -32,7 +32,8 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
     private readonly IHotKetImpl _hotkeys;
     private readonly ITextSelectionService _selectionService;
     private readonly ISelectionTextTranslator _translationService;
-    private readonly SelectionTranslationWindow _window;
+    private readonly Func<SelectionTranslationWindow> _createWindow;
+    private SelectionTranslationWindow? _window;
     private readonly SemaphoreSlim _selectionReadGate = new(1, 1);
     private CancellationTokenSource? _requestCancellation;
     private CancellationTokenSource? _pendingAutomaticCancellation;
@@ -49,17 +50,24 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
         IHotKetImpl hotkeys,
         ITextSelectionService selectionService,
         ISelectionTextTranslator translationService,
-        SelectionTranslationWindow window)
+        Func<SelectionTranslationWindow> createWindow)
     {
         _inputHook = inputHook;
         _hotkeys = hotkeys;
         _selectionService = selectionService;
         _translationService = translationService;
-        _window = window;
-        _window.ViewModel.CloseRequested += CloseWindow;
-        _window.ViewModel.RetryRequested += RetryCurrentSelection;
-        _window.ViewModel.LanguageChanged += TranslateCurrentSelection;
-        _window.ViewModel.ExcludeCurrentProcessRequested += ExcludeCurrentProcess;
+        _createWindow = createWindow;
+    }
+
+    private SelectionTranslationWindow GetOrCreateWindow()
+    {
+        if (_window is not null) return _window;
+        var window = _createWindow();
+        window.ViewModel.CloseRequested += CloseWindow;
+        window.ViewModel.RetryRequested += RetryCurrentSelection;
+        window.ViewModel.LanguageChanged += TranslateCurrentSelection;
+        window.ViewModel.ExcludeCurrentProcessRequested += ExcludeCurrentProcess;
+        return _window = window;
     }
 
     public void Start()
@@ -84,7 +92,7 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             (_currentSelection is { } selection && !hotkey.CanExecuteInProcess(selection.ProcessName)))
         {
             CancelCurrentRequest();
-            if (!_window.ViewModel.IsPinned) CloseWindow();
+            if (_window is { ViewModel.IsPinned: false }) CloseWindow();
         }
     }
 
@@ -135,9 +143,9 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             {
                 try
                 {
-                    var insideWindow = _window.IsVisible && IsInsideWindow(point.X, point.Y);
-                    _pressedInsideWindow = insideWindow;
-                    if (!insideWindow && _window.IsVisible && !_window.ViewModel.IsPinned)
+                    if (_window is not { IsVisible: true } window) return;
+                    _pressedInsideWindow = IsInsideWindow(window, point.X, point.Y);
+                    if (!_pressedInsideWindow && !window.ViewModel.IsPinned)
                         CloseWindow();
                 }
                 catch (Exception exception)
@@ -161,11 +169,11 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             {
                 var pressedInside = _pressedInsideWindow;
                 _pressedInsideWindow = false;
-                var handle = _window.TryGetPlatformHandle()?.Handle ?? 0;
-                var skip = _window.IsVisible &&
-                           (_window.ViewModel.IsPinned ||
+                var handle = _window?.TryGetPlatformHandle()?.Handle ?? 0;
+                var skip = _window is { IsVisible: true } window &&
+                           (window.ViewModel.IsPinned ||
                             pressedInside ||
-                            (releasePosition is { } rp && IsInsideWindow(rp.X, rp.Y)));
+                            (releasePosition is { } rp && IsInsideWindow(window, rp.X, rp.Y)));
                 return (Skip: skip, Handle: handle);
             });
             if (preCheck.Skip)
@@ -283,10 +291,9 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
                 return;
             }
             var windowState = await Dispatcher.UIThread.InvokeAsync(() =>
-                (IsVisible: _window.IsVisible, IsPinned: _window.ViewModel.IsPinned,
-                    IsLoading: _window.ViewModel.IsLoading,
-                    SourceLanguage: _window.ViewModel.SourceLanguage,
-                    TargetLanguage: _window.ViewModel.TargetLanguage));
+                _window is { IsVisible: true, ViewModel: var vm }
+                    ? (IsVisible: true, vm.IsPinned, vm.IsLoading, vm.SourceLanguage, vm.TargetLanguage)
+                    : default);
             token.ThrowIfCancellationRequested();
             if (!manual && windowState.IsVisible && windowState.IsPinned)
             {
@@ -330,15 +337,16 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             Dispatcher.UIThread.Post(() =>
             {
                 if (version != Volatile.Read(ref _requestVersion)) return;
+                var window = GetOrCreateWindow();
                 var (anchor, screenAnchor) = ResolveWindowAnchors(
-                    releasePosition, selectionBounds, sourceWindowBounds, pressPosition);
+                    window, releasePosition, selectionBounds, sourceWindowBounds, pressPosition);
                 _currentSelection = snapshot;
-                _window.ViewModel.CanExcludeCurrentProcess =
+                window.ViewModel.CanExcludeCurrentProcess =
                     !string.IsNullOrWhiteSpace(snapshot.ProcessName);
-                _window.ViewModel.BeginTranslation(snapshot.Text, sourceLanguage, targetLanguage);
-                _window.ShowAt(anchor, screenAnchor);
+                window.ViewModel.BeginTranslation(snapshot.Text, sourceLanguage, targetLanguage);
+                window.ShowAt(anchor, screenAnchor);
                 Logger.Debug("划词翻译显示窗口，进程：{ProcessName}，文本长度：{TextLength}，手动：{Manual}，请求：{RequestVersion}，位置：{Position}，尺寸：{Bounds}",
-                    snapshot.ProcessName, snapshot.Text.Length, manual, version, _window.Position, _window.Bounds);
+                    snapshot.ProcessName, snapshot.Text.Length, manual, version, window.Position, window.Bounds);
             });
 
             var translated = await _translationService.TranslateSelectionAsync(
@@ -347,14 +355,14 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
                     targetLanguage,
                     partial => Dispatcher.UIThread.Post(() =>
                     {
-                        if (version != Volatile.Read(ref _requestVersion) || !_window.IsVisible) return;
+                        if (version != Volatile.Read(ref _requestVersion) || _window?.IsVisible != true) return;
                         _window.ViewModel.SetPartialTranslatedText(partial);
                     }),
                     token)
                 .ConfigureAwait(false);
             Dispatcher.UIThread.Post(() =>
             {
-                if (version != Volatile.Read(ref _requestVersion) || !_window.IsVisible) return;
+                if (version != Volatile.Read(ref _requestVersion) || _window?.IsVisible != true) return;
                 _window.ViewModel.SetTranslatedText(translated);
             });
         }
@@ -382,7 +390,7 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             return;
         }
 
-        if (_currentSelection is null || !_window.IsVisible) return;
+        if (_currentSelection is null || _window?.IsVisible != true) return;
         _ = TranslateExistingSelectionAsync(_currentSelection);
     }
 
@@ -435,6 +443,7 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
             return;
         }
 
+        if (_window is null) return;
         var sourceLanguage = _window.ViewModel.SourceLanguage;
         var targetLanguage = _window.ViewModel.TargetLanguage;
         var (version, _, token) = BeginRequest();
@@ -511,26 +520,27 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
         previous.SourceWindow == snapshot.SourceWindow &&
         string.Equals(previous.Text, snapshot.Text, StringComparison.Ordinal);
 
-    private bool IsInsideWindow(int x, int y)
+    private static bool IsInsideWindow(SelectionTranslationWindow window, int x, int y)
     {
-        var scaling = _window.RenderScaling > 0
-            ? _window.RenderScaling
-            : (_window.Screens.ScreenFromWindow(_window)?.Scaling ?? 1);
-        var bounds = _window.Bounds;
-        var left = _window.Position.X;
-        var top = _window.Position.Y;
+        var scaling = window.RenderScaling > 0
+            ? window.RenderScaling
+            : (window.Screens.ScreenFromWindow(window)?.Scaling ?? 1);
+        var bounds = window.Bounds;
+        var left = window.Position.X;
+        var top = window.Position.Y;
         var right = left + (int)Math.Ceiling(bounds.Width * scaling);
         var bottom = top + (int)Math.Ceiling(bounds.Height * scaling);
         return x >= left && x <= right && y >= top && y <= bottom;
     }
 
-    private (PixelPoint? Anchor, PixelPoint? ScreenAnchor) ResolveWindowAnchors(
+    private static (PixelPoint? Anchor, PixelPoint? ScreenAnchor) ResolveWindowAnchors(
+        SelectionTranslationWindow window,
         PixelPoint? releasePosition,
         TextSelectionBounds? selectionBounds,
         PixelRect? sourceWindowBounds,
         PixelPoint? pressPosition)
     {
-        var screens = _window.Screens.All;
+        var screens = window.Screens.All;
         if (screens.Count == 0)
             return (releasePosition, releasePosition);
 
@@ -594,12 +604,13 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
         Dispatcher.UIThread.Post(() =>
         {
             if (version != Volatile.Read(ref _requestVersion)) return;
-            _window.ViewModel.SetError(message);
-            if (!_window.IsVisible)
+            var window = GetOrCreateWindow();
+            window.ViewModel.SetError(message);
+            if (!window.IsVisible)
             {
                 var (anchor, screenAnchor) = ResolveWindowAnchors(
-                    releasePosition, selectionBounds, sourceWindowBounds, pressPosition);
-                _window.ShowAt(anchor, screenAnchor);
+                    window, releasePosition, selectionBounds, sourceWindowBounds, pressPosition);
+                window.ShowAt(anchor, screenAnchor);
             }
         });
     }
@@ -614,6 +625,7 @@ internal sealed class SelectionTranslationService : ISelectionTranslationService
 
         _pressedInsideWindow = false;
         CancelCurrentRequest();
+        if (_window is null) return;
         _window.ViewModel.CanExcludeCurrentProcess = false;
         _window.Hide();
     }

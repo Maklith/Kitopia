@@ -355,7 +355,7 @@ public sealed class SelectionTranslationPlacementTests
             Assert.AreEqual(3, backend.SelectionReadCount);
             Assert.IsFalse(window.IsVisible);
             Assert.AreEqual(0, backend.TranslationCount);
-        });
+        }, expectedWindowRequests: 0);
 
     [TestMethod]
     public Task TriggerAutomatic_ForegroundWindowMovedOrResizedDuringDrag_SkipsWithoutShowingWindow() => RunWindowsAsync(
@@ -410,7 +410,7 @@ public sealed class SelectionTranslationPlacementTests
             Assert.IsTrue(window.IsVisible);
             Assert.IsTrue(window.ViewModel.HasError);
             Assert.AreEqual(0, backend.TranslationCount);
-        });
+        }, expectedWindowRequests: 1);
 
     [TestMethod]
     public Task TriggerManual_SameLanguageAndUrl_StillTranslates() => RunWindowsAsync(
@@ -522,7 +522,8 @@ public sealed class SelectionTranslationPlacementTests
         });
 
     private static async Task RunWindowsAsync(
-        Func<HotKeyImpl, SimpleGlobalHook, StubSelectionBackend, SelectionTranslationWindow, SelectionTranslationService, Task> test)
+        Func<HotKeyImpl, SimpleGlobalHook, StubSelectionBackend, SelectionTranslationWindow, SelectionTranslationService, Task> test,
+        int? expectedWindowRequests = null)
     {
         await HeadlessTest.RunAsync(async () =>
         {
@@ -538,13 +539,19 @@ public sealed class SelectionTranslationPlacementTests
             var window = new SelectionTranslationWindow(
                 new SelectionTranslationWindowViewModel(null!),
                 new WindowToolServiceWindow());
-            var service = new SelectionTranslationService(hook, hotkeys, backend, backend, window)
+            var factoryCalls = 0;
+            var service = new SelectionTranslationService(hook, hotkeys, backend, backend, () =>
+            {
+                factoryCalls++;
+                return window;
+            })
             {
                 GetForegroundWindow = () => testForegroundWindow
             };
             service.Start();
             try
             {
+                Assert.AreEqual(0, factoryCalls);
                 await test(hotkeys, hook, backend, window, service);
             }
             finally
@@ -556,6 +563,7 @@ public sealed class SelectionTranslationPlacementTests
                     hotkeys.Remove(model.UUID);
                 ConfigManger.Configs = originalConfigs;
             }
+            if (expectedWindowRequests is { } expected) Assert.AreEqual(expected, factoryCalls);
             return true;
         });
     }

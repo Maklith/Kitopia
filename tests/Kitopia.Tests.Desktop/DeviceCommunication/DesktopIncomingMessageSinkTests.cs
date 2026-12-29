@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
@@ -51,8 +52,7 @@ public sealed class DesktopIncomingMessageSinkTests
                     Assert.IsTrue(toasts.ToggleInboxWindow());
                     Dispatcher.UIThread.RunJobs();
                 }
-                var window = (Window?)typeof(DesktopNotificationService).GetField(suppressed ? "_inboxWindow" : "_notificationWindow",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(toasts);
+                var window = GetField<Window?>(toasts, suppressed ? "_inboxWindow" : "_notificationWindow");
                 Assert.IsNotNull(window);
                 Assert.IsTrue(window.IsVisible);
                 var progress = window.GetVisualDescendants().OfType<ProgressBar>().Single();
@@ -191,6 +191,136 @@ public sealed class DesktopIncomingMessageSinkTests
         });
     }
 
+    [TestMethod]
+    [DataRow(FileTransferStatus.Accepted)]
+    [DataRow(FileTransferStatus.InProgress)]
+    [DataRow(FileTransferStatus.Completed)]
+    [DataRow(FileTransferStatus.Rejected)]
+    [DataRow(FileTransferStatus.Cancelled)]
+    [DataRow(FileTransferStatus.Failed)]
+    [DataRow(FileTransferStatus.Timeout)]
+    public async Task FileOffer_ReturnToConversationThenLeaveWaiting_DismissesOnlyMatchingOffer(FileTransferStatus status)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var discovery = new FakeDiscoveryService();
+            var messages = new FakeMessageAppService();
+            using var services = new ServiceCollection().AddSingleton<IMessageAppService>(messages).BuildServiceProvider();
+            var toasts = new DesktopNotificationService();
+            var sink = new DesktopIncomingMessageSink(new IncomingMessageBuffer(), discovery, toasts, null!, null!, services);
+            try
+            {
+                var offer = TransferEvent("peer-1", Guid.NewGuid(), FileTransferStatus.WaitingForAccept);
+                await sink.PublishEventAsync(offer);
+                var items = GetField<Dictionary<Guid, NotificationItemViewModel>>(toasts, "_items");
+                var first = items.Values.Single();
+                var pending = GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(toasts, "_dismissedTcsMap");
+                var dismissed = pending[first.Id].Task;
+                await sink.PublishEventAsync(offer);
+                await sink.PublishEventAsync(offer with { TransferId = Guid.NewGuid() });
+                await sink.PublishEventAsync(offer with { ConversationId = "peer-2" });
+                Assert.HasCount(3, items);
+                Assert.IsFalse(dismissed.IsCompleted);
+
+                messages.UpdateDisplayContext(true, true, "peer-1");
+                await sink.PublishEventAsync(offer with { Status = status });
+                await dismissed.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.IsFalse(items.ContainsKey(first.Id));
+                Assert.HasCount(2, items);
+                Assert.HasCount(2, pending);
+                Assert.IsTrue(items.Values.All(item => item.HasActions && !item.IsClosing));
+            }
+            finally
+            {
+                toasts.Shutdown();
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task FileOffer_PeerCancelsThenReusesId_OldDismissalDoesNotOrphanNewOffer()
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var discovery = new FakeDiscoveryService();
+            using var services = new ServiceCollection().AddSingleton<IMessageAppService>(new FakeMessageAppService()).BuildServiceProvider();
+            var toasts = new DesktopNotificationService();
+            var sink = new DesktopIncomingMessageSink(new IncomingMessageBuffer(), discovery, toasts, null!, null!, services);
+            var id = Guid.NewGuid();
+            try
+            {
+                var offer = new FileOfferChatMessage("peer", id, "archive.zip", 100, null);
+                await sink.PublishAsync(offer);
+                var items = GetField<Dictionary<Guid, NotificationItemViewModel>>(toasts, "_items");
+                var pending = GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(toasts, "_dismissedTcsMap");
+                var oldDismissed = pending.Values.Single().Task;
+                await sink.PublishAsync(new FileCancelChatMessage("peer", id, "cancelled"));
+                await sink.PublishAsync(offer);
+                await oldDismissed.WaitAsync(TimeSpan.FromSeconds(5));
+                // Let the old notification's UI continuations release their ownership before the next update.
+                var replacement = await Dispatcher.UIThread.InvokeAsync(() => items.Values.Single(), DispatcherPriority.Background);
+                Assert.IsTrue(replacement.HasActions);
+                var replacementDismissed = pending[replacement.Id].Task;
+
+                await sink.PublishEventAsync(TransferEvent("peer", id, FileTransferStatus.InProgress));
+                await replacementDismissed.WaitAsync(TimeSpan.FromSeconds(5));
+                var progress = items.Values.Single();
+                Assert.IsTrue(progress.ShowProgress);
+                Assert.AreEqual(50d, progress.ProgressPercent);
+                Assert.IsFalse(progress.IsClosing);
+            }
+            finally
+            {
+                try
+                {
+                    await sink.PublishEventAsync(TransferEvent("peer", id, FileTransferStatus.Cancelled));
+                }
+                finally
+                {
+                    toasts.Shutdown();
+                }
+            }
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FileOffer_DismissOrRejectWithoutTransferUpdate_ReleasesOwnership(bool reject)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var discovery = new FakeDiscoveryService();
+            var messages = new FakeMessageAppService();
+            using var services = new ServiceCollection().AddSingleton<IMessageAppService>(messages).BuildServiceProvider();
+            var toasts = new DesktopNotificationService();
+            var sink = new DesktopIncomingMessageSink(new IncomingMessageBuffer(), discovery, toasts, null!, null!, services);
+            try
+            {
+                var offer = TransferEvent("peer", Guid.NewGuid(), FileTransferStatus.WaitingForAccept);
+                await sink.PublishEventAsync(offer);
+                var item = GetField<Dictionary<Guid, NotificationItemViewModel>>(toasts, "_items").Values.Single();
+                var dismissed = GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(toasts, "_dismissedTcsMap")[item.Id].Task;
+                if (reject) item.Actions[1].Command.Execute(null);
+                else item.DismissCommand.Execute(null);
+                await dismissed.WaitAsync(TimeSpan.FromSeconds(5));
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    Assert.HasCount(0, GetField<Dictionary<(string, Guid), CancellationTokenSource>>(sink, "_incomingOfferToasts"));
+                    Assert.AreEqual(reject ? offer.TransferId : (Guid?)null, messages.RejectedTransferId);
+                }, DispatcherPriority.Background);
+            }
+            finally
+            {
+                toasts.Shutdown();
+            }
+        });
+    }
+
+    private static T GetField<T>(object instance, string name) =>
+        (T)instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
+
     private static FileTransferUpdatedEvent TransferEvent(string conversationId, Guid transferId, FileTransferStatus status,
         long bytesTransferred = 50) => new(conversationId, transferId, FileTransferDirection.Download, status,
         "archive.zip", bytesTransferred, 100, null, DateTimeOffset.UtcNow);
@@ -277,8 +407,12 @@ public sealed class DesktopIncomingMessageSinkTests
         public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string displayPath,
             Func<CancellationToken, ValueTask<Stream>> openWriteStreamAsync, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Guid? RejectedTransferId { get; private set; }
         public ValueTask RejectFileAsync(string deviceId, Guid transferId, string reason, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        {
+            RejectedTransferId = transferId;
+            return ValueTask.CompletedTask;
+        }
         public ValueTask CancelTransferAsync(string deviceId, Guid transferId, string reason, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public IAsyncEnumerable<DeviceMessageEvent> ReceiveAsync(CancellationToken cancellationToken = default)

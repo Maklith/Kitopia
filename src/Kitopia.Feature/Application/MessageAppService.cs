@@ -15,6 +15,7 @@ public sealed class MessageAppService : IMessageAppService
     private readonly MessageCodecRegistry _codecRegistry;
     private readonly DeviceTransportService _transportService;
     private readonly IncomingMessageBuffer _incomingMessageBuffer;
+    private readonly IIncomingMessageSink _transferEvents;
     private readonly IFileTransferSessionStore _fileTransferSessionStore;
     // The chat page can be unopened; its backlog must not block transfers and desktop notifications.
     private readonly Channel<DeviceMessageEvent> _receiveChannel = Channel.CreateUnbounded<DeviceMessageEvent>();
@@ -28,11 +29,14 @@ public sealed class MessageAppService : IMessageAppService
         MessageCodecRegistry codecRegistry,
         DeviceTransportService transportService,
         IncomingMessageBuffer incomingMessageBuffer,
-        IFileTransferSessionStore fileTransferSessionStore)
+        IFileTransferSessionStore fileTransferSessionStore,
+        IIncomingMessageSink? transferEvents = null)
     {
         _codecRegistry = codecRegistry;
         _transportService = transportService;
         _incomingMessageBuffer = incomingMessageBuffer;
+        // Local decisions end the same notification as a remote cancellation.
+        _transferEvents = transferEvents ?? incomingMessageBuffer;
         _fileTransferSessionStore = fileTransferSessionStore;
 
         _ = Task.Run(ProcessIncomingMessagesAsync);
@@ -143,13 +147,13 @@ public sealed class MessageAppService : IMessageAppService
         };
         try
         {
-            await _incomingMessageBuffer.PublishEventAsync(accepted, cancellationToken);
+            await _transferEvents.PublishEventAsync(accepted, cancellationToken);
             await SendCoreAsync(deviceId, new FileAcceptChatMessage(deviceId, transferId), cancellationToken);
         }
         catch
         {
             _fileTransferSessionStore.TryCancelIncoming(transferId, deviceId);
-            await _incomingMessageBuffer.PublishEventAsync(accepted with
+            await _transferEvents.PublishEventAsync(accepted with
             {
                 Status = FileTransferStatus.Failed, Reason = "accept_failed", TimestampUtc = DateTimeOffset.UtcNow
             }, CancellationToken.None);
@@ -164,7 +168,7 @@ public sealed class MessageAppService : IMessageAppService
         CancellationToken cancellationToken = default)
     {
         _fileTransferSessionStore.TryRemoveIncomingOffer(transferId, deviceId);
-        await _incomingMessageBuffer.PublishEventAsync(new FileTransferUpdatedEvent(deviceId, transferId,
+        await _transferEvents.PublishEventAsync(new FileTransferUpdatedEvent(deviceId, transferId,
             FileTransferDirection.Download, FileTransferStatus.Rejected, null, null, null, reason, DateTimeOffset.UtcNow),
             cancellationToken);
         await SendCoreAsync(deviceId, new FileRejectChatMessage(deviceId, transferId, reason), cancellationToken);
@@ -177,7 +181,7 @@ public sealed class MessageAppService : IMessageAppService
         CancellationToken cancellationToken = default)
     {
         var incoming = _fileTransferSessionStore.TryCancelIncoming(transferId, deviceId);
-        await _incomingMessageBuffer.PublishEventAsync(new FileTransferUpdatedEvent(deviceId, transferId,
+        await _transferEvents.PublishEventAsync(new FileTransferUpdatedEvent(deviceId, transferId,
             incoming ? FileTransferDirection.Download : FileTransferDirection.Upload,
             FileTransferStatus.Cancelled, null, null, null, reason, DateTimeOffset.UtcNow), cancellationToken);
         await SendCoreAsync(deviceId, new FileCancelChatMessage(deviceId, transferId, reason), cancellationToken);
@@ -332,10 +336,11 @@ public sealed class MessageAppService : IMessageAppService
 
         try
         {
+            using var receiptCancellation = new CancellationTokenSource(OfferReceiptTimeout);
             await SendCoreAsync(
                 offerEvent.ConversationId,
                 new FileOfferReceivedChatMessage(offerEvent.ConversationId, offerEvent.TransferId),
-                CancellationToken.None);
+                receiptCancellation.Token);
         }
         catch
         {
@@ -455,7 +460,7 @@ public sealed class MessageAppService : IMessageAppService
             var decision = await _incomingMessageBuffer.WaitForDecisionAsync(
                 transferId,
                 conversationId,
-                Timeout.InfiniteTimeSpan,
+                FileTransferSessionStore.OfferLifetime,
                 cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Kitopia.Desktop.Platform.Windows.ScreenCapture;
 using PluginCore.Media;
@@ -11,6 +12,7 @@ using D3D11DeviceContext = Silk.NET.Direct3D11.ID3D11DeviceContext;
 using D3D11Resource = Silk.NET.Direct3D11.ID3D11Resource;
 using D3D11RenderTargetView = Silk.NET.Direct3D11.ID3D11RenderTargetView;
 using D3D11Texture2D = Silk.NET.Direct3D11.ID3D11Texture2D;
+using FFmpegApi = FFmpeg.AutoGen.ffmpeg;
 
 namespace KitopiaBenchmark;
 
@@ -41,6 +43,12 @@ internal static class NvencD3D11Probe
             if (File.Exists(output)) File.Delete(output);
         }
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nvenc")]
+    private static extern ref ScreenRecordingNvencEncoder? Nvenc(ScreenRecordingEncoder encoder);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_framesRef")]
+    private static extern unsafe ref FFmpeg.AutoGen.AVBufferRef* FramesRef(ScreenRecordingNvencEncoder encoder);
 
     private static unsafe double Encode(Ffmpeg ffmpeg, string output)
     {
@@ -75,31 +83,44 @@ internal static class NvencD3D11Probe
             {
                 var encoder = new ScreenRecordingEncoder(ffmpeg, output, "libopenh264", "mp4",
                     30, 8, Width, Height, null);
-                var started = Stopwatch.GetTimestamp();
-                var color = stackalloc float[4];
-                for (var index = 0; index < FrameCount; index++)
+                FFmpeg.AutoGen.AVBufferRef* pool = null;
+                try
                 {
-                    color[0] = index / (float)FrameCount;
-                    color[1] = 0.25f;
-                    color[2] = 0.75f;
-                    color[3] = 1f;
-                    context.Handle->ClearRenderTargetView(renderTarget.Handle, color);
-                    converter.CopySource(source);
-                    encoder.WriteFrame(converter, CancellationToken.None);
-                    if (index == 0 && !encoder.UsedNvenc)
+                    var started = Stopwatch.GetTimestamp();
+                    var color = stackalloc float[4];
+                    for (var index = 0; index < FrameCount; index++)
                     {
-                        var failure = encoder.NvencFailure ?? "No NVENC initialization error was recorded.";
-                        encoder.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                        throw new InvalidOperationException($"The production encoder fell back instead of using NVENC: {failure}");
+                        color[0] = index / (float)FrameCount;
+                        color[1] = 0.25f;
+                        color[2] = 0.75f;
+                        color[3] = 1f;
+                        context.Handle->ClearRenderTargetView(renderTarget.Handle, color);
+                        converter.CopySource(source);
+                        encoder.WriteFrame(converter, CancellationToken.None);
+                        if (index == 0 && !encoder.UsedNvenc)
+                        {
+                            var failure = encoder.NvencFailure ?? "No NVENC initialization error was recorded.";
+                            throw new InvalidOperationException($"The production encoder fell back instead of using NVENC: {failure}");
+                        }
                     }
+                    encoder.WriteFinalFrame(CancellationToken.None);
+                    // Keep one probe-owned reference across FinishAsync, which releases the encoder and its frames.
+                    pool = FFmpegApi.av_buffer_ref(FramesRef(Nvenc(encoder)!));
+                    if (pool == null) throw new InvalidOperationException("Could not retain the NVENC frame pool for verification.");
+                    encoder.FinishAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
+                    if (!encoder.UsedNvenc)
+                        throw new InvalidOperationException("The production encoder did not retain its NVENC path.");
+                    var references = FFmpegApi.av_buffer_get_ref_count(pool);
+                    if (references != 1)
+                        throw new InvalidOperationException($"Expected only the probe's frame pool reference, found {references}.");
+                    return elapsed;
                 }
-                encoder.WriteFinalFrame(CancellationToken.None);
-                encoder.FinishAsync(CancellationToken.None).GetAwaiter().GetResult();
-                var elapsed = Stopwatch.GetElapsedTime(started).TotalSeconds;
-                if (!encoder.UsedNvenc)
-                    throw new InvalidOperationException("The production encoder did not retain its NVENC path.");
-                encoder.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                return elapsed;
+                finally
+                {
+                    if (pool != null) FFmpegApi.av_buffer_unref(&pool);
+                    encoder.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
             }
         }
         finally

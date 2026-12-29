@@ -245,6 +245,118 @@ public sealed class SharedMessageAppServiceTests
     }
 
     [TestMethod]
+    public async Task ReceiveAsync_CancelledOfferReceipt_DoesNotBlockFollowingMessages()
+    {
+        using var discovery = new FakeDeviceDiscoveryService();
+        var peer = new DiscoveredDevice { Id = "receiver", Ipv4Address = IPAddress.Loopback, TcpPort = 45000 };
+        discovery.AddDevice(peer);
+        using var store = new FileTransferSessionStore();
+        var inbox = new IncomingMessageBuffer();
+        CancellationToken receiptToken = default;
+        var listener = new InterruptedAttachmentListener(new ProtocolSession((_, _, _) => ValueTask.CompletedTask), peer)
+        {
+            OnLegacySend = token =>
+            {
+                receiptToken = token;
+                return Task.FromException(new OperationCanceledException(token));
+            }
+        };
+        var service = new MessageAppService(new MessageCodecRegistry(), new DeviceTransportService(listener, discovery),
+            inbox, store);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await inbox.PublishAsync(new FileOfferChatMessage(peer.Id, Guid.NewGuid(), "share.bin", 1,
+            "application/octet-stream"), deadline.Token);
+        var text = new TextChatMessage(peer.Id, "next");
+        await inbox.PublishAsync(text, deadline.Token);
+
+        await using var events = service.ReceiveAsync(deadline.Token).GetAsyncEnumerator();
+        Assert.IsTrue(await events.MoveNextAsync());
+        Assert.AreEqual(FileTransferStatus.WaitingForAccept, ((FileTransferUpdatedEvent)events.Current).Status);
+        Assert.IsTrue(receiptToken.CanBeCanceled);
+        Assert.IsTrue(await events.MoveNextAsync());
+        Assert.AreEqual(text, ((ChatMessageReceivedEvent)events.Current).Message);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SendFile_ReceiptWithoutDecision_ExpiresOrStopsWhenStoreIsDisposed(bool dispose)
+    {
+        using var discovery = new FakeDeviceDiscoveryService();
+        var peer = new DiscoveredDevice { Id = "receiver", Ipv4Address = IPAddress.Loopback, TcpPort = 45000 };
+        discovery.AddDevice(peer);
+        using var store = new FileTransferSessionStore();
+        var clock = new ExchangeClock();
+        var inbox = new IncomingMessageBuffer(clock);
+        var transferId = Guid.NewGuid();
+        var listener = new InterruptedAttachmentListener(new ProtocolSession((_, _, _) => ValueTask.CompletedTask), peer)
+        {
+            OnLegacySend = token => inbox.PublishAsync(new FileOfferReceivedChatMessage(peer.Id, transferId), token).AsTask()
+        };
+        var sender = new MessageAppService(new MessageCodecRegistry(), new DeviceTransportService(listener, discovery),
+            inbox, store);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var source = new MemoryStream([42]);
+        var send = sender.SendFileChatAsync(peer.Id, new FileChatMessage(peer.Id, transferId, "share.bin", 1), source).AsTask();
+        await using var events = sender.ReceiveAsync(deadline.Token).GetAsyncEnumerator();
+        Assert.IsTrue(await events.MoveNextAsync());
+        Assert.AreEqual(FileTransferStatus.Delivered, ((FileTransferUpdatedEvent)events.Current).Status);
+        Assert.AreEqual(TimeSpan.FromMinutes(10), await clock.FirstTimer.Task.WaitAsync(deadline.Token));
+        Assert.IsFalse(send.IsCompleted);
+        if (dispose)
+        {
+            store.Dispose();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => send.WaitAsync(deadline.Token));
+            Assert.IsTrue(send.IsCanceled);
+        }
+        else
+        {
+            clock.ExpireExchange();
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => send.WaitAsync(deadline.Token));
+            Assert.IsTrue(await events.MoveNextAsync());
+            var timeout = (FileTransferUpdatedEvent)events.Current;
+            Assert.AreEqual(FileTransferStatus.Timeout, timeout.Status);
+            Assert.AreEqual("timeout", timeout.Reason);
+        }
+        Assert.IsFalse(store.TryGet(transferId, out _));
+        Assert.AreEqual(0L, source.Position);
+    }
+
+    [TestMethod]
+    public async Task SendFile_DisposeDuringPayloadExchange_CancelsActiveUpload()
+    {
+        using var discovery = new FakeDeviceDiscoveryService();
+        var peer = new DiscoveredDevice { Id = "receiver", Ipv4Address = IPAddress.Loopback, TcpPort = 45000 };
+        discovery.AddDevice(peer);
+        using var store = new FileTransferSessionStore();
+        var inbox = new IncomingMessageBuffer();
+        var transferId = Guid.NewGuid();
+        var listener = new InterruptedAttachmentListener(new ProtocolSession((_, _, _) => ValueTask.CompletedTask,
+            (_, _, _, _) => ValueTask.FromResult(0L)), peer)
+        {
+            OnLegacySend = async token =>
+            {
+                await inbox.PublishAsync(new FileOfferReceivedChatMessage(peer.Id, transferId), token);
+                await inbox.PublishAsync(new FileAcceptChatMessage(peer.Id, transferId), token);
+            },
+            FailWithoutProgress = true,
+            OnDropReply = token =>
+            {
+                store.Dispose();
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+        };
+        var sender = new MessageAppService(new MessageCodecRegistry(), new DeviceTransportService(listener, discovery),
+            inbox, store);
+        using var source = new MemoryStream([42]);
+        var send = sender.SendFileChatAsync(peer.Id, new FileChatMessage(peer.Id, transferId, "share.bin", 1), source).AsTask();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(1, listener.PayloadPorts.Count);
+        Assert.IsFalse(store.TryGet(transferId, out _));
+        Assert.IsTrue(source.CanRead);
+    }
+
+    [TestMethod]
     public async Task SendFile_StopsWaitingWhenIntendedPeerCancels()
     {
         using var discovery = new FakeDeviceDiscoveryService();
@@ -379,8 +491,13 @@ public sealed class SharedMessageAppServiceTests
         public override long GetTimestamp() => _ticks;
         public void Advance(TimeSpan elapsed) => _ticks += elapsed.Ticks;
         public void ExpireExchange() => _current!.Fire();
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        public TaskCompletionSource<TimeSpan> FirstTimer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
             _current = new ExchangeTimer(callback, state);
+            FirstTimer.TrySetResult(dueTime);
+            return _current;
+        }
 
         private sealed class ExchangeTimer(TimerCallback callback, object? state) : ITimer
         {

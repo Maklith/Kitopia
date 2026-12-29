@@ -97,7 +97,9 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
         });
     }
 
-    public async Task NotifyAsync(NotificationMessage message)
+    public Task NotifyAsync(NotificationMessage message) => NotifyAsync(message, CancellationToken.None);
+
+    internal async Task NotifyAsync(NotificationMessage message, CancellationToken lifetime)
     {
         ArgumentNullException.ThrowIfNull(message);
         Logger.Debug("NotifyAsync called: title={Title}, severity={Severity}", message.Title, message.Severity);
@@ -110,11 +112,11 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
         {
             if (Dispatcher.UIThread.CheckAccess())
             {
-                await ShowAndWaitDismissOnUiThread(message);
+                await ShowAndWaitDismissOnUiThread(message, lifetime);
             }
             else
             {
-                await Dispatcher.UIThread.InvokeAsync(() => ShowAndWaitDismissOnUiThread(message));
+                await Dispatcher.UIThread.InvokeAsync(() => ShowAndWaitDismissOnUiThread(message, lifetime));
             }
         }
         catch (Exception ex)
@@ -197,11 +199,14 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
         _notificationWindow.Hide();
     }
 
-    private Task ShowAndWaitDismissOnUiThread(NotificationMessage message)
+    private async Task ShowAndWaitDismissOnUiThread(NotificationMessage message, CancellationToken lifetime)
     {
         var id = AddOnUiThread(message, ShouldSuppressForFullScreenOnUiThread(),
             showProgress: false, progressPercent: null, isIndeterminate: false);
-        return _dismissedTcsMap.TryGetValue(id, out var tcs) ? tcs.Task : Task.CompletedTask;
+        if (!_dismissedTcsMap.TryGetValue(id, out var tcs)) return;
+
+        using var registration = lifetime.CanBeCanceled ? lifetime.Register(() => Dismiss(id)) : default;
+        await tcs.Task;
     }
 
     private Guid ShowAndReturnId(NotificationMessage message, bool showProgress,

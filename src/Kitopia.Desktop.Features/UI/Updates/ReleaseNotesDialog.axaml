@@ -14,6 +14,7 @@
              x:DataType="updates:ReleaseNotesDialogViewModel"
              x:Class="Kitopia.Desktop.Features.UI.Updates.ReleaseNotesDialog">
     <UserControl.Styles>
+        <StyleInclude Source="avares://Kitopia.Desktop.Features/UI/MarkdownStyles.axaml" />
         <Style Selector="TextBlock.meta">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />

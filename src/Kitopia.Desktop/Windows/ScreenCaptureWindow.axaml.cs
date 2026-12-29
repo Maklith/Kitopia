@@ -1190,7 +1190,8 @@ internal partial class ScreenCaptureWindow : Window
                 {
                     EditType = ScreenCaptureEditType.移动,
                     Type = 截图工具.马赛克,
-                    Points = new List<Point> { position }
+                    // Each stroke owns the suffix from this index, including its end marker.
+                    Data = MosaicCanvas.Points.Count
                 });
                 MosaicCanvas.Points.Add(position);
                 MosaicCanvas.StrokeThickness = 5 + StrokeWidth.Value;
@@ -1262,30 +1263,6 @@ internal partial class ScreenCaptureWindow : Window
         }
         else if (_currentTool == 截图工具.马赛克)
         {
-            if (RedoStack.TryPeek(out var result))
-            {
-                if (result.Type != 截图工具.马赛克)
-                    RedoStack.Push(new ScreenCaptureRedoInfo
-                    {
-                        EditType = ScreenCaptureEditType.移动,
-                        Type = 截图工具.马赛克,
-                        Points = new List<Point> { e.GetPosition(this) }
-                    });
-                else
-                    RedoStack.Peek()
-                        .Points?.Add(e.GetPosition(this));
-            }
-            else
-            {
-                RedoStack.Push(new ScreenCaptureRedoInfo
-                {
-                    EditType = ScreenCaptureEditType.移动,
-                    Type = 截图工具.马赛克,
-                    Points = new List<Point> { e.GetPosition(this) }
-                });
-            }
-
-
             MosaicCanvas.Points.Add(e.GetPosition(this));
             _renderTargetBitmap?.Render(MosaicCanvas);
         }
@@ -1299,81 +1276,36 @@ internal partial class ScreenCaptureWindow : Window
 
     private void SelectBox_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (e.InitialPressMouseButton == MouseButton.Left && _isAddingTool)
-        {
-            if (_currentTool != 截图工具.马赛克 && _currentCaptureControl != null)
-                RedoStack.Push(new ScreenCaptureRedoInfo
-                {
-                    Type = _currentTool,
-                    Target = _currentCaptureControl,
-                    EditType = ScreenCaptureEditType.添加,
-                    StartPoint = _startPoint,
-                    Size = _currentCaptureControl.DesiredSize,
-                    Points = null
-                });
-
-            if (_currentTool == 截图工具.马赛克)
-            {
-                if (RedoStack.TryPeek(out var result))
-                {
-                    if (result.Type != 截图工具.马赛克)
-                        RedoStack.Push(new ScreenCaptureRedoInfo
-                        {
-                            EditType = ScreenCaptureEditType.移动,
-                            Type = 截图工具.马赛克,
-                            Points = new List<Point> { e.GetPosition(this) }
-                        });
-                }
-                else
-                {
-                    RedoStack.Push(new ScreenCaptureRedoInfo
-                    {
-                        EditType = ScreenCaptureEditType.移动,
-                        Type = 截图工具.马赛克,
-                        Points = new List<Point> { e.GetPosition(this) }
-                    });
-                }
-
-
-                MosaicCanvas.Points.Add(new Point(-1, -1));
-
-                _renderTargetBitmap?.Render(MosaicCanvas);
-            }
-
-            _isAddingTool = false;
-            e.Handled = true;
-        }
+        if (e.InitialPressMouseButton != MouseButton.Left || !_isAddingTool) return;
+        FinishToolStroke();
+        e.Handled = true;
     }
 
     private void SelectBox_OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
-        if (_isAddingTool)
+        if (!_isAddingTool) return;
+        FinishToolStroke();
+        e.Handled = true;
+    }
+
+    private void FinishToolStroke()
+    {
+        _isAddingTool = false;
+        if (_currentTool == 截图工具.马赛克)
         {
-            if (_currentTool != 截图工具.马赛克 && _currentCaptureControl != null)
-                RedoStack.Push(new ScreenCaptureRedoInfo
-                {
-                    Type = _currentTool,
-                    Target = _currentCaptureControl,
-                    EditType = ScreenCaptureEditType.添加,
-                    StartPoint = _startPoint,
-                    Size = _currentCaptureControl.DesiredSize,
-                    Points = null
-                });
-
-            if (_currentTool == 截图工具.马赛克)
+            MosaicCanvas.Points.Add(new Point(-1, -1));
+            _renderTargetBitmap?.Render(MosaicCanvas);
+        }
+        else if (_currentCaptureControl != null)
+        {
+            RedoStack.Push(new ScreenCaptureRedoInfo
             {
-                if (RedoStack.TryPeek(out var result))
-                    if (result.Type == 截图工具.马赛克)
-                        RedoStack.Peek()
-                            .Points?.Add(new Point(-1, -1));
-
-
-                MosaicCanvas.Points.Add(new Point(-1, -1));
-                _renderTargetBitmap?.Render(MosaicCanvas);
-            }
-
-            _isAddingTool = false;
-            e.Handled = true;
+                Type = _currentTool,
+                Target = _currentCaptureControl,
+                EditType = ScreenCaptureEditType.添加,
+                StartPoint = _startPoint,
+                Size = _currentCaptureControl.DesiredSize
+            });
         }
     }
 
@@ -1974,14 +1906,19 @@ internal partial class ScreenCaptureWindow : Window
 
                         case 截图工具.马赛克:
                         {
-                            if (item.Points != null)
+                            if (_currentTool == 截图工具.马赛克) _isAddingTool = false;
+                            var strokeStart = (int)item.Data;
+                            var points = MosaicCanvas.Points;
+                            if (strokeStart == 0)
                             {
-                                foreach (var resultPoint in item.Points) MosaicCanvas.Points.Remove(resultPoint);
-
-                                item.Points.Clear();
-                                item.Points = null;
+                                points.Clear();
+                                ReleaseMosaic();
                             }
-                            _renderTargetBitmap?.Render(MosaicCanvas);
+                            else
+                            {
+                                while (points.Count > strokeStart) points.RemoveAt(points.Count - 1);
+                                _renderTargetBitmap?.Render(MosaicCanvas);
+                            }
                             break;
                         }
                     }

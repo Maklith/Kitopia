@@ -73,6 +73,44 @@ public sealed class SharedLoopbackTransportTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task TcpTransport_PeerWithholdsClose_BoundsShutdownAndPreservesCancellation(bool cancel, bool stop)
+    {
+        var senderIdentity = CreateIdentity();
+        var receiverIdentity = CreateIdentity();
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sender = new TcpLocalDataListener(new ProtocolSession((_, _, _) => ValueTask.CompletedTask),
+            new DeviceTransportSecurity(new FakeIdentityStore(senderIdentity)),
+            new LoopbackIdentityResolver(receiverIdentity.PublicKey));
+        using var receiver = new TcpLocalDataListener(new ProtocolSession(async (_, _, token) =>
+        {
+            dispatched.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }), new DeviceTransportSecurity(new FakeIdentityStore(receiverIdentity)),
+            new LoopbackIdentityResolver(senderIdentity.PublicKey));
+        Assert.IsTrue(await sender.StartAsync());
+        Assert.IsTrue(await receiver.StartAsync());
+        var endpoint = new IPEndPoint(IPAddress.Loopback, receiver.Port);
+        var protocol = new ProtocolSender((reader, token) => sender.SendAsync(reader, endpoint, receiverIdentity.PublicKey, token));
+        using var caller = new CancellationTokenSource();
+        var send = protocol.SendAsync(new DataEnvelope { Route = "chat", Command = "text" },
+            cancellationToken: cancel ? caller.Token : default);
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (cancel) await caller.CancelAsync();
+        if (stop) await sender.StopAsync();
+        if (cancel || stop)
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(3)));
+        }
+        else
+        {
+            await send.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [TestMethod]
     public async Task TcpTransport_UnexpectedServerIdentity_RejectsHandshakeBeforeSendingPayload()
     {
         var senderIdentity = CreateIdentity();

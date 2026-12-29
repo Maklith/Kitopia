@@ -154,11 +154,16 @@ public sealed class BluetoothTextChatServiceTests
         using var discovery = BluetoothDiscoveryTests.CreateDiscovery(local);
         var transport = new Transport();
         var settings = new Settings();
-        var service = new BluetoothTextChatService(transport, discovery,
-            new BluetoothDiscoveryTests.IdentityStore(local), new Sink(), settings);
+        var resolutions = 0;
+        var service = new BluetoothTextChatService(() =>
+        {
+            resolutions++;
+            return transport;
+        }, discovery, new BluetoothDiscoveryTests.IdentityStore(local), new Sink(), settings);
         await service.StartAsync();
         Assert.AreEqual(0, transport.Starts);
         Assert.AreEqual(BluetoothDiscoveryStatus.Disabled, service.Status);
+        Assert.AreEqual(0, resolutions);
         try
         {
             await service.SetEnabledAsync(true);
@@ -173,8 +178,32 @@ public sealed class BluetoothTextChatServiceTests
             await service.StopAsync();
             await service.StartAsync();
             Assert.AreEqual(1, transport.Starts, "Host restart must respect the saved disabled setting.");
+            Assert.AreEqual(1, resolutions);
         }
         finally { await service.StopAsync(); }
+    }
+
+    [TestMethod]
+    public async Task Enable_AdapterResolutionFailureCanRetryWithoutStoppingAnUnownedAdapter()
+    {
+        var identity = BluetoothTextMessageCodecTests.CreateIdentity();
+        using var discovery = BluetoothDiscoveryTests.CreateDiscovery(identity);
+        var transport = new Transport();
+        var attempts = 0;
+        var service = new BluetoothTextChatService(
+            () => ++attempts == 1 ? throw new InvalidOperationException("Unavailable") : transport,
+            discovery, new BluetoothDiscoveryTests.IdentityStore(identity), new Sink(), new Settings());
+        await service.StartAsync();
+        try
+        {
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => service.SetEnabledAsync(true));
+            Assert.AreEqual(BluetoothDiscoveryStatus.Unavailable, service.Status);
+            Assert.AreEqual(0, transport.Stops);
+            await service.SetEnabledAsync(true);
+            Assert.AreEqual(1, transport.Starts);
+        }
+        finally { await service.StopAsync(); }
+        Assert.AreEqual(1, transport.Stops);
     }
 
     [TestMethod]

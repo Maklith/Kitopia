@@ -2,7 +2,6 @@
 
 using System.Collections.Concurrent;
 using System.Drawing;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using System.Xml;
@@ -16,7 +15,6 @@ using Polly.Retry;
 using Serilog;
 using Vanara.PInvoke;
 using Bitmap = Avalonia.Media.Imaging.Bitmap;
-using Size = System.Drawing.Size;
 
 #endregion
 
@@ -51,14 +49,20 @@ internal partial class IconTools
 
     private static readonly IconCache Icons = new(IconCacheCapacity);
 
-    private static Bitmap ResizeToAvaloniaBitmap(Icon icon)
+    private static Bitmap ResizeToAvaloniaBitmap(User32.SafeHICON handle)
     {
-        using var bm = icon.ToBitmap();
-        if (bm.Size.Height  == IconSize  && bm.Size.Width == IconSize) {
-            return bm.ToAvaloniaBitmap();
-        }
-        var resized = new System.Drawing.Bitmap(bm, new Size(IconSize, IconSize));
-        return resized.ToAvaloniaBitmap();
+        using var icon = Icon.FromHandle(handle.DangerousGetHandle());
+        return ResizeToAvaloniaBitmap(icon.ToBitmap());
+    }
+
+    private static Bitmap ResizeToAvaloniaBitmap(System.Drawing.Bitmap source)
+    {
+        // ToAvaloniaBitmap takes ownership of the bitmap it converts.
+        if (source.Width == IconSize && source.Height == IconSize)
+            return source.ToAvaloniaBitmap();
+
+        using (source)
+            return new System.Drawing.Bitmap(source, IconSize, IconSize).ToAvaloniaBitmap();
     }
 
     private sealed class IconCache
@@ -92,36 +96,23 @@ internal partial class IconTools
     }
 
 
-    [DllImport("User32.dll")]
-    internal static extern int PrivateExtractIcons(
-        string lpszFile, //file name
-        int nIconIndex, //The zero-based index of the first icon to extract.
-        int cxIcon, //The horizontal icon size wanted.
-        int cyIcon, //The vertical icon size wanted.
-        IntPtr[] phicon, //(out) A pointer to the returned array of icon handles.
-        int[] piconid, //(out) A pointer to a returned resource identifier.
-        int nIcons, //The number of icons to extract from the file. Only valid when *.exe and *.dll
-        int flags //Specifies flags that control this function.
-    );
-    
-    public static Icon? GetIconFromImageList(string path, Shell32.SHIL size = Shell32.SHIL.SHIL_EXTRALARGE)
+    private static User32.SafeHICON? GetImageListIconHandle(string path, Shell32.SHIL size)
     {
         var shfi = new Shell32.SHFILEINFO();
-        var result = Shell32.SHGetFileInfo(
-            path, 
-            0, 
-            ref shfi, 
-            Shell32.SHFILEINFO.Size, 
-            Shell32.SHGFI.SHGFI_SYSICONINDEX); // 注意：移除了 SHGFI_ICON
-
+        var result = Shell32.SHGetFileInfo(path, 0, ref shfi, Shell32.SHFILEINFO.Size, Shell32.SHGFI.SHGFI_SYSICONINDEX);
         if (result == IntPtr.Zero) return null;
+
         var hres = Shell32.SHGetImageList(size, typeof(ComCtl32.IImageList).GUID, out var listObj);
-    
         if (hres.Failed || listObj is not ComCtl32.IImageList imgList) return null;
-        try 
+        return imgList.GetIcon(shfi.iIcon, ComCtl32.IMAGELISTDRAWFLAGS.ILD_TRANSPARENT);
+    }
+
+    public static Icon? GetIconFromImageList(string path, Shell32.SHIL size = Shell32.SHIL.SHIL_EXTRALARGE)
+    {
+        try
         {
-            using var hIcon = imgList.GetIcon(shfi.iIcon, ComCtl32.IMAGELISTDRAWFLAGS.ILD_TRANSPARENT);
-            if (hIcon.IsInvalid) return null;
+            using var hIcon = GetImageListIconHandle(path, size);
+            if (hIcon is null || hIcon.IsInvalid) return null;
             using var icon = Icon.FromHandle(hIcon.DangerousGetHandle());
             return (Icon)icon.Clone();
         }
@@ -130,7 +121,8 @@ internal partial class IconTools
             return null;
         }
     }
-    private static Icon? GetIconBase(string path, string cacheKey)
+
+    internal static Bitmap? LoadIconBitmap(string path, string cacheKey)
     {
         try
         {
@@ -144,114 +136,45 @@ internal partial class IconTools
                 {
                     if (!File.Exists(path)) return null;
 
-                    using var bm = new System.Drawing.Bitmap(path);
-                    using var iconBm = new System.Drawing.Bitmap(bm, new Size(64, 64));
-
-                    retry:
-                    try
-                    {
-                        var icon = Icon.FromHandle(iconBm.GetHicon());
-                        return icon;
-                    }
-                    catch (Exception)
-                    {
-                        goto retry;
-                    }
+                    return ResizeToAvaloniaBitmap(new System.Drawing.Bitmap(path));
                 }
                 case ".msc":
                 {
-                    int index;
-                    string dllPath;
-                    var xd = new XmlDocument();
-                    xd.Load(path); //加载xml文档
-                    var rootNode = xd.SelectSingleNode("MMC_ConsoleFile"); //得到xml文档的根节点
-                    var binaryStorage = rootNode?.SelectSingleNode("VisualAttributes")?.SelectSingleNode("Icon");
-                    if (binaryStorage is null)
-                    {
-                        return  null;
-                    }
-                    index = int.Parse(((XmlElement)binaryStorage).GetAttribute("Index"));
-                    dllPath = ((XmlElement)binaryStorage).GetAttribute("File");
+                    var document = new XmlDocument();
+                    document.Load(path);
+                    if (document.SelectSingleNode("MMC_ConsoleFile/VisualAttributes/Icon") is not XmlElement element)
+                        return null;
 
-                    dllPath = Environment.SystemDirectory + "\\" + dllPath.Split("\\").Last();
-                    path = dllPath;
-                    if (cacheKey.Contains("taskschd.msc"))
-                    {
-                        index += 1;
-                    }
-
-                    var iconTotalCount = PrivateExtractIcons(dllPath, index, 0, 0, null!, null!, 0, 0);
-
-                    //用于接收获取到的图标指针
-                    var hIcons = new IntPtr[iconTotalCount];
-                    //对应的图标id
-                    var ids = new int[iconTotalCount];
-                    //成功获取到的图标个数
-                    var successCount = PrivateExtractIcons(dllPath, index, 48, 48, hIcons, ids, iconTotalCount, 0);
-                    for (var i = 0; i < successCount; i++)
-                    {
-                        //指针为空，跳过
-                        if (hIcons[i] == IntPtr.Zero)
-                        {
-                            continue;
-                        }
-
-                        var icon = Icon.FromHandle(hIcons[i]);
-
-                        return icon;
-                    }
-
+                    var index = int.Parse(element.GetAttribute("Index"));
+                    if (cacheKey.Contains("taskschd.msc")) index++;
+                    path = Path.Combine(Environment.SystemDirectory, Path.GetFileName(element.GetAttribute("File")));
+                    using var icon = Icon.ExtractIcon(path, index, 48);
+                    if (icon is not null) return ResizeToAvaloniaBitmap(icon.ToBitmap());
                     break;
                 }
             }
+
             var match = MyRegex().Match(path);
             if (match.Success)
             {
-                // 获取匹配到的部分
-                string dllPath2 = match.Groups[1].Value;
-                int iconIndex = int.Parse(match.Groups[2].Value);
-
+                path = match.Groups[1].Value;
+                var iconIndex = int.Parse(match.Groups[2].Value);
                 try
                 {
-                    var safeHicon = Shell32.ExtractIconEx(dllPath2, iconIndex, 1,
-                        out User32.SafeHICON[]? large, out var small);
-                    if (safeHicon != 0 && large != null && large.Length != 0)
-                    {
-                        if (!large[0].IsNull)
-                        {
-                            var icon1 = Icon.FromHandle(large[0].DangerousGetHandle());
-                            return icon1;
-                        }
-
-                        for (var i = 1; i < large.Length; i++)
-                        {
-                            User32.DestroyIcon(large[i].DangerousGetHandle());
-                        }
-
-                        if (small != null)
-                            foreach (var hicon in small)
-                            {
-                                User32.DestroyIcon(hicon.DangerousGetHandle());
-                            }
-                    }
-
-                    var extractIcon = Icon.ExtractIcon(dllPath2, iconIndex);
-                    if (extractIcon is not null) return extractIcon;
+                    using var icon = Icon.ExtractIcon(path, iconIndex);
+                    if (icon is not null) return ResizeToAvaloniaBitmap(icon.ToBitmap());
                 }
                 catch (Exception e)
                 {
                     Logger.Error(e, "ExtractIcon获取图标失败");
                 }
 
-                var iconByPe = GetIconByPe(dllPath2);
-                if (iconByPe != null) return iconByPe;
-                path = dllPath2;
+                var iconByPe = GetIconByPe(path);
+                if (iconByPe is not null) return iconByPe;
             }
 
-            var jumboIcon = GetIconFromImageList(path); // 48x48 或更大
-            if (jumboIcon != null) return jumboIcon;
-
-            return null;
+            using var hIcon = GetImageListIconHandle(path, Shell32.SHIL.SHIL_EXTRALARGE);
+            return hIcon is null || hIcon.IsInvalid ? null : ResizeToAvaloniaBitmap(hIcon);
         }
         catch (Exception e)
         {
@@ -260,20 +183,13 @@ internal partial class IconTools
         }
     }
 
-    private static Icon? GetIconByPe(string dllPath2)
+    internal static Bitmap? GetIconByPe(string path)
     {
-        var peHeader1 = new PeFile(dllPath2);
-        var enumerable = peHeader1.Icons();
-        var first = enumerable.FirstOrDefault();
-        if (first == null)
-        {
-            return null;
-        }
+        var first = new PeFile(path).Icons().FirstOrDefault();
+        if (first is null) return null;
 
-        using var ms = new MemoryStream(first);
-        using var bitmap = new System.Drawing.Bitmap(ms);
-        var icon2 = Icon.FromHandle(bitmap.GetHicon());
-        return icon2;
+        using var stream = new MemoryStream(first);
+        return ResizeToAvaloniaBitmap(new System.Drawing.Bitmap(stream));
     }
 
     internal static void GetIconByItem(SearchViewItem t)
@@ -451,13 +367,11 @@ internal partial class IconTools
         {
             await Task.Run(() =>
             {
-                var iconBase = GetIconBase(path, cacheKey);
-                if (iconBase == null) return;
+                var bitmap = LoadIconBitmap(path, cacheKey);
+                if (bitmap is null) return;
 
-                var clone = ResizeToAvaloniaBitmap(iconBase);
-                Icons.Add(cacheKey, clone);
-                iconBase.Dispose();
-                item.Icon = clone;
+                Icons.Add(cacheKey, bitmap);
+                item.Icon = bitmap;
             }, e);
         });
     }
@@ -482,8 +396,7 @@ internal partial class IconTools
                     using var hIcon = new User32.SafeHICON(shinfo.hIcon, true);
                     if (result == IntPtr.Zero || hIcon.IsInvalid) continue;
 
-                    using var icon = Icon.FromHandle(hIcon.DangerousGetHandle());
-                    var bitmap = ResizeToAvaloniaBitmap(icon);
+                    var bitmap = ResizeToAvaloniaBitmap(hIcon);
                     Icons.Add(path, bitmap);
                     Dispatcher.UIThread.Post(() => item.Icon = bitmap);
                     return;

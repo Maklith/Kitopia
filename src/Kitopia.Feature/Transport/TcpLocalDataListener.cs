@@ -141,6 +141,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
             return;
         }
 
+        using var sendCancellation = CreateSendCancellation(cancellationToken);
+        cancellationToken = sendCancellation.Token;
         using var client = new TcpClient(remoteEndPoint.AddressFamily);
         await ConnectAsync(client, remoteEndPoint, cancellationToken);
         await using var sslStream = await AuthenticateAsClientAsync(
@@ -164,6 +166,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
             throw new ArgumentException("Remote identity public key is required.", nameof(remoteIdentityPublicKey));
         }
 
+        using var sendCancellation = CreateSendCancellation(cancellationToken);
+        cancellationToken = sendCancellation.Token;
         using var client = new TcpClient(remoteEndPoint.AddressFamily);
         await ConnectAsync(client, remoteEndPoint, cancellationToken);
         await using var sslStream = await AuthenticateAsClientAsync(
@@ -177,6 +181,8 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
     internal async Task<long?> ExchangeAttachmentAsync(PipeReader request, IPEndPoint remoteEndPoint,
         string remoteIdentityPublicKey, CancellationToken token)
     {
+        using var sendCancellation = CreateSendCancellation(token);
+        token = sendCancellation.Token;
         using var client = new TcpClient(remoteEndPoint.AddressFamily);
         using (var connectCancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
@@ -207,6 +213,7 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
     {
         Task? acceptTask;
         TcpListener? listener;
+        CancellationTokenSource? cancellation;
 
         lock (_sync)
         {
@@ -216,13 +223,14 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
             }
 
             IsRunning = false;
-            _cts?.Cancel();
+            cancellation = _cts;
             listener = _listener;
             _listener = null;
             acceptTask = _acceptTask;
             _acceptTask = null;
         }
 
+        cancellation?.Cancel();
         listener?.Stop();
 
         if (acceptTask is not null)
@@ -254,6 +262,14 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
     public void Dispose()
     {
         StopAsync().GetAwaiter().GetResult();
+    }
+
+    private CancellationTokenSource CreateSendCancellation(CancellationToken token)
+    {
+        lock (_sync)
+        {
+            return CancellationTokenSource.CreateLinkedTokenSource(token, _cts?.Token ?? default);
+        }
     }
 
     private static async Task ConnectAsync(TcpClient client, IPEndPoint remoteEndPoint, CancellationToken token)
@@ -512,59 +528,36 @@ public sealed class TcpLocalDataListener : ILocalDataTransport
         IPEndPoint remoteEndPoint,
         CancellationToken cancellationToken)
     {
+        using var closeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        closeCancellation.CancelAfter(CloseTimeout);
         try
         {
-            await sslStream.FlushAsync(cancellationToken);
-            await sslStream.ShutdownAsync();
+            await sslStream.FlushAsync(closeCancellation.Token);
+            await sslStream.ShutdownAsync().WaitAsync(closeCancellation.Token);
+
+            var buffer = new byte[1];
+            while (await sslStream.ReadAsync(buffer, closeCancellation.Token) != 0)
+            {
+                closeCancellation.Token.ThrowIfCancellationRequested();
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // TLS close is best effort after the payload write, not an application receipt.
+            DeviceCommunicationDiagnostics.Debug(LogCategory, $"TLS shutdown timed out for {remoteEndPoint}.");
         }
         catch (IOException exception)
         {
-            if (IsExpectedTlsShutdownIOException(exception))
+            if (!IsExpectedTlsShutdownIOException(exception))
             {
-                return;
+                DeviceCommunicationDiagnostics.Debug(LogCategory,
+                    $"TLS shutdown failed when sending to {remoteEndPoint}: {exception.Message}");
             }
-
-            DeviceCommunicationDiagnostics.Debug(
-                LogCategory,
-                $"TLS shutdown write failed when sending to {remoteEndPoint}: {exception.Message}");
-            return;
         }
         catch (AuthenticationException exception)
         {
-            DeviceCommunicationDiagnostics.Debug(
-                LogCategory,
+            DeviceCommunicationDiagnostics.Debug(LogCategory,
                 $"TLS shutdown auth failed when sending to {remoteEndPoint}: {exception.Message}");
-            return;
-        }
-
-        var buffer = new byte[1];
-        try
-        {
-            while (true)
-            {
-                var read = await sslStream.ReadAsync(buffer, cancellationToken);
-                if (read == 0)
-                {
-                    break;
-                }
-            }
-        }
-        catch (IOException exception)
-        {
-            if (IsExpectedTlsShutdownIOException(exception))
-            {
-                return;
-            }
-
-            DeviceCommunicationDiagnostics.Debug(
-                LogCategory,
-                $"TLS close notification read failed from {remoteEndPoint}: {exception.Message}");
-        }
-        catch (AuthenticationException exception)
-        {
-            DeviceCommunicationDiagnostics.Debug(
-                LogCategory,
-                $"TLS session close failed from {remoteEndPoint}: {exception.Message}");
         }
     }
 

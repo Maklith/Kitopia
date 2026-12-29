@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -28,8 +29,8 @@ public partial class DeviceCommunicationPage : UserControl
     private Image? _imagePreviewContent;
     private TextBlock? _imagePreviewTitle;
     private Border? _fileDropOverlay;
-    private readonly RelayCommand<DeviceChatMessageItem> _previewImageCommand;
-    private readonly AsyncRelayCommand<SelectableTextBlock> _copyTextCommand;
+    public RelayCommand<DeviceChatMessageItem> PreviewImageCommand { get; }
+    public AsyncRelayCommand<SelectableTextBlock> CopyTextCommand { get; }
     private (WeakReference<SelectableTextBlock> Target, string SelectedText)? _pendingContextSelection;
     private double _imagePreviewWidth;
     private double _imagePreviewHeight;
@@ -45,8 +46,8 @@ public partial class DeviceCommunicationPage : UserControl
 
     public DeviceCommunicationPage()
     {
-        _previewImageCommand = new RelayCommand<DeviceChatMessageItem>(ShowImagePreview);
-        _copyTextCommand = new AsyncRelayCommand<SelectableTextBlock>(CopyMessageTextAsync, CanCopyMessageText);
+        PreviewImageCommand = new RelayCommand<DeviceChatMessageItem>(ShowImagePreview);
+        CopyTextCommand = new AsyncRelayCommand<SelectableTextBlock>(CopyMessageTextAsync, CanCopyMessageText);
         InitializeComponent();
         _conversationScrollViewer = this.FindControl<ScrollViewer>("ConversationScrollViewer");
         _conversationItemsControl = this.FindControl<ItemsControl>("ConversationItemsControl");
@@ -98,9 +99,10 @@ public partial class DeviceCommunicationPage : UserControl
 
         if (_boundViewModel is not null)
         {
+            CloseImagePreview();
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             UnbindCurrentMessages();
-            _boundViewModel = null;
+            SetConversationItemsSource(null);
         }
 
         _boundViewModel = viewModel;
@@ -147,10 +149,6 @@ public partial class DeviceCommunicationPage : UserControl
         }
 
         _boundMessages = messages;
-        foreach (var message in _boundViewModel.CurrentMessages.OfType<DeviceChatMessageItem>())
-        {
-            AttachMessageCommands(message);
-        }
         _boundMessages.CollectionChanged += OnCurrentMessagesCollectionChanged;
     }
 
@@ -162,53 +160,10 @@ public partial class DeviceCommunicationPage : UserControl
         }
 
         _boundMessages.CollectionChanged -= OnCurrentMessagesCollectionChanged;
-        if (_boundMessages is System.Collections.Generic.IEnumerable<object> messages)
-        {
-            foreach (var message in messages.OfType<DeviceChatMessageItem>())
-            {
-                DetachMessageCommands(message);
-            }
-        }
         _boundMessages = null;
     }
 
-    private void OnCurrentMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (e.OldItems is { } oldItems)
-        {
-            foreach (var message in oldItems.OfType<DeviceChatMessageItem>())
-            {
-                DetachMessageCommands(message);
-            }
-        }
-        if (e.NewItems is { } items)
-        {
-            foreach (var message in items.OfType<DeviceChatMessageItem>())
-            {
-                AttachMessageCommands(message);
-            }
-        }
-        ScrollToLatest();
-    }
-
-    private void AttachMessageCommands(DeviceChatMessageItem message)
-    {
-        message.PreviewImageCommand = _previewImageCommand;
-        message.CopyTextCommand = _copyTextCommand;
-    }
-
-    private void DetachMessageCommands(DeviceChatMessageItem message)
-    {
-        if (ReferenceEquals(message.PreviewImageCommand, _previewImageCommand))
-        {
-            message.PreviewImageCommand = null;
-        }
-
-        if (ReferenceEquals(message.CopyTextCommand, _copyTextCommand))
-        {
-            message.CopyTextCommand = null;
-        }
-    }
+    private void OnCurrentMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScrollToLatest();
 
     private void SetConversationItemsSource(System.Collections.IEnumerable? source)
     {
@@ -255,7 +210,10 @@ public partial class DeviceCommunicationPage : UserControl
                 return;
             }
 
-            _conversationScrollViewer.ScrollToEnd();
+            if (_conversationItemsControl is { ItemCount: > 0 } list)
+            {
+                list.ScrollIntoView(list.ItemCount - 1);
+            }
 
             Dispatcher.UIThread.Post(() =>
             {
@@ -541,7 +499,7 @@ public partial class DeviceCommunicationPage : UserControl
 
     private void OnPreviewImagePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.Source is not Image { DataContext: DeviceChatMessageItem messageItem })
+        if (e.Source is not ChatMessageImage { FullResolution: false, DataContext: DeviceChatMessageItem messageItem })
         {
             return;
         }
@@ -555,7 +513,7 @@ public partial class DeviceCommunicationPage : UserControl
 
     private void ShowImagePreview(DeviceChatMessageItem? messageItem)
     {
-        if (messageItem?.ImagePreview is null ||
+        if (messageItem?.HasImage != true || !IsLoaded ||
             _imagePreviewOverlay is null ||
             _imagePreviewCanvas is null ||
             _imagePreviewContent is null)
@@ -563,15 +521,20 @@ public partial class DeviceCommunicationPage : UserControl
             return;
         }
 
-        _imagePreviewContent.Source = messageItem.ImagePreview;
+        _imagePreviewOverlay.IsVisible = true;
+        _imagePreviewContent.DataContext = messageItem;
+        if (_imagePreviewContent.Source is not Bitmap preview)
+        {
+            CloseImagePreview();
+            return;
+        }
         _imagePreviewContent.Cursor = new Cursor(StandardCursorType.Hand);
-        _imagePreviewWidth = Math.Max(1d, messageItem.ImagePreview.PixelSize.Width);
-        _imagePreviewHeight = Math.Max(1d, messageItem.ImagePreview.PixelSize.Height);
+        _imagePreviewWidth = Math.Max(1d, preview.PixelSize.Width);
+        _imagePreviewHeight = Math.Max(1d, preview.PixelSize.Height);
         _imagePreviewScale = 1d;
         _imagePreviewMinScale = 1d;
         _imagePreviewOffsetX = 0d;
         _imagePreviewOffsetY = 0d;
-        _imagePreviewOverlay.IsVisible = true;
         _imagePreviewOverlay.Focus();
 
         Dispatcher.UIThread.Post(
@@ -837,7 +800,7 @@ public partial class DeviceCommunicationPage : UserControl
 
         if (_imagePreviewContent is not null)
         {
-            _imagePreviewContent.Source = null;
+            _imagePreviewContent.DataContext = null;
         }
 
         if (_imagePreviewOverlay is not null)

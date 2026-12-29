@@ -1466,7 +1466,6 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 window.MouseUp(imagePaddingPt, MouseButton.Right);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(((MenuFlyout)imageControl.ContextFlyout!).IsOpen);
-                imageMessage.ImagePreview?.Dispose();
 
                 return true;
             }
@@ -1571,15 +1570,22 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                     Assert.IsTrue(position.X >= -0.5 && position.X + control.Bounds.Width <= list.Bounds.Width + 0.5,
                         $"{control.GetType().Name} exceeds message viewport at {width}.");
                 }
-                var thumbnail = list.GetVisualDescendants().OfType<Image>().Single(value => value.IsEffectivelyVisible);
+                var thumbnail = list.GetVisualDescendants().OfType<ChatMessageImage>().Single(value => value.IsEffectivelyVisible);
                 Assert.IsTrue(thumbnail.Bounds.Height <= 320);
+                var small = (Bitmap)thumbnail.Source!;
+                Assert.IsTrue(small.PixelSize.Height is > 0 and <= 640);
+                Assert.IsTrue(small.PixelSize.Width < small.PixelSize.Height);
+                Assert.AreSame(imageBytes, image.ImageBytes);
                 var point = thumbnail.TranslatePoint(new Point(thumbnail.Bounds.Width / 2, thumbnail.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
                 var overlay = page.FindControl<Border>("ImagePreviewOverlay")!;
                 Assert.IsTrue(overlay.IsVisible);
-                Assert.AreSame(image.ImagePreview, page.FindControl<Image>("ImagePreviewContent")!.Source);
+                var preview = page.FindControl<Image>("ImagePreviewContent")!;
+                var full = (Bitmap)preview.Source!;
+                Assert.AreNotSame(small, full);
+                Assert.AreEqual(new PixelSize(160, 800), full.PixelSize);
                 var title = page.FindControl<TextBlock>("ImagePreviewTitle")!;
                 var toolbar = overlay.GetVisualDescendants().OfType<StackPanel>().Single();
                 Assert.IsTrue(title.Bounds.Width <= overlay.Bounds.Width);
@@ -1587,6 +1593,8 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 Assert.IsTrue(title.TranslatePoint(default, overlay)!.Value.Y + title.Bounds.Height <= toolbar.TranslatePoint(default, overlay)!.Value.Y);
                 overlay.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
                 Assert.IsFalse(overlay.IsVisible);
+                Assert.IsNull(preview.Source);
+                Assert.AreSame(small, thumbnail.Source);
 
                 var flyout = (MenuFlyout)thumbnail.ContextFlyout!;
                 flyout.ShowAt(thumbnail);
@@ -1596,10 +1604,14 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 enlarge.Command.Execute(enlarge.CommandParameter);
                 flyout.Hide();
                 Assert.IsTrue(overlay.IsVisible);
+                Assert.AreNotSame(full, preview.Source);
+                Assert.AreEqual(new PixelSize(160, 800), ((Bitmap)preview.Source!).PixelSize);
                 viewModel.SelectedConversation = null;
                 Assert.IsFalse(overlay.IsVisible);
-                Assert.IsNull(image.PreviewImageCommand);
+                Assert.IsNull(preview.Source);
                 Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(thumbnail.Source);
+                Assert.AreSame(image, conversation.Messages.Last());
                 foreach (var label in page.GetVisualDescendants().OfType<TextBlock>().Where(value => value.IsEffectivelyVisible))
                 {
                     var position = label.TranslatePoint(default, page)!.Value;
@@ -1610,8 +1622,159 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             finally
             {
                 window.Close();
-                image.ImagePreview?.Dispose();
                 Lang.Current.UseLanguage(originalLanguage);
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task ChatImages_SharedHistory_EachPageOwnsItsBitmapsAndCopiesOriginalBytes()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            using var source = new OpenCvSharp.Mat(320, 1280, OpenCvSharp.MatType.CV_8UC3, OpenCvSharp.Scalar.Black);
+            OpenCvSharp.Cv2.ImEncode(".png", source, out var bytes);
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
+            var clipboard = new FakeChatClipboardService();
+            var messages = new FakeMessageAppService(new ChatMessageReceivedEvent(
+                new ImageChatMessage("peer-1", Guid.NewGuid(), bytes.Length, "image/png", true),
+                bytes, "peer-1", DateTimeOffset.UtcNow));
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), clipboard, postToUi: action => action());
+            var image = (DeviceChatMessageItem)viewModel.Conversations.Single().Messages.Single();
+            Assert.AreSame(bytes, image.ImageBytes);
+            var first = new DeviceCommunicationPage { DataContext = viewModel, Width = 460 };
+            var second = new DeviceCommunicationPage { DataContext = viewModel, Width = 460 };
+            var host = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Children = { first, second } };
+            var window = new Window { Width = 920, Height = 600, Content = host };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var firstRow = first.GetVisualDescendants().OfType<ChatMessageImage>().Single(x => x.IsEffectivelyVisible);
+                var secondRow = second.GetVisualDescendants().OfType<ChatMessageImage>().Single(x => x.IsEffectivelyVisible);
+                var secondSmall = (Bitmap)secondRow.Source!;
+                Assert.IsTrue(secondSmall.PixelSize.Width is > 0 and <= 640);
+                Assert.IsNotNull(firstRow.Source);
+                Assert.AreNotSame(firstRow.Source, secondSmall);
+                Assert.IsTrue(first.GetVisualDescendants().OfType<ChatMessageImage>()
+                    .Where(x => !x.IsEffectivelyVisible).All(x => x.Source is null));
+                var firstPreview = first.FindControl<Image>("ImagePreviewContent")!;
+                var secondPreview = second.FindControl<Image>("ImagePreviewContent")!;
+                var flyout = (MenuFlyout)firstRow.ContextFlyout!;
+                flyout.ShowAt(firstRow);
+                Dispatcher.UIThread.RunJobs();
+                var copy = flyout.Items.OfType<MenuItem>().Single(x => Equals(x.Header, Lang.Get("lang.kitopia.copy_image")));
+                copy.Command!.Execute(copy.CommandParameter);
+                Assert.IsTrue(clipboard.LastImage.Span.SequenceEqual(bytes));
+                var enlarge = flyout.Items.OfType<MenuItem>().Single(x => Equals(x.Header, Lang.Get("lang.kitopia.enlarge")));
+                enlarge.Command!.Execute(enlarge.CommandParameter);
+                flyout.Hide();
+                Assert.AreEqual(new PixelSize(1280, 320), ((Bitmap)firstPreview.Source!).PixelSize);
+                Assert.IsNull(secondPreview.Source);
+                second.PreviewImageCommand.Execute(image);
+                var secondFull = (Bitmap)secondPreview.Source!;
+                Assert.AreNotSame(firstPreview.Source, secondFull);
+
+                first.IsVisible = false;
+                Assert.IsNull(firstPreview.Source);
+                Assert.IsNull(firstRow.Source);
+                first.IsVisible = true;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(new PixelSize(1280, 320), ((Bitmap)firstPreview.Source!).PixelSize);
+                host.Children.Remove(first);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(firstPreview.Source);
+                Assert.IsNull(firstRow.Source);
+                Assert.AreSame(secondSmall, secondRow.Source);
+                Assert.AreSame(secondFull, secondPreview.Source);
+                Assert.AreEqual(new PixelSize(1280, 320), secondFull.PixelSize);
+                Assert.AreSame(image, viewModel.Conversations.Single().Messages.Single());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task ChatImages_LongHistory_VirtualizesBothDirectionsAndReleasesOffscreenImages()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            using var source = new OpenCvSharp.Mat(128, 256, OpenCvSharp.MatType.CV_8UC3, OpenCvSharp.Scalar.Black);
+            OpenCvSharp.Cv2.ImEncode(".png", source, out var bytes);
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
+            using var viewModel = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), postToUi: action => action());
+            var history = viewModel.Conversations.Single().Messages;
+            for (var i = 0; i < 80; i++)
+                history.Add(DeviceChatMessageItem.CreateImage(bytes, i % 2 == 1, DateTimeOffset.Now));
+            var page = new DeviceCommunicationPage { DataContext = viewModel };
+            var window = new Window { Width = 800, Height = 600, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var list = page.FindControl<ItemsControl>("ConversationItemsControl")!;
+                Assert.IsTrue(list.GetRealizedContainers().Count() < history.Count);
+                var last = list.GetVisualDescendants().OfType<ChatMessageImage>()
+                    .Single(x => ReferenceEquals(x.DataContext, history.Last()) && x.IsEffectivelyVisible);
+                var lastBitmap = (Bitmap)last.Source!;
+                Assert.AreEqual(new PixelSize(256, 128), lastBitmap.PixelSize);
+                list.ScrollIntoView(0);
+                Dispatcher.UIThread.RunJobs();
+                var first = list.GetVisualDescendants().OfType<ChatMessageImage>()
+                    .Single(x => ReferenceEquals(x.DataContext, history.First()) && x.IsEffectivelyVisible);
+                Assert.IsNotNull(first.Source);
+                Assert.AreNotSame(lastBitmap, last.Source);
+                Assert.IsTrue(list.GetVisualDescendants().OfType<ChatMessageImage>()
+                    .All(x => x.Source is null || x.IsEffectivelyVisible && !ReferenceEquals(x.DataContext, history.Last())));
+                Assert.HasCount(80, history);
+                Assert.AreSame(bytes, ((DeviceChatMessageItem)history.Last()).ImageBytes);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task ChatImages_ReboundRow_DoesNotKeepStaleBitmapOrDecodeError()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            using var source = new OpenCvSharp.Mat(32, 32, OpenCvSharp.MatType.CV_8UC3, OpenCvSharp.Scalar.Black);
+            OpenCvSharp.Cv2.ImEncode(".png", source, out var bytes);
+            var image = DeviceChatMessageItem.CreateImage(bytes, false, DateTimeOffset.Now);
+            var row = new ChatMessageImage { DataContext = image };
+            Assert.IsNull(row.Source);
+            var window = new Window { Width = 400, Height = 300, Content = row };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var first = row.Source;
+                Assert.IsNotNull(first);
+                row.DataContext = DeviceChatMessageItem.CreateImage([1, 2, 3], true, DateTimeOffset.Now);
+                Assert.IsNull(row.Source);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(row.ErrorText));
+                row.DataContext = image;
+                Assert.IsNull(row.ErrorText);
+                Assert.IsNotNull(row.Source);
+                Assert.AreNotSame(first, row.Source);
+                window.Content = null;
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(row.Source);
+                Assert.AreSame(bytes, image.ImageBytes);
+            }
+            finally
+            {
+                window.Close();
             }
         });
     }
@@ -1883,7 +2046,12 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             return ValueTask.FromResult(true);
         }
 
-        public ValueTask<bool> SetImageAsync(ReadOnlyMemory<byte> imagePng, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(false);
+        public ReadOnlyMemory<byte> LastImage { get; private set; }
+
+        public ValueTask<bool> SetImageAsync(ReadOnlyMemory<byte> imagePng, CancellationToken cancellationToken = default)
+        {
+            LastImage = imagePng;
+            return ValueTask.FromResult(true);
+        }
     }
 }

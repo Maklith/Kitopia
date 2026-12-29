@@ -23,7 +23,8 @@ public sealed class Lang : ObservableObject
 
     public string Language { get; private set; } = string.Empty;
     public CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo(DefaultLanguage);
-    public IEnumerable<string> Keys => _fallback.Keys.Union(_translations.Keys);
+    public IEnumerable<string> Keys => ReferenceEquals(_fallback, _translations)
+        ? _fallback.Keys : _fallback.Keys.Union(_translations.Keys);
     public string this[string key] => _translations.TryGetValue(key, out var value)
         ? value : _fallback.GetValueOrDefault(key, key);
 
@@ -81,8 +82,18 @@ public sealed class Lang : ObservableObject
             dictionaries.Add(language, dictionary);
         }
         if (dictionaries.Count == 0) return;
-        if (!dictionaries.ContainsKey(DefaultLanguage))
+        if (!dictionaries.TryGetValue(DefaultLanguage, out var fallback))
             throw new InvalidOperationException($"Assembly '{name}' needs a {DefaultLanguage} fallback dictionary.");
+
+        // Assigning an existing dictionary entry replaces only its value, not its key.
+        // Reinsert shared keys using this assembly's fallback strings, never the global intern pool.
+        foreach (var translation in dictionaries.Values)
+        {
+            if (ReferenceEquals(translation, fallback)) continue;
+            foreach (var (key, value) in fallback)
+                if (translation.Remove(key, out var translated))
+                    translation.Add(key, translated == value ? value : translated);
+        }
         // Retain strings only, so localization cannot keep a collectible plugin assembly alive.
         _sources[name] = dictionaries;
         RefreshTranslations();
@@ -98,21 +109,30 @@ public sealed class Lang : ObservableObject
 
     private void RefreshTranslations()
     {
-        var fallback = new Dictionary<string, string>(StringComparer.Ordinal);
-        var translations = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var source in _sources.Values)
-        {
-            foreach (var entry in source[DefaultLanguage]) fallback.Add(entry.Key, entry.Value);
-            var selected = source.GetValueOrDefault(Language)
-                ?? source.FirstOrDefault(pair => GetCulture(pair.Key).TwoLetterISOLanguageName == Culture.TwoLetterISOLanguageName).Value;
-            if (selected is not null)
-                foreach (var entry in selected) translations.Add(entry.Key, entry.Value);
-        }
+        var fallback = MergeTranslations(DefaultLanguage);
+        var translations = Language.Length == 0 || string.Equals(Language, DefaultLanguage, StringComparison.OrdinalIgnoreCase)
+            ? fallback : MergeTranslations(Language);
         _fallback = fallback;
         _translations = translations;
         OnPropertyChanged(nameof(Keys));
         OnPropertyChanged("Item");
         OnPropertyChanged("Item[]");
+    }
+
+    private Dictionary<string, string> MergeTranslations(string language)
+    {
+        // Registered dictionaries are immutable after publication; only multiple sources need a merge.
+        if (_sources.Count == 1 && _sources.Values.First().TryGetValue(language, out var single)) return single;
+
+        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var source in _sources.Values)
+        {
+            var selected = source.GetValueOrDefault(language)
+                ?? source.FirstOrDefault(pair => GetCulture(pair.Key).TwoLetterISOLanguageName == Culture.TwoLetterISOLanguageName).Value;
+            if (selected is not null)
+                foreach (var entry in selected) merged.Add(entry.Key, entry.Value);
+        }
+        return merged;
     }
 
     private static CultureInfo GetCulture(string language)

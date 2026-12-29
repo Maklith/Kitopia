@@ -113,13 +113,11 @@ public sealed class IncomingMessageBuffer : IIncomingMessageSink
     {
         try
         {
-            var completed = await Task.WhenAny(completion.Task, Task.Delay(timeout, cancellationToken));
-            if (completed != completion.Task)
-            {
-                return TransferDecision.Timeout;
-            }
-
-            return await completion.Task;
+            return await completion.Task.WaitAsync(timeout, _timeProvider, cancellationToken);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            return TransferDecision.Timeout;
         }
         finally
         {
@@ -174,13 +172,11 @@ public sealed class IncomingMessageBuffer : IIncomingMessageSink
     {
         try
         {
-            var completed = await Task.WhenAny(completion.Task, Task.Delay(timeout, cancellationToken));
-            if (completed != completion.Task)
-            {
-                return TransferOfferReceipt.Timeout;
-            }
-
-            return await completion.Task;
+            return await completion.Task.WaitAsync(timeout, _timeProvider, cancellationToken);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            return TransferOfferReceipt.Timeout;
         }
         finally
         {

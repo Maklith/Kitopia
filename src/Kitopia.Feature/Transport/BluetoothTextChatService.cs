@@ -14,7 +14,8 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
     private static readonly TimeSpan ReplayLifetime = TimeSpan.FromMinutes(10);
     private const int MaximumRememberedMessages = 2048;
 
-    private readonly IBluetoothNearbyTransport _transport;
+    private readonly Func<IBluetoothNearbyTransport> _resolveTransport;
+    private IBluetoothNearbyTransport? _transport;
     private readonly DeviceDiscoveryService _discoveryService;
     private readonly IDeviceIdentityStore _identityStore;
     private readonly IIncomingMessageSink _incomingMessageSink;
@@ -26,14 +27,13 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
     private readonly ConcurrentDictionary<Guid, (string DeviceId, TaskCompletionSource Completion)> _pending = new();
     private CancellationTokenSource? _lifetime;
     private CancellationToken _lifetimeToken = new(true);
-    private bool _started;
     private bool _active;
     private bool _enabled;
     private BluetoothDiscoveryStatus _status = BluetoothDiscoveryStatus.Stopped;
 
     public bool IsEnabled => _enabled;
     public BluetoothDiscoveryStatus Status => !_enabled ? BluetoothDiscoveryStatus.Disabled
-        : _started ? _transport.Status : _status;
+        : _transport?.Status ?? _status;
 
     public BluetoothTextChatService(
         IBluetoothNearbyTransport transport,
@@ -41,8 +41,16 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
         IDeviceIdentityStore identityStore,
         IIncomingMessageSink incomingMessageSink,
         IDeviceCommunicationSettings? settings = null)
+        : this(() => transport, discoveryService, identityStore, incomingMessageSink, settings) { }
+
+    public BluetoothTextChatService(
+        Func<IBluetoothNearbyTransport> resolveTransport,
+        DeviceDiscoveryService discoveryService,
+        IDeviceIdentityStore identityStore,
+        IIncomingMessageSink incomingMessageSink,
+        IDeviceCommunicationSettings? settings = null)
     {
-        _transport = transport;
+        _resolveTransport = resolveTransport;
         _discoveryService = discoveryService;
         _identityStore = identityStore;
         _incomingMessageSink = incomingMessageSink;
@@ -78,23 +86,28 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
 
     private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        if (_started) return;
+        if (_transport is not null) return;
         _status = BluetoothDiscoveryStatus.Starting;
+        IBluetoothNearbyTransport? transport = null;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _lifetimeToken = _lifetime.Token;
         try
         {
-            await _transport.StartAsync(
+            transport = _resolveTransport();
+            await transport.StartAsync(
                 GetLocalAnnouncement,
                 _discoveryService.UpsertBluetoothDevice,
                 HandleTextMessageAsync,
                 _lifetime.Token).ConfigureAwait(false);
-            _started = true;
+            _transport = transport;
         }
         catch
         {
             _status = BluetoothDiscoveryStatus.Unavailable;
-            try { await _transport.StopAsync().ConfigureAwait(false); }
+            try
+            {
+                if (transport is not null) await transport.StopAsync().ConfigureAwait(false);
+            }
             finally
             {
                 _discoveryService.ClearBluetoothDevices();
@@ -119,7 +132,7 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
 
     private async Task StopCoreAsync()
     {
-        if (!_started)
+        if (_transport is not { } transport)
         {
             _status = BluetoothDiscoveryStatus.Stopped;
             return;
@@ -127,12 +140,12 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
         await _lifetime!.CancelAsync().ConfigureAwait(false);
         try
         {
-            await _transport.StopAsync().ConfigureAwait(false);
+            await transport.StopAsync().ConfigureAwait(false);
         }
         finally
         {
             _discoveryService.ClearBluetoothDevices();
-            _started = false;
+            _transport = null;
             _status = BluetoothDiscoveryStatus.Stopped;
             _lifetime.Dispose();
             _lifetime = null;
@@ -145,7 +158,7 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
         string text,
         CancellationToken cancellationToken = default)
     {
-        if (!_started)
+        if (_transport is not { } transport)
         {
             throw new InvalidOperationException("Bluetooth nearby chat is not running.");
         }
@@ -172,7 +185,7 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
         try
         {
             var payload = BluetoothTextMessageCodec.Encrypt(text, identity, device.Id, messageId: id);
-            await _transport.SendTextMessageAsync(device.Id, payload, timeout.Token).ConfigureAwait(false);
+            await transport.SendTextMessageAsync(device.Id, payload, timeout.Token).ConfigureAwait(false);
             await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !lifetimeToken.IsCancellationRequested)

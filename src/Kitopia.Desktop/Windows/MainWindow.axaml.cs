@@ -54,8 +54,12 @@ public partial class MainWindow : UrsaWindow
     };
 
     private CancellationTokenSource? _pageTransitionCts;
+    private bool _initialShow = true;
     private bool _firstAutoHideCancelled;
     private bool _exitingFromOnboarding;
+    private Func<MainWindowViewModel>? _createViewModel;
+
+    internal MainWindow(Func<MainWindowViewModel> createViewModel) : this() => _createViewModel = createViewModel;
 
     public MainWindow()
     {
@@ -147,6 +151,20 @@ public partial class MainWindow : UrsaWindow
     }
 
 
+    public override void Show()
+    {
+        // The lifetime shows a minimized owner once at startup. Its native handle is needed,
+        // but navigation, account UI and the first page belong to the first user-visible show.
+        if (_createViewModel is { } create &&
+            (!_initialShow || _firstAutoHideCancelled || WindowState != WindowState.Minimized || ConfigManger.IsFirstRunSetupPending))
+        {
+            DataContext = create();
+            _createViewModel = null;
+        }
+        _initialShow = false;
+        base.Show();
+    }
+
     internal void CancelFirstAutoHide()
     {
         _firstAutoHideCancelled = true;
@@ -162,6 +180,7 @@ public partial class MainWindow : UrsaWindow
                 IsVisible = false;
             }
         });
+        // Subsequent Show calls include direct requests from chat and the local command handler.
         Opened -= FirstOpenEventHandler;
     }
 

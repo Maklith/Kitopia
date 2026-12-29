@@ -12,6 +12,55 @@ namespace KitopiaTest.DeviceCommunication;
 public sealed class SharedFileTransferPayloadHandlerTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void OfferWithoutPayload_ReservationExpiresWithoutAnotherRequest(bool accept)
+    {
+        var time = new TestTimeProvider();
+        var sink = new RecordingSink();
+        using var store = new FileTransferSessionStore(sink, time);
+        var id = Guid.NewGuid();
+        Assert.IsTrue(store.TryAdd(new FileTransferSession
+        {
+            ConversationId = "peer", TransferId = id, FileName = "archive.zip", SizeBytes = 4,
+            IsIncoming = true, State = FileTransferState.Offered
+        }));
+        var expiredOffer = time.CurrentCallback;
+        if (accept)
+        {
+            Assert.IsTrue(store.TryAccept(id, "peer", "content://archive", _ => throw new AssertFailedException()));
+            expiredOffer(); // Already queued when the user accepted the offer.
+            Assert.IsTrue(store.TryGet(id, out _));
+            Assert.AreEqual(TimeSpan.FromMinutes(2), time.CurrentDueTime);
+        }
+        time.Advance(time.CurrentDueTime);
+        time.FireCurrentTimer();
+        Assert.IsFalse(store.TryGet(id, out _));
+        Assert.AreEqual(FileTransferStatus.Timeout, ((FileTransferUpdatedEvent)sink.Events.Single()).Status);
+    }
+
+    [TestMethod]
+    public void IncomingPayload_TakesOverAcceptedReservationUntilReceiveFinishes()
+    {
+        var time = new TestTimeProvider();
+        var sink = new RecordingSink();
+        using var store = new FileTransferSessionStore(sink, time);
+        var id = Guid.NewGuid();
+        Assert.IsTrue(store.TryAdd(new FileTransferSession
+        {
+            ConversationId = "peer", TransferId = id, FileName = "archive.zip", SizeBytes = 4,
+            IsIncoming = true, State = FileTransferState.Offered
+        }));
+        Assert.IsTrue(store.TryAccept(id, "peer", "archive.zip", null));
+        Assert.IsTrue(store.TryBeginReceive(id, "peer", 4, out _, out var token));
+        time.FireCurrentTimer();
+        Assert.IsTrue(store.TryGet(id, out _));
+        Assert.IsFalse(token.IsCancellationRequested);
+        Assert.HasCount(0, sink.Events);
+        Assert.IsTrue(store.TryRemove(id, out _));
+    }
+
+    [TestMethod]
     public async Task HandleAsync_AcceptedSession_SavesFileAndPublishesCompleted()
     {
         var sink = new RecordingSink();
@@ -520,6 +569,7 @@ public sealed class SharedFileTransferPayloadHandlerTests
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _timer = new TestTimer(callback, state);
 
+        public Action CurrentCallback => _timer!.Fire;
         public void FireCurrentTimer() => _timer!.Fire();
 
         private sealed class TestTimer(TimerCallback callback, object? state) : ITimer
