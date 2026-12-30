@@ -1365,6 +1365,7 @@
   "lang.kitopia.messages.sign_in_error_value": "登录过程中发生错误: {0}",
   "lang.kitopia.messages.open_this_url_value": "请手动访问: {0}",
   "lang.kitopia.messages.open_website_value": "打开网页:{0}",
+  "lang.kitopia.messages.run_command_value": "执行命令: {0}",
   "lang.kitopia.messages.open_file_value": "打开文件: {0} ?",
   "lang.kitopia.messages.open_folder_value": "打开文件夹: {0} ?",
   "lang.kitopia.messages.copy_value_to_clipboard": "点击将{0}复制到剪贴板",

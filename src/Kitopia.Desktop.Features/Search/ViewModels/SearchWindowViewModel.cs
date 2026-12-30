@@ -899,6 +899,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         cancellationToken.ThrowIfCancellationRequested();
         HashSet<string>? transientKeys = null;
         List<SearchViewItem>? directItems = null;
+        List<SearchViewItem>? commandItems = null;
         var suggestionIndex = transientEntries.Count;
         if (_actions is { } actionRegistry)
         {
@@ -907,10 +908,19 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var item = CreateActionItem(definition, suggestion, actionContext);
-                // Resolved paths and math expressions are direct matches, even though their labels do not repeat the query.
-                if (action is PathAnalyzer or MathAnalyzer)
+                // Direct input actions bypass pinyin label matching and suppress semantic/note/web fallback.
+                if (action is PathAnalyzer or MathAnalyzer or UrlAnalyzer)
                 {
                     (directItems ??= []).Add(item);
+                    continue;
+                }
+                if (action is KnowCommandAnalyzer)
+                {
+                    // Keep bare command names below matching apps/files (e.g. git, cmd, powershell).
+                    if (item.OnlyKey.AsSpan().Trim().IndexOfAny(' ', '\t') >= 0)
+                        (directItems ??= []).Add(item);
+                    else
+                        (commandItems ??= []).Add(item);
                     continue;
                 }
                 transientKeys ??= new HashSet<string>(transientItems.Keys, StringComparer.Ordinal);
@@ -949,11 +959,13 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         var hasLexicalMatches = false;
         var willSearchSemantically = ConfigManger.Config.enableSemanticSearch
             && directItems is null
+            && commandItems is null
             && SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (Volatile.Read(ref _searchVersion) != version || cancellationToken.IsCancellationRequested) return;
             if (directItems is not null) pinyinItems.InsertRange(0, directItems);
+            if (commandItems is not null) pinyinItems.AddRange(commandItems);
             RemoveIgnoredResults(pinyinItems);
             hasLexicalMatches = pinyinItems.Count > 0;
             if (!hasLexicalMatches)

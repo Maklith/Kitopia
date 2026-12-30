@@ -10,5 +10,9 @@ public interface IDesktopShell
 
     void RunAsAdmin(string path, string arguments = "");
 
+    bool CanRunCommand => false;
+
+    void RunCommand(string command) => throw new NotSupportedException();
+
     void OpenFolderAndSelect(string path);
 }

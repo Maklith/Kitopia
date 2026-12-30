@@ -1365,6 +1365,7 @@
   "lang.kitopia.messages.sign_in_error_value": "Sign in error: {0}",
   "lang.kitopia.messages.open_this_url_value": "Open this URL: {0}",
   "lang.kitopia.messages.open_website_value": "Open website: {0}",
+  "lang.kitopia.messages.run_command_value": "Run command: {0}",
   "lang.kitopia.messages.open_file_value": "Open file: {0}?",
   "lang.kitopia.messages.open_folder_value": "Open folder: {0}?",
   "lang.kitopia.messages.copy_value_to_clipboard": "Copy {0} to clipboard",

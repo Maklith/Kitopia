@@ -57,13 +57,7 @@ public class SearchItemTool(IDesktopShell shell, IIndexService index, IIndexMain
                         throw new InvalidOperationException("搜索项未绑定统一动作。");
                     case FileType.命令:
                     {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = "cmd.exe",
-                            Arguments = $"/c {searchViewItem.OnlyKey} & pause",
-                            UseShellExecute = false,
-                            CreateNoWindow = false
-                        });
+                        DesktopShell.RunCommand(searchViewItem.OnlyKey);
                         break;
                     }
                     case FileType.数学运算:

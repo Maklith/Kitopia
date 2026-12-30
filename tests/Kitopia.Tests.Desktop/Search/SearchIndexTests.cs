@@ -215,6 +215,73 @@ public sealed class SearchIndexTests
         }
     }
 
+    [TestMethod]
+    public void KnowCommandIdentifier_MatchesExactFirstTokenWithoutDuplicates()
+    {
+        var identifier = new Kitopia.Desktop.Features.Search.InputProcessing.KnowCommandIdentifier();
+        const PluginCore.SearchWindow.InputDataAnalyzer.InputDataAnalyzeTimeFlags flags =
+            PluginCore.SearchWindow.InputDataAnalyzer.InputDataAnalyzeTimeFlags.InputChanged;
+
+        foreach (var (input, expected) in new[]
+                 {
+                     ("git", "git"),
+                     ("  GIT status  ", "GIT status"),
+                     ("ping 127.0.0.1", "ping 127.0.0.1"),
+                     ("docker-compose up", "docker-compose up")
+                 })
+        {
+            var items = identifier.IdentifyInputData(flags, input).ToArray();
+            Assert.HasCount(1, items, $"Expected single command match for '{input}'.");
+            Assert.AreEqual(PluginCore.SearchWindow.InputData.InputType.命令, items[0].InputType);
+            Assert.AreEqual(expected, items[0].Data);
+        }
+
+        foreach (var invalid in new[] { null, string.Empty, "   ", "git-bash", "pingyin", "curlfoo", "cmdlet", "route66", "arps" })
+        {
+            Assert.IsEmpty(identifier.IdentifyInputData(flags, invalid).ToArray(),
+                $"Expected no command match for '{invalid ?? "<null>"}'.");
+        }
+    }
+
+    [TestMethod]
+    public void UrlIdentifier_AcceptsHttpUrlsAndLikelyWebHosts_RejectsAmbiguousInputs()
+    {
+        var identifier = new Kitopia.Desktop.Features.Search.InputProcessing.UrlIdentifier();
+        const PluginCore.SearchWindow.InputDataAnalyzer.InputDataAnalyzeTimeFlags flags =
+            PluginCore.SearchWindow.InputDataAnalyzer.InputDataAnalyzeTimeFlags.InputChanged;
+
+        foreach (var (input, expected) in new[]
+                 {
+                     ("https://example.com/path?q=1", "https://example.com/path?q=1"),
+                     ("http://intranet/status", "http://intranet/status"),
+                     ("github.com/Maklith/Kitopia", "https://github.com/Maklith/Kitopia"),
+                     ("example.com", "https://example.com/"),
+                     ("www.example.local", "https://www.example.local/"),
+                     ("localhost:3000", "http://localhost:3000/"),
+                     ("localhost/health", "http://localhost/health"),
+                     ("example.com:8080/api", "https://example.com:8080/api"),
+                     ("example.com/r?u=https://a.com", "https://example.com/r?u=https://a.com"),
+                     ("example.com?next=http://a.com", "https://example.com/?next=http://a.com")
+                 })
+        {
+            var items = identifier.IdentifyInputData(flags, input).ToArray();
+            Assert.HasCount(1, items, $"Expected single URL match for '{input}'.");
+            Assert.AreEqual(PluginCore.SearchWindow.InputData.InputType.网址, items[0].InputType);
+            Assert.AreEqual(expected, items[0].Data);
+        }
+
+        foreach (var invalid in new[]
+                 {
+                     null, string.Empty, "   ", "localhost", "README.md", "app.json", "foo.exe",
+                     "file:///C:/test.txt", "javascript:alert(1)", "mailto:a@b.com",
+                     "example.com:99999", "https://example.com extra", Path.Combine(Path.GetTempPath(), "example.com")
+                 })
+        {
+            Assert.IsEmpty(identifier.IdentifyInputData(flags, invalid).ToArray(),
+                $"Expected no URL match for '{invalid ?? "<null>"}'.");
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

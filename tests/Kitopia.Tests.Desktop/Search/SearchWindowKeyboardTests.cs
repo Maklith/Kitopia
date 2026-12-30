@@ -1304,6 +1304,87 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    public async Task Search_UrlAndCommandActions_RespectRankingSemanticSuppressionAndPlatformSupport()
+    {
+        await RunAsync(async (window, model, _) =>
+        {
+            ConfigManger.Config.enableSemanticSearch = true;
+            var input = window.FindControl<TextBox>("tx")!;
+            var indexProxy = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
+            var shellProxy = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IDesktopShell>();
+            var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
+            shellProxy.ThrowOnShellOpen = false;
+            shellProxy.CanRunCommand = true;
+
+            input.Text = "github.com/Maklith/Kitopia";
+            await WaitForSearchAsync(model, () => model.Items.Any(item => item.ActionId == "kitopia/search/url"));
+            var urlRow = model.ItemsViewList[0];
+            Assert.AreEqual("kitopia/search/url", urlRow.ActionId);
+            Assert.AreEqual(FileType.URL, urlRow.FileType);
+            Assert.AreEqual("https://github.com/Maklith/Kitopia", urlRow.OnlyKey);
+            Assert.AreEqual(Lang.Format("lang.kitopia.messages.open_website_value", "https://github.com/Maklith/Kitopia"),
+                urlRow.ItemDisplayName);
+            Assert.IsFalse(model.IsSemanticSearchPending);
+            await Task.Delay(180);
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual(0, indexProxy.SemanticSearchCount);
+
+            await registry.ExecuteAsync(urlRow.ActionId!, new ActionContext(ActionOrigin.Search, urlRow.ActionValues));
+            Assert.AreEqual("https://github.com/Maklith/Kitopia", shellProxy.ShellOpen.Path);
+
+            input.Text = "ping 127.0.0.1";
+            await WaitForSearchAsync(model, () => model.Items.Any(item => item.ActionId == "kitopia/search/command"));
+            var commandRow = model.ItemsViewList[0];
+            Assert.AreEqual("kitopia/search/command", commandRow.ActionId);
+            Assert.AreEqual(FileType.命令, commandRow.FileType);
+            Assert.AreEqual("ping 127.0.0.1", commandRow.OnlyKey);
+            Assert.AreEqual(Lang.Format("lang.kitopia.messages.run_command_value", "ping 127.0.0.1"),
+                commandRow.ItemDisplayName);
+            Assert.IsFalse(model.IsSemanticSearchPending);
+            await Task.Delay(180);
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual(0, indexProxy.SemanticSearchCount);
+
+            await registry.ExecuteAsync(commandRow.ActionId!,
+                new ActionContext(ActionOrigin.Search, commandRow.ActionValues));
+            Assert.AreEqual("ping 127.0.0.1", shellProxy.ExecutedCommand);
+
+            var gitEntry = new SearchEntry { OnlyKey = "git-bash-app", DisplayName = "Git Bash", FileType = FileType.应用程序 };
+            indexProxy.Results = [new SearchIndexResult(gitEntry, 1, null)];
+            input.Text = "git";
+            await WaitForSearchAsync(model, () =>
+                model.Items.Any(item => item.OnlyKey == "git-bash-app") &&
+                model.Items.Any(item => item.ActionId == "kitopia/search/command"));
+            Assert.AreEqual("git-bash-app", model.ItemsViewList[0].OnlyKey);
+            Assert.AreEqual("kitopia/search/command", model.ItemsViewList[1].ActionId);
+            Assert.IsFalse(model.IsSemanticSearchPending);
+
+            indexProxy.Results = [];
+            shellProxy.CanRunCommand = false;
+            var commandAction = registry.Find("kitopia/search/command")!;
+            Assert.IsFalse(commandAction.GetAvailability(new ActionContext(ActionOrigin.Search)).IsAvailable);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                registry.ExecuteAsync("kitopia/search/command",
+                    new ActionContext(ActionOrigin.Search, new Dictionary<string, object?> { ["command"] = "git" })).AsTask());
+
+            input.Text = "ping 127.0.0.1";
+            await WaitForSearchAsync(model, () => model.Items.Any(item => item.FileType == FileType.便签));
+            Assert.IsFalse(model.Items.Any(item => item.ActionId == "kitopia/search/command"));
+        }, registerBuiltIns: true);
+
+        static async Task WaitForSearchAsync(SearchWindowViewModel model, Func<bool> predicate)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (!predicate() && sw.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.IsTrue(predicate(), "Timed out waiting for search results.");
+        }
+    }
+
+    [TestMethod]
     public void OpenFolder_UsesPlatformParentOrRootAsWorkingDirectory()
     {
         var previousServices = ServiceManager.Services;
@@ -1324,6 +1405,9 @@ public sealed class SearchWindowKeyboardTests
                 Assert.AreEqual(path, target);
                 Assert.AreEqual(path == root ? root : Path.Combine(root, "one"), workingDirectory);
             }
+            var commandItem = new SearchViewItem { ItemDisplayName = "ping", OnlyKey = "ping 127.0.0.1", FileType = FileType.命令 };
+            tool.OpenFile(commandItem);
+            Assert.AreEqual("ping 127.0.0.1", ((SearchServicesProxy)shell).ExecutedCommand);
         }
         finally { ServiceManager.Services = previousServices; }
     }
@@ -2433,15 +2517,26 @@ public sealed class SearchWindowKeyboardTests
         public Bitmap? WindowIcon { get; set; }
         public nint LastIconWindow { get; private set; }
         public (string Path, string? WorkingDirectory) ShellOpen { get; private set; }
+        public bool ThrowOnShellOpen { get; set; } = true;
+        public bool CanRunCommand { get; set; } = true;
+        public string? ExecutedCommand { get; private set; }
         public nint ActivatedWindow { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name == nameof(IDesktopShell.Open))
+            if (targetMethod!.Name == "get_" + nameof(IDesktopShell.CanRunCommand))
+                return CanRunCommand;
+            if (targetMethod.Name == nameof(IDesktopShell.RunCommand))
+            {
+                ExecutedCommand = (string)args![0]!;
+                return null;
+            }
+            if (targetMethod.Name == nameof(IDesktopShell.Open))
             {
                 ShellOpen = ((string)args![0]!, (string?)args[2]);
                 // Stop at the shell boundary before SearchItemTool persists history.
-                throw new OperationCanceledException();
+                if (ThrowOnShellOpen) throw new OperationCanceledException();
+                return null;
             }
             if (targetMethod.Name == nameof(IWindowTool.GetAllWindows))
             {

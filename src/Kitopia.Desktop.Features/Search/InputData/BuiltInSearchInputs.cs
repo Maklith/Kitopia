@@ -8,12 +8,12 @@ public static class BuiltInSearchInputs
 {
     private const string Owner = "Kitopia";
 
-    public static IReadOnlyList<IAction> CreateActions() =>
+    public static IReadOnlyList<IAction> CreateActions(IServiceProvider? services = null) =>
     [
         new PathAnalyzer(),
         new MathAnalyzer(),
-        new KnowCommandAnalyzer(),
-        new UrlAnalyzer()
+        new KnowCommandAnalyzer(services),
+        new UrlAnalyzer(services)
     ];
 
     internal static IReadOnlyList<InputData> GetInputs(ActionContext context) =>

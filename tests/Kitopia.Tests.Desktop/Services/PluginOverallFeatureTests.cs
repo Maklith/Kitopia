@@ -163,6 +163,7 @@ public sealed class PluginOverallFeatureTests
         var registry = services.GetRequiredService<IActionRegistry>();
         string[] ids =
         [
+            "kitopia/search/path", "kitopia/search/math", "kitopia/search/command", "kitopia/search/url",
             "kitopia/search", "kitopia/index", "kitopia/window-switcher", "kitopia/window-topmost",
             "kitopia/mouse-quick", "kitopia/screenshot", "kitopia/ocr", "kitopia/file-locksmith",
             "kitopia/lan-file-share", "kitopia/index-add", "kitopia/device-chat", "kitopia/scenario",

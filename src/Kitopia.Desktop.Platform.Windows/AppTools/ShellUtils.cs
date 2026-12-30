@@ -144,6 +144,20 @@ public sealed class ShellUtils : IDesktopShell
         }
     }
 
+    public bool CanRunCommand => true;
+
+    public void RunCommand(string command)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c {command} & pause",
+            UseShellExecute = false,
+            CreateNoWindow = false
+        }) ?? throw new InvalidOperationException($"No process was started for command '{command}'.");
+    }
+
     public void OpenFolderAndSelect(string filepath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filepath);
