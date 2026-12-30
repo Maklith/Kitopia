@@ -17,6 +17,7 @@ public partial class DesktopNotificationWindow : Window
         InitializeComponent();
         _regionSyncTimer.Tick += (_, _) => UpdateWindowRegionToCards();
 
+        // Moving or clipping the HWND in IsVisibleChanged can feed its default size back into the first layout.
         Opened += (_, _) =>
         {
             Reposition();
@@ -69,9 +70,6 @@ public partial class DesktopNotificationWindow : Window
         if (e.NewValue is true)
         {
             _regionSyncTimer.Start();
-            Reposition();
-            ScrollToLatest();
-            UpdateWindowRegionToCards();
         }
         else
         {

@@ -1,6 +1,9 @@
 using System.Collections;
 using System.Reflection;
 using Avalonia;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
 using PluginCore.Notifications;
 
@@ -71,6 +74,40 @@ public sealed class NotificationServiceTests
 
         Assert.IsTrue(dismissed);
         Assert.AreEqual(0, itemCountWhenDismissRuns);
+    }
+
+    [TestMethod]
+    [TestCategory("WindowsIntegration")]
+    public void DesktopNotificationWindow_AfterWarmupAndShow_KeepsCompactSize()
+    {
+        if (Environment.GetEnvironmentVariable("KITOPIA_RUN_WINDOWS_UI_TESTS") != "1")
+            Assert.Inconclusive("Set KITOPIA_RUN_WINDOWS_UI_TESTS=1 and run NotificationServiceTests separately from headless tests.");
+
+        var host = new NotificationHostViewModel();
+        var window = new DesktopNotificationWindow { DataContext = host };
+        try
+        {
+            window.Show();
+            window.Hide();
+            host.Items.Add(new NotificationItemViewModel(Guid.NewGuid(), new NotificationMessage
+            {
+                Title = "Kitopia", Body = new string('A', 180)
+            }, () => { }));
+            window.Show();
+            var frame = new DispatcherFrame();
+            using var timer = DispatcherTimer.RunOnce(() => frame.Continue = false, TimeSpan.FromMilliseconds(350));
+            Dispatcher.UIThread.PushFrame(frame);
+
+            Assert.AreEqual(380d, window.ClientSize.Width, 1);
+            Assert.AreEqual(520d, window.ClientSize.Height, 1);
+            var card = window.GetVisualDescendants().OfType<NotificationCard>().Single();
+            Assert.IsTrue(card.Bounds.Width is > 0 and <= 380);
+            Console.WriteLine($"Toast: {window.ClientSize}, scaling: {window.RenderScaling}, card: {card.Bounds}");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [TestMethod]
