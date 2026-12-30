@@ -897,6 +897,86 @@ public sealed class ScreenCaptureSelectionInteractionTests
 #endif
 
     [TestMethod]
+    [DataRow(1d, false)]
+    [DataRow(1.5d, false)]
+    [DataRow(1d, true)]
+    [DataRow(1.5d, true)]
+    public Task FinishCapture_MosaicBlursOnlyPaintedPixelsAcrossColorBoundary(double scaling, bool alongTopEdge)
+    {
+        return RunSelectionTestAsync(async window =>
+        {
+            window.SetRenderScaling(scaling);
+            window.Width = 800 / scaling;
+            window.Height = 600 / scaling;
+            Dispatcher.UIThread.RunJobs();
+            var start = new Point(100 / scaling, alongTopEdge ? 0 : 100 / scaling);
+            var end = new Point(400 / scaling, 300 / scaling);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            var toolbar = window.FindControl<Border>("ToolBar")!;
+            toolbar.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(ToolTip.GetTip(button), Lang.Get("lang.kitopia.mosaic")))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var strokeY = (alongTopEdge ? 40 : 150) / scaling;
+            window.MouseDown(new Point(155 / scaling, strokeY), MouseButton.Left);
+            if (alongTopEdge)
+            {
+                window.MouseMove(new Point(155 / scaling, 0), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(new Point(245 / scaling, 0), RawInputModifiers.LeftMouseButton);
+            }
+            var strokeEnd = new Point(245 / scaling, strokeY);
+            window.MouseMove(strokeEnd, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(strokeEnd, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+            toolbar.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.GetVisualDescendants().OfType<FontIcon>().Any(icon => icon.Glyph == "\uf295"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using var output = (await completion.Task.WaitAsync(TimeSpan.FromSeconds(5))).Source;
+            Assert.IsNotNull(output);
+            var blended = output.At<Vec4b>(alongTopEdge ? 0 : 50, 100);
+            Assert.IsTrue(blended.Item0 is > 40 and < 180, $"Mosaic did not blend the edge: {blended}");
+            Assert.AreEqual((byte)255, blended.Item3);
+            Assert.AreEqual(new Vec4b(17, 83, 129, 255), output.At<Vec4b>(20, 99));
+            Assert.AreEqual(new Vec4b(211, 47, 31, 255), output.At<Vec4b>(20, 100));
+        });
+    }
+
+    [TestMethod]
+    public Task SelectionShade_DimsOutsideAndClearsPreviousSelection()
+    {
+        return RunSelectionTestAsync(window =>
+        {
+            var shade = window.FindControl<SelectionShade>("Shade")!;
+            using var surface = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(800, 600));
+            using var pixels = new Mat(600, 800, MatType.CV_8UC4);
+            void Draw()
+            {
+                Dispatcher.UIThread.RunJobs();
+                surface.Render(shade);
+                surface.CopyPixels(new PixelRect(surface.PixelSize), pixels.Data, 800 * 600 * 4, 800 * 4);
+            }
+
+            window.MouseDown(new Point(100, 100), MouseButton.Left);
+            window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+            Draw();
+            Assert.AreEqual((byte)0, pixels.At<Vec4b>(150, 200).Item3);
+            foreach (var (x, y) in new[] { (80, 150), (310, 150), (200, 90), (200, 210), (80, 90) })
+                Assert.IsTrue(pixels.At<Vec4b>(y, x).Item3 is 127 or 128);
+            window.MouseMove(new Point(150, 200), RawInputModifiers.LeftMouseButton);
+            Draw();
+            Assert.IsTrue(pixels.At<Vec4b>(150, 200).Item3 is 127 or 128);
+            Assert.AreEqual((byte)0, pixels.At<Vec4b>(150, 120).Item3);
+            window.MouseUp(new Point(150, 200), MouseButton.Left);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public Task Mosaic_UndoLastStroke_ReleasesImagesAndAllowsRedrawing()
     {
         return RunSelectionTestAsync(window =>
@@ -921,9 +1001,11 @@ public sealed class ScreenCaptureSelectionInteractionTests
             window.MouseUp(end, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
             var source = image.Source;
-            var mask = image.OpacityMask;
+            var mask = image.Clip;
             Assert.IsNotNull(source);
             Assert.IsNotNull(mask);
+            Assert.IsTrue(mask.FillContains(new Point(160, 150)));
+            Assert.IsFalse(mask.FillContains(new Point(210, 161)));
             var firstStroke = points.ToArray();
             Assert.AreEqual(new Point(-1, -1), firstStroke[^1]);
 
@@ -932,30 +1014,135 @@ public sealed class ScreenCaptureSelectionInteractionTests
             window.MouseMove(new Point(230, 155), RawInputModifiers.LeftMouseButton);
             window.MouseUp(new Point(230, 155), MouseButton.Left);
             Assert.HasCount(2, window.RedoStack);
+            Assert.IsTrue(image.Clip!.FillContains(new Point(210, 161)));
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             CollectionAssert.AreEqual(firstStroke, points.ToArray());
             Assert.AreSame(source, image.Source);
-            Assert.AreSame(mask, image.OpacityMask);
+            Assert.IsTrue(image.Clip!.FillContains(new Point(160, 150)));
+            Assert.IsFalse(image.Clip.FillContains(new Point(210, 161)));
 
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsEmpty(points);
             Assert.IsNull(image.Source);
-            Assert.IsNull(image.OpacityMask);
+            Assert.IsNull(image.Clip);
 
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             Dispatcher.UIThread.RunJobs();
             Assert.IsNotNull(image.Source);
-            Assert.IsNotNull(image.OpacityMask);
+            Assert.IsNotNull(image.Clip);
             Assert.AreNotSame(source, image.Source);
-            Assert.AreNotSame(mask, image.OpacityMask);
+            Assert.AreNotSame(mask, image.Clip);
             undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.MouseUp(end, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
             Assert.IsEmpty(window.RedoStack);
             Assert.IsEmpty(points);
             Assert.IsNull(image.Source);
-            Assert.IsNull(image.OpacityMask);
+            Assert.IsNull(image.Clip);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
+    public Task Preview_SamplesCornersAndExportsSelectedPixels()
+    {
+        return RunSelectionTestAsync(async _ =>
+        {
+            var manager = new TestCaptureManager
+            {
+                PreviewScreens = [new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(0, 0, 800, 600) }]
+            };
+            var window = new ScreenCaptureWindow(manager.PreviewScreens, manager);
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var display = window.FindControl<Image>("Image")!;
+                Assert.IsInstanceOfType<Avalonia.Media.Imaging.WriteableBitmap>(display.Source);
+                foreach (var corner in new[] { new Point(0, 0), new Point(799, 599) })
+                {
+                    window.MouseMove(corner);
+                    Assert.AreEqual("#C04039", window.FindControl<TextBlock>("ColorHex")!.Text);
+                    var magnifier = (Avalonia.Media.Imaging.WriteableBitmap)window.FindControl<Image>("MagnifierImage")!.Source!;
+                    using var frame = magnifier.Lock();
+                    using var pixels = Mat.WrapPixelData(11, 11, MatType.CV_8UC4, frame.Address, frame.RowBytes);
+                    Assert.AreEqual(new Vec4b(57, 64, 192, 255), pixels.At<Vec4b>(5, 5));
+                    var outside = corner.X == 0 ? 0 : 10;
+                    Assert.AreEqual(new Vec4b(0, 0, 0, 255), pixels.At<Vec4b>(outside, outside));
+                }
+                var completion = new TaskCompletionSource<ScreenCaptureResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                window.SetToSelectBytesMode(result => completion.SetResult(result), () => completion.TrySetCanceled());
+                window.MouseDown(new Point(100, 100), MouseButton.Left);
+                window.MouseMove(new Point(300, 200), RawInputModifiers.LeftMouseButton);
+                window.MouseUp(new Point(300, 200), MouseButton.Left);
+                using var output = (await completion.Task.WaitAsync(TimeSpan.FromSeconds(5))).Source;
+                Assert.IsNotNull(output);
+                Assert.AreEqual(new Vec4b(57, 64, 192, 255), output.At<Vec4b>(99, 199));
+                Assert.IsNull(display.Source);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task SelectionWindow_OffsetScreens_CopiesStridedPixelsAndClearsGapsOnEscape(bool direct)
+    {
+        return RunSelectionTestAsync(_ =>
+        {
+            using var parent = new Mat(80, 200, MatType.CV_8UC4, new Scalar(9, 25, 128, 255));
+            using var left = parent[new OpenCvSharp.Rect(8, 0, 120, 80)];
+            using var right = new Mat(80, 120, MatType.CV_8UC4, new Scalar(57, 64, 192, 255));
+            var manager = new TestCaptureManager
+            {
+                PreviewScreens = [
+                    new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(-120, 0, 120, 80) },
+                    new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(0, 20, 120, 80) }
+                ]
+            };
+            ScreenCaptureWindow? window = null;
+            using var subscription = Visual.IsVisibleProperty.Changed.Subscribe(change =>
+            {
+                if (change.Sender is ScreenCaptureWindow picker && picker.IsVisible) window = picker;
+            });
+            try
+            {
+                if (direct)
+                {
+                    new Kitopia.Desktop.Services.ScreenCaptureWindow(manager).CaptureScreen();
+                    Assert.IsNotNull(window);
+                }
+                else
+                {
+                    window = new ScreenCaptureWindow([
+                        new ScreenCaptureResult { Source = left, Info = manager.PreviewScreens[0] },
+                        new ScreenCaptureResult { Source = right, Info = manager.PreviewScreens[1] }
+                    ]);
+                    window.Show();
+                }
+                parent.SetTo(Scalar.All(0));
+                right.SetTo(Scalar.All(0));
+                var display = window.FindControl<Image>("Image")!;
+                var bitmap = (Avalonia.Media.Imaging.WriteableBitmap)display.Source!;
+                Assert.AreEqual(new PixelSize(240, 100), bitmap.PixelSize);
+                using (var buffer = bitmap.Lock())
+                using (var pixels = Mat.WrapPixelData(100, 240, MatType.CV_8UC4, buffer.Address, buffer.RowBytes))
+                {
+                    Assert.AreEqual(new Vec4b(9, 25, 128, 255), pixels.At<Vec4b>(79, 119));
+                    Assert.AreEqual(new Vec4b(57, 64, 192, 255), pixels.At<Vec4b>(20, 120));
+                    Assert.AreEqual(default(Vec4b), pixels.At<Vec4b>(19, 120));
+                    Assert.AreEqual(default(Vec4b), pixels.At<Vec4b>(80, 119));
+                }
+
+                window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+                Assert.IsFalse(window.IsVisible);
+                Assert.IsNull(display.Source);
+                Assert.IsFalse(left.IsDisposed);
+                Assert.IsFalse(right.IsDisposed);
+            }
+            finally { window?.Close(); }
             return Task.CompletedTask;
         });
     }
@@ -1155,6 +1342,46 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task CaptureScreen_PreviewCopyFails_ReleasesWindowAndBitmap(bool secondScreen)
+    {
+        return RunSelectionTestAsync(_ =>
+        {
+            Avalonia.Media.Imaging.WriteableBitmap? display = null;
+            ScreenCaptureWindow? created = null;
+            using var windows = Avalonia.Controls.Window.TitleProperty.Changed.Subscribe(change =>
+            {
+                if (change.Sender is ScreenCaptureWindow picker) created = picker;
+            });
+            var failure = new InvalidOperationException("The display was disconnected.");
+            var screens = new List<ScreenCaptureInfo> { new() { ScreenInfo = new PluginCore.Rect(0, 0, 120, 80) } };
+            if (secondScreen) screens.Insert(0, new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(-120, 0, 120, 80) });
+            var capture = new Kitopia.Desktop.Services.ScreenCaptureWindow(new TestCaptureManager
+            {
+                PreviewScreens = screens,
+                BeforePreview = screen =>
+                {
+                    if (screen.ScreenInfo!.Value.X < 0) return;
+                    display = created!.FindControl<Image>("Image")!.Source as Avalonia.Media.Imaging.WriteableBitmap;
+                    throw failure;
+                }
+            });
+            try
+            {
+                Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(capture.CaptureScreen));
+                Assert.IsNotNull(created);
+                Assert.IsNull(created.FindControl<Image>("Image")!.Source);
+                Assert.IsNull(created.PlatformImpl);
+                Assert.IsNotNull(display);
+                Assert.Throws<ObjectDisposedException>(() => { using var frame = display.Lock(); });
+            }
+            finally { created?.Close(); }
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public Task CaptureScreen_WindowConstructionFails_DisposesCapturedImage()
     {
         return RunSelectionTestAsync(_ =>
@@ -1234,8 +1461,21 @@ public sealed class ScreenCaptureSelectionInteractionTests
         public Mat? GetImage() => throw new NotSupportedException();
     }
 
-    private sealed class TestCaptureManager : IScreenCaptureManager, IScrollingScreenCapture
+    private sealed class TestCaptureManager : IScreenCaptureManager, IScrollingScreenCapture, IScreenCapturePreview
     {
+        public List<ScreenCaptureInfo>? PreviewScreens { get; init; }
+        public List<ScreenCaptureInfo>? GetPreviewScreens() => PreviewScreens;
+        public Action<ScreenCaptureInfo>? BeforePreview { get; init; }
+        public void CopyPreview(ScreenCaptureInfo screen, Span<byte> destination, int rowBytes)
+        {
+            BeforePreview?.Invoke(screen);
+            var bounds = screen.ScreenInfo!.Value;
+            ReadOnlySpan<byte> pixel = bounds.X < 0 ? [9, 25, 128, 255] : [57, 64, 192, 255];
+            for (var y = 0; y < bounds.Height; y++)
+                for (var x = 0; x < bounds.Width; x++)
+                    pixel.CopyTo(destination[(y * rowBytes + x * 4)..]);
+        }
+
         public Action<Action<Mat>>? ScrollingCapture { get; init; }
         public Func<bool>? AutoScrollStep { get; init; }
         public Action? TakeOver { get; private set; }

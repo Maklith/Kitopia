@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -31,7 +30,6 @@ using Kitopia.Feature.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
-using PluginCore.ExMethod;
 using PluginCore.Notifications;
 using Serilog;
 using Ursa.Controls;
@@ -63,7 +61,6 @@ internal partial class ScreenCaptureWindow : Window
 
     private 截图工具 _currentTool = 截图工具.无;
     public readonly Stack<ScreenCaptureRedoInfo> RedoStack = new();
-    private RenderTargetBitmap? _renderTargetBitmap;
     private bool _selectBytesMode;
     private Action<ScreenCaptureResult>? _selectBytesModeAction;
     private Action? _selectBytesModeCancelAction;
@@ -77,45 +74,63 @@ internal partial class ScreenCaptureWindow : Window
     private readonly WriteableBitmap? _magnifierBmp;
     private const int MagnifierSize = 11; // 11x11 grid
 
-    public ScreenCaptureWindow(IEnumerable<ScreenCaptureResult> screenCaptureResults)
-    {
-        InitializeComponent();
-        var services = ServiceManager.RequiredServices;
-        RecordingToolbar.IsVisible = services.GetService<IScreenRecordingService>() is not null;
-        AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
-        _windowInfos = services.GetRequiredService<IScreenCaptureManager>().GetAllWindowInfo();
-        var results = screenCaptureResults.ToList();
-        _screens = results.Select(r => r.Info).ToList();
+    public ScreenCaptureWindow(IReadOnlyCollection<ScreenCaptureResult> results)
+        : this(results.Select(result => result.Info).ToList(), (buffer, minX, minY) =>
+        {
+            using var canvas = Mat.WrapPixelData(buffer.Size.Height, buffer.Size.Width, MatType.CV_8UC4,
+                buffer.Address, buffer.RowBytes);
+            canvas.SetTo(Scalar.All(0));
+            foreach (var result in results)
+            {
+                if (result.Source is not { IsDisposed: false } source || source.Empty()) continue;
+                var x = result.Info.ScreenInfo!.Value.X - minX;
+                var y = result.Info.ScreenInfo!.Value.Y - minY;
+                if (x < 0 || y < 0 || x + source.Width > canvas.Width || y + source.Height > canvas.Height) continue;
+                using var region = canvas[new OpenCvSharp.Rect(x, y, source.Width, source.Height)];
+                source.CopyTo(region);
+            }
+        }) { }
 
+    internal unsafe ScreenCaptureWindow(List<ScreenCaptureInfo> screens, IScreenCapturePreview preview)
+        : this(screens, (buffer, minX, minY) =>
+        {
+            var canvas = new Span<byte>((void*)buffer.Address, checked(buffer.Size.Height * buffer.RowBytes));
+            if (screens.Count > 1) canvas.Clear();
+            foreach (var screen in screens)
+            {
+                var bounds = screen.ScreenInfo!.Value;
+                var offset = checked((bounds.Y - minY) * buffer.RowBytes + (bounds.X - minX) * 4);
+                preview.CopyPreview(screen, canvas[offset..], buffer.RowBytes);
+            }
+        }) { }
+
+    private ScreenCaptureWindow(List<ScreenCaptureInfo> screens, Action<ILockedFramebuffer, int, int> compose)
+    {
         try
         {
-            if (results.Count > 0 && results.All(r => r.Info.ScreenInfo.HasValue))
+            InitializeComponent();
+            _screens = screens;
+            var services = ServiceManager.RequiredServices;
+            RecordingToolbar.IsVisible = services.GetService<IScreenRecordingService>() is not null;
+            AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
+            _windowInfos = services.GetRequiredService<IScreenCaptureManager>().GetAllWindowInfo();
+            if (screens.Count > 0 && screens.All(s => s.ScreenInfo.HasValue))
             {
-                var minX = results.Min(r => r.Info.ScreenInfo!.Value.X);
-                var minY = results.Min(r => r.Info.ScreenInfo!.Value.Y);
+                var minX = screens.Min(s => s.ScreenInfo!.Value.X);
+                var minY = screens.Min(s => s.ScreenInfo!.Value.Y);
                 _combinedMinX = minX;
                 _combinedMinY = minY;
-                var width = results.Max(r => r.Info.ScreenInfo!.Value.X + r.Info.ScreenInfo!.Value.Width) - minX;
-                var height = results.Max(r => r.Info.ScreenInfo!.Value.Y + r.Info.ScreenInfo!.Value.Height) - minY;
+                var width = screens.Max(s => s.ScreenInfo!.Value.X + s.ScreenInfo!.Value.Width) - minX;
+                var height = screens.Max(s => s.ScreenInfo!.Value.Y + s.ScreenInfo!.Value.Height) - minY;
 
                 if (width > 0 && height > 0)
                 {
-                    using var combinedMat = new Mat(height, width, MatType.CV_8UC4, Scalar.All(0));
-                    foreach (var result in results)
-                    {
-                        if (result.Source is not { IsDisposed: false }) continue;
-                        var x = result.Info.ScreenInfo!.Value.X;
-                        var y = result.Info.ScreenInfo!.Value.Y;
-                        if (x - minX >= 0 && y - minY >= 0 && x + result.Source.Width <= width && y + result.Source.Height <= height)
-                        {
-                            using var roiMat = combinedMat[new OpenCvSharp.Rect(x - minX, y - minY, result.Source.Width, result.Source.Height)];
-                            result.Source.CopyTo(roiMat);
-                        }
-                    }
+                    var display = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888);
+                    Image.Source = display;
+                    using (var buffer = display.Lock()) compose(buffer, minX, minY);
 
-                    Image.Source = combinedMat.ToAWriteableBitmap();
-                    _pixelWidth = combinedMat.Width;
-                    _pixelHeight = combinedMat.Height;
+                    _pixelWidth = width;
+                    _pixelHeight = height;
                     _screenCaptureInfo = new ScreenCaptureInfo
                     {
                         ScreenCaptureType = ScreenCaptureType.屏幕,
@@ -154,7 +169,8 @@ internal partial class ScreenCaptureWindow : Window
         }
         catch
         {
-            ReleaseBitmaps();
+            // Avalonia already owns a native window before Show. OnClosed releases its bitmaps too.
+            Close();
             throw;
         }
     }
@@ -554,6 +570,12 @@ internal partial class ScreenCaptureWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
+        if (_screens is null) // InitializeComponent failed before controls and bitmaps were available.
+        {
+            base.OnClosed(e);
+            return;
+        }
+
         SelectBox.LocationOrSizeChanged -= LocationOrSizeChanged;
         StrokeWidth.ValueChanged -= StrokeWidthOnValueChanged;
         StrokeWidth2.ValueChanged -= StrokeWidth2OnValueChanged;
@@ -583,10 +605,17 @@ internal partial class ScreenCaptureWindow : Window
     {
         var mosaicBitmap = MosaicImage.Source as Bitmap;
         MosaicImage.Source = null;
-        MosaicImage.OpacityMask = null;
+        MosaicImage.Clip = null;
         mosaicBitmap?.Dispose();
-        _renderTargetBitmap?.Dispose();
-        _renderTargetBitmap = null;
+    }
+
+    private void UpdateMosaicClip()
+    {
+        if (MosaicImage.Source is null) return;
+        // Clip the blurred pixels with the stroke itself, without rasterizing a full-screen mask.
+        var pen = new Pen(Brushes.Black, MosaicCanvas.StrokeThickness,
+            lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        MosaicImage.Clip = MosaicCanvas.CreateDefiningGeometry().GetWidenedGeometry(pen);
     }
 
     private void ReplaceCursor(InputElement target, Cursor cursor)
@@ -649,7 +678,7 @@ internal partial class ScreenCaptureWindow : Window
         if (_currentTool == 截图工具.马赛克)
         {
             MosaicCanvas.StrokeThickness = 5 + newValue;
-            _renderTargetBitmap?.Render(MosaicCanvas);
+            UpdateMosaicClip();
         }
         
         UpdateBrushCursor();
@@ -1146,44 +1175,23 @@ internal partial class ScreenCaptureWindow : Window
                     Dispatcher.UIThread.InvokeAsync(() =>
                     {
                         if (_isClosed || MosaicImage.Source is not null || MosaicCanvas.Points.Count == 0) return;
-                        if (Image.Source is WriteableBitmap writeableBitmap)
-                            unsafe
-                            {
-                                var source = new PixelRect(0, 0, (int)writeableBitmap.Size.Width,
-                                    (int)writeableBitmap.Size.Height);
-                                var bytes = new byte[source.Width * source.Height * 4];
-                                fixed (byte* p = bytes)
-                                {
-                                    if (writeableBitmap.Format != null)
-                                        writeableBitmap.CopyPixels(source, (IntPtr)p,
-                                            source.Width * source.Height * 4,
-                                            ((source.Width * writeableBitmap.Format.Value.BitsPerPixel + 31) &
-                                             ~31) >>
-                                            3);
-                                }
-
-                                var process = GaussianBlur1.GaussianBlur(bytes, source.Width,
-                                    source.Height, ConfigManger.Config.GaussianBlurRadius);
-                                var writeableBitmap2 = new WriteableBitmap(
-                                    new PixelSize(source.Width, source.Height),
-                                    new Vector(96, 96), PixelFormat.Bgra8888);
-                                using (var l = writeableBitmap2.Lock())
-                                {
-                                    for (var r = 0; r < source.Height; r++)
-                                        Marshal.Copy(process, r * source.Width * 4,
-                                            new IntPtr(l.Address.ToInt64() + r * l.RowBytes),
-                                            source.Width * 4);
-                                }
-
-                                MosaicImage.Source = writeableBitmap2;
-                            }
-
-                        _renderTargetBitmap = new RenderTargetBitmap(new PixelSize((int)Width, (int)Height),
-                            new Vector(96, 96));
-
-                        var brush = new ImageBrush(_renderTargetBitmap);
-                        MosaicImage.OpacityMask = brush;
-                        _renderTargetBitmap?.Render(MosaicCanvas);
+                        if (Image.Source is not Bitmap display) return;
+                        var blurred = new WriteableBitmap(display.PixelSize, display.Dpi, PixelFormat.Bgra8888);
+                        try
+                        {
+                            using var output = blurred.Lock();
+                            display.CopyPixels(output);
+                            using var target = Mat.WrapPixelData(output.Size.Height, output.Size.Width, MatType.CV_8UC4,
+                                output.Address, output.RowBytes);
+                            GaussianBlur.Apply(target, ConfigManger.Config.GaussianBlurRadius);
+                        }
+                        catch
+                        {
+                            blurred.Dispose();
+                            throw;
+                        }
+                        MosaicImage.Source = blurred;
+                        UpdateMosaicClip();
                     });
                 _startPoint = position;
                 RedoStack.Push(new ScreenCaptureRedoInfo
@@ -1264,7 +1272,7 @@ internal partial class ScreenCaptureWindow : Window
         else if (_currentTool == 截图工具.马赛克)
         {
             MosaicCanvas.Points.Add(e.GetPosition(this));
-            _renderTargetBitmap?.Render(MosaicCanvas);
+            UpdateMosaicClip();
         }
         else if (_currentCaptureControl is DraggableResizeableControl dragControl)
         {
@@ -1294,7 +1302,7 @@ internal partial class ScreenCaptureWindow : Window
         if (_currentTool == 截图工具.马赛克)
         {
             MosaicCanvas.Points.Add(new Point(-1, -1));
-            _renderTargetBitmap?.Render(MosaicCanvas);
+            UpdateMosaicClip();
         }
         else if (_currentCaptureControl != null)
         {
@@ -1310,30 +1318,7 @@ internal partial class ScreenCaptureWindow : Window
     }
 
 
-    private void UpdateSelectBox()
-    {
-        var selectionRect = SelectBox.ContentRect;
-        var fullScreenRect = new RectangleGeometry
-        {
-            Rect = new Rect(0, 0, Bounds.Width, Bounds.Height)
-        };
-        var selectionGeometry = new RectangleGeometry
-        {
-            Rect = selectionRect
-        };
-
-
-        var combinedGeometry = new CombinedGeometry
-        {
-            Geometry1 = fullScreenRect,
-            Geometry2 = selectionGeometry,
-            GeometryCombineMode = GeometryCombineMode.Exclude
-        };
-
-        Rectangle.Clip = combinedGeometry;
-        Rectangle.InvalidateVisual();
-        //Console.WriteLine("SelectBox: " + SelectBox._dragTransform.X + ", " + SelectBox._dragTransform.Y + ", " + SelectBox.Width + ", " + SelectBox.Height);
-    }
+    private void UpdateSelectBox() => Shade.Selection = SelectBox.IsVisible ? SelectBox.ContentRect : default;
 
     private void UpdateToolBar()
     {
@@ -1409,7 +1394,7 @@ internal partial class ScreenCaptureWindow : Window
 
     private void UpdateColorInspector(Point p)
     {
-        if (Image.Source is not WriteableBitmap sourceBitmap || ColorInspector == null || _pixelWidth == 0 || _pixelHeight == 0) return;
+        if (Image.Source is not Bitmap sourceBitmap || _magnifierBmp == null) return;
         
         // Don't show if selecting
         if (_currentSelectionState != SelectionState.None && _currentSelectionState != SelectionState.WindowSelecting) 
@@ -1434,54 +1419,32 @@ internal partial class ScreenCaptureWindow : Window
              return;
         }
         
-        byte red;
-        byte green;
-        byte blue;
-        using (var sourceBuffer = sourceBitmap.Lock())
+        const int half = MagnifierSize / 2;
+        var area = new PixelRect(centerX - half, centerY - half, MagnifierSize, MagnifierSize);
+        var sample = area.Intersect(new PixelRect(sourceBitmap.PixelSize));
+        Color color;
+        unsafe
         {
-            unsafe
+            // Copy only the visible neighborhood. Keep the center under the crosshair at display edges.
+            uint* pixels = stackalloc uint[MagnifierSize * MagnifierSize];
+            sourceBitmap.CopyPixels(sample, (IntPtr)pixels, MagnifierSize * MagnifierSize * 4, sample.Width * 4);
+            var center = pixels[(centerY - sample.Y) * sample.Width + centerX - sample.X];
+            color = Color.FromRgb((byte)(center >> 16), (byte)(center >> 8), (byte)center);
+            using var target = _magnifierBmp.Lock();
+            for (var y = 0; y < MagnifierSize; y++)
             {
-                var sourcePixels = (byte*)sourceBuffer.Address;
-                var centerIndex = centerY * sourceBuffer.RowBytes + centerX * 4;
-                blue = sourcePixels[centerIndex];
-                green = sourcePixels[centerIndex + 1];
-                red = sourcePixels[centerIndex + 2];
-
-                if (_magnifierBmp != null)
+                var row = (uint*)((byte*)target.Address + y * target.RowBytes);
+                var sy = area.Y + y - sample.Y;
+                for (var x = 0; x < MagnifierSize; x++)
                 {
-                    using var magnifierBuffer = _magnifierBmp.Lock();
-                    byte* targetPixels = (byte*)magnifierBuffer.Address;
-                    int halfSize = MagnifierSize / 2;
-
-                    for (int y = 0; y < MagnifierSize; y++)
-                    {
-                        for (int x = 0; x < MagnifierSize; x++)
-                        {
-                            int sampleX = centerX + (x - halfSize);
-                            int sampleY = centerY + (y - halfSize);
-                            uint pixelValue = 0xFF000000;
-
-                            if (sampleX >= 0 && sampleX < _pixelWidth && sampleY >= 0 && sampleY < _pixelHeight)
-                            {
-                                int sourceIndex = sampleY * sourceBuffer.RowBytes + sampleX * 4;
-                                byte pixelBlue = sourcePixels[sourceIndex];
-                                byte pixelGreen = sourcePixels[sourceIndex + 1];
-                                byte pixelRed = sourcePixels[sourceIndex + 2];
-                                pixelValue = (uint)(pixelBlue | (pixelGreen << 8) | (pixelRed << 16) | (255 << 24));
-                            }
-
-                            int targetIndex = y * magnifierBuffer.RowBytes + x * 4;
-                            targetPixels[targetIndex] = (byte)pixelValue;
-                            targetPixels[targetIndex + 1] = (byte)(pixelValue >> 8);
-                            targetPixels[targetIndex + 2] = (byte)(pixelValue >> 16);
-                            targetPixels[targetIndex + 3] = (byte)(pixelValue >> 24);
-                        }
-                    }
+                    var sx = area.X + x - sample.X;
+                    row[x] = (uint)sx < sample.Width && (uint)sy < sample.Height
+                        ? pixels[sy * sample.Width + sx] | 0xff000000 : 0xff000000;
                 }
             }
         }
 
-        var color = Color.FromRgb(red, green, blue);
+        var (red, green, blue) = (color.R, color.G, color.B);
         ColorPreview.Background = new SolidColorBrush(color);
         ColorHex.Text = $"#{red:X2}{green:X2}{blue:X2}";
         ColorRgb.Text = $"RGB: {red}, {green}, {blue}";
@@ -1489,8 +1452,7 @@ internal partial class ScreenCaptureWindow : Window
         var hsv = color.ToHsv();
         ColorHsv.Text = $"HSV: {hsv.H:F0}, {hsv.S:F2}, {hsv.V:F2}";
 
-        if (_magnifierBmp != null)
-            MagnifierImage.InvalidateVisual();
+        MagnifierImage.InvalidateVisual();
         
         // Position popup
         const double popupOffset = 20;
@@ -1651,25 +1613,34 @@ internal partial class ScreenCaptureWindow : Window
                 if (canvasChild is CaptureToolBase draggableResizeableControl)
                     draggableResizeableControl.IsSelected = false;
             SelectBox.IsVisible = false;
-            Rectangle.IsVisible = false;
+            Shade.IsVisible = false;
             ColorInspector.IsVisible = false;
             ToolBar.IsVisible = false;
-            var content = (Control)Content!;
-            // Keep the selection and annotations in their displayed logical coordinates.
-            using var renderTargetBitmap = new RenderTargetBitmap(bitmap.PixelSize,
-                new Vector(96 * bitmap.PixelSize.Width / content.Bounds.Width,
-                    96 * bitmap.PixelSize.Height / content.Bounds.Height));
-            renderTargetBitmap.Render(content);
-
             Mat? ownedMat = new Mat(cropRect.Height, cropRect.Width, MatType.CV_8UC4);
             try
             {
-                unsafe
+                var stride = checked(cropRect.Width * 4);
+                var length = checked(stride * cropRect.Height);
+                if (Canvas.Children.Count == 0 && MosaicImage.Source is null)
                 {
-                    renderTargetBitmap.CopyPixels(cropRect,
-                        (IntPtr)ownedMat.DataPointer,
-                        cropRect.Width * cropRect.Height * 4,
-                        ((cropRect.Width * PixelFormat.Rgba8888.BitsPerPixel + 31) & ~31) >> 3);
+                    bitmap.CopyPixels(cropRect, ownedMat.Data, length, stride);
+                }
+                else
+                {
+                    // Keep annotations in display coordinates; map the crop origin to pixel (0, 0).
+                    var content = (Control)Content!;
+                    var scaleX = bitmap.PixelSize.Width / content.Bounds.Width;
+                    var scaleY = bitmap.PixelSize.Height / content.Bounds.Height;
+                    using var selection = new RenderTargetBitmap(cropRect.Size, new Vector(96 * scaleX, 96 * scaleY));
+                    var brush = new VisualBrush(content)
+                    {
+                        SourceRect = new RelativeRect(cropRect.X / scaleX, cropRect.Y / scaleY,
+                            cropRect.Width / scaleX, cropRect.Height / scaleY, RelativeUnit.Absolute),
+                        Stretch = Stretch.Fill
+                    };
+                    using (var context = selection.CreateDrawingContext())
+                        context.FillRectangle(brush, new Rect(selection.Size));
+                    selection.CopyPixels(new PixelRect(cropRect.Size), ownedMat.Data, length, stride);
                 }
                 var result = new ScreenCaptureResult { Info = info, Source = ownedMat };
                 if (_selectBytesMode)
@@ -1917,7 +1888,7 @@ internal partial class ScreenCaptureWindow : Window
                             else
                             {
                                 while (points.Count > strokeStart) points.RemoveAt(points.Count - 1);
-                                _renderTargetBitmap?.Render(MosaicCanvas);
+                                UpdateMosaicClip();
                             }
                             break;
                         }

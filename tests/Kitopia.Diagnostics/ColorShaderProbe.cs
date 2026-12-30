@@ -22,14 +22,99 @@ internal static unsafe class ColorShaderProbe
             D3D11.SdkVersion, device.GetAddressOf(), null, context.GetAddressOf()));
         try
         {
+            VerifyBgraScreenshot(device, context);
+            VerifyScreenshotBands(device, context);
             VerifySdr(device, context);
-            VerifyHdr(device, context);
-            Console.WriteLine("D3D11 color shader self-test passed: SDR channel order and HDR matrix/transfer.");
+            VerifyHdr(device, context, shaderReadable: true);
+            VerifyHdr(device, context, shaderReadable: false);
+            Console.WriteLine("D3D11 self-test passed: BGRA screenshot crop, SDR channel order and HDR matrix/transfer.");
         }
         finally
         {
             context.Dispose();
             device.Dispose();
+        }
+    }
+
+    private static void VerifyBgraScreenshot(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context)
+    {
+        byte[] bgra = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 129, 51, 17, 255, 0, 0, 0, 0, 9, 87, 143, 201];
+        using var texture = CreateTexture(device, Format.FormatB8G8R8A8Unorm, bgra, 8, 2, 3);
+        Marshal.ThrowExceptionForHR(texture.QueryInterface(out ComPtr<ID3D11Resource> source));
+        using (source)
+        using (var result = D3D11ColorConverter.ReadBgraRegion(device, context, source, 1, 1, 1, 2))
+        {
+            if (result is not { Width: 1, Height: 2 }) throw new InvalidOperationException("Unexpected screenshot crop size.");
+            Span<byte> preview = stackalloc byte[12];
+            preview.Fill(13);
+            using var extra = D3D11ColorConverter.ReadBgraRegion(device, context, source, 1, 1, 1, 2, preview, 8);
+            if (extra != null || !preview.SequenceEqual((ReadOnlySpan<byte>)[129, 51, 17, 255, 13, 13, 13, 13, 9, 87, 143, 201]))
+                throw new InvalidOperationException("Unexpected BGRA preview allocation, row pitch or pixels.");
+            AssertPixel(result.At<Vec4b>(0, 0), 129, 51, 17, 255, "BGRA crop");
+            AssertPixel(result.At<Vec4b>(1, 0), 9, 87, 143, 201, "BGRA row pitch");
+        }
+    }
+
+    private static void VerifyScreenshotBands(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context)
+    {
+        const int width = 17, height = 1031, stride = width * 4 + 12;
+        const int sourceWidth = width + 2, sourceHeight = height + 2;
+        var bgra = new byte[sourceWidth * sourceHeight * 4];
+        new Random(42).NextBytes(bgra);
+        var preview = new byte[(height - 1) * stride + width * 4];
+        preview.AsSpan().Fill(13);
+        using var texture = CreateTexture(device, Format.FormatB8G8R8A8Unorm, bgra, sourceWidth * 4, sourceWidth, sourceHeight);
+        using var source = texture.Handle->QueryInterface<ID3D11Resource>();
+        using var crop = D3D11ColorConverter.ReadBgraRegion(device, context, source, 1, 1, width, height);
+        using var extra = D3D11ColorConverter.ReadBgraRegion(device, context, source, 1, 1, width, height, preview, stride);
+        if (extra != null || crop is not { Width: width, Height: height })
+            throw new InvalidOperationException("Incorrect ownership or shape for banded BGRA capture.");
+        for (var row = 0; row < height; row++)
+        {
+            var expected = bgra.AsSpan(((row + 1) * sourceWidth + 1) * 4, width * 4);
+            if (!expected.SequenceEqual(new ReadOnlySpan<byte>((void*)crop.Ptr(row), width * 4)) ||
+                !expected.SequenceEqual(preview.AsSpan(row * stride, width * 4)) ||
+                (row < height - 1 && preview.AsSpan(row * stride + width * 4, 12).ContainsAnyExcept((byte)13)))
+                throw new InvalidOperationException($"Incorrect screenshot pixels or padding at row {row}.");
+        }
+
+        var hdr = Array.ConvertAll(bgra, value => (Half)(value / 255f));
+        const Format format = Format.FormatR16G16B16A16Float;
+        using var hdrTexture = CreateTexture(device, format, hdr, sourceWidth * 8, sourceWidth, sourceHeight, BindFlag.ShaderResource);
+        using var resource = hdrTexture.Handle->QueryInterface<ID3D11Resource>();
+        using var recording = new D3D11ColorConverter(device, context, sourceWidth, sourceHeight, format, true,
+            HdrTestMatrix(), 1, 1, 1, width, height);
+        recording.CopySource(resource);
+        using var reference = recording.Convert();
+        using var screenshot = new D3D11ColorConverter(device, context, sourceWidth, sourceHeight, format, true,
+            HdrTestMatrix(), 1, 1, 1, width, height, singleFrame: resource);
+        using var result = screenshot.Convert();
+        using var staging = StagingResource(screenshot).Handle->QueryInterface<ID3D11Texture2D>();
+        var desc = new Texture2DDesc();
+        staging.Handle->GetDesc(&desc);
+        if (desc.Height != 512 || desc.Width != width)
+            throw new InvalidOperationException("Single-frame staging was not bounded.");
+        using var output = OutputResource(screenshot).Handle->QueryInterface<ID3D11Texture2D>();
+        output.Handle->GetDesc(&desc);
+        if (desc.Height != 512 || desc.Width != width)
+            throw new InvalidOperationException("Single-frame shader output was not bounded.");
+        using var recordingOutput = OutputResource(recording).Handle->QueryInterface<ID3D11Texture2D>();
+        recordingOutput.Handle->GetDesc(&desc);
+        if (desc.Height != height) throw new InvalidOperationException("Recording must use full-frame output.");
+        using var recordingStage = StagingResource(recording).Handle->QueryInterface<ID3D11Texture2D>();
+        recordingStage.Handle->GetDesc(&desc);
+        if (desc.Height != height) throw new InvalidOperationException("Recording must use full-frame staging.");
+        using var noCopy = screenshot.Convert(copyPixels: false);
+        if (noCopy != null) throw new InvalidOperationException("Diagnostic readback allocated an image.");
+        using var hdrExtra = screenshot.Convert(true, preview, stride);
+        if (hdrExtra != null) throw new InvalidOperationException("Unexpected HDR preview allocation.");
+        for (var row = 0; row < height; row++)
+        {
+            var expected = new ReadOnlySpan<byte>((void*)reference.Ptr(row), width * 4);
+            if (!expected.SequenceEqual(new ReadOnlySpan<byte>((void*)result.Ptr(row), width * 4)) ||
+                !expected.SequenceEqual(preview.AsSpan(row * stride, width * 4)) ||
+                (row < height - 1 && preview.AsSpan(row * stride + width * 4, 12).ContainsAnyExcept((byte)13)))
+                throw new InvalidOperationException($"Banded HDR readback differs from recording at row {row}.");
         }
     }
 
@@ -51,24 +136,34 @@ internal static unsafe class ColorShaderProbe
         }
     }
 
-    private static void VerifyHdr(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context)
+    private static void VerifyHdr(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context, bool shaderReadable)
     {
         var rgba = new Half[] { (Half)0.25f, (Half)0.5f, (Half)0.75f, (Half)1f };
-        using var texture = CreateTexture(device, Format.FormatR16G16B16A16Float, rgba, 8);
+        using var texture = CreateTexture(device, Format.FormatR16G16B16A16Float, rgba, 8,
+            bindFlags: shaderReadable ? BindFlag.ShaderResource : BindFlag.None);
         texture.QueryInterface(out ComPtr<ID3D11Resource> resource);
         using (resource)
         using (var converter = new D3D11ColorConverter(device, context, 1, 1,
-                   Format.FormatR16G16B16A16Float, true, HdrTestMatrix(), 0.05f, 0, 0, 1, 1))
+                   Format.FormatR16G16B16A16Float, true, HdrTestMatrix(), 0.05f, 0, 0, 1, 1, singleFrame: resource))
         {
-            converter.CopySource(resource);
+            if ((SourceResource(converter).Handle == null) != shaderReadable)
+                throw new InvalidOperationException("Expected only non-shader-readable frames to require a source copy.");
             using var result = converter.Convert();
             var pixel = result.At<Vec4b>(0, 0);
             AssertPixel(pixel, ToByte(0.475f), ToByte(0.375f), ToByte(0.25f), 255, "HDR");
+            Span<byte> preview = stackalloc byte[4];
+            using var extra = converter.Convert(true, preview, 4);
+            if (extra != null) throw new InvalidOperationException("HDR preview allocated an extra image.");
+            AssertPixel(new Vec4b(preview[0], preview[1], preview[2], preview[3]),
+                ToByte(0.475f), ToByte(0.375f), ToByte(0.25f), 255, "HDR preview");
             VerifyRenderTarget(device, context, texture, Format.FormatR16G16B16A16Float, true,
                 HdrTestMatrix(), 0.05f, ToByte(0.475f), ToByte(0.375f), ToByte(0.25f), 255,
                 "HDR render target");
         }
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_sourceResource")]
+    private static extern ref ComPtr<ID3D11Resource> SourceResource(D3D11ColorConverter converter);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_outputResource")]
     private static extern ref ComPtr<ID3D11Resource> OutputResource(D3D11ColorConverter converter);
@@ -152,14 +247,15 @@ internal static unsafe class ColorShaderProbe
         }
     }
     private static ComPtr<ID3D11Texture2D> CreateTexture<T>(ComPtr<ID3D11Device> device, Format format,
-        T[] pixels, uint rowPitch) where T : unmanaged
+        T[] pixels, uint rowPitch, uint width = 1, uint height = 1, BindFlag bindFlags = BindFlag.None) where T : unmanaged
     {
         ComPtr<ID3D11Texture2D> texture = default;
         var desc = new Texture2DDesc
         {
+            BindFlags = (uint)bindFlags,
             Format = format,
-            Width = 1,
-            Height = 1,
+            Width = width,
+            Height = height,
             MipLevels = 1,
             ArraySize = 1,
             SampleDesc = { Count = 1, Quality = 0 },

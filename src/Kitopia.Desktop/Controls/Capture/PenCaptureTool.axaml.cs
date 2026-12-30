@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -175,36 +174,26 @@ public class PenCaptureTool : CaptureToolBase
 
     public Geometry CreateDefiningGeometry()
     {
+        var geometry = new StreamGeometry();
+        using var context = geometry.Open();
+        context.SetFillRule(FillRule.EvenOdd);
+        var drawing = false;
+        foreach (var point in Points)
         {
-            var _geometry = new StreamGeometry();
-            using (var context = _geometry.Open())
+            // Only the stroke terminator separates paths. The top row (Y == 0) is drawable.
+            if (point == new Point(-1, -1))
             {
-                context.SetFillRule(FillRule.EvenOdd);
-                // context.BeginFigure(Points.FirstOrDefault(),false);
-                // for (var index = 2; index < Points.Count; index++)
-                // {
-                //     context.QuadraticBezierTo(  Points[index-1],Points[index]);
-                // }
-                context.BeginFigure(Points.FirstOrDefault(), false);
-                for (var index = 0; index < Points.Count; index++)
-                {
-                    var point = Points[index];
-                    if (point.Y <= 0)
-                    {
-                        context.EndFigure(false);
-                        if (index + 1 < Points.Count) context.BeginFigure(Points[index + 1], false);
-
-                        continue;
-                    }
-
-                    context.LineTo(point);
-                }
-
-                context.EndFigure(false);
+                if (drawing) context.EndFigure(false);
+                drawing = false;
+                continue;
             }
 
-            return _geometry;
+            if (!drawing) context.BeginFigure(point, false);
+            context.LineTo(point);
+            drawing = true;
         }
+        if (drawing) context.EndFigure(false);
+        return geometry;
     }
 
     #region Internal Control: Dragging

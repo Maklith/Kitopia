@@ -164,6 +164,25 @@ public class ScreenCaptureByWgc : IScreenCapture {
         return screenCaptureInfos;
     }
 
+    // A completed preview proves WGC support, not permission for another target. Windows still
+    // authorizes each fresh capture item and session. Do not retain either across screenshots.
+    private static volatile bool _previewSucceeded;
+
+    internal static void CopyPreview(ScreenCaptureInfo screen, Span<byte> destination, int rowBytes) {
+        if (screen.ScreenInfo is not { Width: > 0, Height: > 0 } || destination.IsEmpty)
+            throw new ArgumentException("A display and destination are required for a screenshot preview.");
+
+        // A failed preview (including activation or teardown) must leave the next probe enabled.
+        try {
+            CaptureFrames(screen, false, null, CancellationToken.None, preview: destination, previewStride: rowBytes);
+            _previewSucceeded = true;
+        }
+        catch {
+            _previewSucceeded = false;
+            throw;
+        }
+    }
+
     public ScreenCaptureResult CaptureScreenMat(ScreenCaptureInfo screenCaptureInfo) =>
         CaptureFrames(screenCaptureInfo, false, null, CancellationToken.None);
 
@@ -171,10 +190,11 @@ public class ScreenCaptureByWgc : IScreenCapture {
         Action<Mat>? onFrame, CancellationToken stop, Action<ScreenCaptureFrameTimings>? frameTimings = null,
         Action<D3D11ColorConverter>? onGpuFrame = null, bool captureOnly = false, bool framePoolOnly = false,
         bool debugDevice = false, WgcScreenshotStage stage = WgcScreenshotStage.Complete,
-        TimeSpan sampleInterval = default, CancellationToken finish = default) {
+        TimeSpan sampleInterval = default, CancellationToken finish = default,
+        Span<byte> preview = default, int previewStride = 0) {
         if (captureOnly) stage = WgcScreenshotStage.CaptureFrame;
         stop.ThrowIfCancellationRequested();
-        if (!GraphicsCaptureSession.IsSupported())
+        if ((preview.IsEmpty || !_previewSucceeded) && !GraphicsCaptureSession.IsSupported())
             throw new PlatformNotSupportedException("Windows Graphics Capture is unavailable.");
 
         switch (screenCaptureInfo.ScreenCaptureType) {
@@ -251,13 +271,21 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 throw new InvalidOperationException("The capture target is empty.");
             var (startX, startY, captureWidth, captureHeight) = GetCaptureRegion(screenCaptureInfo, size.Width,
                 size.Height);
+            if (!preview.IsEmpty && (screenCaptureInfo.ScreenInfo is not { } bounds ||
+                bounds.Width != captureWidth || bounds.Height != captureHeight))
+                throw new InvalidOperationException("The display changed size during capture.");
             var hdrToSdrMatrix = hdr && stage >= WgcScreenshotStage.InitializeConverter
                 ? GetHdrToSdrMatrix(adapterForMonitor.Item2)
                 : null;
             var sourceFormat = hdr ? Format.FormatR16G16B16A16Float : Format.FormatR8G8B8A8Unorm;
-            const int frameBufferCount = 2;
+            var singleFrame = onFrame == null && onGpuFrame == null;
+            var screenshot = singleFrame && stage == WgcScreenshotStage.Complete;
+            var directBgra = screenshot && !hdr;
+            var frameBufferCount = singleFrame ? 1 : 2;
+            var pixelFormat = hdr ? DirectXPixelFormat.R16G16B16A16Float : directBgra
+                ? DirectXPixelFormat.B8G8R8A8UIntNormalized : DirectXPixelFormat.R8G8B8A8UIntNormalized;
             using var framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphicsDevice,
-                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized, frameBufferCount, size);
+                pixelFormat, frameBufferCount, size);
             if (framePoolOnly)
                 return new ScreenCaptureResult { Info = screenCaptureInfo, Source = new Mat() };
             // The WinRT callbacks only signal; the caller owns all D3D context access.
@@ -271,7 +299,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                 session.IsCursorCaptureEnabled = cursor;
                 item.Closed += ItemClosed;
                 framePool.FrameArrived += FrameArrived;
-                if (stage >= WgcScreenshotStage.InitializeConverter)
+                if (!screenshot && stage >= WgcScreenshotStage.InitializeConverter)
                     colorConverter = new D3D11ColorConverter(d3DDevice, context,
                         (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
                         screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight);
@@ -311,7 +339,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                             var content = frame.ContentSize;
                             if (content.Width != size.Width || content.Height != size.Height)
                             {
-                                if ((onFrame == null && onGpuFrame == null) ||
+                                if (singleFrame ||
                                     screenCaptureInfo.ScreenCaptureType != ScreenCaptureType.窗口 ||
                                     content.Width <= 0 || content.Height <= 0)
                                     throw new InvalidOperationException("The capture target changed size during capture.");
@@ -319,7 +347,22 @@ public class ScreenCaptureByWgc : IScreenCapture {
                                 recreateFramePool = true;
                             }
                             else if (stage >= WgcScreenshotStage.OpenSourceTexture) {
-                                using var sourceResource = CreateSharpDxTexture2D(frame.Surface);
+                                // The surface owns a texture reference independently of the frame and the DXGI resource.
+                                using var surface = frame.Surface;
+                                using var sourceResource = CreateSharpDxTexture2D(surface);
+                                if (directBgra) {
+                                    var pixels = D3D11ColorConverter.ReadBgraRegion(d3DDevice, context, sourceResource,
+                                        startX, startY, captureWidth, captureHeight, preview, previewStride);
+                                    return new ScreenCaptureResult { Info = screenCaptureInfo, Source = pixels };
+                                }
+                                if (screenshot) {
+                                    using var converter = new D3D11ColorConverter(d3DDevice, context,
+                                        (uint)size.Width, (uint)size.Height, sourceFormat, hdr, hdrToSdrMatrix,
+                                        screenCaptureInfo.SdrWhiteLevelScale, startX, startY, captureWidth, captureHeight,
+                                        singleFrame: sourceResource);
+                                    var pixels = converter.Convert(true, preview, previewStride);
+                                    return new ScreenCaptureResult { Info = screenCaptureInfo, Source = pixels };
+                                }
                                 if (stage >= WgcScreenshotStage.CopySourceTexture)
                                     colorConverter!.CopySource(sourceResource);
                             }
@@ -331,9 +374,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
 
                         if (recreateFramePool)
                         {
-                            framePool.Recreate(graphicsDevice,
-                                hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.R8G8B8A8UIntNormalized,
-                                frameBufferCount, size);
+                            framePool.Recreate(graphicsDevice, pixelFormat, frameBufferCount, size);
                             colorConverter?.Dispose();
                             colorConverter = null;
                             colorConverter = new D3D11ColorConverter(d3DDevice, context,
@@ -343,8 +384,8 @@ public class ScreenCaptureByWgc : IScreenCapture {
                             continue;
                         }
                         if (stage != WgcScreenshotStage.Complete) {
-                            if (stage >= WgcScreenshotStage.DispatchShader) colorConverter!.DispatchShader();
-                            if (stage == WgcScreenshotStage.ReadBack) colorConverter!.ReadBack(copyPixels: false);
+                            if (stage == WgcScreenshotStage.ReadBack) colorConverter!.Convert(copyPixels: false);
+                            else if (stage == WgcScreenshotStage.DispatchShader) colorConverter!.DispatchShader();
                             return new ScreenCaptureResult { Info = screenCaptureInfo };
                         }
                         if (onGpuFrame is not null) {
@@ -353,6 +394,7 @@ public class ScreenCaptureByWgc : IScreenCapture {
                             continue;
                         }
 
+                        System.Diagnostics.Debug.Assert(onFrame is not null);
                         var mat = colorConverter!.Convert();
                         var readbackElapsed = frameTimings is null
                             ? TimeSpan.Zero
@@ -361,7 +403,6 @@ public class ScreenCaptureByWgc : IScreenCapture {
                             ? TimeSpan.Zero
                             : colorConverter.LastReadbackTime;
 
-                        if (onFrame == null) return new ScreenCaptureResult { Info = screenCaptureInfo, Source = mat };
                         using (mat) {
                             if (mat.Empty())
                                 throw new InvalidOperationException("The recording region is empty.");

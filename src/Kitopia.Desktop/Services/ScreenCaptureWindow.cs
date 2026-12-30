@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using System.Threading;
 using Avalonia.Threading;
+using Kitopia.Desktop.Features.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using PluginCore;
 
@@ -34,6 +35,9 @@ public class ScreenCaptureWindow(IScreenCaptureManager? screenCaptureManager = n
     private Windows.ScreenCaptureWindow CreateCaptureWindow()
     {
         var manager = screenCaptureManager ?? ServiceManager.RequiredServices.GetRequiredService<IScreenCaptureManager>();
+        if (manager is IScreenCapturePreview preview && preview.GetPreviewScreens() is { Count: > 0 } screens)
+            return new Windows.ScreenCaptureWindow(screens, preview);
+
         var results = manager.CaptureAllScreenBytes();
         try
         {

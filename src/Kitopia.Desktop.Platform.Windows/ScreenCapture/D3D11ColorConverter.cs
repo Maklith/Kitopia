@@ -29,6 +29,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private ComPtr<ID3D11Resource> _outputResource;
     private ComPtr<ID3D11UnorderedAccessView> _outputView;
     private ComPtr<ID3D11Resource> _stagingResource;
+    private ComPtr<ID3D11Buffer> _bandOrigin;
     private ComPtr<ID3D11ComputeShader> _shader;
     private readonly ComPtr<ID3D11VertexShader> _vertexShader = new();
     private readonly ComPtr<ID3D11PixelShader> _pixelShader = new();
@@ -38,6 +39,9 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private readonly int _captureHeight;
     private readonly int _width;
     private readonly int _height;
+    // Bound both GPU output and CPU staging for screenshots. Recording still dispatches and maps once per frame.
+    private const int ScreenshotBandRows = 512;
+    private readonly int _textureHeight;
     private readonly string _computeColorTransform;
     private readonly string _pixelColorTransform;
     private bool _graphicsShadersCreated;
@@ -49,7 +53,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     public D3D11ColorConverter(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context,
         uint sourceWidth, uint sourceHeight, Format sourceFormat, bool hdr, float[,]? hdrToSdrMatrix,
         float sdrWhiteLevelScale, int startX, int startY, int width, int height,
-        int outputWidth = 0, int outputHeight = 0) {
+        int outputWidth = 0, int outputHeight = 0, ComPtr<ID3D11Resource> singleFrame = default) {
         _context = context.Handle;
         _captureWidth = width;
         _captureHeight = height;
@@ -57,6 +61,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         _startY = startY;
         _width = outputWidth > 0 ? outputWidth : width;
         _height = outputHeight > 0 ? outputHeight : height;
+        _textureHeight = singleFrame.Handle == null ? _height : Math.Min(ScreenshotBandRows, _height);
         var whiteScale = sdrWhiteLevelScale < 0.1f ? 1f : sdrWhiteLevelScale;
         _computeColorTransform = BuildColorTransform(hdr, hdrToSdrMatrix, whiteScale, false);
         _pixelColorTransform = BuildColorTransform(hdr, hdrToSdrMatrix, whiteScale, true);
@@ -66,6 +71,20 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
 
         try {
             Marshal.ThrowExceptionForHR(device.QueryInterface(out _device1));
+            // A one-shot conversion finishes while the frame is borrowed. Recording must retain its own texture.
+            if (singleFrame.Handle != null) {
+                _lastStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                Marshal.ThrowExceptionForHR(singleFrame.QueryInterface(out ComPtr<ID3D11Texture2D> texture));
+                using (texture) {
+                    var desc = new Texture2DDesc();
+                    texture.Handle->GetDesc(&desc);
+                    if ((desc.BindFlags & (uint)BindFlag.ShaderResource) != 0 && desc.Format == sourceFormat) {
+                        Marshal.ThrowExceptionForHR(_device1.CreateShaderResourceView(singleFrame.Handle,
+                            (ShaderResourceViewDesc*)null, _sourceView.GetAddressOf()));
+                        return;
+                    }
+                }
+            }
             var sourceDesc = new Texture2DDesc {
                 BindFlags = (uint)BindFlag.ShaderResource,
                 Format = sourceFormat,
@@ -80,6 +99,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
             Marshal.ThrowExceptionForHR(_sourceTexture.QueryInterface(out _sourceResource));
             Marshal.ThrowExceptionForHR(_device1.CreateShaderResourceView(_sourceResource.Handle,
                 (ShaderResourceViewDesc*)null, _sourceView.GetAddressOf()));
+            if (singleFrame.Handle != null) CopySource(singleFrame);
         }
         catch {
             Dispose();
@@ -87,12 +107,29 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         }
     }
 
+    // One-shot SDR capture already arrives in OpenCV's byte order. Only the selected region needs staging.
+    internal static OpenCvSharp.Mat? ReadBgraRegion(ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context,
+        ComPtr<ID3D11Resource> source, int x, int y, int width, int height, Span<byte> preview = default, int previewStride = 0) {
+        if (width <= 0 || height <= 0)
+            throw new InvalidOperationException("The capture region is empty.");
+        var desc = new Texture2DDesc {
+            Format = Format.FormatB8G8R8A8Unorm, Width = (uint)width, Height = (uint)Math.Min(ScreenshotBandRows, height),
+            MipLevels = 1, ArraySize = 1, SampleDesc = { Count = 1 },
+            CPUAccessFlags = (uint)CpuAccessFlag.Read, Usage = Usage.Staging
+        };
+        ComPtr<ID3D11Texture2D> staging = default;
+        Marshal.ThrowExceptionForHR(device.CreateTexture2D(&desc, null, ref staging));
+        using (staging)
+            return ReadScreenshot(context.Handle, source.Handle, (ID3D11Resource*)staging.Handle,
+                x, y, width, height, preview, previewStride);
+    }
+
     private void CreateReadbackResources() {
         var outputDesc = new Texture2DDesc {
             BindFlags = (uint)BindFlag.UnorderedAccess,
             Format = Format.FormatR8G8B8A8Unorm,
             Width = (uint)_width,
-            Height = (uint)_height,
+            Height = (uint)_textureHeight,
             MipLevels = 1,
             ArraySize = 1,
             SampleDesc = { Count = 1, Quality = 0 },
@@ -112,6 +149,10 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
                 (UnorderedAccessViewDesc*)null, _outputView.GetAddressOf()));
             Marshal.ThrowExceptionForHR(_device1.CreateTexture2D(&stagingDesc, (SubresourceData*)null, staging.GetAddressOf()));
             Marshal.ThrowExceptionForHR(staging.QueryInterface(out _stagingResource));
+            if (_textureHeight < _height) {
+                var desc = new BufferDesc { ByteWidth = 16, BindFlags = (uint)BindFlag.ConstantBuffer };
+                Marshal.ThrowExceptionForHR(_device1.CreateBuffer(&desc, (SubresourceData*)null, _bandOrigin.GetAddressOf()));
+            }
             Compile(BuildShader(), "main\0"u8, "cs_5_0\0"u8, (code, size) =>
                 Marshal.ThrowExceptionForHR(_device1.CreateComputeShader((void*)code, size,
                     (ID3D11ClassLinkage*)null, _shader.GetAddressOf())));
@@ -120,6 +161,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
             ReleaseReadbackResources();
             // The converter still owns its source and may be retried or disposed by the caller.
             _shader = default;
+            _bandOrigin = default;
             _stagingResource = default;
             _outputView = default;
             _outputResource = default;
@@ -136,25 +178,34 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private long _lastStartedAt;
 
     public void CopySource(ComPtr<ID3D11Resource> source) {
+        if (_sourceResource.Handle == null) throw new InvalidOperationException("The converter borrows a single frame.");
         _lastStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _context->CopyResource(_sourceResource.Handle, source.Handle);
     }
 
-    public OpenCvSharp.Mat Convert() {
-        DispatchShader();
-        return ReadBack(copyPixels: true)!;
-    }
+    public OpenCvSharp.Mat Convert() => Convert(copyPixels: true)!;
 
-    internal void DispatchShader() {
+    internal void DispatchShader(int top = 0) {
         if (_context == null || _sourceView.Handle == null)
             throw new InvalidOperationException("The D3D11 color converter was not fully initialized.");
         if (_shader.Handle == null) CreateReadbackResources();
+        var origin = _bandOrigin.Handle;
+        if (origin != null) {
+            uint* data = stackalloc uint[4] { (uint)top, 0, 0, 0 };
+            _context->UpdateSubresource((ID3D11Resource*)origin, 0, null, data, 0, 0);
+            _context->CSSetConstantBuffers(0, 1, &origin);
+        }
         _context->CSSetShader(_shader.Handle, null, 0);
         var sourceView = _sourceView.Handle;
         var outputView = _outputView.Handle;
         _context->CSSetShaderResources(0, 1, &sourceView);
         _context->CSSetUnorderedAccessViews(0, 1, &outputView, null);
-        _context->Dispatch((uint)((_width + 15) / 16), (uint)((_height + 15) / 16), 1);
+        var rows = Math.Min(_textureHeight, _height - top);
+        _context->Dispatch((uint)((_width + 15) / 16), (uint)((rows + 15) / 16), 1);
+        if (origin != null) {
+            origin = null;
+            _context->CSSetConstantBuffers(0, 1, &origin);
+        }
         ID3D11ShaderResourceView* nullSourceView = null;
         ID3D11UnorderedAccessView* nullOutputView = null;
         _context->CSSetShaderResources(0, 1, &nullSourceView);
@@ -162,9 +213,55 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         _context->CSSetShader((ID3D11ComputeShader*)null, null, 0);
     }
 
-    internal OpenCvSharp.Mat? ReadBack(bool copyPixels) {
-        if (_stagingResource.Handle == null)
-            throw new InvalidOperationException("Dispatch the color shader before reading back pixels.");
+    private static OpenCvSharp.Mat? ReadScreenshot(ID3D11DeviceContext* context, ID3D11Resource* source,
+        ID3D11Resource* staging, int x, int y, int width, int height, Span<byte> destination, int stride,
+        bool copyPixels = true, D3D11ColorConverter? bands = null) {
+        var rowBytes = checked(width * 4);
+        if (copyPixels && !destination.IsEmpty && (stride < rowBytes || destination.Length < checked((height - 1) * stride + rowBytes)))
+            throw new ArgumentException("The screenshot preview buffer is too small.", nameof(destination));
+
+        OpenCvSharp.Mat? result = null;
+        try {
+            if (copyPixels && destination.IsEmpty) {
+                result = new OpenCvSharp.Mat(height, width, OpenCvSharp.MatType.CV_8UC4);
+                stride = checked((int)result.Step());
+                destination = new Span<byte>((void*)result.Data, checked(height * stride));
+            }
+            for (var top = 0; top < height; top += ScreenshotBandRows) {
+                var rows = Math.Min(ScreenshotBandRows, height - top);
+                // Convert already dispatched the first band. Later bands overwrite that same output texture.
+                if (top != 0) bands?.DispatchShader(top);
+                var sourceY = bands == null ? y + top : 0;
+                var region = new Box {
+                    Left = (uint)x, Right = (uint)(x + width), Top = (uint)sourceY, Bottom = (uint)(sourceY + rows), Back = 1
+                };
+                context->CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, &region);
+                var mapped = new MappedSubresource();
+                Marshal.ThrowExceptionForHR(context->Map(staging, 0, Map.Read, 0, &mapped));
+                try {
+                    if (!copyPixels) continue;
+                    for (var row = 0; row < rows; row++) {
+                        var pixels = new ReadOnlySpan<byte>((byte*)mapped.PData + row * mapped.RowPitch, rowBytes);
+                        pixels.CopyTo(destination.Slice((top + row) * stride, rowBytes));
+                    }
+                }
+                finally {
+                    context->Unmap(staging, 0);
+                }
+            }
+            return result;
+        }
+        catch {
+            result?.Dispose();
+            throw;
+        }
+    }
+
+    internal OpenCvSharp.Mat? Convert(bool copyPixels, Span<byte> preview = default, int previewStride = 0) {
+        DispatchShader();
+        if (_textureHeight < _height || !preview.IsEmpty)
+            return ReadScreenshot(_context, _outputResource.Handle, _stagingResource.Handle,
+                0, 0, _width, _height, preview, previewStride, copyPixels, _textureHeight < _height ? this : null);
         _context->CopyResource(_stagingResource.Handle, _outputResource.Handle);
         _context->Flush();
 
@@ -174,21 +271,10 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
         try {
             if (!copyPixels) return null;
             var cloneStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            var result = new OpenCvSharp.Mat(_height, _width, OpenCvSharp.MatType.CV_8UC4);
-            try {
-                var rowBytes = checked(_width * 4);
-                for (var y = 0; y < _height; y++) {
-                    var source = (byte*)mapped.PData + y * mapped.RowPitch;
-                    var destination = (byte*)result.DataPointer + y * rowBytes;
-                    Buffer.MemoryCopy(source, destination, rowBytes, rowBytes);
-                }
-                LastReadbackTime = System.Diagnostics.Stopwatch.GetElapsedTime(cloneStarted);
-                return result;
-            }
-            catch {
-                result.Dispose();
-                throw;
-            }
+            var result = OpenCvSharp.Mat.CopyFromPixelData(_height, _width, OpenCvSharp.MatType.CV_8UC4,
+                (nint)mapped.PData, mapped.RowPitch);
+            LastReadbackTime = System.Diagnostics.Stopwatch.GetElapsedTime(cloneStarted);
+            return result;
         }
         finally {
             _context->Unmap(_stagingResource.Handle, 0);
@@ -285,12 +371,14 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
     private string BuildShader() => $$"""
         Texture2D<float4> Input : register(t0);
         RWTexture2D<float4> Output : register(u0);
+        {{(_textureHeight < _height ? "cbuffer Band : register(b0) { uint firstRow; };" : "static const uint firstRow = 0;")}}
         [numthreads(16, 16, 1)]
         void main(uint3 id : SV_DispatchThreadID) {
-            if (id.x >= {{_width}} || id.y >= {{_height}}) return;
-        uint sampleX = (id.x * {{_captureWidth}} / {{_width}}) + {{_startX}};
-        uint sampleY = (id.y * {{_captureHeight}} / {{_height}}) + {{_startY}};
-        float4 color = Input.Load(int3(sampleX, sampleY, 0));
+            uint row = firstRow + id.y;
+            if (id.x >= {{_width}} || row >= {{_height}}) return;
+            uint sampleX = (id.x * {{_captureWidth}} / {{_width}}) + {{_startX}};
+            uint sampleY = (row * {{_captureHeight}} / {{_height}}) + {{_startY}};
+            float4 color = Input.Load(int3(sampleX, sampleY, 0));
             {{_computeColorTransform}}
         }
         """;
@@ -331,6 +419,7 @@ internal sealed unsafe class D3D11ColorConverter : IDisposable {
 
     private void ReleaseReadbackResources() {
         _shader.Dispose();
+        _bandOrigin.Dispose();
         _stagingResource.Dispose();
         _outputView.Dispose();
         _outputResource.Dispose();

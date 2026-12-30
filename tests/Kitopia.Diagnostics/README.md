@@ -44,11 +44,13 @@ dotnet run --project tests/Kitopia.Diagnostics/Kitopia.Diagnostics.csproj -c Deb
 dotnet run --project tests/Kitopia.Diagnostics/Kitopia.Diagnostics.csproj -c Debug -- wgc-capture-memory 20 3 0 false false true
 ```
 
-The first three arguments are rounds, seconds to settle, and monitor index (`-1` selects all monitors). Append a stage name as the eighth argument (`CaptureFrame`, `OpenSourceTexture`, `InitializeConverter`, `CopySourceTexture`, `DispatchShader`, `ReadBack`, `Complete`) to isolate growth.
+The first three arguments are rounds, seconds to settle, and monitor index (`-1` selects all monitors). Use `wgc-capture-memory 3 1 0 false false false true` with the D3D debug layer installed to inspect remaining device references and live textures after release. Append a stage name as the eighth argument (`CaptureFrame`, `OpenSourceTexture`, `InitializeConverter`, `CopySourceTexture`, `DispatchShader`, `ReadBack`, `Complete`) to isolate growth. Intermediate shader stages exercise the converter, not the one-shot SDR fast path.
+
+The probe returns and disposes SDK images; it does not open a selection window. To assess cancelation in the client, compare private bytes and working set before the first capture, while the selection is open, after Esc and after a fixed idle interval. Check the actual display pixel size in both processes (DPI awareness may differ). Separate first-use costs from repeated captures, and keep forced collections for a separate reachability check.
 
 ## Recording
 
-Validate the production D3D11 compute shader on synthetic SDR/HDR textures without WGC permissions:
+Validate screenshot BGRA cropping, padded preview rows, multi-band SDR/HDR pixel equality, bounded HDR output and staging textures, and full-height recording textures on synthetic D3D11 inputs without WGC permissions:
 
 ```powershell
 dotnet run --project tests/Kitopia.Diagnostics/Kitopia.Diagnostics.csproj -c Debug -- color-shader

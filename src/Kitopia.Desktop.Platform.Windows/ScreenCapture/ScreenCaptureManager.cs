@@ -12,7 +12,7 @@ using Rect = PluginCore.Rect;
 
 namespace Kitopia.Desktop.Platform.Windows.ScreenCapture;
 
-public class ScreenCaptureManager(IServiceProvider services) : IScreenCaptureManager, IScrollingScreenCapture
+public class ScreenCaptureManager(IServiceProvider services) : IScreenCaptureManager, IScrollingScreenCapture, IScreenCapturePreview
 {
     internal const User32.WindowDisplayAffinity ExcludeFromCapture = (User32.WindowDisplayAffinity)0x11;
 
@@ -183,6 +183,19 @@ public class ScreenCaptureManager(IServiceProvider services) : IScreenCaptureMan
     }
 
    
+
+    public List<ScreenCaptureInfo>? GetPreviewScreens()
+    {
+        // Leave provider selection and fallback to CaptureAllScreenBytes for custom capture configurations.
+        if (services.GetServices<IScreenCapture>() is not IReadOnlyList<IScreenCapture> { Count: 1 } captures ||
+            captures[0].GetType() != typeof(ScreenCaptureByWgc)) return null;
+        var screens = captures[0].GetAllScreenInfo();
+        screens.Reverse(); // Same overlap order as the stack returned by CaptureAllScreenMat.
+        return screens.Count == 0 ? null : screens;
+    }
+
+    public void CopyPreview(ScreenCaptureInfo screen, Span<byte> destination, int rowBytes) =>
+        ScreenCaptureByWgc.CopyPreview(screen, destination, rowBytes);
 
     public Stack<ScreenCaptureResult> CaptureAllScreenBytes()
     {

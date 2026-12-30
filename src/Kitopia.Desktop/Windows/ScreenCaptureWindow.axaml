@@ -27,15 +27,9 @@
                Height="{Binding $parent[Canvas].Bounds.Height}" />
         <Image Name="MosaicImage" Width="{Binding $parent[Canvas].Bounds.Width}" Stretch="Fill"
                Height="{Binding $parent[Canvas].Bounds.Height}" />
-        <capture:PenCaptureTool Name="MosaicCanvas" Width="{Binding $parent[Canvas].Bounds.Width}" ZIndex="-1"
-                                Height="{Binding $parent[Canvas].Bounds.Height}" Stroke="Black" Fill="Black"
-                                StrokeThickness="7" />
-        <Rectangle ZIndex="1" Name="Rectangle" Width="{Binding $parent[Window].Bounds.Width}" Focusable="True"
-                   Height="{Binding $parent[Window].Bounds.Height}" PointerEntered="Rectangle_OnPointerEntered">
-            <Rectangle.Fill>
-                <SolidColorBrush Color="Black" Opacity="0.5" />
-            </Rectangle.Fill>
-        </Rectangle>
+        <capture:PenCaptureTool Name="MosaicCanvas" IsVisible="False" StrokeThickness="7" />
+        <capture:SelectionShade ZIndex="1" Name="Shade" Width="{Binding $parent[Canvas].Bounds.Width}"
+                                Height="{Binding $parent[Canvas].Bounds.Height}" PointerEntered="Rectangle_OnPointerEntered" />
         <capture:DraggableResizeableControl IsVisible="False" IsHitTestVisible="False" IsSelected="True" ZIndex="2" Name="SelectBox"
                                              OnlyShowReSizingBoxOnSelect="False" ShowDragThumbs="False">
             <Rectangle PointerMoved="SelectBox_OnPointerMoved" PointerReleased="SelectBox_OnPointerReleased"
