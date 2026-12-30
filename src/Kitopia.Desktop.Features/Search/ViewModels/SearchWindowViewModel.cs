@@ -898,7 +898,7 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
     {
         cancellationToken.ThrowIfCancellationRequested();
         HashSet<string>? transientKeys = null;
-        List<SearchViewItem>? pathItems = null;
+        List<SearchViewItem>? directItems = null;
         var suggestionIndex = transientEntries.Count;
         if (_actions is { } actionRegistry)
         {
@@ -907,10 +907,10 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var item = CreateActionItem(definition, suggestion, actionContext);
-                // A resolved path is an exact match, even though its action label only shows the leaf name.
-                if (action is PathAnalyzer)
+                // Resolved paths and math expressions are direct matches, even though their labels do not repeat the query.
+                if (action is PathAnalyzer or MathAnalyzer)
                 {
-                    (pathItems ??= []).Add(item);
+                    (directItems ??= []).Add(item);
                     continue;
                 }
                 transientKeys ??= new HashSet<string>(transientItems.Keys, StringComparer.Ordinal);
@@ -948,12 +948,12 @@ public partial class SearchWindowViewModel : ObservableRecipient, ISearchFeature
         var pinyinItems = CreateSearchItems(pinyinResults, transientItems);
         var hasLexicalMatches = false;
         var willSearchSemantically = ConfigManger.Config.enableSemanticSearch
-            && pathItems is null
+            && directItems is null
             && SearchIndex.ShouldSearchSemantically(value, pinyinResults.Count);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (Volatile.Read(ref _searchVersion) != version || cancellationToken.IsCancellationRequested) return;
-            if (pathItems is not null) pinyinItems.InsertRange(0, pathItems);
+            if (directItems is not null) pinyinItems.InsertRange(0, directItems);
             RemoveIgnoredResults(pinyinItems);
             hasLexicalMatches = pinyinItems.Count > 0;
             if (!hasLexicalMatches)

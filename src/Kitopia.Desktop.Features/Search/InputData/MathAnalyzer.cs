@@ -34,16 +34,18 @@ public sealed class MathAnalyzer : IAction
             var expression = inputValue.Trim('=');
             var displayValue = EvaluateDisplayValue(expression);
             var values = BuiltInSearchInputs.Bind(context);
+            var isValid = displayValue.StartsWith('=');
             values["expression"] = expression;
-            values["result"] = displayValue[0] == '=' ? displayValue[1..] : displayValue;
-            values["isValid"] = displayValue.StartsWith('=');
+            values["result"] = isValid ? displayValue[1..] : displayValue;
+            values["isValid"] = isValid;
             yield return new ActionSuggestion(
                 displayValue,
                 values,
                 null,
                 Icon,
                 false,
-                expression);
+                expression,
+                FileType: FileType.数学运算);
         }
     }
 

@@ -1244,6 +1244,66 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    public async Task Search_MathExpression_ShowsResultAndCopiesOnExecute()
+    {
+        var clipboard = new SearchClipboard();
+        await RunAsync(async (window, model, _) =>
+        {
+            ConfigManger.Config.enableSemanticSearch = true;
+            var input = window.FindControl<TextBox>("tx")!;
+            input.Text = "1+2*3";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (model.Items.Count == 0 && sw.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var row = model.ItemsViewList[0];
+            Assert.AreEqual("kitopia/search/math", row.ActionId);
+            Assert.AreEqual("=7", row.ItemDisplayName);
+            Assert.AreEqual(FileType.数学运算, row.FileType);
+            Assert.AreEqual("1+2*3", row.OnlyKey);
+            Assert.AreSame(row, model.SelectedItem);
+            Assert.IsFalse(model.IsSemanticSearchPending);
+            var infoConverter = new Kitopia.Desktop.Converter.SearchWindow.SearchItemToInfo();
+            Assert.AreEqual(Lang.Format("lang.kitopia.messages.copy_value_to_clipboard", "7"),
+                infoConverter.Convert([row], typeof(string), null, System.Globalization.CultureInfo.InvariantCulture));
+
+            var indexProxy = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
+            await Task.Delay(180);
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual(0, indexProxy.SemanticSearchCount);
+
+            var notifications = (SearchServicesProxy)ServiceManager.RequiredServices
+                .GetRequiredService<PluginCore.Notifications.INotificationService>();
+            var registry = ServiceManager.RequiredServices.GetRequiredService<IActionRegistry>();
+            await registry.ExecuteAsync(row.ActionId!, new ActionContext(ActionOrigin.Search, row.ActionValues));
+            Assert.AreEqual("7", clipboard.WrittenText);
+            Assert.AreEqual(1, notifications.NotificationCount);
+
+            input.Text = "1/0";
+            sw.Restart();
+            while (!model.Items.Any(item => item.OnlyKey == "1/0") && sw.ElapsedMilliseconds < 3000)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var invalidRow = model.ItemsViewList[0];
+            Assert.AreEqual("kitopia/search/math", invalidRow.ActionId);
+            Assert.AreEqual(Lang.Get("lang.kitopia.invalid_expression"), invalidRow.ItemDisplayName);
+            Assert.AreEqual(FileType.数学运算, invalidRow.FileType);
+            Assert.IsNull(infoConverter.Convert([invalidRow], typeof(string), null,
+                System.Globalization.CultureInfo.InvariantCulture));
+            await registry.ExecuteAsync(invalidRow.ActionId!,
+                new ActionContext(ActionOrigin.Search, invalidRow.ActionValues));
+            Assert.AreEqual("7", clipboard.WrittenText);
+            Assert.AreEqual(1, notifications.NotificationCount);
+        }, clipboard: clipboard, registerBuiltIns: true);
+    }
+
+    [TestMethod]
     public void OpenFolder_UsesPlatformParentOrRootAsWorkingDirectory()
     {
         var previousServices = ServiceManager.Services;
@@ -2331,11 +2391,12 @@ public sealed class SearchWindowKeyboardTests
     private sealed class SearchClipboard : IClipboardService
     {
         public int Reads { get; private set; }
+        public string? WrittenText { get; private set; }
         public Mat? Image { get; set; }
         public IReadOnlyList<string> Files { get; set; } = [];
         public bool HasText() { Reads++; return false; }
         public string? GetText() { Reads++; return null; }
-        public bool SetText(string text) => throw new NotSupportedException();
+        public bool SetText(string text) { WrittenText = text; return true; }
         public bool HasFiles() { Reads++; return Files.Count > 0; }
         public IReadOnlyList<string> GetFiles() { Reads++; return Files; }
         public bool HasImage() { Reads++; return Image is not null; }
@@ -2367,6 +2428,7 @@ public sealed class SearchWindowKeyboardTests
         public Action? BeforeWindowEnumeration { get; set; }
         public int WindowEnumerationCount { get; private set; }
         public int SemanticSearchCount { get; private set; }
+        public int NotificationCount { get; private set; }
         public bool WindowEnumerationOnUiThread { get; private set; }
         public Bitmap? WindowIcon { get; set; }
         public nint LastIconWindow { get; private set; }
@@ -2427,6 +2489,11 @@ public sealed class SearchWindowKeyboardTests
                     .Select((entry, index) => new SearchIndexResult(entry, 1d / (61 + index),
                         CreateTransientCharMatches?.Invoke(entry, query)));
                 return Results.Concat(transientResults).ToArray();
+            }
+            if (targetMethod.Name == nameof(PluginCore.Notifications.INotificationService.NotifyAsync))
+            {
+                NotificationCount++;
+                return Task.CompletedTask;
             }
             if (targetMethod.Name == nameof(IIndexService.SearchAsync))
             {

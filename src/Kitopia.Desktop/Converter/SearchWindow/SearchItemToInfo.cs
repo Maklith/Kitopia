@@ -25,8 +25,9 @@ public class SearchItemToInfo : IMultiValueConverter
                 Lang.Format("lang.kitopia.search.name_location", Path.GetFileName(item.OnlyKey), item.OnlyKey),
             FileType.命令 or FileType.URL =>
                 Lang.Format("lang.kitopia.search.name_target", item.ItemDisplayName, item.OnlyKey),
-            FileType.数学运算 =>
-                Lang.Format("lang.kitopia.messages.copy_value_to_clipboard", item.ItemDisplayName.Remove(0, 1)),
+            FileType.数学运算 => item.ItemDisplayName.StartsWith('=')
+                ? Lang.Format("lang.kitopia.messages.copy_value_to_clipboard", item.ItemDisplayName[1..])
+                : null,
             _ => null
         };
     }
