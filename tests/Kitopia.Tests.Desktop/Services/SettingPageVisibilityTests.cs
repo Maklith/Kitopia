@@ -198,10 +198,13 @@ public sealed class SettingPageVisibilityTests
     }
 
     [TestMethod]
-    public async Task CategoryTabs_VerticalMouseWheel_ScrollsHorizontally()
+    [DataRow("zh-CN")]
+    [DataRow("en-US")]
+    public async Task CategoryTabs_VerticalMouseWheel_ScrollsHorizontally(string language)
     {
         await HeadlessTest.RunAsync(() =>
         {
+            var originalLanguage = Lang.Current.Language;
             var originalServices = ServiceManager.Services;
             var originalConfigs = ConfigManger.Configs;
             using var provider = new ServiceCollection().AddSingleton<IAccountService, AccountService>()
@@ -215,6 +218,7 @@ public sealed class SettingPageVisibilityTests
             var window = new Window { Content = page, Width = 640, Height = 760 };
             try
             {
+                Lang.Current.UseLanguage(language);
                 page.LoadAllConfigs();
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
@@ -224,16 +228,21 @@ public sealed class SettingPageVisibilityTests
                 Assert.IsTrue(categoryScroll.ScrollBarMaximum.X > 0);
                 Assert.AreEqual(0, categoryScroll.Offset.X);
 
+                // Capture both viewport points before scrolling; narrow labels such as "All" shift past x=0 after one 48 DIP step.
                 var tabPoint = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width / 2, tabs[0].Bounds.Height / 2), window)!.Value;
-                window.MouseWheel(tabPoint, new Vector(0, -1));
+                var gapPoint = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width + 2, tabs[0].Bounds.Height / 2), window)!.Value;
+
+                window.MouseWheel(gapPoint, new Vector(0, -1));
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsGreaterThan(0, categoryScroll.Offset.X);
 
-                var afterButtonWheel = categoryScroll.Offset.X;
-                var gapPoint = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width + 2, tabs[0].Bounds.Height / 2), window)!.Value;
-                window.MouseWheel(gapPoint, new Vector(0, -1));
+                window.MouseWheel(gapPoint, new Vector(0, 10));
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsGreaterThan(afterButtonWheel, categoryScroll.Offset.X);
+                Assert.AreEqual(0, categoryScroll.Offset.X);
+
+                window.MouseWheel(tabPoint, new Vector(0, -1));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(0, categoryScroll.Offset.X);
 
                 window.MouseWheel(tabPoint, new Vector(0, 10));
                 Dispatcher.UIThread.RunJobs();
@@ -246,6 +255,7 @@ public sealed class SettingPageVisibilityTests
             finally
             {
                 window.Close();
+                Lang.Current.UseLanguage(originalLanguage);
                 ConfigManger.Configs = originalConfigs;
                 ServiceManager.Services = originalServices;
             }
