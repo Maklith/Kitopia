@@ -83,6 +83,19 @@ public partial class SettingPage : UserControl
         };
     }
 
+    private void CategoryTabsScrollViewer_OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (sender is not ScrollViewer scrollViewer || scrollViewer.ScrollBarMaximum.X <= 0)
+            return;
+
+        if (e.Delta.X != 0 || e.Delta.Y == 0)
+            return;
+
+        var targetX = Math.Clamp(scrollViewer.Offset.X - e.Delta.Y * 48, 0, scrollViewer.ScrollBarMaximum.X);
+        scrollViewer.Offset = new Vector(targetX, scrollViewer.Offset.Y);
+        e.Handled = true;
+    }
+
     private static MultiBinding LocalizedText(string key) => new LangExtension(key).CreateBinding();
 
     public void ChangeConfig(ConfigBase configBase)

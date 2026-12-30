@@ -198,6 +198,62 @@ public sealed class SettingPageVisibilityTests
     }
 
     [TestMethod]
+    public async Task CategoryTabs_VerticalMouseWheel_ScrollsHorizontally()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var originalServices = ServiceManager.Services;
+            var originalConfigs = ConfigManger.Configs;
+            using var provider = new ServiceCollection().AddSingleton<IAccountService, AccountService>()
+                .AddSingleton<AccountCardViewModel>().BuildServiceProvider();
+            ServiceManager.Services = provider;
+            ConfigManger.Configs = new Dictionary<string, ConfigBase>
+            {
+                ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig" }
+            };
+            var page = new SettingPage();
+            var window = new Window { Content = page, Width = 640, Height = 760 };
+            try
+            {
+                page.LoadAllConfigs();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var tabs = page.FindControl<StackPanel>("CategoryTabsPanel")!.Children.OfType<Button>().ToArray();
+                var categoryScroll = page.FindControl<ScrollViewer>("CategoryTabsScrollViewer")!;
+                Assert.IsTrue(categoryScroll.ScrollBarMaximum.X > 0);
+                Assert.AreEqual(0, categoryScroll.Offset.X);
+
+                var tabPoint = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width / 2, tabs[0].Bounds.Height / 2), window)!.Value;
+                window.MouseWheel(tabPoint, new Vector(0, -1));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(0, categoryScroll.Offset.X);
+
+                var afterButtonWheel = categoryScroll.Offset.X;
+                var gapPoint = tabs[0].TranslatePoint(new Point(tabs[0].Bounds.Width + 2, tabs[0].Bounds.Height / 2), window)!.Value;
+                window.MouseWheel(gapPoint, new Vector(0, -1));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(afterButtonWheel, categoryScroll.Offset.X);
+
+                window.MouseWheel(tabPoint, new Vector(0, 10));
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0, categoryScroll.Offset.X);
+
+                window.MouseWheel(tabPoint, new Vector(-1, 0));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(0, categoryScroll.Offset.X);
+            }
+            finally
+            {
+                window.Close();
+                ConfigManger.Configs = originalConfigs;
+                ServiceManager.Services = originalServices;
+            }
+            return true;
+        });
+    }
+
+    [TestMethod]
     [DataRow("zh-CN", 760, false)]
     [DataRow("en-US", 360, true)]
     public async Task McpSettings_AgentActionsAndTokenConfirmation_ReflectSavedState(string language, int width, bool dark)
