@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
@@ -21,6 +22,7 @@ public partial class OnboardingPage : UserControl, IDisposable
 {
     private OnboardingPageViewModel? _viewModel;
     private CancellationTokenSource? _stepTransitionCts;
+    private Window? _hostWindow;
     private bool _syncingAccentColor;
 
     public OnboardingPage()
@@ -37,6 +39,35 @@ public partial class OnboardingPage : UserControl, IDisposable
         });
         AccentColorPicker.ColorChanged += OnAccentColorChanged;
         DataContextChanged += OnDataContextChanged;
+        AttachedToVisualTree += OnAttachedToVisualTree;
+        DetachedFromVisualTree += OnDetachedFromVisualTree;
+    }
+
+    private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        DetachHostWindow();
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            _hostWindow = window;
+            _hostWindow.Activated += OnHostWindowActivated;
+        }
+    }
+
+    private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e) => DetachHostWindow();
+
+    private void DetachHostWindow()
+    {
+        if (_hostWindow is not null)
+        {
+            _hostWindow.Activated -= OnHostWindowActivated;
+            _hostWindow = null;
+        }
+    }
+
+    private void OnHostWindowActivated(object? sender, EventArgs e)
+    {
+        if (_viewModel is { IsStep3: true })
+            _viewModel.RefreshCompanionStatus();
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -144,6 +175,9 @@ public partial class OnboardingPage : UserControl, IDisposable
     public void Dispose()
     {
         CancelStepTransition();
+        AttachedToVisualTree -= OnAttachedToVisualTree;
+        DetachedFromVisualTree -= OnDetachedFromVisualTree;
+        DetachHostWindow();
         AccentColorPicker.ColorChanged -= OnAccentColorChanged;
         DataContextChanged -= OnDataContextChanged;
         if (_viewModel is not null)

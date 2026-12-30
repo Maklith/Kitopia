@@ -168,7 +168,9 @@
                 <Border Classes="step-pill" Classes.active="{Binding IsStep0}" Classes.done="{Binding IsStep0Done}" />
                 <Border Classes="step-pill" Classes.active="{Binding IsStep1}" Classes.done="{Binding IsStep1Done}" />
                 <Border Classes="step-pill" Classes.active="{Binding IsStep2}" Classes.done="{Binding IsStep2Done}" />
-                <Border Classes="step-pill" Classes.active="{Binding IsStep3}" />
+                <Border Classes="step-pill" Classes.active="{Binding IsStep3}" Classes.done="{Binding IsStep3Done}"
+                        IsVisible="{Binding HasExplorerContextMenuSupport}" />
+                <Border Classes="step-pill" Classes.active="{Binding IsStep4}" />
             </StackPanel>
         </Grid>
 
@@ -708,20 +710,6 @@
                                               IsChecked="{Binding PreferEarlyStartup, Mode=TwoWay}" />
                             </Grid>
 
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasExplorerContextMenuSupport}">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="{DynamicResource lang.kitopia.check_companion_installation}"
-                                               FontSize="13.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SemiColorText0}" />
-                                    <TextBlock Text="{DynamicResource lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration}"
-                                               FontSize="12" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource SemiColorText1}" />
-                                </StackPanel>
-                                <ToggleSwitch Grid.Column="1"
-                                              AutomationProperties.Name="{DynamicResource lang.kitopia.check_companion_installation}"
-                                              IsChecked="{Binding CheckKitopiaCompanion, Mode=TwoWay}" />
-                            </Grid>
-
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasEverythingSupport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="{DynamicResource lang.kitopia.use_everything_to_index_documents}"
@@ -753,9 +741,218 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Step 3: Summary & Finish -->
+                <!-- Step 3: Kitopia Companion & Explorer Context Menu Preview -->
                 <StackPanel IsVisible="{Binding IsStep3}" MaxWidth="760" HorizontalAlignment="Stretch" Spacing="16">
-                    <Border Classes="summary-hero" IsVisible="{Binding IsStep3}" HorizontalAlignment="Center" Margin="0,8,0,0">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_companion_title}"
+                                   Theme="{DynamicResource KitopiaPageTitleText}" />
+                        <TextBlock Text="{DynamicResource lang.kitopia.onboarding.step_companion_subtitle}"
+                                   Theme="{DynamicResource KitopiaPageSubtitleText}" />
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,1.1*" ColumnSpacing="16">
+                        <!-- Left: Companion info, benefits & install action -->
+                        <Border Theme="{DynamicResource KitopiaSection}" Padding="16,16" VerticalAlignment="Stretch">
+                            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Width="36" Height="36" CornerRadius="8"
+                                            Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                        <controls:FontIcon Glyph="&#xe9ea;" FontSize="18"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource lang.kitopia.install_kitopia_companion}"
+                                                   FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                        <TextBlock Text="{DynamicResource lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration}"
+                                                   FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Grid.Row="1" Spacing="10" VerticalAlignment="Center">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <controls:FontIcon Glyph="&#xf294;" FontSize="14" Margin="0,2,0,0"
+                                                           VerticalAlignment="Top"
+                                                           Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{DynamicResource lang.kitopia.onboarding.companion_feature_menu}"
+                                                   FontSize="12.5" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <controls:FontIcon Glyph="&#xf294;" FontSize="14" Margin="0,2,0,0"
+                                                           VerticalAlignment="Top"
+                                                           Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{DynamicResource lang.kitopia.onboarding.companion_feature_customize}"
+                                                   FontSize="12.5" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <controls:FontIcon Glyph="&#xf294;" FontSize="14" Margin="0,2,0,0"
+                                                           VerticalAlignment="Top"
+                                                           Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{DynamicResource lang.kitopia.onboarding.companion_feature_store}"
+                                                   FontSize="12.5" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource SemiColorText1}" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Spacing="8">
+                                    <Button Theme="{DynamicResource KitopiaStandardButton}"
+                                            MinHeight="34" Padding="16,0" CornerRadius="6"
+                                            HorizontalAlignment="Left"
+                                            IsVisible="{Binding !IsCompanionInstalled}"
+                                            Content="{DynamicResource lang.kitopia.install_companion}"
+                                            Command="{Binding InstallCompanionCommand}" />
+                                    <Border CornerRadius="6" Padding="10,6" HorizontalAlignment="Left"
+                                            IsVisible="{Binding IsCompanionInstalled}"
+                                            Background="{DynamicResource KitopiaBadgeSuccessBackground}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <controls:FontIcon Glyph="&#xf294;" FontSize="13" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                            <TextBlock Text="{DynamicResource lang.kitopia.companion_installed}"
+                                                       FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource KitopiaBadgeSuccessForeground}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Right: Illustrative Windows Explorer context menu preview -->
+                        <Border Grid.Column="1" CornerRadius="12" Padding="18"
+                                Background="{DynamicResource KitopiaPopoverCanvasBrush}">
+                            <StackPanel Spacing="12" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource lang.kitopia.onboarding.companion_preview_label}"
+                                           FontSize="12" FontWeight="Medium"
+                                           Foreground="{DynamicResource SemiColorText2}" />
+
+                                <StackPanel Spacing="10">
+                                    <!-- Selected file chip -->
+                                    <Border CornerRadius="6" Padding="10,7" HorizontalAlignment="Left"
+                                            Background="{DynamicResource KitopiaPrimaryLightBrush}"
+                                            BorderBrush="{DynamicResource KitopiaPrimaryBrush}"
+                                            BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <controls:FontIcon Glyph="&#xf379;" FontSize="15" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                                            <TextBlock Text="{DynamicResource lang.kitopia.onboarding.companion_preview_file}"
+                                                       FontSize="12" FontWeight="Medium" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SemiColorText0}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Context menu & Kitopia submenu -->
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <!-- Top-level Explorer menu stub -->
+                                        <Border CornerRadius="10" Padding="5" VerticalAlignment="Top" Width="134"
+                                                Background="{DynamicResource KitopiaPopoverCardBrush}"
+                                                BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
+                                                BorderThickness="1"
+                                                BoxShadow="{DynamicResource KitopiaModalBoxShadow}">
+                                            <StackPanel Spacing="3">
+                                                <Border CornerRadius="6" Padding="8,7"
+                                                        Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                                        <Image Source="/Assets/icon-ui.png" Width="15" Height="15"
+                                                               VerticalAlignment="Center"
+                                                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                                        <TextBlock Grid.Column="1" Text="Kitopia"
+                                                                   FontSize="12" FontWeight="SemiBold"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                        <TextBlock Grid.Column="2" Text="›" FontSize="13"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource KitopiaPrimaryBrush}" />
+                                                    </Grid>
+                                                </Border>
+                                                <Border Height="1" Margin="6,2"
+                                                        Background="{DynamicResource KitopiaCardBorderBrush}" />
+                                                <Border Height="8" Margin="10,5" Width="74" CornerRadius="4" HorizontalAlignment="Left"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}" />
+                                                <Border Height="8" Margin="10,5" Width="56" CornerRadius="4" HorizontalAlignment="Left"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}" />
+                                                <Border Height="8" Margin="10,5" Width="68" CornerRadius="4" HorizontalAlignment="Left"
+                                                        Background="{DynamicResource KitopiaBadgeNeutralBackground}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Expanded Kitopia submenu -->
+                                        <Border Grid.Column="1" CornerRadius="10" Padding="5" VerticalAlignment="Top"
+                                                Background="{DynamicResource KitopiaPopoverCardBrush}"
+                                                BorderBrush="{DynamicResource KitopiaControlBorderBrush}"
+                                                BorderThickness="1"
+                                                BoxShadow="{DynamicResource KitopiaModalBoxShadow}">
+                                            <StackPanel Spacing="2">
+                                                <Border CornerRadius="6" Padding="9,7"
+                                                        Background="{DynamicResource KitopiaPrimaryLightBrush}">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <controls:FontIcon Glyph="&#xe5f3;" FontSize="14"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{DynamicResource KitopiaAvatarForeground}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{DynamicResource lang.kitopia.file_preview}"
+                                                                   FontSize="12" FontWeight="Medium"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                    </Grid>
+                                                </Border>
+                                                <Border CornerRadius="6" Padding="9,7">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <controls:FontIcon Glyph="&#xe61c;" FontSize="14"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{DynamicResource SemiColorText1}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{DynamicResource lang.kitopia.file_lock_manager}"
+                                                                   FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                    </Grid>
+                                                </Border>
+                                                <Border CornerRadius="6" Padding="9,7">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <controls:FontIcon Glyph="&#xf3ae;" FontSize="14"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{DynamicResource SemiColorText1}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{DynamicResource lang.kitopia.add_to_index}"
+                                                                   FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                    </Grid>
+                                                </Border>
+                                                <Border CornerRadius="6" Padding="9,7">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <controls:FontIcon Glyph="&#xe974;" FontSize="14"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="{DynamicResource SemiColorText1}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{DynamicResource lang.kitopia.lan_sharing}"
+                                                                   FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemiColorText0}" />
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <!-- Step 4: Summary & Finish -->
+                <StackPanel IsVisible="{Binding IsStep4}" MaxWidth="760" HorizontalAlignment="Stretch" Spacing="16">
+                    <Border Classes="summary-hero" IsVisible="{Binding IsStep4}" HorizontalAlignment="Center" Margin="0,8,0,0">
                         <Border.RenderTransform>
                             <ScaleTransform />
                         </Border.RenderTransform>

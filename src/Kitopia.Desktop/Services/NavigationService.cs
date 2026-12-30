@@ -90,6 +90,8 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
             {
                 desktopMainWindow.CancelFirstAutoHide();
             }
+            mainWindow.Show();
+            mainWindow.WindowState = WindowState.Normal;
             if (string.Equals(CurrentPageRoute, "onboarding", StringComparison.Ordinal))
             {
                 var screen = mainWindow.Screens.ScreenFromWindow(mainWindow) ?? mainWindow.Screens.Primary;
@@ -107,8 +109,6 @@ public sealed class NavigationService(IWindowTool? windowTool = null) : INavigat
                     workArea.X + Math.Max(0, (int)((workArea.Width - width * scale) / 2)),
                     workArea.Y + Math.Max(0, (int)((workArea.Height - height * scale) / 2)));
             }
-            mainWindow.Show();
-            mainWindow.WindowState = WindowState.Normal;
             mainWindow.Activate();
             if (mainWindow.TryGetPlatformHandle() is { } handle)
             {

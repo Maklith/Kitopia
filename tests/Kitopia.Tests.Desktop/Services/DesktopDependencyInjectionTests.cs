@@ -23,6 +23,7 @@ using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Platform.Linux;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Desktop.Features.ViewModel.Account;
@@ -371,6 +372,8 @@ public sealed class DesktopDependencyInjectionTests
                     .Single(row => Equals(row.Content, title));
                 ToggleSwitch Toggle(string title) => ((StackPanel)Row(title).Footer!).Children.OfType<ToggleSwitch>().Single();
                 Assert.IsFalse(Group().IsExpanded);
+                Assert.IsFalse(page.GetLogicalDescendants().OfType<SettingsExpander>()
+                    .Any(row => Equals(row.Header, Lang.Get("lang.kitopia.check_companion_installation"))));
                 Assert.AreEqual(2, Group().ItemCount);
                 Group().IsExpanded = true;
                 window.UpdateLayout();
@@ -421,6 +424,83 @@ public sealed class DesktopDependencyInjectionTests
                 window.Close();
             }
         });
+    }
+
+    [TestMethod]
+    public async Task CompanionSettings_WhenNotInstalled_ShowsInstallActionWithoutStartupCheckToggle()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var installClicks = 0;
+            var menu = new RecordingContextMenuConfiger();
+            var settings = new ExplorerMenuSettings(menu, localState: null, () => installClicks++);
+            using var services = new ServiceCollection().AddSingleton<AccountCardViewModel>()
+                .AddTransient<IExplorerContextMenuService, FailingExplorerContextMenuService>()
+                .AddSingleton<IAccountService, AccountService>().AddSingleton(settings).AddSingleton<SettingPage>()
+                .BuildServiceProvider();
+            ServiceManager.Services = services;
+            ConfigManger.Configs = new Dictionary<string, ConfigBase>
+            {
+                ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig", checkKitopiaCompanion = true }
+            };
+            var page = services.GetRequiredService<SettingPage>();
+            var window = new Window { Content = page, Width = 1100, Height = 760 };
+            try
+            {
+                page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
+                window.Show();
+                var rows = page.GetLogicalDescendants().OfType<SettingsExpander>().ToArray();
+                Assert.IsFalse(rows.Any(row => Equals(row.Header, Lang.Get("lang.kitopia.check_companion_installation"))));
+                var installRow = rows.Single(row => Equals(row.Header, Lang.Get("lang.kitopia.install_kitopia_companion")));
+                Assert.IsTrue(installRow.IsEffectivelyVisible);
+                var button = (Button)installRow.Footer!;
+                Assert.AreEqual(Lang.Get("lang.kitopia.install_companion"), button.Content);
+                Assert.IsTrue(button.Command!.CanExecute(null));
+                button.Command.Execute(null);
+                Assert.AreEqual(1, installClicks);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    public async Task DesktopStartupRunner_ApplyDeferredSystemIntegrations_DoesNotCheckCompanion()
+    {
+        var originalConfigs = ConfigManger.Configs;
+        ConfigManger.Configs = new Dictionary<string, ConfigBase>
+        {
+            ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig", checkKitopiaCompanion = true }
+        };
+        using var services = new ServiceCollection()
+            .AddSingleton<IExplorerContextMenuService, FailingExplorerContextMenuService>()
+            .AddSingleton<IDesktopLifetime>(new NoopDesktopLifetime())
+            .BuildServiceProvider();
+        try
+        {
+            var runner = new DesktopStartupRunner(services, Serilog.Log.Logger, services.GetRequiredService<IDesktopLifetime>());
+            var method = typeof(DesktopStartupRunner).GetMethod("ApplyDeferredSystemIntegrationsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)method.Invoke(runner, null)!;
+        }
+        finally
+        {
+            ConfigManger.Configs = originalConfigs;
+        }
+    }
+
+    private sealed class FailingExplorerContextMenuService : IExplorerContextMenuService
+    {
+        public Task<bool> RegisterAsync() => throw new AssertFailedException("Startup must not check or notify about Kitopia Companion.");
+        public Task<bool> UnregisterAsync() => Task.FromResult(false);
+    }
+
+    private sealed class NoopDesktopLifetime : IDesktopLifetime
+    {
+        public CancellationToken Stopping => CancellationToken.None;
+        public Task ExitAsync(int exitCode = 0) => Task.CompletedTask;
+        public Task RestartAsync() => Task.CompletedTask;
     }
 
     [TestMethod]

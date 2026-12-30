@@ -17,7 +17,10 @@ namespace Kitopia.Desktop.Features.ViewModel.Pages;
 
 public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposable
 {
-    public const int TotalSteps = 4;
+    public const int TotalSteps = 5;
+    private const int HotKeysStep = 1;
+    private const int CompanionStep = 3;
+    private const int DoneStep = 4;
 
     private readonly KitopiaConfig _config;
     private readonly IHotKetImpl? _hotKeys;
@@ -25,6 +28,8 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
     private readonly Func<bool, Task> _onCompleteAsync;
     private readonly Func<string, string> _hotKeyNameFormatter;
     private readonly bool _hasSelectionTranslationSupport;
+    private readonly Func<bool>? _checkCompanionInstalled;
+    private readonly Action? _installCompanion;
     private readonly HashSet<string> _coreUuids;
     private bool _disposed;
 
@@ -36,7 +41,7 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
     [ObservableProperty] private bool _mouseCapture;
     [ObservableProperty] private bool _autoStart;
     [ObservableProperty] private bool _preferEarlyStartup;
-    [ObservableProperty] private bool _checkKitopiaCompanion;
+    [ObservableProperty] private bool _isCompanionInstalled;
     [ObservableProperty] private bool _useEverythingForIndexing;
     [ObservableProperty] private bool _autoStartEverything;
     [ObservableProperty] private bool _canReadClipboard;
@@ -55,7 +60,9 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
         bool hasAutoStartSupport = true,
         bool hasExplorerContextMenuSupport = true,
         bool hasEverythingSupport = true,
-        bool hasSelectionTranslationSupport = true)
+        bool hasSelectionTranslationSupport = true,
+        Func<bool>? isCompanionInstalled = null,
+        Action? installCompanion = null)
     {
         _config = config;
         _hotKeys = hotKeys;
@@ -67,6 +74,8 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
         HasExplorerContextMenuSupport = hasExplorerContextMenuSupport;
         HasEverythingSupport = hasEverythingSupport;
         _hasSelectionTranslationSupport = hasSelectionTranslationSupport;
+        _checkCompanionInstalled = isCompanionInstalled;
+        _installCompanion = installCompanion;
 
         Languages = Lang.Current.Languages.Prepend(string.Empty).ToArray();
         _selectedLanguage = Lang.Current.Languages.Contains(config.language) ? config.language : string.Empty;
@@ -76,7 +85,6 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
         _mouseCapture = config.mouseCapture;
         _autoStart = config.autoStart;
         _preferEarlyStartup = config.preferEarlyStartup;
-        _checkKitopiaCompanion = config.checkKitopiaCompanion;
         _useEverythingForIndexing = config.useEverythingForIndexing;
         _autoStartEverything = config.autoStartEverything;
         _canReadClipboard = config.canReadClipboard;
@@ -90,6 +98,7 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
             EmbeddingGemmaModelPackage.DisplayName);
 
         LoadHotKeys();
+        RefreshCompanionStatus();
 
         Lang.Current.PropertyChanged += OnLanguageChanged;
         WeakReferenceMessenger.Default.Register<HotKeyChanged>(this, static (recipient, _) =>
@@ -129,21 +138,28 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
     public bool IsStep1 => CurrentStep == 1;
     public bool IsStep2 => CurrentStep == 2;
     public bool IsStep3 => CurrentStep == 3;
+    public bool IsStep4 => CurrentStep == 4;
     public bool IsStep0Done => CurrentStep > 0;
     public bool IsStep1Done => CurrentStep > 1;
     public bool IsStep2Done => CurrentStep > 2;
+    public bool IsStep3Done => CurrentStep > 3;
     public bool CanGoBack => CurrentStep > 0 && !IsCompleting;
-    public bool CanSkip => CurrentStep < TotalSteps - 1 && !IsCompleting;
-    public bool IsLastStep => CurrentStep == TotalSteps - 1;
-    public bool IsNotLastStep => CurrentStep < TotalSteps - 1;
-    public bool IsHotKeyStepBlocked => CurrentStep == 1 && HasHotKeyConflicts;
+    public bool CanSkip => IsNotLastStep && !IsCompleting;
+    public bool IsLastStep => CurrentStep == DoneStep;
+    public bool IsNotLastStep => CurrentStep < DoneStep;
+    public bool IsHotKeyStepBlocked => CurrentStep == HotKeysStep && HasHotKeyConflicts;
     public bool CanGoNext => IsNotLastStep && !IsCompleting && !IsHotKeyStepBlocked;
 
     public bool IsThemeSystem => SelectedTheme == ThemeEnum.跟随系统;
     public bool IsThemeLight => SelectedTheme == ThemeEnum.浅色;
     public bool IsThemeDark => SelectedTheme == ThemeEnum.深色;
 
-    public string StepCounterText => Lang.Format("lang.kitopia.onboarding.step_counter", CurrentStep + 1, TotalSteps);
+    private int DisplayedTotalSteps => HasExplorerContextMenuSupport ? TotalSteps : TotalSteps - 1;
+    private int DisplayedStepNumber => !HasExplorerContextMenuSupport && CurrentStep > CompanionStep
+        ? CurrentStep
+        : CurrentStep + 1;
+
+    public string StepCounterText => Lang.Format("lang.kitopia.onboarding.step_counter", DisplayedStepNumber, DisplayedTotalSteps);
 
     public string ConflictBannerText => Lang.Format("lang.kitopia.onboarding.step_hotkeys_conflict_banner", ConflictCount);
 
@@ -174,13 +190,21 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
 
     partial void OnCurrentStepChanged(int oldValue, int newValue)
     {
+        if (!HasExplorerContextMenuSupport && newValue == CompanionStep)
+        {
+            CurrentStep = oldValue >= DoneStep ? CompanionStep - 1 : DoneStep;
+            return;
+        }
+
         OnPropertyChanged(nameof(IsStep0));
         OnPropertyChanged(nameof(IsStep1));
         OnPropertyChanged(nameof(IsStep2));
         OnPropertyChanged(nameof(IsStep3));
+        OnPropertyChanged(nameof(IsStep4));
         OnPropertyChanged(nameof(IsStep0Done));
         OnPropertyChanged(nameof(IsStep1Done));
         OnPropertyChanged(nameof(IsStep2Done));
+        OnPropertyChanged(nameof(IsStep3Done));
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanSkip));
         OnPropertyChanged(nameof(IsLastStep));
@@ -190,9 +214,13 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(StepCounterText));
         NextStepCommand.NotifyCanExecuteChanged();
 
-        if (newValue is 1 or 3)
+        if (newValue is HotKeysStep or DoneStep)
         {
             RefreshHotKeyStatuses();
+        }
+        else if (newValue == CompanionStep)
+        {
+            RefreshCompanionStatus();
         }
 
         StepTransitionRequested?.Invoke(oldValue, newValue);
@@ -256,7 +284,6 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(ShowPreferEarlyStartup));
     }
     partial void OnPreferEarlyStartupChanged(bool value) => _config.preferEarlyStartup = value;
-    partial void OnCheckKitopiaCompanionChanged(bool value) => _config.checkKitopiaCompanion = value;
     partial void OnUseEverythingForIndexingChanged(bool value) => _config.useEverythingForIndexing = value;
     partial void OnAutoStartEverythingChanged(bool value) => _config.autoStartEverything = value;
     partial void OnCanReadClipboardChanged(bool value) => _config.canReadClipboard = value;
@@ -293,18 +320,33 @@ public sealed partial class OnboardingPageViewModel : ObservableObject, IDisposa
     private void NextStep()
     {
         if (!CanGoNext) return;
-        CurrentStep++;
+        var next = CurrentStep + 1;
+        if (!HasExplorerContextMenuSupport && next == CompanionStep)
+            next = DoneStep;
+        CurrentStep = next;
     }
 
     [RelayCommand]
     private void PreviousStep()
     {
-        if (CurrentStep > 0)
-            CurrentStep--;
+        if (CurrentStep <= 0) return;
+        var previous = CurrentStep - 1;
+        if (!HasExplorerContextMenuSupport && previous == CompanionStep)
+            previous = CompanionStep - 1;
+        CurrentStep = previous;
     }
 
     [RelayCommand]
     private void JumpToHotKeys() => CurrentStep = 1;
+
+    [RelayCommand]
+    private void InstallCompanion() => _installCompanion?.Invoke();
+
+    public void RefreshCompanionStatus()
+    {
+        if (!HasExplorerContextMenuSupport || _disposed) return;
+        IsCompanionInstalled = _checkCompanionInstalled?.Invoke() == true;
+    }
 
     [RelayCommand]
     private void EditHotKey(OnboardingHotKeyItem? item)

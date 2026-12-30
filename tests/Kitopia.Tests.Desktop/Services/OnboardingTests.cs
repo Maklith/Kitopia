@@ -370,6 +370,107 @@ public sealed class OnboardingTests
         Assert.IsNull(theme.LastAccentCall);
     }
 
+    [TestMethod]
+    public void OnboardingPageViewModel_CompanionInstallAndStatusRefresh()
+    {
+        var installed = false;
+        var installClicks = 0;
+        var config = new KitopiaConfig();
+        using var viewModel = new OnboardingPageViewModel(
+            config,
+            hotKeys: null,
+            new StubThemeChange(),
+            static _ => Task.CompletedTask,
+            hasHotKeySupport: false,
+            hasExplorerContextMenuSupport: true,
+            isCompanionInstalled: () => installed,
+            installCompanion: () => installClicks++);
+
+        Assert.IsFalse(viewModel.IsCompanionInstalled);
+        viewModel.InstallCompanionCommand.Execute(null);
+        Assert.AreEqual(1, installClicks);
+
+        installed = true;
+        viewModel.CurrentStep = 2;
+        Assert.IsFalse(viewModel.IsCompanionInstalled);
+        viewModel.NextStepCommand.Execute(null);
+        Assert.AreEqual(3, viewModel.CurrentStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 4, 5), viewModel.StepCounterText);
+        Assert.IsTrue(viewModel.IsCompanionInstalled);
+        viewModel.NextStepCommand.Execute(null);
+        Assert.AreEqual(4, viewModel.CurrentStep);
+        Assert.IsTrue(viewModel.IsLastStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 5, 5), viewModel.StepCounterText);
+    }
+
+    [TestMethod]
+    public void OnboardingPageViewModel_WithoutExplorerContextMenuSupport_SkipsCompanionStep()
+    {
+        var config = new KitopiaConfig();
+        using var viewModel = new OnboardingPageViewModel(
+            config,
+            hotKeys: null,
+            new StubThemeChange(),
+            static _ => Task.CompletedTask,
+            hasHotKeySupport: false,
+            hasExplorerContextMenuSupport: false);
+
+        viewModel.CurrentStep = 2;
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 3, 4), viewModel.StepCounterText);
+
+        viewModel.NextStepCommand.Execute(null);
+        Assert.AreEqual(4, viewModel.CurrentStep);
+        Assert.IsTrue(viewModel.IsLastStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 4, 4), viewModel.StepCounterText);
+
+        viewModel.PreviousStepCommand.Execute(null);
+        Assert.AreEqual(2, viewModel.CurrentStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 3, 4), viewModel.StepCounterText);
+
+        viewModel.CurrentStep = 3;
+        Assert.AreEqual(4, viewModel.CurrentStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 4, 4), viewModel.StepCounterText);
+
+        viewModel.CurrentStep = 3;
+        Assert.AreEqual(2, viewModel.CurrentStep);
+        Assert.AreEqual(Lang.Format("lang.kitopia.onboarding.step_counter", 3, 4), viewModel.StepCounterText);
+    }
+
+    [TestMethod]
+    public async Task NavigationService_ShowMainWindow_Onboarding_RestoresAndCentersWindow()
+    {
+        await HeadlessTest.RunAsync(() =>
+        {
+            var navigation = new NavigationService();
+            Assert.IsTrue(navigation.Navigate("onboarding").Success);
+            var window = new Avalonia.Controls.Window
+            {
+                WindowState = Avalonia.Controls.WindowState.Minimized,
+                Position = new Avalonia.PixelPoint(0, 0),
+                MinWidth = 480,
+                MinHeight = 460
+            };
+            try
+            {
+                var result = navigation.ShowMainWindow(window);
+                Assert.IsTrue(result.Success);
+                Assert.IsTrue(window.IsVisible);
+                Assert.AreEqual(Avalonia.Controls.WindowState.Normal, window.WindowState);
+
+                var screen = window.Screens.ScreenFromWindow(window) ?? window.Screens.Primary;
+                var scale = screen?.Scaling > 0 ? screen.Scaling : 1.0;
+                var workArea = screen?.WorkingArea ?? new Avalonia.PixelRect(0, 0, 1280, 720);
+                var expectedX = workArea.X + Math.Max(0, (int)((workArea.Width - window.Width * scale) / 2));
+                var expectedY = workArea.Y + Math.Max(0, (int)((workArea.Height - window.Height * scale) / 2));
+                Assert.AreEqual(new Avalonia.PixelPoint(expectedX, expectedY), window.Position);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     private sealed class StubHotKeyImpl(IEnumerable<HotKeyModel> models, IEnumerable<string> conflictingUuids) : IHotKetImpl
     {
         private readonly List<HotKeyModel> _models = models.ToList();

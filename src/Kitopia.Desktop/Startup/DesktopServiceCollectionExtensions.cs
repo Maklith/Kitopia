@@ -218,6 +218,9 @@ internal static class DesktopServiceCollectionExtensions
             {
                 var runner = provider.GetRequiredService<DesktopStartupRunner>();
                 var hotKeys = provider.GetService<IHotKetImpl>();
+                var explorerMenuSettings = provider.GetService<IExplorerContextMenuService>() is not null
+                    ? provider.GetService<ExplorerMenuSettings>()
+                    : null;
                 var viewModel = new OnboardingPageViewModel(
                     ConfigManger.Config,
                     hotKeys,
@@ -226,9 +229,13 @@ internal static class DesktopServiceCollectionExtensions
                     Converter.HotKeySignNameToStringCtr.FormatFriendlyName,
                     hasHotKeySupport: hotKeys is not null,
                     hasAutoStartSupport: provider.GetService<IApplicationService>() is not null,
-                    hasExplorerContextMenuSupport: provider.GetService<IExplorerContextMenuService>() is not null,
+                    hasExplorerContextMenuSupport: explorerMenuSettings is not null,
                     hasEverythingSupport: provider.GetService<IEverythingService>() is not null,
-                    hasSelectionTranslationSupport: provider.GetService<ISelectionTranslationService>() is not null);
+                    hasSelectionTranslationSupport: provider.GetService<ISelectionTranslationService>() is not null,
+                    isCompanionInstalled: explorerMenuSettings is not null
+                        ? () => provider.GetService<ExplorerMenuSettings>()?.IsInstalled == true
+                        : null,
+                    installCompanion: explorerMenuSettings?.InstallCompanion);
                 return new OnboardingPage { DataContext = viewModel };
             });
         services.AddSingleton<HomePageViewModel>(provider =>

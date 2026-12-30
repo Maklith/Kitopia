@@ -536,9 +536,8 @@ public class KitopiaConfig : ConfigBase
     [ConfigField("lang.kitopia.capture_mouse_input", "lang.kitopia.required_for_mouse_hotkeys", 0xE444, ConfigFieldType.布尔)]
     public bool mouseCapture = true;
 
-    [ConfigFieldCategory("lang.kitopia.explorer_menu", 0xE9EA)]
-    [ConfigField("lang.kitopia.check_companion_installation", "lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration", 0xE9EA, ConfigFieldType.布尔)]
-    public bool checkKitopiaCompanion = true;
+    // Retained for legacy configuration JSON and the settings/field/checkKitopiaCompanion route used by Store Companion.
+    public bool checkKitopiaCompanion = false;
 
     [ConfigFieldCategory("lang.kitopia.mouse_quick_menu", 0xF37A)]
     [ConfigField("lang.kitopia.quick_menu.hotkey", "lang.kitopia.quick_menu.hotkey_description", 0xF37A,

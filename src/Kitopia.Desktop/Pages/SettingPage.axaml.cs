@@ -591,7 +591,6 @@ public partial class SettingPage : UserControl
                 skipCategory = configFieldCategory.Category switch
                 {
                     "lang.kitopia.screenshot" => !Supports<IScreenCaptureManager>() || !Supports<IScreenCaptureWindow>(),
-                    "lang.kitopia.explorer_menu" => !Supports<IExplorerContextMenuService>(),
                     "lang.kitopia.windows_enhancements" => !hasHotKeys,
                     "lang.kitopia.mouse_quick_menu" => !Supports<IQuickMenuService>(),
                     "lang.kitopia.selection_translation" => !Supports<ISelectionTranslationService>(),
@@ -1232,7 +1231,12 @@ public partial class SettingPage : UserControl
 
         if (!isPlugin && configBase is KitopiaConfig mainConfig)
         {
-            LoadExplorerMenu();
+            if (Supports<IExplorerContextMenuService>() &&
+                ServiceManager.Services?.GetService<ExplorerMenuSettings>() is { } explorerMenuSettings)
+            {
+                EnsureCategory("lang.kitopia.explorer_menu", 0xE9EA);
+                LoadExplorerMenu(explorerMenuSettings);
+            }
             const string category = "lang.kitopia.mcp.title";
             EnsureCategory(category, 0xE207);
             var settings = new McpSettingsView
@@ -1246,7 +1250,7 @@ public partial class SettingPage : UserControl
         }
     }
 
-    private void LoadExplorerMenu()
+    private void LoadExplorerMenu(ExplorerMenuSettings settings)
     {
         const string category = "lang.kitopia.explorer_menu";
         if (!_categoryPanels.TryGetValue(category, out var panel)) return;
@@ -1257,33 +1261,44 @@ public partial class SettingPage : UserControl
             _categoryItems[category].Add(row);
         }
 
+        void RegisterRouteTarget(Control control)
+        {
+            _fieldControls[nameof(KitopiaConfig.checkKitopiaCompanion)] = control;
+            if (_requestedFieldName == nameof(KitopiaConfig.checkKitopiaCompanion))
+                _requestedFieldContainer = panel;
+        }
+
         try
         {
-            var settings = ServiceManager.Services?.GetService<ExplorerMenuSettings>();
-            if (settings is null) return;
             if (!settings.IsInstalled)
             {
                 var install = new Button
                 {
                     [!ThemeProperty] = new DynamicResourceExtension("KitopiaStandardButton"),
-                    [!ContentControl.ContentProperty] = new DynamicResourceExtension("lang.kitopia.install_companion"),
                     Command = new RelayCommand(settings.InstallCompanion)
                 };
-                AddRow(new SettingsExpander
+                disposables.Add(install.Bind(ContentControl.ContentProperty, LocalizedText("lang.kitopia.install_companion")));
+                var row = new SettingsExpander
                 {
-                    Footer = install,
-                    [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.install_kitopia_companion_to_use_explorer_context_menus")
-                });
+                    IconSource = new FontIcon { Glyph = "\uE9EA" },
+                    Footer = install
+                };
+                disposables.Add(row.Bind(SettingsExpander.HeaderProperty, LocalizedText("lang.kitopia.install_kitopia_companion")));
+                disposables.Add(row.Bind(SettingsExpander.DescriptionProperty, LocalizedText("lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration")));
+                AddRow(row);
+                RegisterRouteTarget(row);
                 return;
             }
 
             var items = settings.Load();
             if (items.Count == 0)
             {
-                AddRow(new SettingsExpander
+                var emptyRow = new SettingsExpander
                 {
                     [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.empty")
-                });
+                };
+                AddRow(emptyRow);
+                RegisterRouteTarget(emptyRow);
                 return;
             }
             _menuExpandedBeforeSearch = null;
@@ -1328,10 +1343,13 @@ public partial class SettingPage : UserControl
                 };
             }
             AddRow(group);
+            RegisterRouteTarget(group);
         }
         catch (Exception exception)
         {
-            AddRow(new SettingsExpander { Header = Lang.Format("lang.kitopia.explorer_menu.load_failed", exception.Message) });
+            var errorRow = new SettingsExpander { Header = Lang.Format("lang.kitopia.explorer_menu.load_failed", exception.Message) };
+            AddRow(errorRow);
+            RegisterRouteTarget(errorRow);
         }
     }
 

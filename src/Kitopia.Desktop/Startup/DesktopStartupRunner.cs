@@ -242,22 +242,6 @@ internal sealed class DesktopStartupRunner
 
     private async Task ApplyDeferredSystemIntegrationsAsync()
     {
-        if (ConfigManger.Config.checkKitopiaCompanion &&
-            services.GetService<IExplorerContextMenuService>() is { } explorerMenu)
-        {
-            try
-            {
-                if (await explorerMenu.RegisterAsync())
-                    logger.Information("资源管理器右键菜单注册完成");
-                else
-                    logger.Warning("资源管理器右键菜单注册失败");
-            }
-            catch (Exception exception)
-            {
-                logger.Warning(exception, "资源管理器右键菜单注册异常");
-            }
-        }
-
         if (services.GetService<IApplicationService>() is { } appService)
         {
             try
