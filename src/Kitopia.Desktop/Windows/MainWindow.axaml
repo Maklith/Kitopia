@@ -382,8 +382,9 @@
                     Background="{DynamicResource KSemiColorBackground4}"
                     ClipToBounds="True">
                 <Panel>
+                    <!-- An empty presenter sets its own DataContext to null during tray startup. -->
                     <ContentPresenter Name="PageContentHost"
-                                      Content="{Binding Content,Converter={StaticResource ViewLocator}}" />
+                                      Content="{Binding $parent[Window].((main:MainWindowViewModel)DataContext).Content, Converter={StaticResource ViewLocator}}" />
                     <notifications:WindowFeedbackHost x:Name="WindowFeedbackHost"
                                                       ZIndex="10"
                                                       HorizontalAlignment="Center"

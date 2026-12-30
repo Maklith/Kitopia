@@ -8,6 +8,7 @@ using CpuArchitecture = System.Runtime.InteropServices.Architecture;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.LogicalTree;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -93,12 +94,26 @@ public sealed class DesktopDependencyInjectionTests
             main.Show();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.IsNull(main.DataContext);
+            var host = main.FindControl<ContentPresenter>("PageContentHost")!;
+            Assert.IsNull(host.Child);
             var titleIcon = main.FindControl<Image>("WindowIcon")!.Source;
             Assert.IsInstanceOfType<Bitmap>(titleIcon);
             Assert.IsTrue(((Bitmap)titleIcon).PixelSize is { Width: > 0 and <= 256, Height: > 0 and <= 256 },
                 "A tray-resident title bar should not decode the full-size artwork.");
             main.Show();
-            Assert.AreSame(services.GetRequiredService<MainWindowViewModel>(), main.DataContext);
+            main.WindowState = WindowState.Normal;
+            var navigation = services.GetRequiredService<MainWindowViewModel>();
+            Assert.AreSame(navigation, main.DataContext);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.IsInstanceOfType<HomePage>(host.Child);
+            navigation.MenuItems.Single(item => item.Key == "downloads").ActivateCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.IsInstanceOfType<DownloadCenterPage>(host.Child);
+            main.Hide();
+            main.Show();
+            navigation.MenuItems.Single(item => item.Key == "home").ActivateCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.IsInstanceOfType<HomePage>(host.Child);
             main.Hide();
 
             var model = OpenPreview(services);
