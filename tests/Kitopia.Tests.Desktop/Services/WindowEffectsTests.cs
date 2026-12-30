@@ -22,6 +22,52 @@ public sealed class WindowEffectsTests
 {
     public TestContext TestContext { get; set; } = null!;
 
+    [TestMethod]
+    public Task EntryMotion_OptedInTargets_AnimateWhenShown() => HeadlessTest.RunAsync(() =>
+    {
+        (Control Target, string Motion)[] targets =
+        [
+            (new Border(), "scale"), (new Border(), "up"), (new StackPanel(), "up"),
+            (new StackPanel(), "slide-left"), (new StackPanel(), "fade"), (new Grid(), "fade"),
+            (new TextBlock(), "fade"), (new SelectableTextBlock(), "fade"),
+            (new TreeView(), "fade"), (new DataGrid(), "fade")
+        ];
+        var host = new StackPanel();
+        var window = new Window { Content = host, Width = 400, Height = 400 };
+        try
+        {
+            foreach (var (target, motion) in targets)
+            {
+                target.IsVisible = false;
+                target.Classes.Add("kitopia-enter-" + motion);
+                host.Children.Add(target);
+            }
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var animated = new HashSet<Control>();
+            foreach (var target in host.Children.Append(host))
+            {
+                target.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == Visual.OpacityProperty && target.Opacity < 1) animated.Add(target);
+                };
+                target.IsVisible = true;
+            }
+            for (var i = 0; i < 3; i++)
+            {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+            }
+            foreach (var (target, motion) in targets)
+                Assert.IsTrue(animated.Contains(target), $"{target.GetType().Name}: {motion}");
+            Assert.IsFalse(animated.Contains(host));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
 #if WINDOWS
     [TestMethod]
     public async Task PowerBroadcast_OffStandardAndHighSavings_UpdatesExistingAndNewWindows()

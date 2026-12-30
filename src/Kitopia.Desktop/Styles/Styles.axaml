@@ -71,8 +71,8 @@
         <Setter Property="IsVisible" Value="False" />
     </Style>
 
-    <!-- Fluent Design 2 Shared Motion Primitives (DESIGN-semi.md) -->
-    <Style Selector=":is(Control).kitopia-enter-up[IsVisible=True]">
+    <!-- Limit dynamic class/visibility activators to the actual motion targets (DESIGN-semi.md). -->
+    <Style Selector="StackPanel.kitopia-enter-up[IsVisible=True], Border.kitopia-enter-up[IsVisible=True]">
         <Style.Animations>
             <Animation Duration="0:0:0.2" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
@@ -87,7 +87,7 @@
         </Style.Animations>
     </Style>
 
-    <Style Selector=":is(Control).kitopia-enter-scale[IsVisible=True]">
+    <Style Selector="Border.kitopia-enter-scale[IsVisible=True]">
         <Style.Animations>
             <Animation Duration="0:0:0.18" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
@@ -104,7 +104,9 @@
         </Style.Animations>
     </Style>
 
-    <Style Selector=":is(Control).kitopia-enter-fade[IsVisible=True]">
+    <Style Selector="Grid.kitopia-enter-fade[IsVisible=True], StackPanel.kitopia-enter-fade[IsVisible=True],
+                     :is(TextBlock).kitopia-enter-fade[IsVisible=True], TreeView.kitopia-enter-fade[IsVisible=True],
+                     DataGrid.kitopia-enter-fade[IsVisible=True]">
         <Style.Animations>
             <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
@@ -117,7 +119,7 @@
         </Style.Animations>
     </Style>
 
-    <Style Selector=":is(Control).kitopia-enter-slide-left[IsVisible=True]">
+    <Style Selector="StackPanel.kitopia-enter-slide-left[IsVisible=True]">
         <Style.Animations>
             <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">

@@ -197,7 +197,7 @@ components:
 
 **选中、键盘焦点、悬停、执行状态相互独立。** 悬停只预告可操作范围；按下加深局部填充；选中在指针移走后仍可识别；焦点需要独立可见的轮廓。禁用项不响应按压，必要时在旁边解释前置条件。加载中保留任务名称和可用的取消入口；空结果说明下一步，不展示空卡片骨架。
 
-复用 [共享动效](Styles/Styles.axaml)，同一元素一次只选一种入场方式。下表是现有时长，不是要求每个元素都播放动画。
+复用 [共享动效](Styles/Styles.axaml)，同一元素一次只选一种入场方式。`kitopia-enter-*` 仅匹配使用该动效的控件类型：`up` 用于 StackPanel、Border，`scale` 用于 Border，`fade` 用于 Grid、StackPanel、TextBlock（含 SelectableTextBlock）、TreeView、DataGrid，`slide-left` 用于 StackPanel。扩展到新类型时，在对应选择器中显式加入该类型；不要用 `:is(Control)` 全局监听类名和可见性，否则普通列表行也会为未使用的动效分配对象。
 
 | 对象 | 时长 | 方式 |
 | --- | --- | --- |
