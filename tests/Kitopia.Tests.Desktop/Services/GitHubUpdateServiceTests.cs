@@ -510,6 +510,10 @@ public sealed class GitHubUpdateServiceTests
         HeadlessTest.RunAsync(async () =>
         {
             using var lifetime = HeadlessTest.ApprovalLifetime;
+            var other = new Window
+            {
+                Content = new Ursa.Controls.OverlayDialogHost { HostId = "LocalHost", IsAnimationDisabled = true }
+            };
             var owner = lifetime.MainWindow = new Window
             {
                 Width = 900, Height = 680, WindowState = WindowState.Minimized,
@@ -524,6 +528,9 @@ public sealed class GitHubUpdateServiceTests
             ServiceManager.Version = "1.1.0";
             try
             {
+                // Register the same host ID first so an unscoped lookup can select the wrong window.
+                other.Show();
+                Dispatcher.UIThread.RunJobs();
                 store.SavePending("1.1.0", "## Notes", wasSilentUpdate: silent);
                 if (silent)
                 {
@@ -556,6 +563,8 @@ public sealed class GitHubUpdateServiceTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsTrue(owner.IsVisible);
                 Assert.AreEqual(WindowState.Normal, owner.WindowState);
+                Assert.IsFalse(other.GetVisualDescendants().OfType<ReleaseNotesDialog>().Any(),
+                    "Release notes must not appear on another window with the same host ID.");
                 var dialog = owner.GetVisualDescendants().OfType<ReleaseNotesDialog>().Single();
                 ((ReleaseNotesDialogViewModel)dialog.DataContext!).Close();
                 await displaying.WaitAsync(TimeSpan.FromSeconds(5));
@@ -566,6 +575,7 @@ public sealed class GitHubUpdateServiceTests
             {
                 ServiceManager.Version = previousVersion;
                 owner.Close();
+                other.Close();
                 File.Delete(path);
             }
         }, HeadlessTest.Profile.Approval);

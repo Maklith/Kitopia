@@ -41,36 +41,32 @@ public partial class ReleaseNotesDialog : UserControl
     {
         ArgumentNullException.ThrowIfNull(viewModel);
 
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+        return await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+                { MainWindow: { } owner })
             {
-                MainWindow: not null
-            })
-        {
-            return false;
-        }
+                return false;
+            }
 
-        var opened = false;
-        await Dispatcher.UIThread.InvokeAsync(async () =>
-        {
             var navigation = ServiceManager.Services?.GetService<INavigationService>();
             if (navigation is not null && !navigation.Open("window/main").Success)
             {
-                return;
+                return false;
             }
 
-            opened = true;
-            await ShowInMainWindowOverlayAsync(viewModel);
+            await ShowInMainWindowOverlayAsync(owner, viewModel);
+            return true;
         });
-
-        return opened;
     }
 
-    public static Task ShowInMainWindowOverlayAsync(ReleaseNotesDialogViewModel viewModel) =>
+    public static Task ShowInMainWindowOverlayAsync(Window owner, ReleaseNotesDialogViewModel viewModel) =>
         OverlayDialog.ShowCustomAsync<ReleaseNotesDialog, ReleaseNotesDialogViewModel, object>(
             viewModel,
             "LocalHost",
             new OverlayDialogOptions
             {
+                TopLevelHashCode = owner.GetHashCode(),
                 CanLightDismiss = !viewModel.ShowUpdateActions,
                 CanDragMove = false,
                 IsCloseButtonVisible = false

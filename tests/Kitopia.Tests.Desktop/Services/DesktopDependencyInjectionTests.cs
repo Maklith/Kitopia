@@ -12,6 +12,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.LogicalTree;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Kitopia.Desktop.Features.Utils;
 using SkiaSharp;
 using Kitopia.Desktop.Controls.SettingsExpander;
@@ -92,36 +93,49 @@ public sealed class DesktopDependencyInjectionTests
                 .AddDesktopDeviceCommunication().AddDesktopUiAndScenarios().AddDesktopPlatformServices().BuildServiceProvider();
             ServiceManager.Services = services;
             var main = services.GetRequiredService<Kitopia.Desktop.Windows.MainWindow>();
-            main.Show();
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.IsNull(main.DataContext);
-            var host = main.FindControl<ContentPresenter>("PageContentHost")!;
-            Assert.IsNull(host.Child);
-            var titleIcon = main.FindControl<Image>("WindowIcon")!.Source;
-            Assert.IsInstanceOfType<Bitmap>(titleIcon);
-            Assert.IsTrue(((Bitmap)titleIcon).PixelSize is { Width: > 0 and <= 256, Height: > 0 and <= 256 },
-                "A tray-resident title bar should not decode the full-size artwork.");
-            main.Show();
-            main.WindowState = WindowState.Normal;
-            var navigation = services.GetRequiredService<MainWindowViewModel>();
-            Assert.AreSame(navigation, main.DataContext);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.IsInstanceOfType<HomePage>(host.Child);
-            navigation.MenuItems.Single(item => item.Key == "downloads").ActivateCommand.Execute(null);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.IsInstanceOfType<DownloadCenterPage>(host.Child);
-            main.Hide();
-            main.Show();
-            navigation.MenuItems.Single(item => item.Key == "home").ActivateCommand.Execute(null);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.IsInstanceOfType<HomePage>(host.Child);
-            main.Hide();
+            Ursa.Controls.OverlayDialogHost overlay;
+            try
+            {
+                main.Show();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(main.DataContext);
+                var host = main.FindControl<ContentPresenter>("PageContentHost")!;
+                Assert.IsNull(host.Child);
+                var titleIcon = main.FindControl<Image>("WindowIcon")!.Source;
+                Assert.IsInstanceOfType<Bitmap>(titleIcon);
+                Assert.IsTrue(((Bitmap)titleIcon).PixelSize is { Width: > 0 and <= 256, Height: > 0 and <= 256 },
+                    "A tray-resident title bar should not decode the full-size artwork.");
+                main.Show();
+                main.WindowState = WindowState.Normal;
+                var navigation = services.GetRequiredService<MainWindowViewModel>();
+                Assert.AreSame(navigation, main.DataContext);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsInstanceOfType<HomePage>(host.Child);
+                navigation.MenuItems.Single(item => item.Key == "downloads").ActivateCommand.Execute(null);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsInstanceOfType<DownloadCenterPage>(host.Child);
+                main.Hide();
+                main.Show();
+                navigation.MenuItems.Single(item => item.Key == "home").ActivateCommand.Execute(null);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsInstanceOfType<HomePage>(host.Child);
+                overlay = main.GetVisualDescendants().OfType<Ursa.Controls.OverlayDialogHost>()
+                    .Single(control => control.HostId == "LocalHost");
+                main.Hide();
 
-            var model = OpenPreview(services);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            GC.Collect();
-            Assert.IsFalse(model.IsAlive, "Root DI must not own a closed window's transient model.");
-            GC.KeepAlive(services);
+                var model = OpenPreview(services);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                GC.Collect();
+                Assert.IsFalse(model.IsAlive, "Root DI must not own a closed window's transient model.");
+                GC.KeepAlive(services);
+            }
+            finally
+            {
+                // MainWindow normally cancels closing to hide in the tray, leaving Ursa's LocalHost registered.
+                main.Closing += (_, args) => args.Cancel = false;
+                main.Close();
+            }
+            Assert.IsFalse(overlay.IsAttachedToVisualTree(), "LocalHost must detach before the next headless test.");
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             static WeakReference OpenPreview(IServiceProvider services)

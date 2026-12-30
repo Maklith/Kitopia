@@ -390,6 +390,7 @@ internal sealed class DesktopStartupRunner
                 return;
             }
 
+            Window? silentOwner = null;
             if (notes.WasSilentUpdate)
             {
                 await Dispatcher.UIThread.Resume();
@@ -407,6 +408,7 @@ internal sealed class DesktopStartupRunner
                     await Dispatcher.Yield();
                 }
                 _lifetime.Stopping.ThrowIfCancellationRequested();
+                silentOwner = window;
             }
 
             var viewModel = new ReleaseNotesDialogViewModel(
@@ -422,8 +424,8 @@ internal sealed class DesktopStartupRunner
 
             try
             {
-                if (notes.WasSilentUpdate)
-                    await ReleaseNotesDialog.ShowInMainWindowOverlayAsync(viewModel);
+                if (silentOwner is not null)
+                    await ReleaseNotesDialog.ShowInMainWindowOverlayAsync(silentOwner, viewModel);
                 else if (!await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel))
                     return;
 
