@@ -59,17 +59,20 @@ public partial class ReleaseNotesDialog : UserControl
             }
 
             opened = true;
-            await OverlayDialog.ShowCustomAsync<ReleaseNotesDialog, ReleaseNotesDialogViewModel, object>(
-                viewModel,
-                "LocalHost",
-                new OverlayDialogOptions
-                {
-                    CanLightDismiss = !viewModel.ShowUpdateActions,
-                    CanDragMove = false,
-                    IsCloseButtonVisible = false
-                });
+            await ShowInMainWindowOverlayAsync(viewModel);
         });
 
         return opened;
     }
+
+    public static Task ShowInMainWindowOverlayAsync(ReleaseNotesDialogViewModel viewModel) =>
+        OverlayDialog.ShowCustomAsync<ReleaseNotesDialog, ReleaseNotesDialogViewModel, object>(
+            viewModel,
+            "LocalHost",
+            new OverlayDialogOptions
+            {
+                CanLightDismiss = !viewModel.ShowUpdateActions,
+                CanDragMove = false,
+                IsCloseButtonVisible = false
+            });
 }

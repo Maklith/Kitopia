@@ -201,7 +201,8 @@ public partial class ApplicationService : IApplicationService {
                 ? dialogViewModel.BestAvailableMarkdown
                 : baseOriginalNotes;
             try {
-                _releaseNotesStore?.SavePending(update.Version, displayNotes, update.ReleaseNotes, update.PublishedAt);
+                _releaseNotesStore?.SavePending(update.Version, displayNotes, update.ReleaseNotes, update.PublishedAt,
+                    wasSilentUpdate: silent);
                 translationCts.Cancel();
                 if (progressToast is not null) {
                     progressToast.Complete(Lang.Get("lang.kitopia.update_launching_installer"));

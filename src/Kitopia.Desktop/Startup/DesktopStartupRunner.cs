@@ -2,8 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.CustomScenario;
@@ -374,7 +379,7 @@ internal sealed class DesktopStartupRunner
         themeChange.SetAccentColor(ConfigManger.Config.followSystemAccentColor, ConfigManger.Config.accentColor);
     }
 
-    private async Task ShowPendingReleaseNotesIfUpdatedAsync()
+    internal async Task ShowPendingReleaseNotesIfUpdatedAsync()
     {
         try
         {
@@ -383,6 +388,25 @@ internal sealed class DesktopStartupRunner
             if (notes is null)
             {
                 return;
+            }
+
+            if (notes.WasSilentUpdate)
+            {
+                await Dispatcher.UIThread.Resume();
+                if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+                    { MainWindow: { } window }) return;
+
+                // Tray startup shows a minimized owner. Wait for a real show or restore, not just Opened.
+                while (!window.IsVisible || window.WindowState == WindowState.Minimized)
+                {
+                    await window.GetObservable(Visual.IsVisibleProperty)
+                        .CombineLatest(window.GetObservable(Window.WindowStateProperty),
+                            (visible, state) => visible && state != WindowState.Minimized)
+                        .FirstAsync(visible => visible)
+                        .ToTask(_lifetime.Stopping);
+                    await Dispatcher.Yield();
+                }
+                _lifetime.Stopping.ThrowIfCancellationRequested();
             }
 
             var viewModel = new ReleaseNotesDialogViewModel(
@@ -396,13 +420,21 @@ internal sealed class DesktopStartupRunner
                 onTranslated: translated => store.UpdateCurrentTranslation(notes.Version, translated),
                 cancellationToken: translationCts.Token);
 
-            var opened = await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel);
-            translationCts.Cancel();
-            if (opened)
+            try
             {
-                store.MarkVersionSeen(ServiceManager.Version);
+                if (notes.WasSilentUpdate)
+                    await ReleaseNotesDialog.ShowInMainWindowOverlayAsync(viewModel);
+                else if (!await ReleaseNotesDialog.ShowOnMainWindowAsync(viewModel))
+                    return;
+
+                store.MarkVersionSeen(notes.Version);
+            }
+            finally
+            {
+                translationCts.Cancel();
             }
         }
+        catch (OperationCanceledException) when (_lifetime.Stopping.IsCancellationRequested) { }
         catch (Exception exception)
         {
             logger.Warning(exception, "Failed to display release notes after update.");

@@ -9,7 +9,8 @@ public sealed record StoredReleaseNotes(
     string Version,
     string Markdown,
     string? OriginalMarkdown = null,
-    DateTimeOffset? PublishedAt = null);
+    DateTimeOffset? PublishedAt = null,
+    bool WasSilentUpdate = false);
 
 public sealed record ReleaseNotesState(
     string? LastSeenVersion = null,
@@ -36,7 +37,7 @@ public sealed class ReleaseNotesStore
     }
 
     public void SavePending(string version, string? markdown, string? originalMarkdown = null,
-        DateTimeOffset? publishedAt = null)
+        DateTimeOffset? publishedAt = null, bool wasSilentUpdate = false)
     {
         if (!TryNormalizeVersion(version, out _, out var normalized))
         {
@@ -57,7 +58,7 @@ public sealed class ReleaseNotesStore
         lock (_gate)
         {
             var state = LoadLocked();
-            var pending = new StoredReleaseNotes(normalized, markdown, original, publishedAt);
+            var pending = new StoredReleaseNotes(normalized, markdown, original, publishedAt, wasSilentUpdate);
             SaveLocked(state with { Pending = pending });
         }
     }

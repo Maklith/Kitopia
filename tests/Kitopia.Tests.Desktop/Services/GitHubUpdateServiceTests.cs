@@ -4,13 +4,18 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Kitopia.Desktop.Abstractions.Shell;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Updates;
 using Kitopia.Desktop.Features.Translation;
+using Kitopia.Desktop.Features.UI.Updates;
 using Kitopia.Desktop.Features.Utils;
+using Kitopia.Desktop.Services;
+using Kitopia.Desktop.Startup;
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Platform.Windows;
 using Kitopia.Feature.Downloads;
@@ -456,6 +461,115 @@ public sealed class GitHubUpdateServiceTests
         }
     }
 
+    [TestMethod]
+    [DataRow(true, false, null, true)]
+    [DataRow(false, false, 2, true)]
+    [DataRow(true, true, 0, false)]
+    public async Task CheckUpdate_SuccessfulLaunch_StoresActualModeWithReleaseNotes(
+        bool enabled, bool manual, int? button, bool expectedSilent)
+    {
+        var previousVersion = ServiceManager.Version;
+        var previousConfigs = ConfigManger.Configs;
+        using var fixture = new DownloadFixture();
+        byte[] content = [1, 2, 3];
+        using var client = new HttpClient(new ArtifactResponseHandler(fixture, CreateClientManifest("1.1.0", content), content));
+        var config = JsonSerializer.Deserialize<KitopiaConfig>("{}", ConfigManger.DefaultOptions)!;
+        config.Name = $"TestUpdateMode-{Guid.NewGuid():N}";
+        config.allowSilentUpdates = enabled;
+        var path = KitopiaPaths.GetConfigFilePath(config.Name);
+        var storePath = path + ".notes";
+        using var services = new ServiceCollection()
+            .AddSingleton<PluginCore.Notifications.INotificationService>(new RecordingToast { Button = button })
+            .AddSingleton(new ReleaseNotesStore(storePath))
+            .AddSingleton(new GitHubUpdateService(client, fixture.Manager))
+            .BuildServiceProvider();
+        ConfigManger.Configs = new() { ["KitopiaConfig"] = config, [config.Name] = config };
+        ServiceManager.Version = "1.0.0";
+        try
+        {
+            var lifetime = new RecordingLifetime();
+            await CreateApplication(services, lifetime: lifetime).CheckUpdate(manual);
+            Assert.IsTrue(lifetime.ExitRequested);
+            var notes = new ReleaseNotesStore(storePath).PromotePendingForCurrentVersion("1.1.0");
+            Assert.IsNotNull(notes);
+            Assert.AreEqual(expectedSilent, notes.WasSilentUpdate);
+        }
+        finally
+        {
+            ServiceManager.Version = previousVersion;
+            ConfigManger.Configs = previousConfigs;
+            File.Delete(path);
+            File.Delete(storePath);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task PostUpdateNotes_OnlySilentInstallWaitsForVisibleMainWindow(bool silent) =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            using var lifetime = HeadlessTest.ApprovalLifetime;
+            var owner = lifetime.MainWindow = new Window
+            {
+                Width = 900, Height = 680, WindowState = WindowState.Minimized,
+                Content = new Ursa.Controls.OverlayDialogHost { HostId = "LocalHost", IsAnimationDisabled = true }
+            };
+            var previousVersion = ServiceManager.Version;
+            var path = Path.Combine(Path.GetTempPath(), $"kitopia-notes-{Guid.NewGuid():N}.json");
+            var store = new ReleaseNotesStore(path);
+            using var services = new ServiceCollection().AddSingleton(store)
+                .AddSingleton<INavigationService, NavigationService>().BuildServiceProvider();
+            ServiceManager.Services = services;
+            ServiceManager.Version = "1.1.0";
+            try
+            {
+                store.SavePending("1.1.0", "## Notes", wasSilentUpdate: silent);
+                if (silent)
+                {
+                    using var stop = new CancellationTokenSource();
+                    var startup = new DesktopStartupRunner(services, Serilog.Log.Logger, new RecordingLifetime(stop.Token));
+                    var deferred = startup.ShowPendingReleaseNotesIfUpdatedAsync();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsFalse(owner.IsVisible);
+                    Assert.IsFalse(deferred.IsCompleted);
+                    await stop.CancelAsync();
+                    await deferred.WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.IsTrue(new ReleaseNotesStore(path).GetCurrent("1.1.0")!.WasSilentUpdate);
+                }
+
+                var runner = new DesktopStartupRunner(services, Serilog.Log.Logger, new RecordingLifetime());
+                var displaying = runner.ShowPendingReleaseNotesIfUpdatedAsync();
+                Dispatcher.UIThread.RunJobs();
+                if (silent)
+                {
+                    Assert.IsFalse(owner.IsVisible);
+                    owner.Show();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(WindowState.Minimized, owner.WindowState);
+                    Assert.IsFalse(owner.GetVisualDescendants().OfType<ReleaseNotesDialog>().Any());
+                    owner.Hide();
+                    owner.Show();
+                    owner.WindowState = WindowState.Normal;
+                }
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(owner.IsVisible);
+                Assert.AreEqual(WindowState.Normal, owner.WindowState);
+                var dialog = owner.GetVisualDescendants().OfType<ReleaseNotesDialog>().Single();
+                ((ReleaseNotesDialogViewModel)dialog.DataContext!).Close();
+                await displaying.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsNull(store.PromotePendingForCurrentVersion("1.1.0"));
+                Assert.IsNotNull(store.GetCurrent("1.1.0"));
+            }
+            finally
+            {
+                ServiceManager.Version = previousVersion;
+                owner.Close();
+                File.Delete(path);
+            }
+        }, HeadlessTest.Profile.Approval);
+
     private static ArtifactManifest CreateClientManifest(string version, byte[] bytes)
     {
         var cleanVersion = version.StartsWith('v') || version.StartsWith('V') ? version[1..] : version;
@@ -706,10 +820,10 @@ public sealed class GitHubUpdateServiceTests
             services.GetService<IDesktopShell>() ?? new RecordingShell(), lifetime ?? new RecordingLifetime(),
             services.GetService<ReleaseNotesStore>(), presenter);
 
-    private sealed class RecordingLifetime : IDesktopLifetime
+    private sealed class RecordingLifetime(CancellationToken stopping = default) : IDesktopLifetime
     {
         public bool ExitRequested { get; private set; }
-        public CancellationToken Stopping => CancellationToken.None;
+        public CancellationToken Stopping => stopping;
         public Task RestartAsync() => throw new NotSupportedException();
         public Task ExitAsync(int exitCode = 0)
         {
