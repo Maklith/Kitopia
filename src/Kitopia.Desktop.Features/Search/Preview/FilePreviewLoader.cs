@@ -121,8 +121,28 @@ public static class FilePreviewLoader
         using var archive = ZipFile.Open(archiveInfo.FullName, ZipArchiveMode.Read, LegacyZipEntryEncoding.Instance);
         var normalizedSubPath = NormalizeArchivePath(archiveSubPath);
         var prefix = normalizedSubPath.Length == 0 ? "" : normalizedSubPath + "/";
-        var directories = new Dictionary<string, FilePreviewEntry>(StringComparer.Ordinal);
+        var directoryNames = new HashSet<string>(StringComparer.Ordinal);
+        var entries = new List<FilePreviewEntry>();
         var files = new List<FilePreviewEntry>();
+        var fileCount = 0;
+
+        // Keep counting the whole directory, but materialize only candidates for the
+        // first page. Directories encountered late still take precedence over files.
+        void AddDirectory(string name)
+        {
+            if (directoryNames.Add(name) && entries.Count < EntryLimit)
+                entries.Add(new FilePreviewEntry(name, Lang.Get("lang.kitopia.messages.folder"), true,
+                    archiveInfo.FullName, prefix + name));
+        }
+
+        void AddFile(string fullName, long length)
+        {
+            fileCount++;
+            if (entries.Count + files.Count < EntryLimit)
+                files.Add(new FilePreviewEntry(fullName[prefix.Length..], FormatSize(length), false,
+                    archiveInfo.FullName, fullName));
+        }
+
         ZipArchiveEntry? matchedFileEntry = null;
         var matchedDirectory = normalizedSubPath.Length == 0;
 
@@ -133,15 +153,8 @@ public static class FilePreviewLoader
             if (normalizedSubPath.Length == 0
                 && (rawName.StartsWith("../", StringComparison.Ordinal) || rawName.StartsWith("./", StringComparison.Ordinal)))
             {
-                var isRelativeDir = rawName.EndsWith('/');
-                if (isRelativeDir)
-                {
-                    directories.TryAdd(rawName, new FilePreviewEntry(rawName, Lang.Get("lang.kitopia.messages.folder"), true, archiveInfo.FullName, rawName));
-                }
-                else
-                {
-                    files.Add(new FilePreviewEntry(rawName, FormatSize(entry.Length), false, archiveInfo.FullName, rawName));
-                }
+                if (rawName.EndsWith('/')) AddDirectory(rawName);
+                else AddFile(rawName, entry.Length);
                 continue;
             }
 
@@ -160,30 +173,9 @@ public static class FilePreviewLoader
                 if (fullName.Length == prefix.Length) continue;
             }
 
-            var relative = fullName[prefix.Length..];
-            var slashIndex = relative.IndexOf('/');
-            if (slashIndex >= 0)
-            {
-                var folderName = relative[..slashIndex];
-                if (folderName.Length > 0 && !directories.ContainsKey(folderName))
-                {
-                    directories[folderName] = new FilePreviewEntry(
-                        folderName,
-                        Lang.Get("lang.kitopia.messages.folder"),
-                        IsDirectory: true,
-                        TargetPath: archiveInfo.FullName,
-                        ArchiveEntryPath: prefix + folderName);
-                }
-            }
-            else
-            {
-                files.Add(new FilePreviewEntry(
-                    relative,
-                    FormatSize(entry.Length),
-                    IsDirectory: false,
-                    TargetPath: archiveInfo.FullName,
-                    ArchiveEntryPath: prefix + relative));
-            }
+            var slashIndex = fullName.IndexOf('/', prefix.Length);
+            if (slashIndex < 0) AddFile(fullName, entry.Length);
+            else if (slashIndex > prefix.Length) AddDirectory(fullName[prefix.Length..slashIndex]);
         }
 
         if (!matchedDirectory && matchedFileEntry is not null)
@@ -191,13 +183,7 @@ public static class FilePreviewLoader
             return await LoadArchiveFileEntryAsync(archiveInfo, matchedFileEntry, normalizedSubPath, extractArchiveFile, cancellationToken);
         }
 
-        var totalCount = directories.Count + files.Count;
-        var entries = new List<FilePreviewEntry>(Math.Min(totalCount, EntryLimit));
-        foreach (var dir in directories.Values)
-        {
-            if (entries.Count == EntryLimit) break;
-            entries.Add(dir);
-        }
+        var totalCount = directoryNames.Count + fileCount;
         foreach (var file in files)
         {
             if (entries.Count == EntryLimit) break;

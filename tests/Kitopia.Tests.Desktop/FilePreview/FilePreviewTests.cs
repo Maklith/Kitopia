@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using Kitopia.Desktop.Features.Search.Preview;
 using Kitopia.Desktop.Features.Search.ViewModels;
+using Kitopia.Feature.Localization;
 using OpenCvSharp;
 
 namespace KitopiaTest;
@@ -67,6 +68,30 @@ public sealed class FilePreviewTests
         Assert.IsTrue(preview.Entries[0].IsDirectory);
         Assert.AreEqual("../../outside.txt", preview.Entries[1].Name);
         CollectionAssert.AreEqual(new[] { path }, Directory.GetFiles(_directory));
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_LargeZip_CountsAllChildrenAndPrioritizesLateDirectories()
+    {
+        var path = Path.Combine(_directory, "large.zip");
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            for (var i = 0; i < 550; i++) archive.CreateEntry($"parent/{i}.txt");
+            archive.CreateEntry("parent/late/a.txt");
+            archive.CreateEntry("parent/late/b.txt");
+            archive.CreateEntry("parent/another/");
+            archive.CreateEntry("sibling.txt");
+        }
+
+        var preview = await FilePreviewLoader.LoadAsync(path, "parent");
+        Assert.AreEqual(Lang.Format("lang.kitopia.messages.value_items_showing_the_first_500", 552), preview.Notice);
+        Assert.IsNotNull(preview.Entries);
+        Assert.AreEqual(500, preview.Entries.Count);
+        Assert.AreEqual("parent/late", preview.Entries[0].ArchiveEntryPath);
+        Assert.AreEqual("parent/another", preview.Entries[1].ArchiveEntryPath);
+        Assert.AreEqual("parent/497.txt", preview.Entries[^1].ArchiveEntryPath);
+        var hiddenFile = await FilePreviewLoader.LoadAsync(path, "parent/549.txt");
+        Assert.IsTrue(hiddenFile.RequiresArchiveExtraction);
     }
 
     [TestMethod]

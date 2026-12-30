@@ -59,6 +59,11 @@
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" Padding="12,8" IsVisible="{Binding Entries, Converter={x:Static ObjectConverters.IsNotNull}}">
             <ItemsControl Name="EntriesList" ItemsSource="{Binding Entries}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="preview:FilePreviewEntry">
                         <Button Classes="preview-entry"

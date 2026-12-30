@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Search;
@@ -416,6 +417,48 @@ public sealed class FilePreviewInteractionTests
             });
         }
     }
+
+    [TestMethod]
+    public Task FilePreviewControl_LargeArchive_RealizesOnlyVisibleRowsAndOpensLastFolder() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            var path = Path.Combine(_directory, "folders.zip");
+            using (var archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                for (var i = 0; i < 500; i++) archive.CreateEntry($"folder-{i}/child.txt");
+            }
+
+            using var model = new MouseQuickWindowViewModel();
+            var control = new FilePreviewControl { DataContext = model };
+            var window = new Window { Content = control, Width = 640, Height = 480 };
+            try
+            {
+                window.Show();
+                await model.SetFilesAsync([path]);
+                Dispatcher.UIThread.RunJobs();
+                var list = control.FindControl<ItemsControl>("EntriesList")!;
+                Assert.AreEqual(500, list.ItemCount);
+                Assert.IsNotNull(list.ContainerFromIndex(0));
+                Assert.IsNull(list.ContainerFromIndex(499));
+                list.ScrollIntoView(499);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(list.GetRealizedContainers().Count() < list.ItemCount);
+                var last = list.ContainerFromIndex(499);
+                Assert.IsNotNull(last);
+                var button = last.GetVisualDescendants().OfType<Button>().Single();
+                Assert.AreSame(model.OpenEntryCommand, button.Command);
+                Assert.AreSame(model.Entries![499], button.CommandParameter);
+                await model.OpenEntryCommand.ExecuteAsync(model.Entries[499]);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("child.txt", model.Entries!.Single().Name);
+                Assert.IsNotNull(list.ContainerFromIndex(0));
+            }
+            finally
+            {
+                control.DataContext = null;
+                window.Close();
+            }
+        });
 
     [TestMethod]
     public async Task FilePreviewControl_FolderAndZipNavigation_OpensSubfolderAndNavigatesUp()
