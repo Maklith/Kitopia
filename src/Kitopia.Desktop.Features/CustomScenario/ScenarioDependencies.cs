@@ -25,7 +25,7 @@ public static class ScenarioDependencies
     private const string Host = "Kitopia";
     private const string Extensions = PluginReleaseRules.HostBundledPluginNameSign;
     private const string Media = PluginReleaseRules.HostBundledFfmpegPluginNameSign;
-    private const string AnyVersion = "[0.0.0-0,)";
+    internal const string AnyVersion = "[0.0.0-0,)";
 
     private static string? ActionId(ScenarioMethodNode node) =>
         node.ScenarioMethod?.ValueName is { Length: > 0 } name ? name :
@@ -58,7 +58,11 @@ public static class ScenarioDependencies
     }
 
     public static Dictionary<string, string> Collect(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null,
-        IEnumerable<string>? triggers = null)
+        IEnumerable<string>? triggers = null) => Collect(graph, inputs, triggers, null);
+
+    // Record provenance only for a visible report, alongside the actual dependency walk.
+    private static Dictionary<string, string> Collect(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs,
+        IEnumerable<string>? triggers, ScenarioDependencyReport.Usage? usage)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var manager = ServiceManager.Services?.GetService<IPluginManger>();
@@ -69,16 +73,24 @@ public static class ScenarioDependencies
             if (string.IsNullOrEmpty(sign)) return;
             result[sign] = result.TryGetValue(sign, out var current) ? Intersect(current, range) : range;
         }
-        void AddType(Type? type)
+        void AddType(Type? type, (ScenarioMethodNode Node, string Id)? action = null)
         {
-            if (type is null || manager is null) return;
-            if (manager.GetPluginInfo(type) is { } plugin) Add(plugin.NameSign);
+            if (type is null) return;
+            var sign = manager?.GetPluginInfo(type)?.NameSign;
+            if (sign != null) Add(sign);
+            if (action is { } source) usage?.Node(sign ?? Host, source.Node, source.Id);
+            else if (sign != null) usage?.Reason(sign, "lang.kitopia.requirements.type", type.Name);
+            if (manager == null) return;
             if (type.HasElementType) AddType(type.GetElementType());
             foreach (var argument in type.GenericTypeArguments) AddType(argument);
         }
 
         foreach (var trigger in triggers ?? graph.AutoTriggers)
-            if (CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) && !embedded) Add(info.PluginInfo);
+            if (CustomScenarioGlobe.Triggers.TryGetValue(trigger, out var info) && !embedded)
+            {
+                Add(info.PluginInfo);
+                usage?.Reason(info.PluginInfo, "lang.kitopia.requirements.trigger", Lang.Get(info.Name ?? trigger));
+            }
         foreach (var value in (inputs ?? graph.InputValue.Values).Concat(graph.Values.Values).Concat(graph.TempValue.Values))
         {
             AddType(value.SerializeType);
@@ -92,8 +104,12 @@ public static class ScenarioDependencies
                 var sign = plugin.ToPlgString();
                 // Embedded hosts can bind a MethodInfo directly without installing a desktop plugin.
                 if (!embedded || method.Method is null || PluginManager.GetPluginLocalInfoByPlgStr(sign) != null)
+                {
                     Add(sign);
+                    usage?.Node(sign, node);
+                }
             }
+            else if (method is { Type: ScenarioMethodType.PluginMethod }) usage?.Node(Host, node);
             if (method?.Method is { DeclaringType: { } owner } bound)
             {
                 foreach (var requirement in owner.GetCustomAttributes<RequiresPluginAttribute>()
@@ -106,23 +122,28 @@ public static class ScenarioDependencies
                         provider?.Dependencies?.GetValueOrDefault(service);
                     var range = requirement.VersionRange;
                     Add(service, declared is null ? range ?? "" : range is null ? declared : Intersect(declared, range));
+                    usage?.Reason(service, "lang.kitopia.requirements.service", ScenarioDependencyReport.NodeTitle(node));
                 }
             }
             if (method?.Type == ScenarioMethodType.Action && ActionId(node) is { } id &&
-                registry?.Find(id) is { } action) AddType(ActionRegistry.ImplementationType(action));
+                registry?.Find(id) is { } action) AddType(ActionRegistry.ImplementationType(action), (node, id));
             foreach (var port in node.Input.Concat(node.Output)) AddType(port.InputObject?.SerializeType);
         }
         return result;
     }
 
     public static Dictionary<string, string> Resolve(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null,
-        IEnumerable<string>? triggers = null)
+        IEnumerable<string>? triggers = null) => Resolve(graph, inputs, triggers, null);
+
+    private static Dictionary<string, string> Resolve(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs,
+        IEnumerable<string>? triggers, ScenarioDependencyReport.Usage? usage)
     {
-        var result = Collect(graph, inputs, triggers);
+        var result = Collect(graph, inputs, triggers, usage);
         foreach (var (name, range) in graph.Dependencies)
         {
             if (name != Host && graph.AutoDependencyNames.Contains(name)) continue;
             result[name] = result.TryGetValue(name, out var inferred) ? Intersect(range, inferred) : range;
+            usage?.Reason(name, name == Host ? "lang.kitopia.requirements.legacy" : "lang.kitopia.requirements.manual");
         }
         return result;
     }
@@ -207,41 +228,66 @@ public static class ScenarioDependencies
         (string Name, string Range)? additional = requiresMedia ? LegacyMediaRequirement : null;
         if (additional is { } service && requirements.TryAdd(service.Name, service.Range)) additional = null;
         var issues = CheckVersions(requirements, additional, format, runtime);
-        foreach (var (sign, ids) in requiredNodes)
-        {
-            if (issues.Any(issue => issue.Name == sign)) continue;
-            var missing = MissingMethods(sign, ids);
-            if (missing.Length == 0) continue;
-            var bundled = sign is Host or Extensions;
-            issues.Add(new(bundled ? "HOST_INCOMPATIBLE" : "NODE_MISSING", sign,
-                Lang.Format(bundled ? "lang.kitopia.scenarios.bundled_method" : "lang.kitopia.scenarios.missing_nodes",
-                    sign, string.Join(", ", missing)), !bundled));
-        }
+        foreach (var (sign, ids) in requiredNodes) CheckMethods(issues, sign, ids);
         return new(requirements, issues)
         {
-            AdditionalRequirement = additional,
+            AdditionalRequirement = additional, Format = format, Runtime = runtime,
+            Origin = root["CreatedWith"] is JsonObject origin &&
+                origin["ProductVersion"] is JsonValue product && product.TryGetValue<string>(out var productVersion) &&
+                origin["SdkVersion"] is JsonValue sdk && sdk.TryGetValue<string>(out var sdkVersion)
+                ? new(productVersion, sdkVersion) : null,
             RequiredNodes = requiredNodes.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal)
         };
     }
 
-    internal static string[] MissingMethods(string provider, IEnumerable<string> ids)
+    internal static void CheckMethods(List<ScenarioDependencyIssue> issues, string sign, IEnumerable<string> ids)
     {
-        if (provider == Host)
-        {
-            var methods = DeviceScenarioNodes.CreateMethods(null)
-                .Concat(DeviceScenarioNodes.CreateMethods(null, typeof(HostScenarioNodes))).ToArray();
-            return ids.Where(id => methods.Count(method => ScenarioMethod.MatchesId(method.Attribute, id)) != 1).ToArray();
-        }
-        return PluginManager.GetEnablePlugins().TryGetValue(provider, out var plugin)
-            ? ids.Where(id => plugin.GetMethod("", id) is null).ToArray() : ids.ToArray();
+        if (issues.Any(issue => issue.Name == sign)) return;
+        var missing = MissingMethods(sign, ids);
+        if (missing.Length == 0) return;
+        var bundled = sign is Host or Extensions;
+        issues.Add(new(bundled ? "HOST_INCOMPATIBLE" : "NODE_MISSING", sign,
+            Lang.Format(bundled ? "lang.kitopia.scenarios.bundled_method" : "lang.kitopia.scenarios.missing_nodes",
+                sign, string.Join(", ", missing)), !bundled) { MissingNodes = true });
     }
+
+    // Enumerate local metadata only. Never load a provider to display or check a catalog.
+    internal static IEnumerable<(string Id, ScenarioMethod? Method)> ResolveMethods(string provider, IEnumerable<string> ids)
+    {
+        IEnumerable<ScenarioMethod> registered = provider == Host
+            ? DeviceScenarioNodes.CreateMethods(null).Concat(DeviceScenarioNodes.CreateMethods(null, typeof(HostScenarioNodes)))
+            : PluginManager.GetEnablePlugins().TryGetValue(provider, out var plugin)
+                ? plugin.RegisteredMethods(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup) : [];
+        var methods = registered.ToArray();
+        foreach (var id in ids)
+        {
+            var matches = methods.Where(method => ScenarioMethod.MatchesId(method.Attribute, id)).Take(2).ToArray();
+            yield return (id, matches.Length == 1 && !string.IsNullOrWhiteSpace(id) ? matches[0] : null);
+        }
+    }
+
+    internal static string[] MissingMethods(string provider, IEnumerable<string> ids) =>
+        ResolveMethods(provider, ids).Where(item => item.Method == null).Select(item => item.Id).ToArray();
 
     public static ScenarioCompatibility Check(CustomScenario graph, IEnumerable<string>? triggers = null)
     {
         // An offline document must be rebound by ReadGraph, even after all providers are installed.
         if (graph.IsOffline)
             return new(graph.Dependencies, [new("OFFLINE_DRAFT", graph.Name, Lang.Get("lang.kitopia.scenarios.offline_help"))]);
-        var requirements = Resolve(graph, triggers: triggers);
+        return CheckBindings(graph, Resolve(graph, triggers: triggers));
+    }
+
+    internal static ScenarioCompatibility CheckForDisplay(CustomScenario graph, IEnumerable<CustomScenarioValue>? inputs = null,
+        IEnumerable<string>? triggers = null)
+    {
+        if (graph.IsOffline) return Check(graph, triggers);
+        var usage = new ScenarioDependencyReport.Usage();
+        return CheckBindings(graph, Resolve(graph, inputs, triggers, usage), usage);
+    }
+
+    private static ScenarioCompatibility CheckBindings(CustomScenario graph, Dictionary<string, string> requirements,
+        ScenarioDependencyReport.Usage? usage = null)
+    {
         var issues = CheckVersions(requirements, null, CurrentFormat);
         var registry = ServiceManager.Services?.GetService<IActionRegistry>();
         var integration = ServiceManager.Services?.GetService<ICustomScenarioPluginIntegration>();
@@ -257,7 +303,7 @@ public static class ScenarioDependencies
             if (method.Method is null || method.ServiceProvider != integration.GetServiceProvider(sign))
                 issues.Add(new("STALE_PLUGIN", sign, Lang.Format("lang.kitopia.scenarios.stale_method", sign, method.MethodId)));
         }
-        return new(requirements, issues);
+        return new(requirements, issues) { Usage = usage, Format = CurrentFormat, Origin = graph.CreatedWith };
     }
 
     internal static bool IsValidDependencyName(string name) =>
@@ -293,8 +339,8 @@ public static class ScenarioDependencies
             if (additional != null && (!VersionRange.TryParse(additional, out var required) ||
                 VersionRange.CommonSubSet([parsed, required]).Equals(VersionRange.None)))
             {
-                issues.Add(new("HOST_INCOMPATIBLE", name, $"{name} {range}: " +
-                    Lang.Format("lang.kitopia.scenarios.media_range", additional)));
+                issues.Add(new("HOST_INCOMPATIBLE", name, $"{ScenarioDependencyReport.DescribeProvider(name, range)}: " +
+                    Lang.Format("lang.kitopia.scenarios.media_range", ScenarioDependencyReport.FormatRange(additional))));
                 continue;
             }
             var enabled = PluginManager.GetPluginLocalInfoOnlyOnEnableByPlgStr(name);
@@ -307,7 +353,8 @@ public static class ScenarioDependencies
             if (code is null) continue;
             if (name == Extensions && code != "DISABLED")
             {
-                issues.Add(new("HOST_INCOMPATIBLE", name, Lang.Format("lang.kitopia.scenarios.bundled_extension", version ?? "-", range)));
+                issues.Add(new("HOST_INCOMPATIBLE", name, Lang.Format("lang.kitopia.scenarios.bundled_extension", version ?? "-",
+                    ScenarioDependencyReport.FormatRange(range) ?? Lang.Get("lang.kitopia.requirements.presence"))));
                 continue;
             }
             var label = code switch
@@ -317,8 +364,8 @@ public static class ScenarioDependencies
                 "INCOMPLETE" => "lang.kitopia.plugins.dependency_incomplete",
                 _ => "lang.kitopia.disabled"
             };
-            var message = $"{name} {range} ({version ?? "-"}): {Lang.Get(label)}";
-            if (additional != null) message += " " + Lang.Format("lang.kitopia.scenarios.media_range", additional);
+            var message = $"{ScenarioDependencyReport.DescribeProvider(name, range)} ({version ?? "-"}): {Lang.Get(label)}";
+            if (additional != null) message += " " + Lang.Format("lang.kitopia.scenarios.media_range", ScenarioDependencyReport.FormatRange(additional));
             issues.Add(new(code, name, message, true, additional));
         }
         return issues;

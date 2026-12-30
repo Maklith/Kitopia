@@ -38,7 +38,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
     private ScenarioRelease? _editingRelease;
     [ObservableProperty] private string _editingDetail = "";
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasCompatibility), nameof(CanRepairCompatibility), nameof(HasCompatibilityDependencies), nameof(CanImportOffline))]
+    [NotifyPropertyChangedFor(nameof(HasCompatibility), nameof(CanRepairCompatibility), nameof(CompatibilityReport), nameof(CanImportOffline))]
     private ScenarioCompatibility? _compatibility;
     [ObservableProperty]
     private ScenarioRelease? _compatibilityRelease;
@@ -55,7 +55,7 @@ public partial class ScenarioDetailViewModel : ObservableObject, IDialogContext
     public bool HasEditingRelease => EditingRelease is not null;
     public bool HasCompatibility => Compatibility is not null;
     public bool CanRepairCompatibility => Compatibility?.CanRepair == true && !IsCompatibilityBusy;
-    public bool HasCompatibilityDependencies => Compatibility?.Dependencies.Count > 0;
+    public ScenarioDependencyReport? CompatibilityReport => Compatibility == null ? null : new(Compatibility);
 
     public string EditingReleaseHeader => EditingRelease is null ? "" : Lang.Format("lang.kitopia.edit_release_notes_value", EditingRelease.DisplayVersion);
     public bool HasPendingInformationReview => Scenario.Review is { Status: 0 } review && review.Kind != 2;

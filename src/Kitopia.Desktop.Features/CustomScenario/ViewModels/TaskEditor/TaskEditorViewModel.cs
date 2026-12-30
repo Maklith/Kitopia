@@ -91,15 +91,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
 
     private ScenarioModel? _graphDraft;
     public ScenarioModel Graph => _graphDraft ?? Scenario;
-    public IReadOnlyDictionary<string, string> Dependencies
-    {
-        get
-        {
-            var items = ScenarioDependencies.Resolve(Graph, IsPreview ? null : InputValues.Values, SelectedTriggers);
-            items[Lang.Get("lang.kitopia.scenarios.format_label")] = $"v{ScenarioDependencies.CurrentFormat}";
-            return items;
-        }
-    }
+    public ScenarioDependencyReport Dependencies => new(ScenarioDependencies.CheckForDisplay(
+        Graph, IsPreview ? null : InputValues.Values, SelectedTriggers));
     public IReadOnlyList<string> SelectedTriggers { get; private set => SetProperty(ref field, value); } = [];
     public ObservableCollection<ScheduleRuleViewModel> Schedules { get; } = [];
     public ObservableCollection<ExternalTriggerRuleViewModel> ExternalTriggers { get; } = [];
@@ -186,6 +179,8 @@ public partial class TaskEditorViewModel : ObservableRecipient
         };
         PendingConnection = new PendingConnectionViewModel(this);
 
+        WeakReferenceMessenger.Default.Register<TaskEditorViewModel, PluginsReloaded>(this,
+            static (editor, _) => Dispatcher.UIThread.Post(() => editor.OnPropertyChanged(nameof(Dependencies))));
         WeakReferenceMessenger.Default.Register<CustomScenarioChangeMsg>(this,
             (a, e) =>
             {

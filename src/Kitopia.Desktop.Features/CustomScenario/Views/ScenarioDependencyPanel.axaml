@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:graph="clr-namespace:Kitopia.Desktop.Features.CustomScenario"
+             x:Class="Kitopia.Desktop.Features.CustomScenario.Views.ScenarioDependencyPanel"
+             x:DataType="graph:ScenarioDependencyReport" HorizontalContentAlignment="Stretch">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.issue">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        </Style>
+    </UserControl.Styles>
+    <StackPanel Spacing="6">
+        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontWeight="Medium" />
+        <SelectableTextBlock Text="{Binding Problems}" TextWrapping="Wrap" Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
+                             IsVisible="{Binding Problems, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <ItemsControl x:Name="DependencyList" ItemsSource="{Binding Groups}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="graph:ScenarioDependencyReport+Group">
+                    <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="{Binding HasIssue, Mode=OneWay}">
+                        <Expander.Header>
+                            <StackPanel Spacing="2">
+                                <WrapPanel ItemSpacing="8" LineSpacing="2">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Status}" Classes.issue="{Binding HasIssue}" TextWrapping="Wrap" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Expander.Header>
+                        <SelectableTextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="13" />
+                    </Expander>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Expander Header="{DynamicResource lang.kitopia.requirements.solution}" HorizontalAlignment="Stretch"
+                  IsVisible="{Binding Solution, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding Solution}" TextWrapping="Wrap" FontSize="13" />
+        </Expander>
+        <Expander Header="{DynamicResource lang.kitopia.requirements.technical}" HorizontalAlignment="Stretch"
+                  IsVisible="{Binding Technical, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <SelectableTextBlock Text="{Binding Technical}" TextWrapping="Wrap" FontSize="13" />
+        </Expander>
+    </StackPanel>
+</UserControl>

@@ -9,6 +9,7 @@
               xmlns:controls2="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
               xmlns:u="https://irihi.tech/ursa"
               xmlns:customScenario1="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
+              xmlns:scenarioViews="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Views;assembly=Kitopia.Desktop.Features"
               xmlns:taskEditor="clr-namespace:Kitopia.Desktop.Converter.TaskEditor"
               xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
               xmlns:taskEditors="clr-namespace:Kitopia.Desktop.Windows.TaskEditors"
@@ -494,23 +495,7 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Classes="section-title" Text="{DynamicResource lang.kitopia.editor.dependencies}"
                                            TextWrapping="Wrap" />
-                                <ItemsControl x:Name="DependencyList" ItemsSource="{Binding Dependencies}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <DataTemplate.DataType>
-                                                <x:Type TypeName="generic:KeyValuePair" x:TypeArguments="x:String, x:String" />
-                                            </DataTemplate.DataType>
-                                            <StackPanel Spacing="2">
-                                                <TextBlock Text="{Binding Key}" TextWrapping="Wrap"
-                                                           FontWeight="Medium" Foreground="{DynamicResource SemiColorText1}" />
-                                                <TextBlock Classes="entry-detail" Text="{Binding Value}" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <scenarioViews:ScenarioDependencyPanel x:Name="DependencyPanel" DataContext="{Binding Dependencies}" />
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>

@@ -11,6 +11,8 @@ public sealed partial class OfflineScenarioEditorViewModel : ObservableObject
     private JsonObject _original;
     public CustomScenario Scenario { get; }
     public OfflineScenarioGraph Graph { get; }
+    public ScenarioDependencyReport Dependencies => new(ScenarioDependencies.Inspect(Graph.Root),
+        Lang.Get("lang.kitopia.requirements.offline"), provisional: true);
     [ObservableProperty] private OfflineScenarioGraph.Node? _selectedNode;
     [ObservableProperty] private string _provider = "";
     [ObservableProperty] private string _methodId = "";
@@ -48,6 +50,7 @@ public sealed partial class OfflineScenarioEditorViewModel : ObservableObject
         try
         {
             Graph.Delete(node);
+            OnPropertyChanged(nameof(Dependencies));
             SelectedNode = Graph.Nodes[0];
             IsModified = true;
             Status = null;
@@ -62,6 +65,7 @@ public sealed partial class OfflineScenarioEditorViewModel : ObservableObject
         try
         {
             Graph.Replace(node, Provider.Trim(), MethodId.Trim());
+            OnPropertyChanged(nameof(Dependencies));
             Status = null;
         }
         catch (JsonException error) { Status = error.Message; }

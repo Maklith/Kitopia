@@ -317,20 +317,20 @@ public class Plugin
         return _plugin?.Assemblies.Any(x => x == assembly) == true;
     }
 
+    // Mixed and top-level categories can live outside the plugin's own subtree.
+    internal IEnumerable<ScenarioMethod> RegisteredMethods(ScenarioMethodCategoryGroup group)
+    {
+        foreach (var node in group.Methods.Values)
+            if (node.ScenarioMethod is { Method: not null } method && ReferenceEquals(method.PluginInfo, PluginInfo))
+                yield return method;
+        foreach (var child in group.Childrens.Values)
+        foreach (var method in RegisteredMethods(child))
+            yield return method;
+    }
+
     public MethodInfo? GetMethod(string methodAbsolutelyName, string? methodId = null)
     {
-        // Mixed and top-level categories can live outside the plugin's own subtree.
-        IEnumerable<ScenarioMethod> Registered(ScenarioMethodCategoryGroup group)
-        {
-            foreach (var node in group.Methods.Values)
-                if (node.ScenarioMethod is { Method: not null } method && ReferenceEquals(method.PluginInfo, PluginInfo))
-                    yield return method;
-            foreach (var child in group.Childrens.Values)
-            foreach (var method in Registered(child))
-                yield return method;
-        }
-
-        var methods = Registered(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup);
+        var methods = RegisteredMethods(ScenarioMethodCategoryGroup.RootScenarioMethodCategoryGroup);
         if (methodId is not null)
         {
             if (string.IsNullOrWhiteSpace(methodId)) return null;

@@ -245,17 +245,21 @@ public static class ScenarioMarketService
             try
             {
                 using var graph = CustomScenarioManger.ReadGraph(root);
-                return CheckGraph(graph);
+                return CheckGraph(graph, root);
             }
             catch (ScenarioCompatibilityException error) { return error.Compatibility; }
         });
     }
 
-    private static ScenarioCompatibility CheckGraph(CustomScenario graph)
+    private static ScenarioCompatibility CheckGraph(CustomScenario graph, JsonObject root)
     {
-        var compatibility = ScenarioDependencies.Check(graph);
+        var compatibility = ScenarioDependencies.CheckForDisplay(graph) with
+        {
+            Format = root["FormatVersion"]?.GetValue<int>() ?? 1,
+            Runtime = root["RuntimeVersion"]?.GetValue<string>()
+        };
         if (!compatibility.IsCompatible || graph.VerifyGraph()) return compatibility;
-        return new(compatibility.Dependencies, [new("INVALID_GRAPH", graph.Name, graph.InitError!)]);
+        return compatibility with { Issues = [new("INVALID_GRAPH", graph.Name, graph.InitError!)] };
     }
 
     public static async Task<CustomScenario> ImportAsync(long id, CancellationToken cancellationToken = default,
@@ -283,7 +287,7 @@ public static class ScenarioMarketService
         var created = false;
         try
         {
-            var compatibility = CheckGraph(graph);
+            var compatibility = CheckGraph(graph, root);
             if (!compatibility.IsCompatible) throw new ScenarioCompatibilityException(compatibility);
             cancellationToken.ThrowIfCancellationRequested();
             var json = ScenarioDependencies.Serialize(graph);
@@ -334,47 +338,39 @@ public sealed class ScenarioDependencySummary
                FormatVersion == 2 && !string.IsNullOrWhiteSpace(RuntimeVersion)) &&
               (!RequiresMedia || Dependencies.ContainsKey("kitopiaffmpeg")));
 
-    private IEnumerable<string> Problems(Dictionary<string, string[]>? nodes)
+    private ScenarioCompatibility Evaluate()
     {
-        var versions = ScenarioDependencies.CheckVersions(Dependencies ?? [],
-            RequiresMedia && FormatVersion is null or 1 ? ScenarioDependencies.LegacyMediaRequirement : null,
-            FormatVersion, RuntimeVersion);
-        foreach (var issue in versions) yield return issue.Message;
-        if (nodes is null) yield break;
-        foreach (var (provider, ids) in nodes)
+        (string Name, string Range)? additional = RequiresMedia && FormatVersion is null or 1
+            ? ScenarioDependencies.LegacyMediaRequirement : null;
+        var requirements = Dependencies ?? [];
+        var issues = ScenarioDependencies.CheckVersions(requirements, additional, FormatVersion, RuntimeVersion);
+        var nodes = HasNodeCatalog ? ScenarioNodes : null;
+        if (nodes != null)
+            foreach (var (provider, ids) in nodes) ScenarioDependencies.CheckMethods(issues, provider, ids);
+        return new(requirements, issues)
         {
-            if (versions.Any(issue => issue.Name == provider)) continue;
-            var missing = ScenarioDependencies.MissingMethods(provider, ids);
-            if (missing.Length == 0) continue;
-            yield return Lang.Format(provider is "Kitopia" or PluginReleaseRules.HostBundledPluginNameSign
-                ? "lang.kitopia.scenarios.bundled_method" : "lang.kitopia.scenarios.missing_nodes",
-                provider, string.Join(", ", missing));
-        }
+            RequiredNodes = nodes, AdditionalRequirement = additional, Format = FormatVersion, Runtime = RuntimeVersion
+        };
     }
 
-    internal bool Matches => Declared && !Problems(ScenarioNodes).Any();
-    public string StatusText => Lang.Get(Source == "inferred" && HasNodeCatalog ? "lang.kitopia.scenarios.inferred" :
-        !Declared ? "lang.kitopia.scenarios.unknown" : !Problems(ScenarioNodes).Any() ? "lang.kitopia.scenarios.satisfied" :
+    internal bool Matches => Declared && Evaluate().IsCompatible;
+    public string StatusText => Status(Declared && Evaluate().IsCompatible);
+    private string Status(bool matches) => Lang.Get(Source == "inferred" && HasNodeCatalog ? "lang.kitopia.scenarios.inferred" :
+        !Declared ? "lang.kitopia.scenarios.unknown" : matches ? "lang.kitopia.scenarios.satisfied" :
         "lang.kitopia.scenarios.unsatisfied");
-    public string Details
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ScenarioDependencyReport? Report
     {
         get
         {
-            if (Source == "unknown") return string.Empty;
-            var lines = new List<string>();
-            if (FormatVersion is not null) lines.Add(Lang.Format("lang.kitopia.scenarios.format_version", FormatVersion));
-            if (FormatVersion == 2 && RuntimeVersion is not null)
-                lines.Add(Lang.Format("lang.kitopia.scenarios.runtime_version", RuntimeVersion));
-            if (Dependencies is not null)
-                foreach (var (name, range) in Dependencies) lines.Add($"{name}  {range}");
-            var nodes = HasNodeCatalog ? ScenarioNodes : null;
-            if (nodes is null) lines.Add(Lang.Get("lang.kitopia.scenarios.node_catalog_unknown"));
-            else
-                foreach (var (provider, ids) in nodes) lines.Add($"{provider}: {string.Join(", ", ids)}");
-            lines.AddRange(Problems(nodes));
-            return string.Join(Environment.NewLine, lines);
+            if (Source == "unknown") return null;
+            var result = Evaluate();
+            var status = !HasNodeCatalog ? Lang.Get("lang.kitopia.scenarios.node_catalog_unknown") : Status(result.IsCompatible);
+            return new(result, status, provisional: !Declared);
         }
     }
+    public string Details => Report?.Details ?? string.Empty;
 }
 
 public sealed class ScenarioMarketItem

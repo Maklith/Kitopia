@@ -386,7 +386,7 @@ public class CustomScenarioManger
                 _ => Lang.Format(name is "kitopiaex" or "Kitopia" ? "lang.kitopia.scenarios.bundled_method" :
                     "lang.kitopia.scenarios.stale_method", name, error.MethodName)
             };
-            throw new ScenarioCompatibilityException(new(compatibility.Dependencies, [new("BINDING_FAILED", name, message)]));
+            throw new ScenarioCompatibilityException(compatibility with { Issues = [new("BINDING_FAILED", name, message)] });
         }
         catch
         {

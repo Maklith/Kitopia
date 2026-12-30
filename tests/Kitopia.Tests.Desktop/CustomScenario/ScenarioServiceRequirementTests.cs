@@ -51,6 +51,12 @@ public sealed class ScenarioServiceRequirementTests
                 method.GetCustomAttribute<ScenarioMethodAttribute>()!, ScenarioMethodType.PluginMethod, services).GenerateNode());
 
             var ranges = ScenarioDependencies.Collect(graph);
+            var report = new ScenarioDependencyReport(ScenarioDependencies.CheckForDisplay(graph));
+            var service = report.Groups.Single(group => group.Provider == "narrower");
+            StringAssert.Contains(service.Summary, "Service probe");
+            StringAssert.Contains(service.Details, "≥1.4.0");
+            StringAssert.Contains(service.Details, "< 2.0.0");
+            Assert.IsFalse(report.Details.Contains(ScenarioDependencies.AnyVersion));
             Assert.AreEqual("[2.1.0,3.0.0)", ranges["optional"]);
             Assert.AreEqual("[2.2.0,2.3.0)", ranges["required"]);
             Assert.AreEqual("[3.1.0,4.0.0)", ranges["explicit"]);

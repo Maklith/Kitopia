@@ -3,6 +3,7 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:scenario="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels"
              xmlns:model="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Services"
+             xmlns:views="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Views"
              x:Class="Kitopia.Desktop.Features.CustomScenario.Views.ScenarioDetail"
              x:DataType="scenario:ScenarioDetailViewModel"
              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
@@ -114,20 +115,7 @@
                                 </WrapPanel>
                             </Border>
                             <StackPanel Margin="14,10" Spacing="8">
-                                <TextBlock Text="{Binding Compatibility.Message}" FontSize="13" TextWrapping="Wrap" />
-                                <StackPanel IsVisible="{Binding HasCompatibilityDependencies}" Spacing="4">
-                                    <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenario_compatibility_requirements}" FontWeight="SemiBold" />
-                                    <ItemsControl ItemsSource="{Binding Compatibility.Dependencies}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                                                    <TextBlock Classes="meta" Text="{Binding Key}" />
-                                                    <TextBlock Grid.Column="1" Classes="meta" Text="{Binding Value}" TextAlignment="Right" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
+                                <views:ScenarioDependencyPanel DataContext="{Binding CompatibilityReport}" />
                                 <TextBlock Classes="meta" Text="{DynamicResource lang.kitopia.scenarios.repair_hint}"
                                            IsVisible="{Binding Compatibility.CanRepair}" />
                                 <WrapPanel ItemSpacing="8" LineSpacing="6" HorizontalAlignment="Right">
@@ -194,7 +182,7 @@
                                                                TextWrapping="Wrap" FontSize="13" IsVisible="{Binding !HasCandidateDetail}" />
                                                     <TextBlock Classes="meta" Text="{Binding DependencyStatus}" IsVisible="{Binding !HasRequirements}" />
                                                     <Expander Header="{Binding DependencyStatus}" IsVisible="{Binding HasRequirements}" HorizontalAlignment="Stretch">
-                                                        <TextBlock Classes="meta" Text="{Binding DependencySummary.Details}" />
+                                                        <views:ScenarioDependencyPanel DataContext="{Binding DependencySummary.Report}" />
                                                     </Expander>
                                                     <WrapPanel ItemSpacing="8" LineSpacing="6">
                                                         <Button Content="{DynamicResource lang.kitopia.import_into_kitopia}" Classes="Primary" Theme="{DynamicResource SolidButton}"

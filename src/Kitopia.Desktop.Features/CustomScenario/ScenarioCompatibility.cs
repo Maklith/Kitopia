@@ -15,6 +15,10 @@ public sealed record ScenarioCompatibility(IReadOnlyDictionary<string, string> D
 {
     public Dictionary<string, string[]>? RequiredNodes { get; init; }
     internal (string Name, string Range)? AdditionalRequirement { get; init; }
+    internal ScenarioDependencyReport.Usage? Usage { get; init; }
+    internal int? Format { get; init; }
+    internal string? Runtime { get; init; }
+    internal ScenarioOrigin? Origin { get; init; }
     public bool IsCompatible => Issues.Count == 0;
     public string Message => string.Join(Environment.NewLine, Issues.Select(issue => issue.Message));
     public bool CanRepair => Issues.Any(issue => issue.Repairable) &&
@@ -159,7 +163,11 @@ internal sealed class ScenarioRepair(ScenarioCompatibility scenario)
                 ? ScenarioDependencies.Inspect(document).Dependencies : ScenarioDependencies.Resolve(graph);
             var affected = changes.Keys.Where(sign => requirements.ContainsKey(sign) ||
                     !graph.IsOffline && graph.IsUseThePlugin(sign))
-                .Select(sign => requirements.TryGetValue(sign, out var range) ? $"{sign} {range}" : sign).ToArray();
+                // Consent is rechecked against this text. Preserve exact constraints and distinguish
+                // presence from a plugin reference without any declaration.
+                .Select(sign => !requirements.TryGetValue(sign, out var range) ? sign :
+                    range == ScenarioDependencies.AnyVersion ? $"{sign} ({Lang.Get("lang.kitopia.requirements.presence")})" :
+                    $"{sign} {range}").ToArray();
             if (affected.Length != 0)
                 yield return (graph.Uuid, $"{graph.Name} ({string.Join(", ", affected)})");
         }
@@ -194,7 +202,10 @@ internal sealed class ScenarioRepair(ScenarioCompatibility scenario)
 }
 
 public sealed record ScenarioDependencyIssue(string Code, string Name, string Message, bool Repairable = false,
-    string? AdditionalRange = null);
+    string? AdditionalRange = null)
+{
+    internal bool MissingNodes { get; init; }
+}
 
 public sealed class ScenarioCompatibilityException(ScenarioCompatibility compatibility)
     : InvalidOperationException(compatibility.Message)

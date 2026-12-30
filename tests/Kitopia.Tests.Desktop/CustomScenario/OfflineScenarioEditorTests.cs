@@ -8,6 +8,8 @@ using NodifyM.Avalonia.Controls;
 using Point = Avalonia.Point;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;
+using Kitopia.Desktop.Features.CustomScenario.Views;
+using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.Utils;
 using ModelContextProtocol;
@@ -75,6 +77,8 @@ public sealed class OfflineScenarioEditorTests
             editor.Provider = "new-missing";
             editor.MethodId = "new.id";
             editor.ReplaceCommand.Execute(null);
+            Assert.IsFalse(editor.Dependencies.Groups.Any(group => group.Provider == "offline-missing"));
+            StringAssert.Contains(editor.Dependencies.Groups.Single(group => group.Provider == "new-missing").Details, "new.id");
             editor.SaveCommand.Execute(null);
             Assert.IsFalse(editor.IsModified, editor.Status);
             var saved = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
@@ -123,6 +127,13 @@ public sealed class OfflineScenarioEditorTests
         {
             window.Show();
             Dispatcher.UIThread.RunJobs();
+            var panel = window.GetVisualDescendants().OfType<ScenarioDependencyPanel>().Single();
+            var report = (ScenarioDependencyReport)panel.DataContext!;
+            Assert.AreEqual(Lang.Get("lang.kitopia.requirements.offline"), report.Status);
+            Assert.HasCount(2, report.Groups);
+            Assert.IsFalse(report.Details.Contains("[0.0.0"));
+            StringAssert.Contains(report.Details, "old.id");
+            StringAssert.Contains(report.Technical!, "v3");
             var canvas = window.FindControl<NodifyEditor>("Editor")!;
             var nodes = canvas.GetVisualDescendants().OfType<Node>().ToArray();
             Assert.HasCount(3, nodes);
@@ -141,6 +152,9 @@ public sealed class OfflineScenarioEditorTests
             Dispatcher.UIThread.RunJobs();
             Assert.IsTrue(editor.IsModified);
             Assert.IsEmpty(editor.Graph.Connections);
+            var updated = (ScenarioDependencyReport)panel.DataContext!;
+            Assert.IsFalse(updated.Details.Contains("old.id"));
+            Assert.AreEqual("unknown-service", updated.Groups.Single().Provider);
             Assert.HasCount(2, canvas.GetVisualDescendants().OfType<Node>().ToArray());
             Assert.IsFalse(canvas.GetVisualDescendants().Contains(edge));
             Assert.IsFalse(canvas.GetVisualDescendants().OfType<Connection>().Any(line => line.DataContext is OfflineScenarioGraph.Edge));

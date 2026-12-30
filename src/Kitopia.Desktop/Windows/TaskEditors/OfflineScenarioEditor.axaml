@@ -3,6 +3,7 @@
               xmlns:u="https://irihi.tech/ursa"
               xmlns:n="clr-namespace:NodifyM.Avalonia.Controls;assembly=NodifyM.Avalonia"
               xmlns:graph="clr-namespace:Kitopia.Desktop.Features.CustomScenario;assembly=Kitopia.Desktop.Features"
+              xmlns:scenarioViews="clr-namespace:Kitopia.Desktop.Features.CustomScenario.Views;assembly=Kitopia.Desktop.Features"
               xmlns:vm="clr-namespace:Kitopia.Desktop.Features.CustomScenario.ViewModels.TaskEditor;assembly=Kitopia.Desktop.Features"
               x:Class="Kitopia.Desktop.Windows.TaskEditors.OfflineScenarioEditor"
               x:DataType="vm:OfflineScenarioEditorViewModel" Title="{DynamicResource lang.kitopia.scenario_editor}"
@@ -55,7 +56,11 @@
             <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="8" Margin="0,0,8,0">
                     <SelectableTextBlock Text="{Binding Status}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                    <SelectableTextBlock Text="{Binding Scenario.InitError}" TextWrapping="Wrap" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                    <Expander Header="{DynamicResource lang.kitopia.requirements.last_failure}" HorizontalAlignment="Stretch">
+                        <SelectableTextBlock Text="{Binding Scenario.InitError}" TextWrapping="Wrap" Foreground="{DynamicResource KitopiaBadgeDangerForeground}" />
+                    </Expander>
+                    <TextBlock Text="{DynamicResource lang.kitopia.editor.dependencies}" FontWeight="SemiBold" />
+                    <scenarioViews:ScenarioDependencyPanel DataContext="{Binding Dependencies}" />
                     <TextBlock Text="{DynamicResource lang.kitopia.scenario_name}" />
                     <TextBox Text="{Binding Name, Mode=TwoWay}" />
                     <TextBlock Text="{DynamicResource lang.kitopia.description}" />
