@@ -1,7 +1,5 @@
 using System.Reflection;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.JsonConverter;
@@ -122,7 +120,7 @@ public sealed class ClipboardDebugNodeTests
         _clipboard.Files[0] = Path.GetTempPath(); // A later change must not retarget the saved path.
         await HeadlessTest.RunAsync(async () =>
         {
-            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            using var lifetime = HeadlessTest.ApprovalLifetime;
             var owner = lifetime.MainWindow = new Avalonia.Controls.Window();
             owner.Show();
             try

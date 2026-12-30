@@ -149,7 +149,7 @@ public sealed class McpTransportTests
     {
         await HeadlessTest.RunAsync(async () =>
         {
-            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            using var lifetime = HeadlessTest.ApprovalLifetime;
             var owner = lifetime.MainWindow = new Window();
             var previous = ServiceManager.Services;
             var configs = ConfigManger.Configs;
@@ -376,7 +376,7 @@ public sealed class McpTransportTests
     {
         await HeadlessTest.RunAsync(async () =>
         {
-            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            using var lifetime = HeadlessTest.ApprovalLifetime;
             var owner = lifetime.MainWindow = new Window
             {
                 Width = 480, Height = 460, Content = new Ursa.Controls.OverlayDialogHost { IsAnimationDisabled = true }
@@ -463,7 +463,7 @@ public sealed class McpTransportTests
     {
         await HeadlessTest.RunAsync(async () =>
         {
-            using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+            using var lifetime = HeadlessTest.ApprovalLifetime;
             var owner = lifetime.MainWindow = new Window
             {
                 Width = 480, Height = 460, Content = new Ursa.Controls.OverlayDialogHost { IsAnimationDisabled = true }

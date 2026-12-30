@@ -33,7 +33,7 @@ public class AssemblyLoadContextH : AssemblyLoadContext
             _assembly = null;
             var types = sender.Assemblies.SelectMany(assembly => assembly.DefinedTypes).ToArray();
             var registry = AvaloniaPropertyRegistry.Instance;
-            // Avalonia 12.1.2's UnregisterByModule leaves property and owner tables behind.
+            // Avalonia's UnregisterByModule still leaves property and owner tables behind in 12.2.2.
             // Keep this compatibility cleanup covered by collectible UI fixture tests.
             var registryType = typeof(AvaloniaPropertyRegistry);
             var registryGate = registryType.GetField("_unregisteringLocker", BindingFlags.Instance | BindingFlags.NonPublic)!

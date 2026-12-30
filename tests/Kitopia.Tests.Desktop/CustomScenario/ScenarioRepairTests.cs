@@ -1,7 +1,5 @@
 using System.Text.Json.Nodes;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Kitopia.Feature.Localization;
@@ -107,7 +105,7 @@ public sealed class ScenarioRepairTests
     [TestMethod]
     public Task Confirm_DismissalCancellationAndChangedImpact_NeverGrantConsent() => HeadlessTest.RunAsync(async () =>
     {
-        using var lifetime = (ClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+        using var lifetime = HeadlessTest.ApprovalLifetime;
         var owner = lifetime.MainWindow = new Window();
         var previous = ServiceManager.Services;
         var original = CustomScenarioManger.CustomScenarios;

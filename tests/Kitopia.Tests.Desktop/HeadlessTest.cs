@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Feature.Localization;
@@ -16,6 +17,10 @@ namespace KitopiaTest;
 public sealed class HeadlessTest
 {
     internal enum Profile { Desktop, Theme, Approval, Icons }
+
+    internal static ClassicDesktopStyleApplicationLifetime ApprovalLifetime =>
+        Application.Current?.ApplicationLifetime as ClassicDesktopStyleApplicationLifetime
+        ?? throw new AssertFailedException("The approval test requires HeadlessTest.Profile.Approval.");
 
     private static readonly Lazy<HeadlessUnitTestSession> Session = new(() =>
         HeadlessUnitTestSession.GetOrStartForAssembly(typeof(HeadlessTest).Assembly));
