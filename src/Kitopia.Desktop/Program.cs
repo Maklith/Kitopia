@@ -176,6 +176,9 @@ internal class Program
     private static AppBuilder ConfigureAvaloniaApp(AppBuilder buildAvaloniaApp)
     {
         buildAvaloniaApp.UsePlatformDetect();
+#if WINDOWS
+        Platform.Windows.ScreenCapture.CaptureWindowPlatform.Configure(buildAvaloniaApp);
+#endif
         buildAvaloniaApp.With(new FontManagerOptions
         {
             DefaultFamilyName = "avares://Kitopia.Desktop/Assets/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans",

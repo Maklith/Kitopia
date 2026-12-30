@@ -105,6 +105,9 @@ internal partial class ScreenCaptureWindow : Window
         }) { }
 
     private ScreenCaptureWindow(List<ScreenCaptureInfo> screens, Action<ILockedFramebuffer, int, int> compose)
+#if WINDOWS
+        : base(Platform.Windows.ScreenCapture.CaptureWindowPlatform.CreateWindow())
+#endif
     {
         try
         {

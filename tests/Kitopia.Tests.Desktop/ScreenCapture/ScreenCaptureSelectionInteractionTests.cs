@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
@@ -21,9 +22,11 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenCvSharp;
 using PluginCore;
 using PluginCore.Notifications;
+using Vanara.PInvoke;
 using Point = Avalonia.Point;
 using Rect = Avalonia.Rect;
 using Size = Avalonia.Size;
+using Window = Avalonia.Controls.Window;
 
 namespace KitopiaTest;
 
@@ -1230,6 +1233,86 @@ public sealed class ScreenCaptureSelectionInteractionTests
         finally
         {
             ConfigManger.Configs = configs;
+        }
+    }
+
+    [STATestMethod]
+    [TestCategory("WindowsIntegration")]
+    public void NativeSelector_RendersPreviewAndShade_WithoutReplacingOtherWindowsCompositor()
+    {
+        if (Environment.GetEnvironmentVariable("KITOPIA_RUN_SELECTOR_WINDOW_TEST") != "1")
+            Assert.Inconclusive("Run this test alone on a GPU-enabled Windows desktop with KITOPIA_RUN_SELECTOR_WINDOW_TEST=1.");
+
+        var previousServices = ServiceManager.Services;
+        var previousConfigs = ConfigManger.Configs;
+        var manager = new TestCaptureManager();
+        using var services = new ServiceCollection().AddSingleton<IScreenCaptureManager>(manager).BuildServiceProvider();
+        try
+        {
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig() };
+            Kitopia.Desktop.Program.BuildAvaloniaApp().SetupWithoutStarting();
+            ServiceManager.Services = services;
+            var normal = new Window();
+            try
+            {
+                var shared = ElementComposition.GetElementVisual(normal)!.Compositor;
+                var bounds = normal.Screens.Primary!.Bounds;
+                var screen = new ScreenCaptureInfo { ScreenInfo = new PluginCore.Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height) };
+                var selector = new ScreenCaptureWindow([screen], manager);
+                var hwnd = new HWND(selector.TryGetPlatformHandle()!.Handle);
+                try
+                {
+                    selector.Show();
+                    Assert.AreNotSame(shared, ElementComposition.GetElementVisual(selector)!.Compositor);
+                    // Keep real pointer movement from auto-selecting a window during the pixel checks.
+                    WeakReferenceMessenger.Default.Send<string, string>("Selected", "ScreenCapture");
+                    var shade = selector.FindControl<SelectionShade>("Shade")!;
+                    shade.Selection = new Rect(selector.ClientSize);
+                    // Read the actual HWND, not a RenderTargetBitmap of the control tree. A window
+                    // created with NOREDIRECTIONBITMAP can render offscreen but show no pixels.
+                    uint original = bounds.X < 0 ? 0x091980u : 0x3940c0u;
+                    ExpectColor(original);
+                    shade.Selection = default;
+                    // A 50% opacity blend can round each 8-bit channel up or down by one.
+                    ExpectColor((original & 0xfefefe) >> 1, tolerance: 1);
+                    selector.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+                    Assert.IsFalse(User32.IsWindow(hwnd));
+                    Assert.IsNull(selector.FindControl<Image>("Image")!.Source);
+
+                    void ExpectColor(uint expected, int tolerance = 0)
+                    {
+                        bool Matches(uint value) => value != uint.MaxValue &&
+                            Math.Abs((byte)value - (byte)expected) <= tolerance &&
+                            Math.Abs((byte)(value >> 8) - (byte)(expected >> 8)) <= tolerance &&
+                            Math.Abs((byte)(value >> 16) - (byte)(expected >> 16)) <= tolerance;
+
+                        var frame = new DispatcherFrame();
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        uint pixel = 0;
+                        using var timer = DispatcherTimer.Run(() =>
+                        {
+                            using var dc = User32.GetDC(hwnd);
+                            pixel = (uint)Gdi32.GetPixel(dc, bounds.Width / 2, bounds.Height / 2);
+                            if (!Matches(pixel) && watch.Elapsed < TimeSpan.FromSeconds(5)) return true;
+                            frame.Continue = false;
+                            return false;
+                        }, TimeSpan.FromMilliseconds(20));
+                        Dispatcher.UIThread.PushFrame(frame);
+                        Assert.IsTrue(Matches(pixel), $"Expected COLORREF {expected:x6}, got {pixel:x8}.");
+                    }
+                }
+                finally { if (selector.IsVisible) selector.Close(); }
+
+                var next = new Window();
+                try { Assert.AreSame(shared, ElementComposition.GetElementVisual(next)!.Compositor); }
+                finally { next.Close(); }
+            }
+            finally { normal.Close(); }
+        }
+        finally
+        {
+            ServiceManager.Services = previousServices;
+            ConfigManger.Configs = previousConfigs;
         }
     }
 
