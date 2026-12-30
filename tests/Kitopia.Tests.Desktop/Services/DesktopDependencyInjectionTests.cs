@@ -93,6 +93,10 @@ public sealed class DesktopDependencyInjectionTests
             main.Show();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.IsNull(main.DataContext);
+            var titleIcon = main.FindControl<Image>("WindowIcon")!.Source;
+            Assert.IsInstanceOfType<Bitmap>(titleIcon);
+            Assert.IsTrue(((Bitmap)titleIcon).PixelSize is { Width: > 0 and <= 256, Height: > 0 and <= 256 },
+                "A tray-resident title bar should not decode the full-size artwork.");
             main.Show();
             Assert.AreSame(services.GetRequiredService<MainWindowViewModel>(), main.DataContext);
             main.Hide();
