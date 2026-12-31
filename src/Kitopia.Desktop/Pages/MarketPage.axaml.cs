@@ -10,6 +10,12 @@ namespace Kitopia.Desktop.Pages;
 
 public partial class MarketPage : UserControl
 {
+    private void OnToolsSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        MarketSearch.Classes.Set("compact", e.NewSize.Width <= 880);
+        MarketFilter.Classes.Set("compact", e.NewSize.Width <= 520);
+    }
+
     public MarketPage()
     {
         InitializeComponent();

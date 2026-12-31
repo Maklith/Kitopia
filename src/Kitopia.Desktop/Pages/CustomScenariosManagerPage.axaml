@@ -8,19 +8,17 @@
         <Style Selector="StackPanel.toolbar">
             <Setter Property="Grid.Column" Value="1" />
         </Style>
-        <ContainerQuery Name="ScenarioHeader" Query="max-width: 510">
-            <Style Selector="StackPanel.toolbar">
-                <Setter Property="Grid.Row" Value="1" />
-                <Setter Property="Grid.Column" Value="0" />
-                <Setter Property="HorizontalAlignment" Value="Left" />
-                <Setter Property="Margin" Value="0,8,0,0" />
-            </Style>
-        </ContainerQuery>
+        <Style Selector="StackPanel.toolbar.compact">
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,*" Margin="{DynamicResource KitopiaPageMargin}" RowSpacing="16">
-        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Container.Name="ScenarioHeader" Container.Sizing="Width">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" SizeChanged="OnHeaderSizeChanged">
             <TextBlock Text="{DynamicResource lang.kitopia.custom_scenarios}" Theme="{DynamicResource KitopiaPageTitleText}" />
-            <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="8">
+            <StackPanel Name="ScenarioToolbar" Classes="toolbar" Orientation="Horizontal" Spacing="8">
                 <Button Theme="{DynamicResource KitopiaStandardButton}" Content="{DynamicResource lang.kitopia.my_uploads}"
                         Command="{Binding OpenMyScenariosCommand}" />
                 <Button Classes="Primary" Content="{DynamicResource lang.kitopia.new_scenario}"
@@ -28,7 +26,7 @@
             </StackPanel>
         </Grid>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding CustomScenarios}" Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+            <ItemsControl ItemsSource="{Binding CustomScenarios}" VerticalAlignment="Top">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>

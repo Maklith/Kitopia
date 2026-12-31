@@ -46,8 +46,7 @@
             </Grid>
 
             <ScrollViewer Grid.Row="1" Margin="-4,0,-4,-4" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding Items}" Margin="4,4,4,8" VerticalAlignment="Top"
-                              Container.Name="CardArea" Container.Sizing="Width">
+                <ItemsControl ItemsSource="{Binding Items}" Margin="4,4,4,8" VerticalAlignment="Top">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <UniformGrid Classes="kitopia-cards" />

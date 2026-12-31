@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         xmlns:vm="using:Kitopia.Desktop.Features.ViewModel.Windows"
         xmlns:fs="using:Kitopia.Desktop.Abstractions.FileSystem"
         mc:Ignorable="d" d:DesignWidth="1080" d:DesignHeight="640"
@@ -66,7 +67,7 @@
         <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.12" Easing="CubicEaseOut"/>
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut"/>
                 </Transitions>
             </Setter>
         </Style>

@@ -12,6 +12,7 @@ using Kitopia.Desktop.Features.Services.Interfaces;
 #if WINDOWS
 using Kitopia.Desktop.Platform.Windows;
 #endif
+using Kitopia.Feature.Avalonia;
 using Kitopia.Feature.Localization;
 using PluginCore.Notifications;
 using Serilog;
@@ -20,7 +21,6 @@ namespace Kitopia.Desktop.Services;
 
 public sealed class DesktopNotificationService : INotificationService, INotificationLifecycle, INotificationInbox
 {
-    private static readonly TimeSpan CloseAnimationDuration = TimeSpan.FromMilliseconds(300);
     private static readonly ILogger Logger = LogManager.Logger.ForContext<DesktopNotificationService>();
     private readonly NotificationHostViewModel _hostViewModel = new();
     private readonly Dictionary<Guid, NotificationItemViewModel> _items = [];
@@ -277,7 +277,7 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
         {
             var snapshot = action;
             item.Actions.Add(new NotificationActionViewModel(snapshot.Label, snapshot.IsPrimary,
-                () => ExecuteAction(id, snapshot)));
+                () => ExecuteClick(id, snapshot.Callback, snapshot.DismissOnClick)));
         }
 
         return item;
@@ -435,28 +435,14 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
 #endif
     }
 
-    private void ExecuteAction(Guid id, NotificationAction action)
+    private void ExecuteClick(Guid id, Action? clickCallback, bool dismissOnClick)
     {
+        // A captured button or queued command can still fire after hit testing is disabled.
+        if (!TryGetActiveItemOnUiThread(id, out _)) return;
+
         try
         {
-            action.Callback?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            Logger.Error(ex, "Notification action failed, id={NotificationId}", id);
-        }
-
-        if (action.DismissOnClick)
-        {
-            Dismiss(id);
-        }
-    }
-
-    private void ExecuteClick(Guid id, Action clickCallback, bool dismissOnClick)
-    {
-        try
-        {
-            clickCallback.Invoke();
+            clickCallback?.Invoke();
         }
         catch (Exception ex)
         {
@@ -522,20 +508,15 @@ public sealed class DesktopNotificationService : INotificationService, INotifica
         item.IsClosing = true;
         item.IsTerminal = true;
 
-        if (_inboxViewModel.Items.Contains(item))
+        var exitDuration = Motion.Exit;
+        if (exitDuration <= TimeSpan.Zero || _notificationWindow?.IsVisible != true || _inboxViewModel.Items.Contains(item))
         {
             FinalizeRemoveOnUiThread(id);
             return;
         }
 
-        StopTimer(_closingTimers, id);
-        var closeTimer = new DispatcherTimer(CloseAnimationDuration, DispatcherPriority.Background, (_, _) =>
-        {
-            StopTimer(_closingTimers, id);
-            FinalizeRemoveOnUiThread(id);
-        });
-        _closingTimers[id] = closeTimer;
-        closeTimer.Start();
+        _closingTimers[id] = new DispatcherTimer(exitDuration, DispatcherPriority.Normal,
+            (_, _) => FinalizeRemoveOnUiThread(id));
     }
 
     private void FinalizeRemoveOnUiThread(Guid id)

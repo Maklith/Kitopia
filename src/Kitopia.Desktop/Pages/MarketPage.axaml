@@ -19,21 +19,17 @@
             <Setter Property="Grid.Column" Value="1" />
             <Setter Property="Margin" Value="8,0,0,0" />
         </Style>
-        <ContainerQuery Name="MarketTools" Query="max-width: 880">
-            <Style Selector="Grid.market-search">
-                <Setter Property="Grid.Column" Value="0" />
-                <Setter Property="Grid.ColumnSpan" Value="2" />
-                <Setter Property="Grid.Row" Value="1" />
-                <Setter Property="Margin" Value="0,8,0,0" />
-            </Style>
-        </ContainerQuery>
-        <ContainerQuery Name="MarketTools" Query="max-width: 520">
-            <Style Selector="Panel.market-filter">
-                <Setter Property="Grid.Column" Value="0" />
-                <Setter Property="Grid.Row" Value="1" />
-                <Setter Property="Margin" Value="0,8,0,0" />
-            </Style>
-        </ContainerQuery>
+        <Style Selector="Grid.market-search.compact">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.ColumnSpan" Value="2" />
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+        <Style Selector="Panel.market-filter.compact">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
         <Style Selector="ItemsControl.tags:empty">
             <Setter Property="IsVisible" Value="False" />
         </Style>
@@ -69,10 +65,10 @@
             </Grid>
 
             <Grid Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
-                  Container.Name="MarketTools" Container.Sizing="Width">
+                  SizeChanged="OnToolsSizeChanged">
                 <TabStrip ItemsSource="{Binding MarketTabs}" SelectedIndex="{Binding SelectedMarketTab, Mode=TwoWay}"
                           VerticalAlignment="Center" />
-                <Grid Classes="market-search" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                <Grid Name="MarketSearch" Classes="market-search" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
                     <TextBox Text="{Binding Keyword, Mode=TwoWay}" Classes="ClearButton" CornerRadius="6"
                              PlaceholderText="{DynamicResource lang.kitopia.search_name_id_or_description}"
                              AutomationProperties.Name="{DynamicResource lang.kitopia.search_name_id_or_description}"
@@ -81,7 +77,7 @@
                             <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
                         </TextBox.KeyBindings>
                     </TextBox>
-                    <Panel Classes="market-filter">
+                    <Panel Name="MarketFilter" Classes="market-filter">
                         <ComboBox IsVisible="{Binding IsPluginMarket}" MinWidth="200" HorizontalAlignment="Stretch"
                                   CornerRadius="6" ItemsSource="{Binding PlatformOptions}"
                                   SelectedItem="{Binding SelectedPlatform, Mode=TwoWay}"
@@ -113,8 +109,7 @@
                                        FontSize="13" Foreground="{DynamicResource SemiColorText1}" TextAlignment="Center" TextWrapping="Wrap" />
                         </StackPanel>
                         <ScrollViewer IsVisible="{Binding !HasNoPlugins, FallbackValue=True}" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl x:Name="PluginCards" ItemsSource="{Binding Plugins}" Margin="4,4,4,8"
-                                          Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                            <ItemsControl x:Name="PluginCards" ItemsSource="{Binding Plugins}" Margin="4,4,4,8" VerticalAlignment="Top">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
@@ -237,8 +232,7 @@
                         <TextBlock Text="{DynamicResource lang.kitopia.no_scenarios}" IsVisible="{Binding HasNoScenarios}"
                                    TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Center" />
                         <ScrollViewer IsVisible="{Binding !IsLoading}" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding Scenarios}" Margin="4,4,4,8"
-                                          Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+                            <ItemsControl ItemsSource="{Binding Scenarios}" Margin="4,4,4,8" VerticalAlignment="Top">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>

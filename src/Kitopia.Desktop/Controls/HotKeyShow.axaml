@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         xmlns:controls="using:Kitopia.Desktop.Controls"
         xmlns:converter="clr-namespace:Kitopia.Desktop.Converter">
     <Design.PreviewWith><controls:HotKeyShow /></Design.PreviewWith>
@@ -124,6 +125,17 @@
         <Setter Property="Margin" Value="0,6,0,0" />
     </Style>
 
+    <Style Selector="Button.HotKeyEditBtn /template/ ContentPresenter, Button.HotKeyDisableBtn /template/ ContentPresenter,
+                     Button.HotKeyEnableBtn /template/ ContentPresenter, Button.HotKeyResetBtn /template/ ContentPresenter">
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                <BrushTransition Property="BorderBrush" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+
     <!-- Subtle Edit Button -->
     <Style Selector="Button.HotKeyEditBtn">
         <Setter Property="Height" Value="28" />
@@ -135,18 +147,12 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.12" />
-                <BrushTransition Property="Foreground" Duration="0:0:0.12" />
-            </Transitions>
-        </Setter>
     </Style>
-    <Style Selector="Button.HotKeyEditBtn:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyEditBtn:pointerover:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
     </Style>
-    <Style Selector="Button.HotKeyEditBtn:pressed /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyEditBtn:pressed:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
     </Style>
@@ -162,18 +168,12 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.12" />
-                <BrushTransition Property="Foreground" Duration="0:0:0.12" />
-            </Transitions>
-        </Setter>
     </Style>
-    <Style Selector="Button.HotKeyDisableBtn:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyDisableBtn:pointerover:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
     </Style>
-    <Style Selector="Button.HotKeyDisableBtn:pressed /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyDisableBtn:pressed:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
     </Style>
@@ -190,19 +190,13 @@
         <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.12" />
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
-            </Transitions>
-        </Setter>
     </Style>
-    <Style Selector="Button.HotKeyEnableBtn:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyEnableBtn:pointerover:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaBadgeTagHoverBackground}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
     </Style>
-    <Style Selector="Button.HotKeyEnableBtn:pressed /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyEnableBtn:pressed:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryActiveBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaAvatarForeground}" />
@@ -236,20 +230,15 @@
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.12" />
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
-                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-            </Transitions>
-        </Setter>
     </Style>
-    <Style Selector="Button.HotKeyResetBtn:pointerover /template/ ContentPresenter">
+    <Style Selector="Button.HotKeyResetBtn:pointerover:not(:disabled) /template/ ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBorder}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
         <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
     </Style>
-    <Style Selector="Button.HotKeyResetBtn:pressed">
-        <Setter Property="RenderTransform" Value="scale(0.96)" />
+    <Style Selector="Button.HotKeyResetBtn:pressed:not(:disabled) /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KitopiaBadgeDangerBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeDangerForeground}" />
     </Style>
 </Styles>

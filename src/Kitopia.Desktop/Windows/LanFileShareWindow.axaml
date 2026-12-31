@@ -3,6 +3,7 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         xmlns:vm="clr-namespace:Kitopia.Desktop.Features.ViewModel.Windows;assembly=Kitopia.Desktop.Features"
         xmlns:discoveredDevice="clr-namespace:Kitopia.Feature.DeviceCommunication.Discovery;assembly=Kitopia.Feature"
         mc:Ignorable="d"
@@ -20,7 +21,7 @@
         <Style Selector="ListBoxItem /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>

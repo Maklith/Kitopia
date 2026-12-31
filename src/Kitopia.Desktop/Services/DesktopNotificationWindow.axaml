@@ -4,6 +4,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:services="clr-namespace:Kitopia.Desktop.Services"
         xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         mc:Ignorable="d"
         x:CompileBindings="False"
         d:DesignWidth="380"
@@ -23,12 +24,12 @@
         Topmost="True"
         Title="DesktopNotificationWindow">
     <Window.Styles>
-        <Style Selector="LayoutTransformControl.notification-card">
+        <Style Selector="controls|NotificationCard.animated:not(.closing)">
             <Style.Animations>
-                <Animation Easing="CubicEaseOut" FillMode="Forward" Duration="0:0:0.25">
+                <Animation Easing="CubicEaseOut" FillMode="None" Duration="{x:Static motion:Motion.Enter}">
                     <KeyFrame Cue="0%">
-                        <Setter Property="Opacity" Value="0" />
-                        <Setter Property="TranslateTransform.X" Value="60" />
+                        <Setter Property="Opacity" Value="0.68" />
+                        <Setter Property="TranslateTransform.X" Value="5" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
                         <Setter Property="Opacity" Value="1" />
@@ -38,27 +39,14 @@
             </Style.Animations>
         </Style>
 
-        <Style Selector="LayoutTransformControl.notification-card.closing">
+        <Style Selector="controls|NotificationCard.animated.closing">
             <Style.Animations>
-                <Animation Easing="CubicEaseIn" FillMode="Forward" Duration="0:0:0.2">
+                <Animation Easing="QuadraticEaseIn" FillMode="Forward" Duration="{x:Static motion:Motion.Exit}">
                     <KeyFrame Cue="0%">
                         <Setter Property="Opacity" Value="1" />
-                        <Setter Property="TranslateTransform.X" Value="0" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
                         <Setter Property="Opacity" Value="0" />
-                        <Setter Property="TranslateTransform.X" Value="80" />
-                    </KeyFrame>
-                </Animation>
-                <Animation Easing="QuadraticEaseOut" FillMode="Forward" Duration="0:0:0.15">
-                    <KeyFrame Cue="0%">
-                        <Setter Property="ScaleTransform.ScaleY" Value="1" />
-                    </KeyFrame>
-                    <KeyFrame Cue="60%">
-                        <Setter Property="ScaleTransform.ScaleY" Value="1" />
-                    </KeyFrame>
-                    <KeyFrame Cue="100%">
-                        <Setter Property="ScaleTransform.ScaleY" Value="0" />
                     </KeyFrame>
                 </Animation>
             </Style.Animations>
@@ -69,7 +57,7 @@
         <ScrollViewer x:Name="NotificationScrollViewer"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Items}" VerticalAlignment="Bottom">
+            <ItemsControl x:Name="NotificationItems" ItemsSource="{Binding Items}" VerticalAlignment="Bottom">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Spacing="0" />
@@ -77,11 +65,10 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="services:NotificationItemViewModel">
-                        <LayoutTransformControl UseRenderTransform="True"
-                                                Classes="notification-card"
-                                                Classes.closing="{Binding IsClosing}">
-                            <controls:NotificationCard Margin="10,4,10,8" />
-                        </LayoutTransformControl>
+                        <controls:NotificationCard Margin="10,4,10,8"
+                                                   Classes.animated="{Binding Source={x:Static motion:Motion.IsEnabled}}"
+                                                   Classes.closing="{Binding IsClosing}"
+                                                   IsHitTestVisible="{Binding !IsClosing}" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

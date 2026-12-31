@@ -1,27 +1,29 @@
 using System;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Vanara.PInvoke;
 
 namespace Kitopia.Desktop.Services;
 
 public partial class DesktopNotificationWindow : Window
 {
-    private readonly DispatcherTimer _regionSyncTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private PixelRect? _appliedRegion;
+    private bool _regionUpdatePending;
 
     public DesktopNotificationWindow()
     {
         InitializeComponent();
-        _regionSyncTimer.Tick += (_, _) => UpdateWindowRegionToCards();
+        NotificationItems.SizeChanged += (_, _) => QueueRegionUpdate();
+        NotificationScrollViewer.ScrollChanged += (_, _) => QueueRegionUpdate();
+        ScalingChanged += (_, _) => QueueRegionUpdate();
 
         // Moving or clipping the HWND in IsVisibleChanged can feed its default size back into the first layout.
         Opened += (_, _) =>
         {
             Reposition();
             ScrollToLatest();
+            _appliedRegion = null;
             UpdateWindowRegionToCards();
         };
         SizeChanged += (_, _) =>
@@ -29,7 +31,7 @@ public partial class DesktopNotificationWindow : Window
             if (IsVisible)
             {
                 Reposition();
-                UpdateWindowRegionToCards();
+                QueueRegionUpdate();
             }
         };
     }
@@ -61,79 +63,47 @@ public partial class DesktopNotificationWindow : Window
 
     public void ScrollToLatest()
     {
-        Dispatcher.UIThread.Post(() => NotificationScrollViewer.ScrollToEnd(), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsVisible) NotificationScrollViewer.ScrollToEnd();
+        }, DispatcherPriority.Background);
     }
 
-    protected override void IsVisibleChanged(AvaloniaPropertyChangedEventArgs e)
+    private void QueueRegionUpdate()
     {
-        base.IsVisibleChanged(e);
-        if (e.NewValue is true)
+        if (!IsVisible || _regionUpdatePending || !OperatingSystem.IsWindows()) return;
+        _regionUpdatePending = true;
+        Dispatcher.UIThread.Post(() =>
         {
-            _regionSyncTimer.Start();
-        }
-        else
-        {
-            _regionSyncTimer.Stop();
-        }
-    }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        _regionSyncTimer.Stop();
-        base.OnClosed(e);
+            _regionUpdatePending = false;
+            UpdateWindowRegionToCards();
+        }, DispatcherPriority.Loaded);
     }
 
     private void UpdateWindowRegionToCards()
     {
-        if (!OperatingSystem.IsWindows())
+        if (!IsVisible || !OperatingSystem.IsWindows() || TryGetPlatformHandle()?.Handle is not { } hwnd || hwnd == IntPtr.Zero)
+            return;
+
+        // The full-width cards form a contiguous stack. Its layout bounds include the margins
+        // and stay fixed during the small render-only entrance translation.
+        var bounds = default(PixelRect);
+        if (NotificationItems.ItemCount > 0 && NotificationItems.Bounds is { Width: > 0, Height: > 0 } stack &&
+            NotificationItems.TranslatePoint(default, this) is { } origin)
         {
+            var padded = new Rect(origin, stack.Size).Inflate(12).Intersect(new Rect(Bounds.Size));
+            bounds = PixelRect.FromRect(padded, RenderScaling);
+        }
+
+        if (_appliedRegion == bounds) return;
+        var region = Gdi32.CreateRectRgn(bounds.X, bounds.Y, bounds.Right, bounds.Bottom);
+        if (User32.SetWindowRgn(hwnd, region, true) == 0)
+        {
+            Gdi32.DeleteObject(region);
             return;
         }
 
-        var hwnd = TryGetPlatformHandle()?.Handle;
-        if (!hwnd.HasValue)
-        {
-            return;
-        }
-
-        var scale = RenderScaling <= 0 ? 1 : RenderScaling;
-        var shadowPadding = Math.Max(1, (int)Math.Ceiling(12 * scale));
-        var unionRegion = Gdi32.CreateRectRgn(0, 0, 0, 0);
-
-        try
-        {
-            var cards = this.GetVisualDescendants()
-                .OfType<Control>()
-                .Where(control => control.Classes.Contains("notification-card")
-                                  && control is { IsVisible: true, Bounds: { Width: > 0, Height: > 0 } });
-
-            foreach (var card in cards)
-            {
-                var topLeft = card.TranslatePoint(default, this);
-                if (topLeft is null)
-                {
-                    continue;
-                }
-
-                var left = (int)Math.Floor(topLeft.Value.X * scale) - shadowPadding;
-                var top = (int)Math.Floor(topLeft.Value.Y * scale) - shadowPadding;
-                var right = (int)Math.Ceiling((topLeft.Value.X + card.Bounds.Width) * scale) + shadowPadding;
-                var bottom = (int)Math.Ceiling((topLeft.Value.Y + card.Bounds.Height) * scale) + shadowPadding;
-
-                var cardRegion = Gdi32.CreateRectRgn(left, top, right, bottom);
-                Gdi32.CombineRgn(unionRegion, unionRegion, cardRegion, Gdi32.RGN_COMB.RGN_OR);
-                Gdi32.DeleteObject(cardRegion);
-            }
-
-            if (User32.SetWindowRgn(hwnd.Value, unionRegion, true) == 0)
-            {
-                Gdi32.DeleteObject(unionRegion);
-            }
-        }
-        catch
-        {
-            Gdi32.DeleteObject(unionRegion);
-            throw;
-        }
+        // SetWindowRgn transfers ownership to Windows on success.
+        _appliedRegion = bounds;
     }
 }

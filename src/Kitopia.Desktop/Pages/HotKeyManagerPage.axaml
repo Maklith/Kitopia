@@ -22,7 +22,7 @@
         <TextBlock Grid.Row="1" IsVisible="{Binding !IsSupported}" TextWrapping="Wrap"
                    Text="{DynamicResource lang.kitopia.this_feature_is_unavailable_on_this_platform}" />
         <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSupported}" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding KeyModels}" Container.Name="CardArea" Container.Sizing="Width" VerticalAlignment="Top">
+            <ItemsControl ItemsSource="{Binding KeyModels}" VerticalAlignment="Top">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><UniformGrid Classes="kitopia-cards" /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>

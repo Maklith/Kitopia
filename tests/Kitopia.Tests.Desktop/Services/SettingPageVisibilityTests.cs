@@ -36,6 +36,77 @@ namespace KitopiaTest.Services;
 public sealed class SettingPageVisibilityTests
 {
     [TestMethod]
+    public Task AllSettings_VirtualizesCategoriesAndRevealsFilteredAndRequestedRows() => HeadlessTest.RunAsync(() =>
+    {
+        var originalServices = ServiceManager.Services;
+        var originalConfigs = ConfigManger.Configs;
+        using var provider = new ServiceCollection().AddSingleton<IAccountService, AccountService>()
+            .AddSingleton<AccountCardViewModel>().BuildServiceProvider();
+        var window = new Window { Width = 900, Height = 580 };
+        try
+        {
+            ServiceManager.Services = provider;
+            var config = new KitopiaConfig { Name = "KitopiaConfig" };
+            ConfigManger.Configs = new() { [config.Name] = config };
+            var page = new SettingPage();
+            page.LoadAllConfigs();
+            window.Content = page;
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var categories = page.FindControl<ItemsControl>("Categories")!;
+            var scroll = page.FindControl<ScrollViewer>("SettingsScrollViewer")!;
+            var search = page.FindControl<TextBox>("SearchBox")!;
+            var tabs = page.FindControl<StackPanel>("CategoryTabsPanel")!.Children.OfType<Button>().ToArray();
+            Assert.IsInstanceOfType<VirtualizingStackPanel>(categories.ItemsPanelRoot);
+            Assert.IsLessThan(categories.ItemCount, categories.GetRealizedContainers().Count());
+            Assert.IsEmpty(page.GetVisualDescendants().OfType<McpSettingsView>());
+            var firstRow = page.GetVisualDescendants().OfType<SettingsExpander>().First();
+            AssertVisible(firstRow);
+            Assert.IsFalse(firstRow.GetVisualDescendants().OfType<Expander>().Any());
+            AssertVisible((Control)firstRow.Footer!);
+            scroll.ScrollToEnd();
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<McpSettingsView>().Single());
+            tabs[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<SettingsExpander>().First());
+            search.Text = Lang.Get("lang.kitopia.mcp.title");
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<McpSettingsView>().Single());
+            search.Text = string.Empty;
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<SettingsExpander>().First());
+            page.LoadAllConfigs(nameof(KitopiaConfig.processUsageRefreshMilliseconds));
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<SettingsExpander>().Single(row =>
+                Equals(row.Header, Lang.Get("lang.kitopia.process_usage_refresh_interval"))));
+            page.LoadAllConfigs(nameof(KitopiaConfig.mcpEnabled));
+            Dispatcher.UIThread.RunJobs();
+            AssertVisible(page.GetVisualDescendants().OfType<McpSettingsView>().Single());
+            window.Content = null;
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsEmpty(categories.Items);
+
+            void AssertVisible(Control target)
+            {
+                Assert.IsTrue(target.IsEffectivelyVisible);
+                var top = target.TranslatePoint(default, scroll)!.Value.Y;
+                Assert.IsTrue(top < scroll.Viewport.Height && top + target.Bounds.Height > 0,
+                    $"{target} outside viewport: {top}, {target.Bounds.Height}, {scroll.Viewport.Height}");
+            }
+        }
+        finally
+        {
+            try { window.Close(); }
+            finally
+            {
+                ConfigManger.Configs = originalConfigs;
+                ServiceManager.Services = originalServices;
+            }
+        }
+    });
+
+    [TestMethod]
     public async Task WithoutPlatformServices_HidesUnavailableSettingsAndDisablesHotKeyCommands()
     {
         await HeadlessTest.RunAsync(() =>
@@ -145,6 +216,7 @@ public sealed class SettingPageVisibilityTests
                     Assert.AreEqual(0.35, card.Background!.Opacity);
                     var rowBackgrounds = card.GetVisualDescendants().OfType<Border>()
                         .Where(border =>
+                            border.Name == "Root" && border.TemplatedParent is Kitopia.Desktop.Controls.SettingsExpander.SettingsExpanderItem { Name: "ContentHost" } ||
                             border.Name == "Root" && border.TemplatedParent is Avalonia.Controls.Primitives.ToggleButton { Name: "ToggleButton" } ||
                             border.Name == "ExpanderContent" && border.TemplatedParent is Expander { Name: "Expander" }).ToArray();
                     Assert.IsNotEmpty(rowBackgrounds);

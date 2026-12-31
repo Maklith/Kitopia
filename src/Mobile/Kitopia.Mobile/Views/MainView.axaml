@@ -3,10 +3,53 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:Kitopia.Mobile.ViewModels"
+             xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
              xmlns:deviceUi="clr-namespace:Kitopia.Feature.Avalonia.DeviceCommunication.Views;assembly=Kitopia.Feature.Avalonia"
              x:Class="Kitopia.Mobile.Views.MainView"
              x:DataType="vm:MainViewModel"
              mc:Ignorable="d">
+    <UserControl.Styles>
+        <Style Selector="Border.compact-conversation[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0.75" />
+                        <Setter Property="TranslateTransform.X" Value="4" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                        <Setter Property="TranslateTransform.X" Value="0" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Border.compact-device-list[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0.75" />
+                        <Setter Property="TranslateTransform.X" Value="-4" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                        <Setter Property="TranslateTransform.X" Value="0" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Border#TextPromptOverlay[IsVisible=True] > Border">
+            <Style.Animations>
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0.75" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+    </UserControl.Styles>
     <Grid>
         <deviceUi:DeviceCommunicationPage DataContext="{Binding Chat}" />
 

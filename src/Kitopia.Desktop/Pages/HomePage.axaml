@@ -15,11 +15,14 @@
         </StackPanel>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl ItemsSource="{Binding ActionCategories}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="plugin:ActionCategory">
                         <StackPanel Margin="0,0,0,20" Spacing="8">
                             <TextBlock Theme="{DynamicResource SectionHeaderText}" Text="{lang:Lang Value={Binding Name}}" />
-                            <ItemsControl ItemsSource="{Binding Actions}" Container.Name="CardArea" Container.Sizing="Width">
+                            <ItemsControl ItemsSource="{Binding Actions}" VerticalAlignment="Top">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <UniformGrid Classes="kitopia-cards" />

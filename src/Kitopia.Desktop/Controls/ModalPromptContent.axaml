@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
              mc:Ignorable="d"
              d:DesignWidth="440"
              d:DesignHeight="220"
@@ -45,8 +46,8 @@
         <Style Selector="Button.prompt-action /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                    <BrushTransition Property="BorderBrush" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>

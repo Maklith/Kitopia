@@ -1,5 +1,8 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
+        xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+        xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
         xmlns:u="https://irihi.tech/ursa">
     <Design.PreviewWith>
         <Border Padding="20">
@@ -8,25 +11,10 @@
     </Design.PreviewWith>
     <!-- Only opt-in page grids respond to their own content width, not the window. -->
     <Style Selector="UniformGrid.kitopia-cards">
-        <Setter Property="Columns" Value="1" />
+        <Setter Property="Columns" Value="{Binding $self.Bounds.Width, Converter={x:Static converter:GridColumns.Cards}}" />
         <Setter Property="ColumnSpacing" Value="12" />
         <Setter Property="RowSpacing" Value="12" />
     </Style>
-    <ContainerQuery Name="CardArea" Query="min-width: 700">
-        <Style Selector="UniformGrid.kitopia-cards">
-            <Setter Property="Columns" Value="2" />
-        </Style>
-    </ContainerQuery>
-    <ContainerQuery Name="CardArea" Query="min-width: 1060">
-        <Style Selector="UniformGrid.kitopia-cards">
-            <Setter Property="Columns" Value="3" />
-        </Style>
-    </ContainerQuery>
-    <ContainerQuery Name="CardArea" Query="min-width: 1420">
-        <Style Selector="UniformGrid.kitopia-cards">
-            <Setter Property="Columns" Value="4" />
-        </Style>
-    </ContainerQuery>
 
     <Style Selector="Button.kitopia-action">
         <Setter Property="MinHeight" Value="28" />
@@ -73,27 +61,27 @@
 
     <!-- Limit dynamic class/visibility activators to the actual motion targets (DESIGN-semi.md). -->
     <Style Selector="StackPanel.kitopia-enter-up[IsVisible=True], Border.kitopia-enter-up[IsVisible=True]">
-        <Style.Animations>
-            <Animation Duration="0:0:0.2" Easing="CubicEaseOut" FillMode="None">
+        <Setter Property="(controls:EntryMotion.Animation)">
+            <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="TranslateTransform.Y" Value="10" />
+                    <Setter Property="Opacity" Value="0.76" />
+                    <Setter Property="TranslateTransform.Y" Value="5" />
                 </KeyFrame>
                 <KeyFrame Cue="100%">
                     <Setter Property="Opacity" Value="1" />
                     <Setter Property="TranslateTransform.Y" Value="0" />
                 </KeyFrame>
             </Animation>
-        </Style.Animations>
+        </Setter>
     </Style>
 
     <Style Selector="Border.kitopia-enter-scale[IsVisible=True]">
-        <Style.Animations>
-            <Animation Duration="0:0:0.18" Easing="CubicEaseOut" FillMode="None">
+        <Setter Property="(controls:EntryMotion.Animation)">
+            <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="ScaleTransform.ScaleX" Value="0.96" />
-                    <Setter Property="ScaleTransform.ScaleY" Value="0.96" />
+                    <Setter Property="Opacity" Value="0.76" />
+                    <Setter Property="ScaleTransform.ScaleX" Value="0.985" />
+                    <Setter Property="ScaleTransform.ScaleY" Value="0.985" />
                 </KeyFrame>
                 <KeyFrame Cue="100%">
                     <Setter Property="Opacity" Value="1" />
@@ -101,76 +89,45 @@
                     <Setter Property="ScaleTransform.ScaleY" Value="1" />
                 </KeyFrame>
             </Animation>
-        </Style.Animations>
+        </Setter>
     </Style>
 
     <Style Selector="Grid.kitopia-enter-fade[IsVisible=True], StackPanel.kitopia-enter-fade[IsVisible=True],
                      :is(TextBlock).kitopia-enter-fade[IsVisible=True], TreeView.kitopia-enter-fade[IsVisible=True],
                      DataGrid.kitopia-enter-fade[IsVisible=True]">
-        <Style.Animations>
-            <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
+        <Setter Property="(controls:EntryMotion.Animation)">
+            <Animation Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="Opacity" Value="0.76" />
                 </KeyFrame>
                 <KeyFrame Cue="100%">
                     <Setter Property="Opacity" Value="1" />
                 </KeyFrame>
             </Animation>
-        </Style.Animations>
+        </Setter>
     </Style>
 
     <Style Selector="StackPanel.kitopia-enter-slide-left[IsVisible=True]">
-        <Style.Animations>
-            <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
+        <Setter Property="(controls:EntryMotion.Animation)">
+            <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="TranslateTransform.X" Value="8" />
+                    <Setter Property="Opacity" Value="0.76" />
+                    <Setter Property="TranslateTransform.X" Value="5" />
                 </KeyFrame>
                 <KeyFrame Cue="100%">
                     <Setter Property="Opacity" Value="1" />
                     <Setter Property="TranslateTransform.X" Value="0" />
                 </KeyFrame>
             </Animation>
-        </Style.Animations>
+        </Setter>
     </Style>
 
-    <!-- Smooth Popover, Menu & TabStrip Micro-Motion -->
-    <Style Selector="FlyoutPresenter">
+    <Style Selector="FlyoutPresenter, MenuFlyoutPresenter, ContextMenu">
         <Style.Animations>
-            <Animation Duration="0:0:0.14" Easing="CubicEaseOut" FillMode="None">
+            <Animation Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" FillMode="None">
                 <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="TranslateTransform.Y" Value="-4" />
-                </KeyFrame>
-                <KeyFrame Cue="100%">
-                    <Setter Property="Opacity" Value="1" />
-                    <Setter Property="TranslateTransform.Y" Value="0" />
-                </KeyFrame>
-            </Animation>
-        </Style.Animations>
-    </Style>
-
-    <Style Selector="MenuFlyoutPresenter">
-        <Style.Animations>
-            <Animation Duration="0:0:0.14" Easing="CubicEaseOut" FillMode="None">
-                <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="TranslateTransform.Y" Value="-4" />
-                </KeyFrame>
-                <KeyFrame Cue="100%">
-                    <Setter Property="Opacity" Value="1" />
-                    <Setter Property="TranslateTransform.Y" Value="0" />
-                </KeyFrame>
-            </Animation>
-        </Style.Animations>
-    </Style>
-
-    <Style Selector="ContextMenu">
-        <Style.Animations>
-            <Animation Duration="0:0:0.14" Easing="CubicEaseOut" FillMode="None">
-                <KeyFrame Cue="0%">
-                    <Setter Property="Opacity" Value="0" />
-                    <Setter Property="TranslateTransform.Y" Value="-4" />
+                    <Setter Property="Opacity" Value="0.82" />
+                    <Setter Property="TranslateTransform.Y" Value="-3" />
                 </KeyFrame>
                 <KeyFrame Cue="100%">
                     <Setter Property="Opacity" Value="1" />
@@ -183,8 +140,8 @@
     <Style Selector="TabStripItem">
         <Setter Property="Transitions">
             <Transitions>
-                <BrushTransition Property="Foreground" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
             </Transitions>
         </Setter>
     </Style>

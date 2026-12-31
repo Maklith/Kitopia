@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
+using Kitopia.Feature.Avalonia;
 using Kitopia.Feature.Localization;
 using PluginCore.Notifications;
 
@@ -314,6 +315,80 @@ public sealed class NotificationInboxTests
                 Lang.Current.UseLanguage(originalLanguage);
             }
             return true;
+        });
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task DesktopCard_DismissalStopsClicksAndReleasesTimers(bool animated, bool clickAction)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            var previousMotion = Motion.IsEnabled;
+            var service = new DesktopNotificationService();
+            try
+            {
+                Motion.IsEnabled = animated;
+                var clicks = 0;
+                var actions = 0;
+                var message = new NotificationMessage
+                {
+                    Title = "Phone", Body = "Offer", Duration = TimeSpan.FromMinutes(1), OnClick = () => clicks++,
+                    Actions = [new NotificationAction { Label = "Accept", Callback = () => actions++ }]
+                };
+                var add = typeof(DesktopNotificationService).GetMethod("AddOnUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var id = (Guid)add.Invoke(service, [message, false, false, null, false])!;
+                var completion = GetField<Dictionary<Guid, TaskCompletionSource<bool>>>(service, "_dismissedTcsMap")[id].Task;
+                var window = GetField<DesktopNotificationWindow>(service, "_notificationWindow");
+                Dispatcher.UIThread.RunJobs();
+                var card = window.GetVisualDescendants().OfType<NotificationCard>().Single();
+                var item = (NotificationItemViewModel)card.DataContext!;
+                Assert.AreEqual(animated, card.Classes.Contains("animated"));
+                Assert.IsTrue(card.IsHitTestVisible);
+                Control target = clickAction
+                    ? card.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Accept"))
+                    : card.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "Offer");
+                // TextBlock spans the row but only the rendered text participates in hit testing.
+                var point = target.TranslatePoint(new Point(clickAction ? target.Bounds.Width / 2 : 8,
+                    target.Bounds.Height / 2), window)!.Value;
+                var bounds = card.Bounds;
+                window.MouseMove(point);
+                Assert.IsTrue(target.IsPointerOver);
+                Assert.AreEqual(bounds, card.Bounds);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+
+                Assert.IsTrue(item.IsClosing);
+                Assert.AreEqual(0, GetField<IDictionary>(service, "_autoCloseTimers").Count);
+                var closing = GetField<Dictionary<Guid, DispatcherTimer>>(service, "_closingTimers");
+                if (animated)
+                {
+                    Assert.IsFalse(card.IsHitTestVisible);
+                    Assert.AreEqual(Motion.Exit, closing[id].Interval);
+                    Assert.IsTrue(closing[id].IsEnabled);
+                }
+                else
+                {
+                    Assert.IsTrue(completion.IsCompletedSuccessfully);
+                    Assert.IsEmpty(closing);
+                }
+
+                item.ClickCommand!.Execute(null);
+                item.Actions[0].Command.Execute(null);
+                Assert.AreEqual(clickAction ? 0 : 1, clicks);
+                Assert.AreEqual(clickAction ? 1 : 0, actions);
+                await completion.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsEmpty(closing);
+                Assert.IsFalse(window.IsVisible);
+            }
+            finally
+            {
+                Motion.IsEnabled = previousMotion;
+                service.Shutdown();
+            }
         });
     }
 

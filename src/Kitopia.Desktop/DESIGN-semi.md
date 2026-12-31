@@ -197,22 +197,26 @@ components:
 
 **选中、键盘焦点、悬停、执行状态相互独立。** 悬停只预告可操作范围；按下加深局部填充；选中在指针移走后仍可识别；焦点需要独立可见的轮廓。禁用项不响应按压，必要时在旁边解释前置条件。加载中保留任务名称和可用的取消入口；空结果说明下一步，不展示空卡片骨架。
 
-复用 [共享动效](Styles/Styles.axaml)，同一元素一次只选一种入场方式。`kitopia-enter-*` 仅匹配使用该动效的控件类型：`up` 用于 StackPanel、Border，`scale` 用于 Border，`fade` 用于 Grid、StackPanel、TextBlock（含 SelectableTextBlock）、TreeView、DataGrid，`slide-left` 用于 StackPanel。扩展到新类型时，在对应选择器中显式加入该类型；不要用 `:is(Control)` 全局监听类名和可见性，否则普通列表行也会为未使用的动效分配对象。
+复用 [共享动效](Styles/Styles.axaml)，同一元素一次只选一种入场方式。按类名启用的入场动画通过 [EntryMotion](Controls/EntryMotion.cs) 的附加属性交给匹配控件，卸载或取消匹配时中止。不要给常用控件类型挂带条件的 `Style.Animations`，否则未匹配的控件也会创建关键帧订阅。`kitopia-enter-*` 仅匹配使用该动效的控件类型：`up` 用于 StackPanel、Border，`scale` 用于 Border，`fade` 用于 Grid、StackPanel、TextBlock（含 SelectableTextBlock）、TreeView、DataGrid，`slide-left` 用于 StackPanel。扩展到新类型时，在对应选择器中显式加入该类型；不要用 `:is(Control)` 全局监听类名和可见性，否则普通列表行也会为未使用的动效分配对象。
 
 | 对象 | 时长 | 方式 |
 | --- | --- | --- |
-| `FlyoutPresenter`、`MenuFlyoutPresenter`、`ContextMenu` | 140 ms | 已有淡入和 Y 从 −4 到 0 的过渡，不重复包动画。 |
-| 节点边框与阴影、页签前景与背景 | 150 ms | `CubicEaseOut`，不改变布局位置。 |
-| `kitopia-enter-fade` / `kitopia-enter-slide-left` | 160 ms | 淡入，或从右侧 8 移入并淡入。 |
-| `kitopia-enter-scale` / `kitopia-enter-up` | 180 / 200 ms | 0.96 到 1，或从下方 10 移入；用于独立浮层或整块内容。 |
+| 按钮、导航与页签背景 | 80 ms | `Motion.Feedback`，局部填色；设置分类选中即时切换。 |
+| 边框、前景、`kitopia-enter-fade`、弹出菜单 | 110 ms | `Motion.State`，菜单从上方 3 淡入；不插值阴影。 |
+| 主窗口切页、引导步骤、移动端紧凑聊天 | 155 ms | `Motion.Enter`，分别从下方 4、左右 5、左右 4 淡入，只动画新内容。 |
+| `kitopia-enter-scale` / `kitopia-enter-up` / `kitopia-enter-slide-left` | 155 ms | 缩放 0.985 到 1，或从下方、右侧 5 移入；用于独立浮层或整块内容。 |
+| 桌面通知退出 | 100 ms | `Motion.Exit`，立即停止接收点击，淡出后移除；无需展示时直接移除。 |
 
-高频搜索、滚动复用、端口拖线和进度更新不重复触发入场。新反馈优先改变画刷和透明度，不让动画阻塞输入。减少动效时直接显示最终状态，不能依靠动画结束才交付焦点或结果。
+[Motion](../Kitopia.Feature.Avalonia/Motion.cs) 只提供时长与开关。Windows、Android、iOS 在加载样式前读取系统偏好，关闭动效时时长为零；系统设置变更后重启应用生效。这里不控制第三方控件内部动画。高频搜索、滚动复用、端口拖线和进度更新不重复触发入场。使用 `CubicEaseOut`，不改变布局尺寸，不依靠动画结束才交付焦点或结果。
+
+主窗口先更新选中项，再在 UI 调度队列中只解析最后一个待处理路由。选中不等于已显示：聊天页加载后才按前台会话处理消息。隐藏再显示保留设置搜索；期间切换路由后又回到原字段时，重新定位该字段。视图构造仍须在 UI 线程完成，不要在构造器里同步等待 I/O。主窗口与引导页各自持有一个 [PageEntrance](Controls/PageEntrance.cs)，切换方向时中断旧动画，隐藏主窗口或卸载对应视图时取消；不静态缓存目标、保留离场页面或设置常驻轮询。
 
 ## 7. Avalonia 落地顺序
 
 1. **先找现有入口。** [App.axaml](App.axaml) 加载 Semi、Ursa 的 Semi 主题、明暗资源和 [Kitopia 控件主题](Styles/FluentUiStyles.axaml)。Fluent 2 是空间和反馈的设计依据，不是再挂一套全局控件主题的理由。
 2. **按作用域复用。** 页面外边距复用 `KitopiaPageMargin`；同层分组用无投影的 `KitopiaSection`，需要身份区或独立操作区时组合 `KitopiaCardHeader` 和 `KitopiaCardFooter`。可交互的独立卡片用 `KitopiaCard` 或 `KitopiaPluginCard`；`KitopiaCardBorderless` 仍带阴影，不等同于平面分组。编辑器的 `.field`、节点和连接器样式留在编辑器内，不扩大为全局选择器。
-   - 等宽卡片集合在 `ItemsControl` 上设置 `Container.Name="CardArea"`、`Container.Sizing="Width"`、`VerticalAlignment="Top"`，面板使用 `UniformGrid.kitopia-cards`。按内容宽度 700 / 1060 / 1420 切到 2 / 3 / 4 列，间距 12。长列表、表格、长度差异大的内容不要套用等高网格。
+   - 等宽卡片集合在 `ItemsControl` 上设置 `VerticalAlignment="Top"`，面板使用 `UniformGrid.kitopia-cards`。由 [GridColumns](Converter/GridColumns.cs) 按网格自身宽度 700 / 1060 / 1420 切到 2 / 3 / 4 列，间距 12。避免在全局样式用 `ContainerQuery` 监听整棵子树。长列表、表格、长度差异大的内容不要套用等高网格。
+   - 首页按操作分类、全部设置按设置分类使用 `VirtualizingStackPanel`。设置保留逻辑行供搜索和条件显示使用，只有视口附近的分类需要布局。定位时先让分类进入视口，再定位字段。伴侣程序检测与菜单文件读取在后台执行，卸载或重新加载后丢弃旧结果。
    - 设备通信页在共享项目中，移动端保留独立的边距默认值；不要依赖桌面宿主独有的控件或画刷。
 3. **主题变化交给资源。** 用 `DynamicResource` 引用主题画刷和控件主题，不在页面复制色板。新增语义色须先查现有资源，确有缺口时在所属层同时定义明暗两套。共享警告用 `KitopiaWarningIndicatorButton`、`KitopiaWarningFlyoutPresenter`、`KitopiaWarningCard` 和 `KitopiaWarningActionButton`，不要在桌面端重做一份；桌面端紧凑错误浮层复用 `KitopiaErrorFlyoutPresenter`（`Styles/FluentUiStyles.axaml`），保持实底遮挡、`MinWidth`/`MinHeight` 为 0 及内容 `TextBlock` 默认换行。
 4. **保留框架行为。** 使用原生控件的焦点、命令、自动化语义与列表虚拟化。模板保留 `x:DataType`，可见文案走语言资源。共享 UI 不依赖桌面宿主，详见 [架构边界](../../docs/development/architecture.md) 与 [代码约定](../../docs/development/conventions.md)。

@@ -7,8 +7,12 @@ using System.Runtime.InteropServices;
 using CpuArchitecture = System.Runtime.InteropServices.Architecture;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -24,6 +28,7 @@ using Kitopia.Desktop.Features.Search.ViewModels;
 using Kitopia.Desktop.Platform.Linux;
 using Kitopia.Desktop.Features.Services.Account;
 using Kitopia.Desktop.Features.Services.Config;
+using Kitopia.Feature.Avalonia;
 using Kitopia.Feature.Localization;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -152,6 +157,150 @@ public sealed class DesktopDependencyInjectionTests
                 preview.Show();
                 preview.Close();
                 return reference;
+            }
+        });
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task Navigation_BurstsSkipIntermediatePagesAndReleaseInterruptedViews(bool animated) =>
+        HeadlessTest.RunAsync(() =>
+        {
+            ConfigManger.Configs = new Dictionary<string, ConfigBase>
+            {
+                ["KitopiaConfig"] = new KitopiaConfig { hasCompletedFirstRunSetup = true }
+            };
+            var downloads = new List<WeakReference>();
+            var home = new UserControl();
+            using var services = new ServiceCollection()
+                .AddKeyedSingleton<UserControl>("HomePage", home)
+                .AddKeyedTransient<UserControl>("DownloadCenterPage", (_, _) =>
+                {
+                    var page = new DownloadCenterPage();
+                    downloads.Add(new WeakReference(page));
+                    return page;
+                }).BuildServiceProvider();
+            ServiceManager.Services = services;
+            var previous = Motion.IsEnabled;
+            Motion.IsEnabled = animated;
+            try
+            {
+                var vm = new MainWindowViewModel(new NavigationService());
+                var main = new Kitopia.Desktop.Windows.MainWindow(() => vm) { WindowState = WindowState.Normal };
+                main.CancelFirstAutoHide();
+                try
+                {
+                    main.Show();
+                    Dispatcher.UIThread.RunJobs();
+                    var host = main.FindControl<ContentPresenter>("PageContentHost")!;
+                    var open = vm.MenuItems.Single(item => item.Key == "downloads");
+                    var back = vm.MenuItems.Single(item => item.Key == "home");
+                    Assert.AreSame(home, host.Child);
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    for (var i = 0; i < 50; ++i)
+                    {
+                        open.ActivateCommand.Execute(null);
+                        back.ActivateCommand.Execute(null);
+                    }
+                    watch.Stop();
+                    Assert.IsTrue(back.IsSelected);
+                    Assert.IsEmpty(downloads);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.IsEmpty(downloads);
+                    Console.WriteLine($"100 route commands: {watch.Elapsed.TotalMilliseconds:F2} ms; intermediate pages created: {downloads.Count}");
+                    void ClickMenu(MenuItemViewModel item)
+                    {
+                        var row = main.GetVisualDescendants().OfType<Ursa.Controls.NavMenuItem>()
+                            .Single(view => ReferenceEquals(view.DataContext, item));
+                        var center = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), main)!.Value;
+                        main.MouseMove(center);
+                        main.MouseDown(center, MouseButton.Left);
+                        main.MouseUp(center, MouseButton.Left);
+                    }
+                    for (var i = 0; i < 12; ++i)
+                    {
+                        if (i == 0) ClickMenu(open);
+                        else open.ActivateCommand.Execute(null);
+                        Assert.IsTrue(open.IsSelected);
+                        if (i != 0) Assert.AreSame(home, host.Child);
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.AreEqual(i + 1, downloads.Count);
+                        Assert.IsTrue(host.IsHitTestVisible);
+                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                        if (!animated) Assert.AreEqual(1d, host.Opacity);
+                        if (i == 0) ClickMenu(back);
+                        else back.ActivateCommand.Execute(null);
+                        Assert.IsTrue(back.IsSelected);
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.AreSame(home, host.Child);
+                    }
+                    open.ActivateCommand.Execute(null);
+                    main.Hide();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(12, downloads.Count);
+                    Assert.AreEqual(1d, host.Opacity);
+                    main.Show();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(13, downloads.Count);
+                    back.ActivateCommand.Execute(null);
+                    Dispatcher.UIThread.RunJobs();
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    Dispatcher.UIThread.RunJobs();
+                    GC.Collect();
+                    Assert.AreEqual(0, downloads.Count(page => page.IsAlive), "Detached pages must not survive a live main window.");
+                    Assert.AreSame(home, host.Child);
+                    open.ActivateCommand.Execute(null);
+                }
+                finally
+                {
+                    main.Closing += (_, args) => args.Cancel = false;
+                    main.Close();
+                }
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(13, downloads.Count, "Closing must abort pending page creation.");
+            }
+            finally
+            {
+                Motion.IsEnabled = previous;
+            }
+        });
+
+    [TestMethod]
+    public Task Navigation_HiddenSettingsPreserveSearchUnlessFieldWasRequestedAgain() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { Name = "KitopiaConfig", hasCompletedFirstRunSetup = true } };
+            using var services = new ServiceCollection().AddSingleton<IAccountService, AccountService>()
+                .AddSingleton<AccountCardViewModel>().AddSingleton<SettingPage>().BuildServiceProvider();
+            ServiceManager.Services = services;
+            var navigation = new NavigationService();
+            const string route = "settings/field/checkKitopiaCompanion";
+            navigation.Navigate(route);
+            var main = new Kitopia.Desktop.Windows.MainWindow(() => new MainWindowViewModel(navigation))
+                { WindowState = WindowState.Normal };
+            main.CancelFirstAutoHide();
+            try
+            {
+                main.Show();
+                Dispatcher.UIThread.RunJobs();
+                var page = main.GetVisualDescendants().OfType<SettingPage>().Single();
+                var search = page.FindControl<TextBox>("SearchBox")!;
+                search.Text = "unmatched-query";
+                main.Hide();
+                main.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual("unmatched-query", search.Text);
+                main.Hide();
+                navigation.Navigate("settings");
+                navigation.Navigate(route);
+                main.Show();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(string.Empty, search.Text);
+            }
+            finally
+            {
+                main.Closing += (_, args) => args.Cancel = false;
+                main.Close();
             }
         });
 
@@ -351,9 +500,62 @@ public sealed class DesktopDependencyInjectionTests
     }
 
     [TestMethod]
+    public Task CompanionSettings_SlowOrDeniedPackageLookupDoesNotBlockOrPopulateAnotherPage() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            using var release = new ManualResetEventSlim();
+            var cpuTitle = Lang.Get("lang.kitopia.show_process_cpu_usage");
+            var worker = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var services = new ServiceCollection().AddSingleton<AccountCardViewModel>()
+                .AddTransient<IExplorerContextMenuService, FailingExplorerContextMenuService>()
+                .AddSingleton<IAccountService, AccountService>()
+                .AddTransient<ExplorerMenuSettings>(_ =>
+                {
+                    worker.TrySetResult(!Dispatcher.UIThread.CheckAccess());
+                    if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                    throw new UnauthorizedAccessException($"package lookup denied: {cpuTitle}");
+                }).BuildServiceProvider();
+            ServiceManager.Services = services;
+            var config = new KitopiaConfig { Name = "KitopiaConfig", showProcessUsageInSearch = true };
+            ConfigManger.Configs = new() { [config.Name] = config };
+            var page = new SettingPage();
+            var window = new Window { Content = page, Width = 900, Height = 580 };
+            try
+            {
+                page.LoadAllConfigs();
+                var stale = page.ExplorerMenuLoad;
+                window.Show();
+                Assert.IsTrue(await worker.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.IsFalse(stale.IsCompleted);
+                Assert.IsTrue(page.GetVisualDescendants().OfType<SettingsExpander>().Any());
+                page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
+                var search = page.FindControl<TextBox>("SearchBox")!;
+                search.Text = cpuTitle;
+                var cpu = page.GetLogicalDescendants().OfType<SettingsExpander>().Single(row => Equals(row.Header, cpuTitle));
+                Assert.IsTrue(cpu.IsVisible);
+                config.showProcessUsageInSearch = false;
+                config.OnConfigChanged(this, nameof(KitopiaConfig.showProcessUsageInSearch), false);
+                Assert.IsFalse(cpu.IsVisible);
+                release.Set();
+                await Task.WhenAll(stale, page.ExplorerMenuLoad);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(cpu.IsVisible, "Completing a menu lookup must not reveal a conditionally hidden search result.");
+                var error = page.GetLogicalDescendants().OfType<SettingsExpander>()
+                    .Single(row => row.Header?.ToString()?.Contains("package lookup denied") == true);
+                Assert.IsTrue(error.IsEffectivelyVisible);
+                Assert.IsFalse(page.FindControl<StackPanel>("EmptyResultPanel")!.IsVisible);
+            }
+            finally
+            {
+                release.Set();
+                window.Close();
+            }
+        });
+
+    [TestMethod]
     public async Task CompanionSettings_ReuseVisibilityAndRestoreCategoryOnRepeatedNavigation()
     {
-        await HeadlessTest.RunAsync(() =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var directory = Directory.CreateTempSubdirectory();
             using var cleanup = System.Reactive.Disposables.Disposable.Create(() => directory.Delete(true));
@@ -386,6 +588,7 @@ public sealed class DesktopDependencyInjectionTests
                 navigation.Navigate(route);
                 page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
                 window.Show();
+                await page.ExplorerMenuLoad;
                 SettingsExpander Group() => page.GetLogicalDescendants().OfType<SettingsExpander>()
                     .Single(group => group.Items.OfType<SettingsExpanderItem>().Any(row => Equals(row.Content, "Hidden")));
                 SettingsExpanderItem Row(string title) => Group().Items.OfType<SettingsExpanderItem>()
@@ -428,6 +631,7 @@ public sealed class DesktopDependencyInjectionTests
                 search.Text = "unmatched-query";
                 Assert.IsFalse(Row("Hidden").IsVisible);
                 navigation.Navigate(route);
+                await page.ExplorerMenuLoad;
                 Group().IsExpanded = true;
                 window.UpdateLayout();
                 Assert.IsTrue(Row("Hidden").IsEffectivelyVisible);
@@ -449,7 +653,7 @@ public sealed class DesktopDependencyInjectionTests
     [TestMethod]
     public async Task CompanionSettings_WhenNotInstalled_ShowsInstallActionWithoutStartupCheckToggle()
     {
-        await HeadlessTest.RunAsync(() =>
+        await HeadlessTest.RunAsync(async () =>
         {
             var installClicks = 0;
             var menu = new RecordingContextMenuConfiger();
@@ -469,6 +673,8 @@ public sealed class DesktopDependencyInjectionTests
             {
                 page.LoadAllConfigs(nameof(KitopiaConfig.checkKitopiaCompanion));
                 window.Show();
+                await page.ExplorerMenuLoad;
+                window.UpdateLayout();
                 var rows = page.GetLogicalDescendants().OfType<SettingsExpander>().ToArray();
                 Assert.IsFalse(rows.Any(row => Equals(row.Header, Lang.Get("lang.kitopia.check_companion_installation"))));
                 var installRow = rows.Single(row => Equals(row.Header, Lang.Get("lang.kitopia.install_kitopia_companion")));

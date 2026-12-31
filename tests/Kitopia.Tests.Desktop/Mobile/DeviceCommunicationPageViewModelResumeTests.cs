@@ -901,6 +901,58 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    public Task Navigation_SkippedChatDoesNotReadIncomingMessage() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            using var lifetime = HeadlessTest.ApprovalLifetime;
+            ConfigManger.Configs = new() { ["KitopiaConfig"] = new KitopiaConfig { hasCompletedFirstRunSetup = true } };
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
+            var messages = new FakeMessageAppService();
+            var notifications = new FakeToastService();
+            var delivery = new TaskCompletionSource<Action>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var chat = new DeviceCommunicationPageViewModel(discovery, messages, new FakeChatAttachmentStore(),
+                new DesktopChatPlatformService(), new FakeDeviceCommunicationSettings(), notifications,
+                postToUi: action => delivery.TrySetResult(action));
+            using var services = new ServiceCollection().AddKeyedSingleton<UserControl>("HomePage", new UserControl())
+                .AddKeyedTransient<UserControl>("DeviceChatPage", (_, _) => new DeviceCommunicationPage { DataContext = chat })
+                .BuildServiceProvider();
+            ServiceManager.Services = services;
+            var navigation = new NavigationService();
+            var main = new Kitopia.Desktop.Windows.MainWindow(() => new MainWindowViewModel(navigation, messageAppService: messages))
+                { WindowState = WindowState.Normal };
+            lifetime.MainWindow = main;
+            main.CancelFirstAutoHide();
+            try
+            {
+                main.Show();
+                main.Activate();
+                navigation.Navigate("device/chat");
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(IncomingMessageDisplayMode.ShowInCurrentConversation, messages.ResolveIncomingDisplayMode("peer-1"));
+                navigation.Navigate("home");
+                Dispatcher.UIThread.RunJobs();
+                await messages.Events.Writer.WriteAsync(new ChatMessageReceivedEvent(new TextChatMessage("peer-1", "hello"),
+                    null, "peer-1", DateTimeOffset.UtcNow));
+                var deliver = await delivery.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                navigation.Navigate("device/chat");
+                deliver();
+                navigation.Navigate("home");
+                Dispatcher.UIThread.RunJobs();
+                var conversation = chat.Conversations.Single();
+                Assert.AreEqual(1, conversation.UnreadCount);
+                Assert.AreEqual(1, notifications.ShowCount);
+                navigation.Navigate("device/chat");
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0, conversation.UnreadCount);
+            }
+            finally
+            {
+                main.Closing += (_, args) => args.Cancel = false;
+                main.Close();
+            }
+        }, HeadlessTest.Profile.Approval);
+
+    [TestMethod]
     public void NavigateToChat_PagePublishesDisplayContext_PreservesCurrentConversation()
     {
         var messages = new FakeMessageAppService();
@@ -1595,6 +1647,17 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                 Assert.IsFalse(overlay.IsVisible);
                 Assert.IsNull(preview.Source);
                 Assert.AreSame(small, thumbnail.Source);
+
+                using (var touch = window.TouchBegin(point, RawInputModifiers.None))
+                {
+                    Assert.IsFalse(overlay.IsVisible, "Touching a thumbnail must not intercept a possible scroll.");
+                    var dragged = new Point(point.X, point.Y - 48);
+                    window.TouchMove(touch, dragged, RawInputModifiers.None);
+                    window.TouchEnd(touch, dragged, RawInputModifiers.None);
+                }
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(overlay.IsVisible, "Dragging across a thumbnail must not open the preview.");
+                Assert.IsNull(preview.Source);
 
                 var flyout = (MenuFlyout)thumbnail.ContextFlyout!;
                 flyout.ShowAt(thumbnail);

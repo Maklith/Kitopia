@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
                     xmlns:ui="clr-namespace:Kitopia.Desktop.Controls.SettingsExpander">
     <Design.PreviewWith>
         <Border Padding="20" Width="700" Height="250">
@@ -46,9 +47,9 @@
                         Name="Root">
                     <Border.Transitions>
                         <Transitions>
-                            <BrushTransition Duration="00:00:00.14" Easing="CubicEaseOut"
+                            <BrushTransition Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut"
                                              Property="Background" />
-                            <BrushTransition Duration="00:00:00.14" Easing="CubicEaseOut"
+                            <BrushTransition Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut"
                                              Property="BorderBrush" />
                         </Transitions>
                     </Border.Transitions>
@@ -108,7 +109,7 @@
                                  Grid.Column="2">
                             <Viewbox.Transitions>
                                 <Transitions>
-                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                                    <TransformOperationsTransition Property="RenderTransform" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                                 </Transitions>
                             </Viewbox.Transitions>
                             <ContentPresenter Name="ExpandChevronActionIconContainer"

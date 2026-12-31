@@ -3,6 +3,7 @@
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
              xmlns:controls="clr-namespace:Kitopia.Feature.Avalonia.DeviceCommunication.Views"
              xmlns:sharedControls="clr-namespace:Kitopia.Feature.Avalonia.Controls"
              xmlns:vm="clr-namespace:Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels"
@@ -24,35 +25,17 @@
             <Setter Property="Grid.Column" Value="2" />
             <Setter Property="Width" Value="165" />
         </Style>
-        <ContainerQuery Name="ConversationHeader" Query="max-width: 360">
-            <Style Selector="ComboBox#ChatTransportSelector">
-                <Setter Property="Grid.Row" Value="1" />
-                <Setter Property="Grid.Column" Value="0" />
-                <Setter Property="Grid.ColumnSpan" Value="3" />
-                <Setter Property="Margin" Value="0,8,0,0" />
-            </Style>
-        </ContainerQuery>
-        <Style Selector="Border#FileDropOverlay[IsVisible=True]">
-            <Style.Animations>
-                <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
-                    <KeyFrame Cue="0%">
-                        <Setter Property="Opacity" Value="0" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="0.98" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="0.98" />
-                    </KeyFrame>
-                    <KeyFrame Cue="100%">
-                        <Setter Property="Opacity" Value="1" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1" />
-                    </KeyFrame>
-                </Animation>
-            </Style.Animations>
+        <Style Selector="ComboBox#ChatTransportSelector.compact">
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.ColumnSpan" Value="3" />
+            <Setter Property="Margin" Value="0,8,0,0" />
         </Style>
         <Style Selector="Border#ImagePreviewOverlay[IsVisible=True]">
             <Style.Animations>
-                <Animation Duration="0:0:0.18" Easing="CubicEaseOut" FillMode="None">
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                     <KeyFrame Cue="0%">
-                        <Setter Property="Opacity" Value="0" />
+                        <Setter Property="Opacity" Value="0.75" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
                         <Setter Property="Opacity" Value="1" />
@@ -80,7 +63,8 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="{Binding ChatColumnWidth}" />
         </Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Theme="{DynamicResource KitopiaDevicePanelCard}" IsVisible="{Binding IsListVisible}">
+        <Border Grid.Column="0" Theme="{DynamicResource KitopiaDevicePanelCard}"
+                Classes.compact-device-list="{Binding IsCompact}" IsVisible="{Binding IsListVisible}">
             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
                 <StackPanel Spacing="10">
                     <TextBlock Text="{DynamicResource 'lang.kitopia.device_chat'}" FontSize="22" FontWeight="SemiBold"
@@ -345,7 +329,7 @@
 
         <Border Grid.Column="2"
                 Theme="{DynamicResource KitopiaDevicePanelCard}" Padding="0"
-                IsVisible="{Binding IsChatVisible}"
+                Classes.compact-conversation="{Binding IsCompact}" IsVisible="{Binding IsChatVisible}"
                 DragDrop.AllowDrop="True"
                 DragDrop.DragOver="OnFileDragOver"
                 DragDrop.DragLeave="OnFileDragLeave"
@@ -353,7 +337,7 @@
             <Grid RowDefinitions="*,Auto" RowSpacing="0">
                 <Grid RowDefinitions="Auto,*">
                     <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="14,12"
-                          Container.Name="ConversationHeader" Container.Sizing="Width">
+                          SizeChanged="OnConversationHeaderSizeChanged">
                         <Button MinWidth="0" MinHeight="0" Padding="8,4"
                                 Classes="Tertiary"
                                 IsVisible="{Binding ShowBackButton}"

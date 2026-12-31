@@ -6,7 +6,9 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
+using Kitopia.Feature.Avalonia;
 using Kitopia.Desktop.Windows;
 using SkiaSharp;
 #if WINDOWS
@@ -21,6 +23,125 @@ namespace KitopiaTest.Services;
 public sealed class WindowEffectsTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public Task PageEntrance_InterruptAndFinish_DoNotRetainHosts() => HeadlessTest.RunAsync(async () =>
+    {
+        var previous = Motion.IsEnabled;
+        var window = new Window { Width = 200, Height = 100 };
+        var entrance = new PageEntrance(horizontal: true);
+        try
+        {
+            Motion.IsEnabled = true;
+            window.Show();
+            var interrupted = Interrupt(window, entrance);
+            var final = new Border { RenderTransform = new TranslateTransform() };
+            window.Content = final;
+            Dispatcher.UIThread.RunJobs();
+            await entrance.PlayAsync(final, reverse: true).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.AreEqual(1d, final.Opacity);
+            Assert.AreEqual(0d, ((TranslateTransform)final.RenderTransform!).X);
+            Dispatcher.UIThread.RunJobs();
+            GC.Collect();
+            Assert.IsFalse(interrupted.IsAlive, "Cached forward and reverse animations must release the previous target.");
+            Motion.IsEnabled = false;
+            Assert.IsTrue(entrance.PlayAsync(final).IsCompletedSuccessfully);
+            Assert.AreEqual(1d, final.Opacity);
+            Assert.AreEqual(0d, ((TranslateTransform)final.RenderTransform!).X);
+        }
+        finally
+        {
+            Motion.IsEnabled = previous;
+            entrance.Cancel();
+            window.Close();
+        }
+
+        static WeakReference Interrupt(Window owner, PageEntrance entrance)
+        {
+            var transform = new TranslateTransform();
+            var target = new Border { RenderTransform = transform };
+            owner.Content = target;
+            Dispatcher.UIThread.RunJobs();
+            var forward = entrance.PlayAsync(target);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(target.Opacity < 1 && transform.X > 0);
+            var backward = entrance.PlayAsync(target, reverse: true);
+            Assert.IsTrue(forward.IsCompletedSuccessfully);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(target.Opacity < 1 && transform.X < 0);
+            entrance.Cancel();
+            Assert.IsTrue(backward.IsCompletedSuccessfully);
+            Assert.AreEqual(1d, target.Opacity);
+            Assert.AreEqual(0d, transform.X);
+            owner.Content = null;
+            return new WeakReference(target);
+        }
+    });
+
+    [TestMethod]
+    public Task CardGrid_UsesItsOwnWidthAcrossBreakpoints() => HeadlessTest.RunAsync(() =>
+    {
+        var grid = new Avalonia.Controls.Primitives.UniformGrid { Classes = { "kitopia-cards" } };
+        for (var i = 0; i < 6; i++) grid.Children.Add(new Border { Height = 20 });
+        var window = new Window { Content = grid, Width = 1600, Height = 300 };
+        try
+        {
+            window.Show();
+            foreach (var (width, expected) in new[] { (699, 1), (700, 2), (1060, 3), (1420, 4), (600, 1) })
+            {
+                grid.Width = width;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(expected, grid.Columns, $"width={width}");
+                Assert.AreEqual(grid.Children[0].Bounds.Y, grid.Children[expected - 1].Bounds.Y);
+                Assert.IsTrue(grid.Children[expected].Bounds.Y > grid.Children[0].Bounds.Y);
+            }
+        }
+        finally { window.Close(); }
+    });
+
+    [TestMethod]
+    public Task EntryMotion_UnmatchAndDetachCancelAndReleaseTargets() => HeadlessTest.RunAsync(() =>
+    {
+        var previous = Motion.IsEnabled;
+        var window = new Window { Width = 200, Height = 100 };
+        try
+        {
+            Motion.IsEnabled = true;
+            window.Show();
+            var unmatched = Interrupt(window, true);
+            var detached = Interrupt(window, false);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            GC.Collect();
+            Assert.IsFalse(unmatched.IsAlive);
+            Assert.IsFalse(detached.IsAlive);
+            GC.KeepAlive(window);
+        }
+        finally
+        {
+            Motion.IsEnabled = previous;
+            window.Close();
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference Interrupt(Window window, bool unmatch)
+        {
+            var target = new Border { Classes = { "kitopia-enter-up" } };
+            window.Content = target;
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(target.Opacity < 1);
+            if (unmatch) target.Classes.Remove("kitopia-enter-up");
+            else window.Content = null;
+            Dispatcher.UIThread.RunJobs();
+            Assert.AreEqual(1d, target.Opacity);
+            window.Content = null;
+            return new WeakReference(target);
+        }
+    });
 
     [TestMethod]
     public Task EntryMotion_OptedInTargets_AnimateWhenShown() => HeadlessTest.RunAsync(() =>

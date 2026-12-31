@@ -1,6 +1,7 @@
 <u:UrsaWindow xmlns="https://github.com/avaloniaui"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
               xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+              xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
               xmlns:u="https://irihi.tech/ursa"
               x:Class="Kitopia.Desktop.Windows.HotKeyEditorWindow"
               KeyDown="HotKeyEditorWindow_OnKeyDown"
@@ -20,6 +21,9 @@
         </ResourceDictionary>
     </u:UrsaWindow.Resources>
     <u:UrsaWindow.Styles>
+        <Style Selector="Border#MouseCaptureArea">
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+        </Style>
         <Style Selector="Border#MouseCaptureArea:focus">
             <Setter Property="BorderBrush" Value="{DynamicResource KitopiaPrimaryBrush}" />
             <Setter Property="BoxShadow" Value="0 0 0 2 #300064FA" />
@@ -42,12 +46,11 @@
                         </StackPanel>
                         <controls:MouseHotKeyWarning IsMouseHotKey="{Binding #Mouse.IsChecked}" />
                         <Border Name="MouseCaptureArea" Padding="16" MinHeight="96" CornerRadius="8" Focusable="True"
-                                Background="{DynamicResource SemiColorFill0}" BorderBrush="{DynamicResource SemiColorBorder}" BorderThickness="1"
+                                Background="{DynamicResource SemiColorFill0}" BorderThickness="1"
                                 PointerPressed="InputElement_OnPointerPressed">
                             <Border.Transitions>
                                 <Transitions>
-                                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
-                                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.15" />
+                                    <BrushTransition Property="BorderBrush" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                                 </Transitions>
                             </Border.Transitions>
                             <StackPanel Spacing="12" VerticalAlignment="Center">
@@ -109,7 +112,7 @@
                                 <ComboBoxItem Content="{DynamicResource 'lang.kitopia.exclude_selected_processes'}" />
                             </ComboBox>
                         </Grid>
-                        <StackPanel Name="ProcessListSection" Classes="kitopia-enter-up" Spacing="10">
+                        <StackPanel Name="ProcessListSection" Classes="kitopia-enter-fade" Spacing="10">
                             <!-- 已添加的进程标签展示区 -->
                             <Border MinHeight="42" Padding="8,8,8,2" CornerRadius="8"
                                     Background="{DynamicResource SemiColorFill0}"

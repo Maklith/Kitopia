@@ -9,7 +9,7 @@
               x:DataType="main:MainWindowViewModel"
               xmlns:u="https://irihi.tech/ursa"
               xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
-              xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
+              xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
               xmlns:main="clr-namespace:Kitopia.Desktop.Features.ViewModel.Main;assembly=Kitopia.Desktop.Features"
               xmlns:pluginCore="clr-namespace:PluginCore;assembly=PluginCore"
               xmlns:notifications="clr-namespace:PluginCore.Notifications;assembly=PluginCore"
@@ -21,9 +21,6 @@
               MinHeight="460"
               Title="Kitopia">
 
-    <u:UrsaWindow.Resources>
-        <converter:ViewLocator x:Key="ViewLocator" />
-    </u:UrsaWindow.Resources>
     <u:UrsaWindow.TitleBarContent>
         <u:TitleBar>
             
@@ -103,19 +100,13 @@
                             <Setter Property="HorizontalAlignment" Value="Stretch" />
                         </Style>
                         
-                        <!-- PART_Border styling: 6px corner radius + Fluent transitions -->
                         <Style Selector="u|NavMenuItem /template/ Border#PART_Border">
                             <Setter Property="CornerRadius" Value="6" />
-                            <Setter Property="RenderTransform" Value="none" />
                             <Setter Property="Transitions">
                                 <Transitions>
-                                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
                                 </Transitions>
                             </Setter>
-                        </Style>
-                        <Style Selector="u|NavMenuItem:pressed /template/ Border#PART_Border">
-                            <Setter Property="RenderTransform" Value="scale(0.94)" />
                         </Style>
 
                         <!-- High specificity overrides for collapsed state: eliminate Ursa's 8px vertical margins/paddings and enforce full 40px height -->
@@ -174,27 +165,20 @@
 
                         <Style Selector="u|NavMenuItem controls|FontIcon">
                             <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
-                            <Setter Property="RenderTransform" Value="none" />
                             <Setter Property="Transitions">
                                 <Transitions>
-                                    <BrushTransition Property="Foreground" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                                    <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                                 </Transitions>
                             </Setter>
                         </Style>
                         <Style Selector="u|NavMenuItem:pointerover controls|FontIcon">
                             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-                            <Setter Property="RenderTransform" Value="scale(1.07)" />
-                        </Style>
-                        <Style Selector="u|NavMenuItem:pressed controls|FontIcon">
-                            <Setter Property="RenderTransform" Value="scale(0.94)" />
                         </Style>
                         <Style Selector="u|NavMenuItem:selected controls|FontIcon">
                             <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
                         </Style>
                         <Style Selector="u|NavMenuItem:selected:pointerover controls|FontIcon">
                             <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
-                            <Setter Property="RenderTransform" Value="scale(1.07)" />
                         </Style>
                     </u:NavMenu.Styles>
                     <u:NavMenu.HeaderTemplate>
@@ -220,7 +204,28 @@
                     <u:NavMenu.Footer>
                         <Border Margin="4,4,4,6">
                             <StackPanel Spacing="2">
-                                <!-- User Profile Quick Entry Button -->
+                                <StackPanel.Styles>
+                                    <Style Selector="Button">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderThickness" Value="0" />
+                                    </Style>
+                                    <Style Selector="Button /template/ ContentPresenter">
+                                        <Setter Property="Transitions">
+                                            <Transitions>
+                                                <BrushTransition Property="Background" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
+                                            </Transitions>
+                                        </Setter>
+                                    </Style>
+                                    <Style Selector="Button:pointerover /template/ ContentPresenter">
+                                        <Setter Property="Background" Value="{DynamicResource ListBoxItemPointeroverBackground}" />
+                                    </Style>
+                                    <Style Selector="Button.selected /template/ ContentPresenter">
+                                        <Setter Property="Background" Value="{DynamicResource ListBoxItemSelectedBackground}" />
+                                    </Style>
+                                    <Style Selector="Button.selected:pointerover /template/ ContentPresenter, Button:pressed /template/ ContentPresenter">
+                                        <Setter Property="Background" Value="{DynamicResource ListBoxItemSelectedPointeroverBackground}" />
+                                    </Style>
+                                </StackPanel.Styles>
                                 <Button HorizontalAlignment="Stretch" Height="40"
                                         ToolTip.Tip="{Binding UserAvatarTooltip}"
                                         CornerRadius="6"
@@ -228,44 +233,6 @@
                                         HorizontalContentAlignment="Center"
                                         VerticalContentAlignment="Center"
                                         Command="{Binding ActivateAccountPageCommand}">
-                                    <Button.Styles>
-                                        <Style Selector="Button">
-                                            <Setter Property="Background" Value="Transparent" />
-                                            <Setter Property="BorderThickness" Value="0" />
-                                            <Setter Property="Padding" Value="0" />
-                                            <Setter Property="RenderTransform" Value="none" />
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button /template/ ContentPresenter">
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button:pointerover /template/ ContentPresenter">
-                                            <Setter Property="Background" Value="{DynamicResource ListBoxItemPointeroverBackground}" />
-                                        </Style>
-                                        <Style Selector="Button:pressed">
-                                            <Setter Property="RenderTransform" Value="scale(0.94)" />
-                                        </Style>
-                                        <Style Selector="Button controls|FontIcon">
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <BrushTransition Property="Foreground" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button:pointerover controls|FontIcon">
-                                            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-                                            <Setter Property="RenderTransform" Value="scale(1.07)" />
-                                        </Style>
-                                    </Button.Styles>
                                     <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <!-- Logged Out Icon -->
                                         <controls:FontIcon
@@ -305,52 +272,6 @@
                                         HorizontalContentAlignment="Center"
                                         VerticalContentAlignment="Center"
                                         Command="{Binding ActivateSettingPageCommand}">
-                                    <Button.Styles>
-                                        <Style Selector="Button">
-                                            <Setter Property="Background" Value="Transparent" />
-                                            <Setter Property="BorderThickness" Value="0" />
-                                            <Setter Property="Padding" Value="0" />
-                                            <Setter Property="RenderTransform" Value="none" />
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button /template/ ContentPresenter">
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button:pointerover /template/ ContentPresenter">
-                                            <Setter Property="Background" Value="{DynamicResource ListBoxItemPointeroverBackground}" />
-                                        </Style>
-                                        <Style Selector="Button:pressed">
-                                            <Setter Property="RenderTransform" Value="scale(0.94)" />
-                                        </Style>
-                                        <Style Selector="Button.selected /template/ ContentPresenter">
-                                            <Setter Property="Background" Value="{DynamicResource ListBoxItemSelectedBackground}" />
-                                        </Style>
-                                        <Style Selector="Button.selected:pointerover /template/ ContentPresenter">
-                                            <Setter Property="Background" Value="{DynamicResource ListBoxItemSelectedPointeroverBackground}" />
-                                        </Style>
-                                        <Style Selector="Button controls|FontIcon">
-                                            <Setter Property="Transitions">
-                                                <Transitions>
-                                                    <BrushTransition Property="Foreground" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" Easing="CubicEaseOut" />
-                                                </Transitions>
-                                            </Setter>
-                                        </Style>
-                                        <Style Selector="Button:pointerover controls|FontIcon">
-                                            <Setter Property="RenderTransform" Value="scale(1.07)" />
-                                        </Style>
-                                        <Style Selector="Button:not(.selected):pointerover controls|FontIcon">
-                                            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-                                        </Style>
-                                    </Button.Styles>
                                     <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <controls:FontIcon
                                             HorizontalAlignment="Center"
@@ -383,9 +304,13 @@
                     Background="{DynamicResource KSemiColorBackground4}"
                     ClipToBounds="True">
                 <Panel>
-                    <!-- An empty presenter sets its own DataContext to null during tray startup. -->
+                    <!-- Only bind the route. Resolve the latest page after pending input and selection feedback. -->
                     <ContentPresenter Name="PageContentHost"
-                                      Content="{Binding $parent[Window].((main:MainWindowViewModel)DataContext).Content, Converter={StaticResource ViewLocator}}" />
+                                      Tag="{Binding $parent[Window].((main:MainWindowViewModel)DataContext).Content}">
+                        <ContentPresenter.RenderTransform>
+                            <TranslateTransform />
+                        </ContentPresenter.RenderTransform>
+                    </ContentPresenter>
                     <notifications:WindowFeedbackHost x:Name="WindowFeedbackHost"
                                                       ZIndex="10"
                                                       HorizontalAlignment="Center"
@@ -406,23 +331,6 @@
                     Classes="kitopia-enter-up"
                     Theme="{DynamicResource KitopiaCard}"
                     Margin="8,8,8,4" Padding="16,12">
-                <Border.Styles>
-                    <Style Selector="Border#IndexingNoticeCard[IsVisible=True] controls|FontIcon#IndexingIcon">
-                        <Style.Animations>
-                            <Animation Duration="0:0:1.6" IterationCount="Infinite" Easing="SineEaseInOut">
-                                <KeyFrame Cue="0%">
-                                    <Setter Property="Opacity" Value="1" />
-                                </KeyFrame>
-                                <KeyFrame Cue="50%">
-                                    <Setter Property="Opacity" Value="0.4" />
-                                </KeyFrame>
-                                <KeyFrame Cue="100%">
-                                    <Setter Property="Opacity" Value="1" />
-                                </KeyFrame>
-                            </Animation>
-                        </Style.Animations>
-                    </Style>
-                </Border.Styles>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                     <controls:FontIcon Name="IndexingIcon" Glyph="&#xf105;" FontSize="20"
                                        VerticalAlignment="Center"

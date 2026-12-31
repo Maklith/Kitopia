@@ -3,25 +3,13 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:converter="clr-namespace:Kitopia.Desktop.Converter"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:dependency="clr-namespace:Kitopia.Desktop.Features.UI.UiControls.Plugin;assembly=Kitopia.Desktop.Features"
              mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="620"
              x:DataType="pages:IndexStatusPageViewModel"
              x:Class="Kitopia.Desktop.Pages.IndexStatusPage">
     <UserControl.Styles>
-        <Style Selector="UniformGrid.statistics">
-            <Setter Property="Columns" Value="2" />
-        </Style>
-        <ContainerQuery Name="IndexArea" Query="min-width: 440">
-            <Style Selector="UniformGrid.statistics">
-                <Setter Property="Columns" Value="3" />
-            </Style>
-        </ContainerQuery>
-        <ContainerQuery Name="IndexArea" Query="min-width: 840">
-            <Style Selector="UniformGrid.statistics">
-                <Setter Property="Columns" Value="6" />
-            </Style>
-        </ContainerQuery>
         <Style Selector="UniformGrid.statistics TextBlock">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
@@ -44,7 +32,7 @@
 
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="{DynamicResource KitopiaPageMargin}" Spacing="12"
-                    Container.Name="IndexArea" Container.Sizing="Width">
+                    Name="IndexArea">
             <StackPanel Spacing="4">
                 <TextBlock Text="{DynamicResource lang.kitopia.file_indexing}" Theme="{DynamicResource KitopiaPageTitleText}" />
                 <TextBlock Text="{DynamicResource lang.kitopia.monitor_file_indexing_text_embeddings_and_image_processing}"
@@ -77,7 +65,8 @@
                         </Grid>
                     </StackPanel>
                     <Border Theme="{DynamicResource KitopiaCardFooter}">
-                        <UniformGrid Classes="statistics" ColumnSpacing="12" RowSpacing="8">
+                        <UniformGrid Classes="statistics" ColumnSpacing="12" RowSpacing="8"
+                                     Columns="{Binding #IndexArea.Bounds.Width, Converter={x:Static converter:GridColumns.Statistics}}">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="{DynamicResource lang.kitopia.total_items}" />
                                 <TextBlock Classes="count" Text="{Binding Status.TotalEntries}" />

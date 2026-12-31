@@ -1,8 +1,11 @@
 using System;
+using Android.Animation;
 using Android.App;
+using Android.Provider;
 using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
+using Kitopia.Feature.Avalonia;
 using Kitopia.Feature.DeviceCommunication.Diagnostics;
 using Kitopia.Mobile.Services;
 
@@ -18,6 +21,9 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<App>
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
+        Motion.IsEnabled = OperatingSystem.IsAndroidVersionAtLeast(26)
+            ? ValueAnimator.AreAnimatorsEnabled()
+            : Settings.Global.GetFloat(ContentResolver, Settings.Global.AnimatorDurationScale, 1f) > 0;
         DeviceCommunicationDiagnostics.Current = new AndroidDeviceCommunicationDiagnostics();
         MobilePlatformRuntime.Current = new AndroidPlatformRuntimeFeatures();
         NativeNotifier.Current = new AndroidNativeNotifier(this);

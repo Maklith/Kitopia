@@ -44,6 +44,9 @@ public partial class DeviceCommunicationPage : UserControl
     private double _imagePreviewPanStartOffsetY;
     private IPointer? _imagePreviewCapturedPointer;
 
+    private void OnConversationHeaderSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        ChatTransportSelector.Classes.Set("compact", e.NewSize.Width <= 360);
+
     public DeviceCommunicationPage()
     {
         PreviewImageCommand = new RelayCommand<DeviceChatMessageItem>(ShowImagePreview);
@@ -61,7 +64,7 @@ public partial class DeviceCommunicationPage : UserControl
         Unloaded += OnUnloaded;
         SizeChanged += OnPageSizeChanged;
         AddHandler(InputElement.PointerPressedEvent, OnMessagePointerPressedTunnel, RoutingStrategies.Tunnel);
-        AddHandler(InputElement.PointerPressedEvent, OnPreviewImagePointerPressed);
+        AddHandler(InputElement.TappedEvent, OnPreviewImageTapped);
         AddHandler(InputElement.DoubleTappedEvent, OnFileCardDoubleTapped);
         AddHandler(Control.ContextRequestedEvent, OnMessageContextRequestedTunnel, RoutingStrategies.Tunnel);
         AddHandler(Control.ContextRequestedEvent, OnMessageContextRequestedBubble);
@@ -497,14 +500,9 @@ public partial class DeviceCommunicationPage : UserControl
         }
     }
 
-    private void OnPreviewImagePointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnPreviewImageTapped(object? sender, TappedEventArgs e)
     {
-        if (e.Source is not ChatMessageImage { FullResolution: false, DataContext: DeviceChatMessageItem messageItem })
-        {
-            return;
-        }
-
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (e.Source is ChatMessageImage { FullResolution: false, DataContext: DeviceChatMessageItem messageItem })
         {
             ShowImagePreview(messageItem);
             e.Handled = true;

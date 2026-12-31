@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:Kitopia.Desktop.Services"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
              x:Class="Kitopia.Desktop.Controls.NotificationCard"
              x:DataType="services:NotificationItemViewModel"
              Classes.info="{Binding IsInfo}"
@@ -9,31 +10,34 @@
              Classes.warning="{Binding IsWarning}"
              Classes.error="{Binding IsError}">
     <UserControl.Styles>
+        <Style Selector="Border#NotificationCardBorder">
+            <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardBorderBrush}" />
+        </Style>
         <Style Selector="Border#NotificationCardBorder:pointerover">
             <Setter Property="BorderBrush" Value="{DynamicResource KitopiaCardHoverBorderBrush}" />
-            <Setter Property="BoxShadow" Value="{DynamicResource KitopiaCardHoverBoxShadow}" />
         </Style>
         <Style Selector="Button.notification-action">
             <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-            <Setter Property="RenderTransform" Value="none" />
+        </Style>
+        <Style Selector="Button">
             <Setter Property="Transitions">
                 <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                    <DoubleTransition Property="Opacity" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.notification-action /template/ ContentPresenter">
+        <Style Selector="Button /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                    <BrushTransition Property="BorderBrush" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.notification-action:pressed">
-            <Setter Property="RenderTransform" Value="scale(0.96)" />
+        <Style Selector="Button:pressed">
+            <Setter Property="Opacity" Value="0.82" />
         </Style>
         <Style Selector="Button.notification-action.primary">
             <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
@@ -60,7 +64,6 @@
 
     <Border x:Name="NotificationCardBorder"
             Background="{DynamicResource KitopiaToastBackgroundBrush}"
-            BorderBrush="{DynamicResource KitopiaCardBorderBrush}"
             BorderThickness="1"
             CornerRadius="12"
             BoxShadow="{DynamicResource KitopiaCardBoxShadow}"
@@ -68,8 +71,7 @@
             PointerPressed="OnCardPointerPressed">
         <Border.Transitions>
             <Transitions>
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                <BrushTransition Property="BorderBrush" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
             </Transitions>
         </Border.Transitions>
         <Grid RowDefinitions="Auto,Auto,Auto,Auto"
@@ -107,13 +109,6 @@
                     VerticalAlignment="Center"
                     ToolTip.Tip="{DynamicResource 'lang.kitopia.close'}">
                 <Button.Styles>
-                    <Style Selector="Button /template/ ContentPresenter">
-                        <Setter Property="Transitions">
-                            <Transitions>
-                                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                            </Transitions>
-                        </Setter>
-                    </Style>
                     <Style Selector="Button:pointerover /template/ ContentPresenter">
                         <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
                     </Style>

@@ -1,18 +1,14 @@
 using System;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Input;
-using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Kitopia.Desktop.Controls;
+using Kitopia.Desktop.Converter;
 using Kitopia.Desktop.Features.Services;
+using Kitopia.Feature.Avalonia;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.ViewModel.Main;
 using Kitopia.Feature.Avalonia.DeviceCommunication.ViewModels;
@@ -25,35 +21,10 @@ namespace Kitopia.Desktop.Windows;
 public partial class MainWindow : UrsaWindow
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<MainWindow>();
-    private static readonly Animation PageEntranceAnimation = new()
-    {
-        Duration = TimeSpan.FromMilliseconds(200),
-        Easing = new CubicEaseOut(),
-        FillMode = FillMode.None,
-        Children =
-        {
-            new KeyFrame
-            {
-                Cue = new Cue(0d),
-                Setters =
-                {
-                    new Setter(OpacityProperty, 0d),
-                    new Setter(TranslateTransform.YProperty, 10d)
-                }
-            },
-            new KeyFrame
-            {
-                Cue = new Cue(1d),
-                Setters =
-                {
-                    new Setter(OpacityProperty, 1d),
-                    new Setter(TranslateTransform.YProperty, 0d)
-                }
-            }
-        }
-    };
-
-    private CancellationTokenSource? _pageTransitionCts;
+    private readonly ViewLocator _pages = new();
+    private DispatcherOperation? _pendingNavigation;
+    private bool _routeChanged;
+    private readonly PageEntrance _pageEntrance = new();
     private bool _initialShow = true;
     private bool _firstAutoHideCancelled;
     private bool _exitingFromOnboarding;
@@ -65,68 +36,96 @@ public partial class MainWindow : UrsaWindow
     {
         InitializeComponent();
 
-        Dispatcher.UIThread.UnhandledException += (sender, e) =>
-        {
-            e.Handled = true;
-            Logger.Fatal(e.Exception, "");
-        };
+        Dispatcher.UIThread.UnhandledException += OnUnhandledException;
         Opened += FirstOpenEventHandler;
         Activated += OnActivationChanged;
         Deactivated += OnActivationChanged;
-        Closed += (_, _) => CancelPageTransition();
+        Closed += (_, _) =>
+        {
+            Dispatcher.UIThread.UnhandledException -= OnUnhandledException;
+            PageContentHost.PropertyChanged -= OnPageContentHostPropertyChanged;
+            StopNavigation();
+            PageContentHost.Content = null;
+            _pages.Clear();
+        };
         PageContentHost.PropertyChanged += OnPageContentHostPropertyChanged;
 
         IsVisible = false;
     }
 
-    private void OnPageContentHostPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    private static void OnUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        if (e.Property != ContentPresenter.ContentProperty) return;
-        CancelPageTransition();
-        if (e.NewValue is null || !IsVisible) return;
-
-        var cts = new CancellationTokenSource();
-        _pageTransitionCts = cts;
-        _ = RunPageTransitionAsync(cts);
+        e.Handled = true;
+        Logger.Fatal(e.Exception, "");
     }
 
-    private async Task RunPageTransitionAsync(CancellationTokenSource cts)
+    protected override void IsVisibleChanged(AvaloniaPropertyChangedEventArgs e)
     {
+        base.IsVisibleChanged(e);
+        if (IsVisible) QueueNavigation();
+        else StopNavigation();
+    }
+
+    private void OnPageContentHostPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != TagProperty) return;
+        _routeChanged = true;
+        if (IsVisible) QueueNavigation();
+    }
+
+    private void QueueNavigation()
+    {
+        if (PageContentHost.Tag is not string || _pendingNavigation is not null) return;
+        // Let the selection render first. One operation reads the newest route, never a captured page.
+        PageContentHost.IsHitTestVisible = false;
+        _pendingNavigation = Dispatcher.UIThread.InvokeAsync(ShowLatestPage, DispatcherPriority.Background);
+    }
+
+    private void StopNavigation()
+    {
+        _pendingNavigation?.Abort();
+        _pendingNavigation = null;
+        _pageEntrance.Cancel();
+    }
+
+    private void ShowLatestPage()
+    {
+        _pendingNavigation = null;
         try
         {
-            await PageEntranceAnimation.RunAsync(PageContentHost, cts.Token);
+            if (!IsVisible || PageContentHost.Tag is not string route) return;
+            var routeChanged = _routeChanged;
+            _routeChanged = false;
+            var next = _pages.GetPage(route, routeChanged);
+            if (ReferenceEquals(next, PageContentHost.Content))
+            {
+                // A coalesced chat → other → chat request never reattaches the chat page.
+                if (next is DeviceCommunicationPage { DataContext: DeviceCommunicationPageViewModel chat })
+                    chat.SyncDisplayContext();
+                return;
+            }
+            PageContentHost.Content = next;
+            if (next is not null && IsVisible && _pendingNavigation is null)
+                _ = _pageEntrance.PlayAsync(PageContentHost);
+            else
+                _pageEntrance.Cancel();
         }
-        catch (OperationCanceledException)
+        catch (Exception exception)
         {
+            Logger.Error(exception, "Unable to open page {Route}", PageContentHost.Tag);
         }
         finally
         {
-            if (ReferenceEquals(_pageTransitionCts, cts))
-            {
-                _pageTransitionCts = null;
-            }
-            cts.Dispose();
+            PageContentHost.IsHitTestVisible = _pendingNavigation is null;
         }
     }
 
-    private void CancelPageTransition()
-    {
-        var cts = _pageTransitionCts;
-        _pageTransitionCts = null;
-        if (cts is null) return;
-        try
-        {
-            cts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-    }
+    internal DeviceCommunicationPage? ChatPage =>
+        Content as DeviceCommunicationPage ?? PageContentHost.Child as DeviceCommunicationPage;
 
     private void OnActivationChanged(object? sender, EventArgs e)
     {
-        if (this.GetVisualDescendants().OfType<DeviceCommunicationPage>().FirstOrDefault()?.DataContext
-            is DeviceCommunicationPageViewModel viewModel)
+        if (ChatPage?.DataContext is DeviceCommunicationPageViewModel viewModel)
         {
             viewModel.SyncDisplayContext();
         }
@@ -135,7 +134,7 @@ public partial class MainWindow : UrsaWindow
 
     private void Window_OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        CancelPageTransition();
+        _pageEntrance.Cancel();
         if (ConfigManger.IsFirstRunSetupPending)
         {
             e.Cancel = true;
@@ -185,6 +184,16 @@ public partial class MainWindow : UrsaWindow
     {
         _firstAutoHideCancelled = true;
         Opened -= FirstOpenEventHandler;
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        if (Motion.IsDisabled)
+        {
+            foreach (var host in this.GetVisualDescendants().OfType<OverlayDialogHost>())
+                host.IsAnimationDisabled = true;
+        }
+        base.OnOpened(e);
     }
 
     private void FirstOpenEventHandler(object? o, EventArgs args)

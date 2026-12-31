@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:Kitopia.Desktop.Features.Search.ViewModels;assembly=Kitopia.Desktop.Features"
         xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         x:Class="Kitopia.Desktop.Windows.MouseQuickWindow"
         x:DataType="vm:MouseQuickWindowViewModel"
         mc:Ignorable="d" d:DesignWidth="960" d:DesignHeight="680"
@@ -41,34 +42,36 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="RenderTransform" Value="none" />
+        </Style>
+        <Style Selector="Button.tool > PathIcon">
+            <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
         <Style Selector="Button.tool /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                    <BrushTransition Property="Foreground" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.tool:pointerover /template/ ContentPresenter">
+        <Style Selector="Button.tool:pointerover:not(:disabled) /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
         </Style>
-        <Style Selector="Button.tool:pressed">
-            <Setter Property="RenderTransform" Value="scale(0.92)" />
+        <Style Selector="Button.tool:pressed:not(:disabled) > PathIcon">
+            <Setter Property="RenderTransform" Value="scale(0.96)" />
         </Style>
     </Window.Styles>
-    <Border Margin="12" CornerRadius="12" Classes="kitopia-enter-scale"
+    <Border Margin="12" CornerRadius="12"
             Background="{DynamicResource PreviewCanvasBrush}"
             BorderBrush="{DynamicResource KitopiaCardBorderBrush}" BorderThickness="1"
             BoxShadow="{DynamicResource KitopiaModalBoxShadow}">
-        <Grid RowDefinitions="Auto,*,Auto">
+        <Grid RowDefinitions="Auto,*,Auto" Classes="kitopia-enter-fade">
             <Grid Margin="16,12" ColumnDefinitions="*,Auto" ColumnSpacing="20">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Background="Transparent"
                       PointerPressed="TitleBar_OnPointerPressed">

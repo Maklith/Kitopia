@@ -57,6 +57,13 @@ public partial class App : Application
 
     public override void Initialize()
     {
+#if WINDOWS
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+        {
+            _uiSettings = new UISettings();
+            Kitopia.Feature.Avalonia.Motion.IsEnabled = _uiSettings.AnimationsEnabled;
+        }
+#endif
         AvaloniaXamlLoader.Load(this);
         Resources["DefaultFontFamily"] = FontManager.Current.DefaultFontFamily;
         ApplyLanguage();
@@ -140,7 +147,7 @@ public partial class App : Application
 #if WINDOWS
     private void InitializeWindowEffects(Window window)
     {
-        _uiSettings = new UISettings();
+        _uiSettings ??= new UISettings();
         _uiSettings.AdvancedEffectsEnabledChanged += OnWindowEffectsChanged;
         Win32Properties.AddWndProcHookCallback(window, OnWindowPowerBroadcast);
         var settingGuid = EnergySaverSettingGuid;

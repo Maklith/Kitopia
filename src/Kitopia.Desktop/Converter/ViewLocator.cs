@@ -19,24 +19,34 @@ public class ViewLocator : IValueConverter
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not (null or string)) return BindingOperations.DoNothing;
-        var targetKey = value as string ?? "home";
+        return GetPage(value as string ?? "home");
+    }
 
-        if (_currentPage is not null && string.Equals(_currentPageKey, targetKey, StringComparison.Ordinal))
+    internal UserControl? GetPage(string targetKey, bool routeChanged = false)
+    {
+        // A → B → A may reuse the same settings view, but must still apply the explicit field request.
+        if (_currentPage is not null && string.Equals(_currentPageKey, targetKey, StringComparison.Ordinal)
+            && !(routeChanged && targetKey.StartsWith("settings/field/", StringComparison.Ordinal)))
         {
             return _currentPage;
         }
 
         var nextPage = ResolvePage(targetKey);
-
-        if (_currentPage is not null)
-        {
-            DisposePage(_currentPage, disposeDataContext: _currentPageKey != "device/chat");
-        }
-
+        if (!ReferenceEquals(_currentPage, nextPage)) Clear();
         _currentPageKey = targetKey;
         _currentPage = nextPage;
 
         return nextPage;
+    }
+
+    internal void Clear()
+    {
+        if (_currentPage is null) return;
+        var page = _currentPage;
+        var disposeDataContext = _currentPageKey != "device/chat";
+        _currentPage = null;
+        _currentPageKey = null;
+        DisposePage(page, disposeDataContext);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

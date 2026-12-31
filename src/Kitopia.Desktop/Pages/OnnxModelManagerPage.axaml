@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+             xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
@@ -29,7 +30,7 @@
             <Setter Property="Padding" Value="8,3" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
@@ -37,15 +38,16 @@
             <Setter Property="RenderTransform" Value="none" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.25" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button#RecheckRuntimesButton:pointerover controls|FontIcon">
-            <Setter Property="RenderTransform" Value="rotate(45deg)" />
+        <Style Selector="Button#RecheckRuntimesButton:pointerover:not(:disabled) controls|FontIcon">
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
         </Style>
-        <Style Selector="Button#RecheckRuntimesButton:pressed controls|FontIcon">
-            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        <Style Selector="Button#RecheckRuntimesButton:pressed:not(:disabled) controls|FontIcon">
+            <Setter Property="RenderTransform" Value="scale(0.94)" />
         </Style>
         <Style Selector="Border.runtimeBadge TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource KitopiaBadgeNeutralForeground}" />

@@ -54,7 +54,6 @@ public partial class SettingPage : UserControl
     private int _saveVersion;
     private bool _startupChangePending;
     private string? _requestedFieldName;
-    private Control? _requestedFieldContainer;
 
     private readonly Dictionary<string, Border> _categoryCards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StackPanel> _categoryPanels = new(StringComparer.Ordinal);
@@ -62,7 +61,6 @@ public partial class SettingPage : UserControl
     private readonly Dictionary<string, FontIcon> _categoryIcons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Control>> _categoryItems = new(StringComparer.Ordinal);
     private readonly Dictionary<Control, bool> _itemOriginalVisibility = new();
-    private readonly List<Button> _pillButtons = new();
     private string? _activeCategory;
     private bool? _menuExpandedBeforeSearch;
 
@@ -83,6 +81,12 @@ public partial class SettingPage : UserControl
         };
     }
 
+    private void OnSettingsSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        SearchBox.Classes.Set("compact", e.NewSize.Width <= 440);
+        ((Grid)sender!).Classes.Set("narrow-settings", e.NewSize.Width <= 390);
+    }
+
     private void CategoryTabsScrollViewer_OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
         if (sender is not ScrollViewer scrollViewer || scrollViewer.ScrollBarMaximum.X <= 0)
@@ -98,7 +102,9 @@ public partial class SettingPage : UserControl
 
     private static MultiBinding LocalizedText(string key) => new LangExtension(key).CreateBinding();
 
-    public void ChangeConfig(ConfigBase configBase)
+    internal Task ExplorerMenuLoad { get; private set; } = Task.CompletedTask;
+
+    private void ClearSettings()
     {
         FlushPendingConfigSaves();
         disposables.Clear();
@@ -109,52 +115,39 @@ public partial class SettingPage : UserControl
         _categoryIcons.Clear();
         _categoryItems.Clear();
         _itemOriginalVisibility.Clear();
-        _pillButtons.Clear();
         _activeCategory = null;
         _requestedFieldName = null;
-        _requestedFieldContainer = null;
+        _menuExpandedBeforeSearch = null;
+        ExplorerMenuLoad = Task.CompletedTask;
+        StackPanel.Children.Clear();
+        Categories.Items.Clear();
+        CategoryTabsPanel.Children.Clear();
+        SettingsScrollViewer.Offset = default;
+        EmptyResultPanel.IsVisible = false;
+    }
+
+    public void ChangeConfig(ConfigBase configBase)
+    {
+        ClearSettings();
         SearchBox.IsVisible = false;
         CategoryTabsPanel.IsVisible = false;
-        CategoryTabsPanel.Children.Clear();
-        EmptyResultPanel.IsVisible = false;
 
         var title = configBase.GetType().GetCustomAttribute<ConfigName>()?.Name ?? configBase.Name;
         disposables.Add(TextBlock.Bind(TextBlock.TextProperty, LocalizedText(title)));
-        StackPanel.Children.Clear();
         LoadConfig(StackPanel, configBase);
     }
 
     public void LoadAllConfigs(string? requestedFieldName = null)
     {
-        FlushPendingConfigSaves();
-        disposables.Clear();
-        _fieldControls.Clear();
-        _categoryCards.Clear();
-        _categoryPanels.Clear();
-        _categoryHeaders.Clear();
-        _categoryIcons.Clear();
-        _categoryItems.Clear();
-        _itemOriginalVisibility.Clear();
-        _pillButtons.Clear();
-        _activeCategory = null;
+        ClearSettings();
         _requestedFieldName = requestedFieldName;
-        _requestedFieldContainer = null;
-
         SearchBox.IsVisible = true;
         SearchBox.Text = string.Empty;
-        EmptyResultPanel.IsVisible = false;
-
-        StackPanel.Children.Clear();
-        CategoryTabsPanel.Children.Clear();
 
         disposables.Add(TextBlock.Bind(TextBlock.TextProperty, new Binding("[lang.kitopia.settings]") { Source = Lang.Current }));
 
-        // Main Config
-        var mainStackPanel = new StackPanel { Spacing = 12 };
-        StackPanel.Children.Add(mainStackPanel);
-
         var mainConfig = ConfigManger.Config;
-        if (mainConfig is not null) LoadConfig(mainStackPanel, mainConfig);
+        if (mainConfig is not null) LoadConfig(null, mainConfig);
 
         // Plugin Configs
         var pluginConfigs = ConfigManger.AllConfigs.Values.Where(c => c != mainConfig).ToList();
@@ -165,9 +158,9 @@ public partial class SettingPage : UserControl
             var header = new TextBlock();
             disposables.Add(header.Bind(TextBlock.TextProperty, LocalizedText(title)));
             expander.Header = header;
-            mainStackPanel.Children.Add(expander);
+            StackPanel.Children.Add(expander);
 
-            LoadConfig(mainStackPanel, config);
+            LoadConfig(null, config);
         }
 
         BuildCategoryTabs();
@@ -179,21 +172,7 @@ public partial class SettingPage : UserControl
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         base.OnUnloaded(e);
-        FlushPendingConfigSaves();
-        disposables.Clear();
-        _fieldControls.Clear();
-        _categoryCards.Clear();
-        _categoryPanels.Clear();
-        _categoryHeaders.Clear();
-        _categoryIcons.Clear();
-        _categoryItems.Clear();
-        _itemOriginalVisibility.Clear();
-        _pillButtons.Clear();
-        _activeCategory = null;
-        _requestedFieldName = null;
-        _requestedFieldContainer = null;
-        StackPanel.Children.Clear();
-        CategoryTabsPanel.Children.Clear();
+        ClearSettings();
     }
 
     private void ScheduleConfigSave(ConfigBase config)
@@ -246,7 +225,7 @@ public partial class SettingPage : UserControl
         }
     }
 
-    private (Border Card, StackPanel ItemsPanel, TextBlock HeaderBlock, FontIcon Icon) CreateCategoryCard(Panel container, string categoryKey, int symbol = 0, string? fallbackSubtitleKey = null)
+    private (Border Card, StackPanel ItemsPanel, TextBlock HeaderBlock, FontIcon Icon) CreateCategoryCard(Panel? container, string categoryKey, int symbol = 0, string? fallbackSubtitleKey = null)
     {
         var headerGrid = new Grid
         {
@@ -298,7 +277,14 @@ public partial class SettingPage : UserControl
             Child = new StackPanel { Children = { header, itemsPanel } }
         };
 
-        container.Children.Add(card);
+        if (container is not null)
+            container.Children.Add(card);
+        else
+        {
+            // VirtualizingStackPanel owns the container's visibility. Filtering owns the card's.
+            card.Margin = new Thickness(0, 0, 0, 12);
+            Categories.Items.Add(new Border { Child = card });
+        }
         _categoryCards[categoryKey] = card;
         _categoryPanels[categoryKey] = itemsPanel;
         _categoryHeaders[categoryKey] = headerBlock;
@@ -309,9 +295,6 @@ public partial class SettingPage : UserControl
 
     private void BuildCategoryTabs()
     {
-        CategoryTabsPanel.Children.Clear();
-        _pillButtons.Clear();
-
         if (_categoryCards.Count <= 1)
         {
             CategoryTabsPanel.IsVisible = false;
@@ -321,17 +304,11 @@ public partial class SettingPage : UserControl
         CategoryTabsPanel.IsVisible = true;
 
         var allButton = CreatePillButton(null);
-        _pillButtons.Add(allButton);
+        allButton.Classes.Add("selected");
         CategoryTabsPanel.Children.Add(allButton);
 
         foreach (var categoryKey in _categoryCards.Keys)
-        {
-            var btn = CreatePillButton(categoryKey);
-            _pillButtons.Add(btn);
-            CategoryTabsPanel.Children.Add(btn);
-        }
-
-        UpdatePillButtonStyles();
+            CategoryTabsPanel.Children.Add(CreatePillButton(categoryKey));
     }
 
     private Button CreatePillButton(string? categoryKey)
@@ -362,41 +339,35 @@ public partial class SettingPage : UserControl
 
     private void SelectCategory(string? categoryKey)
     {
-        _activeCategory = categoryKey;
-        SearchBox.Text = string.Empty;
-        UpdatePillButtonStyles();
+        if (_activeCategory != categoryKey)
+        {
+            foreach (var button in CategoryTabsPanel.Children)
+            {
+                if (Equals(button.Tag, _activeCategory)) button.Classes.Remove("selected");
+                if (Equals(button.Tag, categoryKey)) button.Classes.Add("selected");
+            }
+            _activeCategory = categoryKey;
+        }
+        else if (string.IsNullOrEmpty(SearchBox.Text)) return;
 
+        if (!string.IsNullOrEmpty(SearchBox.Text))
+        {
+            // Clearing the search already restores the active category via ApplySearchFilter.
+            SearchBox.Text = string.Empty;
+            return;
+        }
+
+        SettingsScrollViewer.Offset = default;
         foreach (var (key, card) in _categoryCards)
         {
             var visible = categoryKey == null || key == categoryKey;
-            card.IsVisible = visible;
+            if (card.IsVisible != visible) card.IsVisible = visible;
         }
     }
 
-    private void UpdatePillButtonStyles()
+    private void ApplySearchFilter(string? query, bool resetScroll = true)
     {
-        foreach (var btn in _pillButtons)
-        {
-            var cat = btn.Tag as string;
-            var isSelected = (cat == null && _activeCategory == null) || (cat != null && cat == _activeCategory);
-
-            if (isSelected)
-            {
-                btn[!Button.BackgroundProperty] = new DynamicResourceExtension("KitopiaPrimaryLightBrush");
-                btn[!Button.ForegroundProperty] = new DynamicResourceExtension("KitopiaPrimaryBrush");
-                btn.FontWeight = FontWeight.SemiBold;
-            }
-            else
-            {
-                btn[!Button.BackgroundProperty] = new DynamicResourceExtension("SemiColorFill0");
-                btn[!Button.ForegroundProperty] = new DynamicResourceExtension("SemiColorText0");
-                btn.FontWeight = FontWeight.Normal;
-            }
-        }
-    }
-
-    private void ApplySearchFilter(string? query)
-    {
+        if (resetScroll) SettingsScrollViewer.Offset = default;
         var search = query?.Trim() ?? string.Empty;
         var hasQuery = search.Length > 0;
         var anyMatch = false;
@@ -408,7 +379,8 @@ public partial class SettingPage : UserControl
             {
                 foreach (var item in items)
                 {
-                    var matches = !hasQuery || MatchesSearch(item, search);
+                    var matches = _itemOriginalVisibility.GetValueOrDefault(item, true) &&
+                                  (!hasQuery || MatchesSearch(item, search));
                     if (categoryKey == "lang.kitopia.explorer_menu" && item is SettingsExpander { ItemCount: > 0 } group)
                     {
                         var matchGroup = matches;
@@ -437,24 +409,7 @@ public partial class SettingPage : UserControl
                 }
             }
 
-            if (hasQuery)
-            {
-                card.IsVisible = categoryMatches;
-            }
-            else
-            {
-                card.IsVisible = _activeCategory == null || _activeCategory == categoryKey;
-                if (_categoryItems.TryGetValue(categoryKey, out var catItems))
-                {
-                    foreach (var itm in catItems)
-                    {
-                        if (_itemOriginalVisibility.TryGetValue(itm, out var originalVis))
-                            itm.IsVisible = originalVis;
-                        else
-                            itm.IsVisible = true;
-                    }
-                }
-            }
+            card.IsVisible = hasQuery ? categoryMatches : _activeCategory == null || _activeCategory == categoryKey;
         }
 
         EmptyResultPanel.IsVisible = hasQuery && !anyMatch;
@@ -508,9 +463,9 @@ public partial class SettingPage : UserControl
         };
     }
 
-    private void LoadConfig(Panel container, ConfigBase configBase)
+    private void LoadConfig(Panel? container, ConfigBase configBase)
     {
-        var nowControl = container;
+        Panel nowControl = container ?? StackPanel;
         if (string.IsNullOrWhiteSpace(configBase.Name))
         {
             configBase.Name = ConfigManger.AllConfigs.FirstOrDefault(x => x.Value == configBase).Key
@@ -656,10 +611,6 @@ public partial class SettingPage : UserControl
                 if (!string.IsNullOrEmpty(configField.Description))
                     disposables.Add(SettingsExpander.Bind(SettingsExpander.DescriptionProperty, LocalizedText(configField.Description)));
                 _fieldControls[fieldInfo.Name] = SettingsExpander;
-                if (fieldInfo.Name == _requestedFieldName)
-                {
-                    _requestedFieldContainer = nowControl;
-                }
 
                 var selectedValue = fieldInfo.GetValue(configBase);
                 switch (configField.FieldType)
@@ -1244,11 +1195,11 @@ public partial class SettingPage : UserControl
 
         if (!isPlugin && configBase is KitopiaConfig mainConfig)
         {
-            if (Supports<IExplorerContextMenuService>() &&
-                ServiceManager.Services?.GetService<ExplorerMenuSettings>() is { } explorerMenuSettings)
+            if (Supports<IExplorerContextMenuService>() && Supports<ExplorerMenuSettings>())
             {
                 EnsureCategory("lang.kitopia.explorer_menu", 0xE9EA);
-                LoadExplorerMenu(explorerMenuSettings);
+                _fieldControls[nameof(KitopiaConfig.checkKitopiaCompanion)] = nowControl;
+                ExplorerMenuLoad = LoadExplorerMenuAsync(ServiceManager.RequiredServices, nowControl);
             }
             const string category = "lang.kitopia.mcp.title";
             EnsureCategory(category, 0xE207);
@@ -1263,10 +1214,10 @@ public partial class SettingPage : UserControl
         }
     }
 
-    private void LoadExplorerMenu(ExplorerMenuSettings settings)
+    private async Task LoadExplorerMenuAsync(IServiceProvider services, Panel panel)
     {
         const string category = "lang.kitopia.explorer_menu";
-        if (!_categoryPanels.TryGetValue(category, out var panel)) return;
+        bool IsCurrent() => _categoryPanels.TryGetValue(category, out var current) && ReferenceEquals(panel, current);
 
         void AddRow(SettingsExpander row)
         {
@@ -1274,16 +1225,16 @@ public partial class SettingPage : UserControl
             _categoryItems[category].Add(row);
         }
 
-        void RegisterRouteTarget(Control control)
-        {
-            _fieldControls[nameof(KitopiaConfig.checkKitopiaCompanion)] = control;
-            if (_requestedFieldName == nameof(KitopiaConfig.checkKitopiaCompanion))
-                _requestedFieldContainer = panel;
-        }
-
         try
         {
-            if (!settings.IsInstalled)
+            // Resolving the Windows service enumerates packages. Neither that nor JSON I/O belongs on the UI thread.
+            var (settings, items) = await Task.Run(() =>
+            {
+                var menu = services.GetRequiredService<ExplorerMenuSettings>();
+                return (menu, menu.IsInstalled ? menu.Load() : null);
+            });
+            if (!IsCurrent()) return;
+            if (items is null)
             {
                 var install = new Button
                 {
@@ -1299,11 +1250,9 @@ public partial class SettingPage : UserControl
                 disposables.Add(row.Bind(SettingsExpander.HeaderProperty, LocalizedText("lang.kitopia.install_kitopia_companion")));
                 disposables.Add(row.Bind(SettingsExpander.DescriptionProperty, LocalizedText("lang.kitopia.the_companion_provides_windows_explorer_context_menu_integration")));
                 AddRow(row);
-                RegisterRouteTarget(row);
                 return;
             }
 
-            var items = settings.Load();
             if (items.Count == 0)
             {
                 var emptyRow = new SettingsExpander
@@ -1311,7 +1260,6 @@ public partial class SettingPage : UserControl
                     [!SettingsExpander.HeaderProperty] = new DynamicResourceExtension("lang.kitopia.explorer_menu.empty")
                 };
                 AddRow(emptyRow);
-                RegisterRouteTarget(emptyRow);
                 return;
             }
             _menuExpandedBeforeSearch = null;
@@ -1356,13 +1304,16 @@ public partial class SettingPage : UserControl
                 };
             }
             AddRow(group);
-            RegisterRouteTarget(group);
         }
         catch (Exception exception)
         {
-            var errorRow = new SettingsExpander { Header = Lang.Format("lang.kitopia.explorer_menu.load_failed", exception.Message) };
-            AddRow(errorRow);
-            RegisterRouteTarget(errorRow);
+            if (IsCurrent())
+                AddRow(new SettingsExpander { Header = Lang.Format("lang.kitopia.explorer_menu.load_failed", exception.Message) });
+        }
+        finally
+        {
+            if (IsCurrent() && !string.IsNullOrWhiteSpace(SearchBox.Text))
+                ApplySearchFilter(SearchBox.Text, resetScroll: false);
         }
     }
 
@@ -1592,9 +1543,16 @@ public partial class SettingPage : UserControl
 
         Dispatcher.UIThread.Post(() =>
         {
-            (_requestedFieldContainer ?? field).BringIntoView();
+            if (_requestedFieldName is null || !_fieldControls.TryGetValue(_requestedFieldName, out var current)
+                || !ReferenceEquals(field, current) || !this.IsLoaded) return;
+            for (Control? node = field; node is not null; node = node.Parent as Control)
+            {
+                if (node.Parent != Categories) continue;
+                Categories.ScrollIntoView(node);
+                break;
+            }
+            field.BringIntoView();
             _requestedFieldName = null;
-            _requestedFieldContainer = null;
         }, DispatcherPriority.Loaded);
     }
 }

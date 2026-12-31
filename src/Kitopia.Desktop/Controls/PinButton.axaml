@@ -1,5 +1,6 @@
 ﻿<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         xmlns:controls="using:Kitopia.Desktop.Controls">
     <Design.PreviewWith>
         <controls:PinButton />
@@ -21,23 +22,22 @@
             </ControlTemplate>
         </Setter>
     </Style>
-    <Style Selector="controls|PinButton[IsChecked=False] /template/ controls|FontIcon#Icon">
-        <Setter Property="RenderTransform" Value="rotate(0deg)" />
-        <Setter Property="Transitions" />
+    <Style Selector="controls|PinButton /template/ controls|FontIcon#Icon">
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
     </Style>
     <Style Selector="controls|PinButton[IsChecked=True] /template/ controls|FontIcon#Icon">
         <Setter Property="RenderTransform" Value="rotate(-45deg)" />
-        <Setter Property="Transitions" />
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
     </Style>
-    <Style Selector="controls|PinButton:pointerover[IsChecked=False] /template/ controls|FontIcon#Icon">
-        <Setter Property="Transitions">
-            <Transitions>
-                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" />
-            </Transitions>
-        </Setter>
-        <Setter Property="RenderTransform" Value="rotate(-45deg)" />
-        <Setter Property="Glyph" Value="&#xF602;" />
+    <Style Selector="controls|PinButton:pointerover:not(:disabled) /template/ controls|FontIcon#Icon">
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryHoverBrush}" />
     </Style>
-
+    <Style Selector="controls|PinButton:pressed:not(:disabled) /template/ controls|FontIcon#Icon">
+        <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryActiveBrush}" />
+    </Style>
 
 </Styles>

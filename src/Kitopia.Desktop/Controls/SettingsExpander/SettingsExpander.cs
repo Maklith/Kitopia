@@ -41,9 +41,12 @@ public partial class SettingsExpander : HeaderedItemsControl, ICommandSource
             _expanderToggleButton = null;
         }
 
-        _expander = e.NameScope.Get<Expander>(s_tpExpander);
-        _expander.TemplateApplied += ExpanderTemplateApplied;
-        _expander.Expanding += ExpanderExpanding;
+        _expander = e.NameScope.Find<Expander>(s_tpExpander);
+        if (_expander is not null)
+        {
+            _expander.TemplateApplied += ExpanderTemplateApplied;
+            _expander.Expanding += ExpanderExpanding;
+        }
 
         _contentHost = e.NameScope.Get<SettingsExpanderItem>(s_tpContentHost);
 

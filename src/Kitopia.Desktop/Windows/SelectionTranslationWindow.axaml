@@ -3,6 +3,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:lang="clr-namespace:Kitopia.Feature.Avalonia.Localization;assembly=Kitopia.Feature.Avalonia"
+        xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
         xmlns:vm="clr-namespace:Kitopia.Desktop.ViewModels"
         x:Class="Kitopia.Desktop.Windows.SelectionTranslationWindow"
         x:DataType="vm:SelectionTranslationWindowViewModel"
@@ -29,27 +30,29 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="RenderTransform" Value="none" />
+        </Style>
+        <Style Selector="Button.tool > PathIcon, Button.tool > StackPanel">
+            <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
         <Style Selector="Button.tool /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                    <BrushTransition Property="Foreground" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Background" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
+                    <BrushTransition Property="Foreground" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.tool:pointerover /template/ ContentPresenter">
+        <Style Selector="Button.tool:pointerover:not(:disabled) /template/ ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
         </Style>
-        <Style Selector="Button.tool:pressed">
-            <Setter Property="RenderTransform" Value="scale(0.92)" />
+        <Style Selector="Button.tool:pressed:not(:disabled) > PathIcon, Button.tool:pressed:not(:disabled) > StackPanel">
+            <Setter Property="RenderTransform" Value="scale(0.96)" />
         </Style>
         <Style Selector="TextBlock.body">
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -57,20 +60,14 @@
             <Setter Property="Padding" Value="0,0,0,2" />
             <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
         </Style>
-        <Style Selector="Window[IsVisible=True] Border#TranslationCard">
+        <Style Selector=":is(Window)[IsVisible=True] Border#TranslationCard">
             <Style.Animations>
-                <Animation Duration="0:0:0.16" Easing="CubicEaseOut" FillMode="None">
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                     <KeyFrame Cue="0%">
-                        <Setter Property="Opacity" Value="0" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="0.96" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="0.96" />
-                        <Setter Property="TranslateTransform.Y" Value="6" />
+                        <Setter Property="Opacity" Value="0.75" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
                         <Setter Property="Opacity" Value="1" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1" />
-                        <Setter Property="TranslateTransform.Y" Value="0" />
                     </KeyFrame>
                 </Animation>
             </Style.Animations>
@@ -170,10 +167,10 @@
                                      IsVisible="{Binding IsLoading}" />
                     </Grid>
                     <ScrollViewer Grid.Row="1" MaxHeight="240" HorizontalScrollBarVisibility="Disabled">
-                        <SelectableTextBlock Classes="body kitopia-enter-fade" Text="{Binding TranslatedText}" TextWrapping="Wrap"
+                        <SelectableTextBlock Classes="body" Text="{Binding TranslatedText}" TextWrapping="Wrap"
                                    IsVisible="{Binding HasTranslation}" />
                     </ScrollViewer>
-                    <TextBlock Grid.Row="1" Classes="body kitopia-enter-fade"
+                    <TextBlock Grid.Row="1" Classes="body"
                                Text="{Binding ErrorMessage}"
                                Foreground="{DynamicResource KitopiaBadgeDangerForeground}"
                                IsVisible="{Binding HasError}" />

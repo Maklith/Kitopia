@@ -6,6 +6,7 @@ using Avalonia.VisualTree;
 using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
 using PluginCore.Notifications;
+using Vanara.PInvoke;
 
 namespace KitopiaTest;
 
@@ -102,6 +103,17 @@ public sealed class NotificationServiceTests
             Assert.AreEqual(520d, window.ClientSize.Height, 1);
             var card = window.GetVisualDescendants().OfType<NotificationCard>().Single();
             Assert.IsTrue(card.Bounds.Width is > 0 and <= 380);
+            var hwnd = window.TryGetPlatformHandle()!.Handle;
+            User32.GetWindowRgnBox(hwnd, out var initial);
+            Assert.IsTrue(initial.Top > 0 && initial.Bottom > initial.Top, "Blank space above the card must pass through clicks.");
+
+            host.Items[0].Body = "Short";
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            User32.GetWindowRgnBox(hwnd, out var compact);
+            Assert.IsTrue(compact.Top > initial.Top, "The region must shrink when live content reflows.");
+            var top = card.TranslatePoint(default, window)!.Value.Y * window.RenderScaling;
+            Assert.IsTrue(compact.Top <= top && compact.Bottom >= top + card.Bounds.Height * window.RenderScaling);
             Console.WriteLine($"Toast: {window.ClientSize}, scaling: {window.RenderScaling}, card: {card.Bounds}");
         }
         finally

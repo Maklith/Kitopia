@@ -4,43 +4,63 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:pages="clr-namespace:Kitopia.Desktop.Features.ViewModel.Pages;assembly=Kitopia.Desktop.Features"
              xmlns:controls="clr-namespace:Kitopia.Desktop.Controls"
+             xmlns:rows="clr-namespace:Kitopia.Desktop.Controls.SettingsExpander"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="600"
              x:DataType="pages:SettingPageViewModel"
              x:Class="Kitopia.Desktop.Pages.SettingPage">
     <UserControl.Styles>
+        <!-- Plain fields have no expandable content. Keep the responsive header and its real editor,
+             without creating an Expander, ToggleButton, chevron and items presenter per field. -->
+        <Style Selector="rows|SettingsExpander:empty[IsClickEnabled=False]">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <rows:SettingsExpanderItem Name="ContentHost" Content="{TemplateBinding Header}"
+                                               ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                               Description="{TemplateBinding Description}"
+                                               IconSource="{TemplateBinding IconSource}"
+                                               ActionIconSource="{TemplateBinding ActionIconSource}"
+                                               Footer="{TemplateBinding Footer}" FooterTemplate="{TemplateBinding FooterTemplate}"
+                                               Padding="{TemplateBinding Padding}" CornerRadius="{TemplateBinding CornerRadius}"
+                                               Background="Transparent" />
+                </ControlTemplate>
+            </Setter>
+        </Style>
         <Style Selector="TextBox#SearchBox">
             <Setter Property="Grid.Column" Value="1" />
             <Setter Property="Width" Value="240" />
             <Setter Property="Margin" Value="12,0,0,0" />
         </Style>
-        <ContainerQuery Name="SettingsPage" Query="max-width: 440">
-            <Style Selector="TextBox#SearchBox">
-                <Setter Property="Grid.Row" Value="1" />
-                <Setter Property="Grid.Column" Value="0" />
-                <Setter Property="Grid.ColumnSpan" Value="2" />
-                <Setter Property="Width" Value="NaN" />
-                <Setter Property="Margin" Value="0,8,0,0" />
-            </Style>
-        </ContainerQuery>
+        <Style Selector="TextBox#SearchBox.compact">
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.ColumnSpan" Value="2" />
+            <Setter Property="Width" Value="NaN" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
         <Style Selector="StackPanel#CategoryTabsPanel Button">
             <Setter Property="Theme" Value="{DynamicResource BorderlessButton}" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="12,4" />
             <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+        <Style Selector="StackPanel#CategoryTabsPanel Button.selected">
+            <Setter Property="Background" Value="{DynamicResource KitopiaPrimaryLightBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource KitopiaPrimaryBrush}" />
         </Style>
         <Style Selector="Grid.directory-picker">
             <Setter Property="Width" Value="320" />
         </Style>
-        <ContainerQuery Name="SettingsPage" Query="max-width: 390">
-            <Style Selector="Grid.directory-picker">
-                <Setter Property="Width" Value="NaN" />
-            </Style>
-        </ContainerQuery>
+        <Style Selector="Grid.narrow-settings Grid.directory-picker">
+            <Setter Property="Width" Value="NaN" />
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="{DynamicResource KitopiaPageMargin}"
-          Container.Name="SettingsPage" Container.Sizing="Width">
+          SizeChanged="OnSettingsSizeChanged">
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,12">
             <TextBlock Name="TextBlock" Text="{DynamicResource lang.kitopia.settings}"
                        Theme="{DynamicResource KitopiaPageTitleText}" VerticalAlignment="Center" />
@@ -68,6 +88,13 @@
         <ScrollViewer Grid.Row="3" Name="SettingsScrollViewer" HorizontalScrollBarVisibility="Disabled">
             <Panel>
                 <StackPanel Name="StackPanel" Spacing="12" />
+                <ItemsControl Name="Categories">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
                 <StackPanel Name="EmptyResultPanel" IsVisible="False" Classes="kitopia-enter-fade"
                             HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="0,24">
                     <controls:FontIcon Glyph="&#xe721;" FontSize="28" Foreground="{DynamicResource SemiColorText2}"

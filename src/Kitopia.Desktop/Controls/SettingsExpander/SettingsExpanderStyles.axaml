@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:motion="clr-namespace:Kitopia.Feature.Avalonia;assembly=Kitopia.Feature.Avalonia"
                     xmlns:settingsExpander="clr-namespace:Kitopia.Desktop.Controls.SettingsExpander"
                     xmlns:controls="clr-namespace:Kitopia.Desktop.Controls">
     <Design.PreviewWith>
@@ -43,7 +44,7 @@
                         BackgroundSizing="{TemplateBinding BackgroundSizing}">
                     <Border.Transitions>
                         <Transitions>
-                            <BrushTransition Duration="00:00:00.15" Easing="CubicEaseOut"
+                            <BrushTransition Duration="{x:Static motion:Motion.Feedback}" Easing="CubicEaseOut"
                                              Property="Background" />
                         </Transitions>
                     </Border.Transitions>
@@ -61,7 +62,7 @@
                                            IsVisible="False">
                             <controls:FontIcon.Transitions>
                                 <Transitions>
-                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                                    <TransformOperationsTransition Property="RenderTransform" Duration="{x:Static motion:Motion.State}" Easing="CubicEaseOut" />
                                 </Transitions>
                             </controls:FontIcon.Transitions>
                         </controls:FontIcon>
@@ -131,10 +132,10 @@
         <Style Selector="^:expanded /template/ Border#ExpanderContent">
             <Setter Property="IsVisible" Value="True" />
             <Style.Animations>
-                <Animation Duration="0:0:0.18" Easing="CubicEaseOut" FillMode="None">
+                <Animation Duration="{x:Static motion:Motion.Enter}" Easing="CubicEaseOut" FillMode="None">
                     <KeyFrame Cue="0%">
-                        <Setter Property="Opacity" Value="0" />
-                        <Setter Property="TranslateTransform.Y" Value="-6" />
+                        <Setter Property="Opacity" Value="0.8" />
+                        <Setter Property="TranslateTransform.Y" Value="-4" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
                         <Setter Property="Opacity" Value="1" />

@@ -70,10 +70,12 @@ public sealed class DesktopChatPlatformService : IChatPlatformService
     {
         var window = MainWindow;
         var isActive = window is not null && window.IsVisible && window.IsActive;
-        var isChatOpen = string.Equals(
-            (window?.DataContext as MainWindowViewModel)?.Content as string,
-            "device/chat",
-            StringComparison.Ordinal);
+        // A selected route may still be pending, or be skipped entirely by a subsequent click.
+        var isChatOpen = window is Windows.MainWindow
+        {
+            DataContext: MainWindowViewModel { Content: "device/chat" },
+            ChatPage.IsLoaded: true
+        };
         return new ChatDisplayContext(isActive, isChatOpen);
     }
 }
