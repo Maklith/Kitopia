@@ -39,7 +39,7 @@
         </ContainerQuery>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="{DynamicResource KitopiaPageMargin}"
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="{DynamicResource KitopiaPageMargin}"
           Container.Name="SettingsPage" Container.Sizing="Width">
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,12">
             <TextBlock Name="TextBlock" Text="{DynamicResource lang.kitopia.settings}"
@@ -80,5 +80,8 @@
                 </StackPanel>
             </Panel>
         </ScrollViewer>
+        <TextBlock Grid.Row="4" Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SemiColorText2}"
+                   Text="{DynamicResource lang.kitopia.interface_font_notice}" />
     </Grid>
 </UserControl>

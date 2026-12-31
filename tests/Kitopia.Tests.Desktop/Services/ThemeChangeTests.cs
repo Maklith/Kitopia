@@ -396,6 +396,32 @@ public sealed class ThemeChangeTests
     }
 
     [TestMethod]
+    public Task DesktopFont_ThemeUsesEmbeddedRegularAndRealBold() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            var family = (FontFamily)Application.Current!.FindResource("DefaultFontFamily")!;
+            Assert.AreEqual(FontManager.Current.DefaultFontFamily, family);
+            Assert.AreEqual("HarmonyOS Sans SC", family.Name);
+            Assert.StartsWith("avares://Kitopia.Desktop/Assets/", family.ToString(), StringComparison.OrdinalIgnoreCase);
+            CollectionAssert.AreEquivalent(new[] { FontWeight.Normal, FontWeight.Bold },
+                family.FamilyTypefaces.Select(typeface => typeface.Weight).ToArray());
+
+            foreach (var weight in new[] { FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold })
+            {
+                var face = new Typeface(family, weight: weight).GlyphTypeface;
+                Assert.AreEqual(family.Name, face.FamilyName);
+                Assert.AreEqual(weight >= FontWeight.SemiBold ? FontWeight.Bold : FontWeight.Normal, face.Weight);
+                Assert.AreEqual(FontSimulations.None, face.FontSimulations);
+                Assert.IsTrue(face.CharacterToGlyphMap.TryGetGlyph('搜', out _));
+                Assert.IsTrue(FontManager.Current.TryMatchCharacter('搜', FontStyle.Normal, weight,
+                    FontStretch.Normal, null, null, out var fallback));
+                Assert.AreSame(face, fallback.GlyphTypeface);
+            }
+
+            return Task.CompletedTask;
+        }, HeadlessTest.Profile.Theme);
+
+    [TestMethod]
     public Task FontIcon_InBoldButton_UsesNormalWeightForRegularAndFilledGlyphs() =>
         HeadlessTest.RunAsync(() =>
         {

@@ -16,6 +16,8 @@ These rules are enforced by `tests/Kitopia.Tests.Architecture/`, especially `Pro
 
 ## Desktop resource ownership
 
+- `Program.DesktopFonts` selects the embedded HarmonyOS Sans SC Regular and Bold files as one family for desktop defaults and fallback. `App.Initialize` uses the same family for the theme's `DefaultFontFamily`; do not resolve it by system name or point to the Regular file alone. Keep the original fonts unmodified, ship `Assets/HarmonyOS_Sans_SC_LICENSE.txt` with them and retain the Settings attribution. Explicit icon and code fonts remain separate.
+
 - The initial minimized `MainWindow` supplies the native owner. Resolve its navigation model on the first visible show (immediately for onboarding); the translation popup and Markdown styles belong to the features that display them.
 - A disposable transient resolved from the root DI container stays tracked until host shutdown, even after the window calls `Dispose`. Construct short-lived, window-owned models in the window factory, as for `MouseQuickWindow`; the window ends their lifetime. A reused `SearchWindow` keeps results but relinquishes preview content and selection callbacks when hidden. Onboarding pages are created by the keyed factory in `ViewLocator`.
 - A screenshot or pin window owns its display bitmap, not the caller's scenario image. The Windows recording/capture owner retains the converter and its D3D resources only for that session. Do not use forced collections or periodically scan for orphaned resources.

@@ -173,24 +173,20 @@ internal class Program
     private static AppBuilder BuildAvaloniaApp(Func<App> appFactory) =>
         ConfigureAvaloniaApp(AppBuilder.Configure(appFactory));
 
+    internal static FontManagerOptions DesktopFonts => new()
+    {
+        DefaultFamilyName = "avares://Kitopia.Desktop/Assets/HarmonyOS_Sans_SC_*.ttf#HarmonyOS Sans SC",
+        // Resolve the default at lookup time; parsing the URI before platform setup can cache a second copy.
+        FontFallbacks = [new FontFallback { FontFamily = FontFamily.Default }]
+    };
+
     private static AppBuilder ConfigureAvaloniaApp(AppBuilder buildAvaloniaApp)
     {
         buildAvaloniaApp.UsePlatformDetect();
 #if WINDOWS
         Platform.Windows.ScreenCapture.CaptureWindowPlatform.Configure(buildAvaloniaApp);
 #endif
-        buildAvaloniaApp.With(new FontManagerOptions
-        {
-            DefaultFamilyName = "avares://Kitopia.Desktop/Assets/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans",
-            FontFallbacks =
-            [
-                new FontFallback
-                {
-                    FontFamily =
-                        new FontFamily("avares://Kitopia.Desktop/Assets/HarmonyOS_Sans_SC_Regular.ttf#HarmonyOS Sans")
-                }
-            ]
-        });
+        buildAvaloniaApp.With(DesktopFonts);
         buildAvaloniaApp.With(new RenderOptions
         {
             EdgeMode = EdgeMode.Antialias,

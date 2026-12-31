@@ -10,6 +10,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Kitopia.Desktop.Features.Indexing;
 using Kitopia.Desktop.Features.Services.Interfaces;
@@ -57,6 +58,7 @@ public partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        Resources["DefaultFontFamily"] = FontManager.Current.DefaultFontFamily;
         ApplyLanguage();
 #if WINDOWS
         SetWindowEffectsEnabled(false);

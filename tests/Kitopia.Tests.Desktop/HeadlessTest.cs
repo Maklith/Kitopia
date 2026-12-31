@@ -34,6 +34,7 @@ public sealed class HeadlessTest
             Profile.Icons => new Application(),
             _ => new Kitopia.Desktop.App()
         })
+        .With(Kitopia.Desktop.Program.DesktopFonts)
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia()
         .AfterPlatformServicesSetup(_ =>
         {

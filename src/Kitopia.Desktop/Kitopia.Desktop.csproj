@@ -39,7 +39,10 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <AvaloniaResource Include="Assets\HarmonyOS_Sans_SC_Regular.ttf"/>
+        <AvaloniaResource Include="Assets\HarmonyOS_Sans_SC_Regular.ttf" />
+        <AvaloniaResource Include="Assets\HarmonyOS_Sans_SC_Bold.ttf" />
+        <AvaloniaResource Include="Assets\HarmonyOS_Sans_SC_LICENSE.txt" />
+        <Content Include="Assets\HarmonyOS_Sans_SC_LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <AvaloniaResource Include="Assets\icon.png" />
         <AvaloniaResource Include="Assets\icon-ui.png" />
         <AvaloniaResource Include="Assets\icon_notify.ico" />
