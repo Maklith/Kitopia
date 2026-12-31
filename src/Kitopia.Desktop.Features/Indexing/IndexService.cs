@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
 using Kitopia.Desktop.Features.Search;
 using Kitopia.Desktop.Features.Search.Semantic;
 using Kitopia.Desktop.Features.Services.Config;
@@ -137,7 +138,7 @@ public sealed class IndexService : IIndexService, IDisposable
             _ = Task.Run(ReleaseIndexingSessionsAsync);
         if (GetStatus().IsRebuilding)
         {
-            UpdateStatus(status => status with { IsPaused = effectivePause });
+            UpdateStatus(status => status with { IsPaused = effectivePause, UpdatedAt = DateTimeOffset.UtcNow });
         }
     }
 
@@ -674,7 +675,8 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         var queryContext = CreateQueryContext(keywords);
-        var merged = new PriorityQueue<MergedCandidateMatch, MergedCandidateMatch>(Math.Min(candidateLimit, 64));
+        // On a complete rank tie the UI reuses the transient item, including its display name.
+        var merged = new PriorityQueue<(CandidateSnapshot Snapshot, int CandidateIndex), (MatchPriority Rank, bool Transient)>();
         var explicitKeys = GetExplicitKeysSnapshot();
 
         if (transientEntries is { Count: > 0 })
@@ -693,9 +695,8 @@ public sealed class IndexService : IIndexService, IDisposable
             SearchCandidates(
                 new CandidateSnapshot(candidates, paths, entries),
                 queryContext,
-                new HashSet<string>(StringComparer.Ordinal),
+                explicitKeys: null,
                 [],
-                isExplicit: false,
                 merged,
                 candidateLimit,
                 double.NegativeInfinity,
@@ -710,15 +711,14 @@ public sealed class IndexService : IIndexService, IDisposable
                 queryContext,
                 explicitKeys,
                 ignoredPaths,
-                isExplicit: true,
                 merged,
                 candidateLimit,
                 double.NegativeInfinity,
                 cancellationToken);
         }
 
-        var initialMinWeight = merged.Count >= candidateLimit && merged.TryPeek(out var worstExplicit, out _)
-            ? worstExplicit.Weight
+        var initialMinWeight = merged.Count >= candidateLimit && merged.TryPeek(out _, out var worstExplicit)
+            ? worstExplicit.Rank.Weight
             : double.NegativeInfinity;
 
         try
@@ -731,7 +731,6 @@ public sealed class IndexService : IIndexService, IDisposable
                     queryContext,
                     explicitKeys,
                     ignoredPaths,
-                    isExplicit: false,
                     merged,
                     candidateLimit,
                     initialMinWeight,
@@ -750,14 +749,10 @@ public sealed class IndexService : IIndexService, IDisposable
             return [];
         }
 
-        var ranked = new MergedCandidateMatch[merged.Count];
-        var rankedCount = 0;
-        foreach (var (element, _) in merged.UnorderedItems)
-        {
-            ranked[rankedCount++] = element;
-        }
-
-        Array.Sort(ranked, static (left, right) => right.CompareTo(left));
+        // The min-heap already orders the matches. Keep only their locations, best first.
+        var rankedCount = merged.Count;
+        var ranked = new (CandidateSnapshot Snapshot, int CandidateIndex)[rankedCount];
+        for (var i = rankedCount - 1; i >= 0; i--) ranked[i] = merged.Dequeue();
 
         var results = new List<SearchIndexResult>(Math.Min(maximumResults, rankedCount));
         var seenKeys = new HashSet<string>(Math.Min(maximumResults, rankedCount), EntryKeyComparer);
@@ -765,21 +760,18 @@ public sealed class IndexService : IIndexService, IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ref readonly var match = ref ranked[i];
-            if (!seenKeys.Add(match.Path))
-            {
-                continue;
-            }
-
+            var path = match.Snapshot.Paths[match.CandidateIndex];
             SearchEntry entry;
             if (match.Snapshot.ExplicitEntries is { } explicitEntries)
             {
                 entry = explicitEntries[match.CandidateIndex];
             }
-            else if (!TryGetManagedFileEntry(match.Path, out entry))
+            else if (!TryGetManagedFileEntry(path, out entry))
             {
                 continue;
             }
 
+            if (!seenKeys.Add(path)) continue;
             var charMatchResults = CreateCharMatches(
                 entry.DisplayName,
                 in queryContext,
@@ -816,18 +808,16 @@ public sealed class IndexService : IIndexService, IDisposable
     private static void SearchCandidates(
         CandidateSnapshot snapshot,
         QueryContext query,
-        IReadOnlySet<string> explicitKeys,
+        IReadOnlySet<string>? explicitKeys,
         IReadOnlyList<string> ignoredPaths,
-        bool isExplicit,
-        PriorityQueue<MergedCandidateMatch, MergedCandidateMatch> merged,
+        PriorityQueue<(CandidateSnapshot, int), (MatchPriority, bool)> merged,
         int candidateLimit,
         double initialMinWeight,
         CancellationToken cancellationToken)
     {
         if (snapshot.Count <= ParallelManagedSearchThreshold)
         {
-            var localMatches = new PriorityQueue<SearchCandidateMatch, SearchCandidateMatch>(
-                Math.Min(candidateLimit, 64));
+            var localMatches = new PriorityQueue<int, MatchPriority>();
             ScanCandidateRange(
                 snapshot,
                 0,
@@ -835,20 +825,19 @@ public sealed class IndexService : IIndexService, IDisposable
                 in query,
                 explicitKeys,
                 ignoredPaths,
-                isExplicit,
                 candidateLimit,
                 initialMinWeight,
                 localMatches,
                 cancellationToken);
-            MergeCandidateMatches(snapshot, localMatches, merged, candidateLimit);
+            MergeCandidateMatches(snapshot, localMatches, merged, candidateLimit, explicitKeys is null);
             return;
         }
 
-        var partitions = new List<PriorityQueue<SearchCandidateMatch, SearchCandidateMatch>>();
+        var partitions = new List<PriorityQueue<int, MatchPriority>>();
         Parallel.ForEach(
             Partitioner.Create(0, snapshot.Count),
             new ParallelOptions { CancellationToken = cancellationToken },
-            () => new PriorityQueue<SearchCandidateMatch, SearchCandidateMatch>(Math.Min(candidateLimit, 64)),
+            static () => new PriorityQueue<int, MatchPriority>(),
             (range, _, localMatches) =>
             {
                 ScanCandidateRange(
@@ -858,7 +847,6 @@ public sealed class IndexService : IIndexService, IDisposable
                     in query,
                     explicitKeys,
                     ignoredPaths,
-                    isExplicit,
                     candidateLimit,
                     initialMinWeight,
                     localMatches,
@@ -880,7 +868,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
         foreach (var partition in partitions)
         {
-            MergeCandidateMatches(snapshot, partition, merged, candidateLimit);
+            MergeCandidateMatches(snapshot, partition, merged, candidateLimit, explicitKeys is null);
         }
     }
 
@@ -889,12 +877,11 @@ public sealed class IndexService : IIndexService, IDisposable
         int startInclusive,
         int endExclusive,
         in QueryContext query,
-        IReadOnlySet<string> explicitKeys,
+        IReadOnlySet<string>? explicitKeys,
         IReadOnlyList<string> ignoredPaths,
-        bool isExplicit,
         int candidateLimit,
         double initialMinWeight,
-        PriorityQueue<SearchCandidateMatch, SearchCandidateMatch> localMatches,
+        PriorityQueue<int, MatchPriority> localMatches,
         CancellationToken cancellationToken)
     {
         var candidates = snapshot.Candidates;
@@ -912,7 +899,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 continue;
             }
 
-            var localMinWeight = localMatches.Count >= candidateLimit && localMatches.TryPeek(out var worstMatch, out _)
+            var localMinWeight = localMatches.Count >= candidateLimit && localMatches.TryPeek(out _, out var worstMatch)
                 ? worstMatch.Weight
                 : double.NegativeInfinity;
             var minWeight = Math.Max(initialMinWeight, localMinWeight);
@@ -928,41 +915,35 @@ public sealed class IndexService : IIndexService, IDisposable
             }
 
             var path = paths[index];
-            if ((isExplicit ? !explicitKeys.Contains(path) : explicitKeys.Contains(path))
+            if ((explicitKeys is not null && explicitKeys.Contains(path) != (snapshot.ExplicitEntries is not null))
                 || IsIgnoredPath(path, ignoredPaths))
             {
                 continue;
             }
 
-            var match = new SearchCandidateMatch(index, weight, path);
+            var priority = new MatchPriority(weight, path);
             if (localMatches.Count < candidateLimit)
             {
-                localMatches.Enqueue(match, match);
+                // Sparse queries need no large arrays. Dense ones grow directly to the normal budget.
+                if (localMatches.Count == 16) localMatches.EnsureCapacity(Math.Min(candidateLimit, PinyinResultLimit * 4));
+                localMatches.Enqueue(index, priority);
             }
-            else if (localMatches.TryPeek(out var worst, out _) && match.CompareTo(worst) > 0)
-            {
-                localMatches.EnqueueDequeue(match, match);
-            }
+            else localMatches.EnqueueDequeue(index, priority);
         }
     }
 
     private static void MergeCandidateMatches(
         CandidateSnapshot snapshot,
-        PriorityQueue<SearchCandidateMatch, SearchCandidateMatch> partition,
-        PriorityQueue<MergedCandidateMatch, MergedCandidateMatch> merged,
-        int candidateLimit)
+        PriorityQueue<int, MatchPriority> partition,
+        PriorityQueue<(CandidateSnapshot, int), (MatchPriority, bool)> merged,
+        int candidateLimit,
+        bool transient)
     {
-        foreach (var (element, _) in partition.UnorderedItems)
+        merged.EnsureCapacity(merged.Count + Math.Min(candidateLimit - merged.Count, partition.Count));
+        foreach (var (index, priority) in partition.UnorderedItems)
         {
-            var match = new MergedCandidateMatch(snapshot, element.CandidateIndex, element.Weight, element.Path);
-            if (merged.Count < candidateLimit)
-            {
-                merged.Enqueue(match, match);
-            }
-            else if (merged.TryPeek(out var worst, out _) && match.CompareTo(worst) > 0)
-            {
-                merged.EnqueueDequeue(match, match);
-            }
+            if (merged.Count < candidateLimit) merged.Enqueue((snapshot, index), (priority, transient));
+            else merged.EnqueueDequeue((snapshot, index), (priority, transient));
         }
     }
 
@@ -1339,8 +1320,7 @@ public sealed class IndexService : IIndexService, IDisposable
         uint startMask = 0;
         var hasNonLowerAscii = false;
         var count = keywords.Length;
-        var remainingChars = new int[count];
-        var remainingDeductions = new double[count];
+        var suffixes = count > 1 ? new (int Chars, double Deduction)[count] : [];
 
         for (var i = 0; i < count; i++)
         {
@@ -1374,13 +1354,12 @@ public sealed class IndexService : IIndexService, IDisposable
 
         var suffixChars = 0;
         double suffixDeductions = 0;
-        for (var i = count - 1; i >= 0; i--)
+        for (var i = suffixes.Length - 1; i >= 0; i--)
         {
             var length = keywords[i].Length;
             suffixChars += length;
             suffixDeductions += length * (double)(count - i);
-            remainingChars[i] = suffixChars;
-            remainingDeductions[i] = suffixDeductions;
+            suffixes[i] = (suffixChars, suffixDeductions);
         }
 
         var isSingleLowerAsciiChar = count == 1
@@ -1392,8 +1371,7 @@ public sealed class IndexService : IIndexService, IDisposable
             startMask,
             hasNonLowerAscii,
             isSingleLowerAsciiChar,
-            remainingChars,
-            remainingDeductions);
+            suffixes);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1470,10 +1448,10 @@ public sealed class IndexService : IIndexService, IDisposable
             var remainingKeywords = keywords.Length - keywordIndex;
             var maxStartExclusive = hasComplexChars
                 ? text.Length - remainingKeywords + 1
-                : text.Length - query.RemainingAsciiChars[keywordIndex] + 1;
+                : text.Length - (keywords.Length == 1 ? keyword.Length : query.Suffixes[keywordIndex].Chars) + 1;
             var remainingDeduction = hasComplexChars
                 ? remainingKeywords * (remainingKeywords + 1) * 0.5d
-                : query.RemainingAsciiWeightDeductions[keywordIndex];
+                : keywords.Length == 1 ? keyword.Length : query.Suffixes[keywordIndex].Deduction;
             var deadJumpStart = int.MaxValue;
             var deadJumpEnd = -1;
             var matched = false;
@@ -1768,6 +1746,7 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 IsRebuilding = true,
                 IsPaused = IsPauseRequested,
+                UpdatedAt = DateTimeOffset.UtcNow,
                 FailedImages = 0,
                 ProcessingImages = 0,
                 TotalFileItems = 0,
@@ -1785,7 +1764,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
         catch (Exception exception)
         {
-            UpdateStatus(status => status with { LastError = exception.Message });
+            UpdateStatus(status => status with { LastError = exception.Message, UpdatedAt = DateTimeOffset.UtcNow });
             throw;
         }
         finally
@@ -1795,6 +1774,7 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 IsRebuilding = false,
                 IsPaused = false,
+                UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentOperation = null,
                 CurrentItem = null
             });
@@ -1822,6 +1802,7 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 IsRebuilding = true,
                 IsPaused = IsPauseRequested,
+                UpdatedAt = DateTimeOffset.UtcNow,
                 TotalFileItems = 0,
                 CompletedFileItems = 0,
                 CurrentOperation = rebuild ? "lang.kitopia.preparing_to_rebuild_indexes" : "lang.kitopia.preparing_to_update_indexes",
@@ -1832,7 +1813,7 @@ public sealed class IndexService : IIndexService, IDisposable
             if (scope is IndexRebuildScope.All or IndexRebuildScope.Pinyin)
             {
                 await WaitIfPausedAsync(operationToken);
-                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.rebuilding_pinyin_index", CurrentItem = null });
+                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.rebuilding_pinyin_index", CurrentItem = null, UpdatedAt = DateTimeOffset.UtcNow });
                 await RunPausableStepAsync(RebuildPinyinSearcherAsync, operationToken);
             }
 
@@ -1840,30 +1821,30 @@ public sealed class IndexService : IIndexService, IDisposable
             if (ConfigManger.Config?.enableSemanticSearch != true) return;
             if (!await _store.IsVectorAvailableAsync(operationToken))
             {
-                UpdateStatus(status => status with { LastError = IndexVectorStore.VectorUnavailableMessage });
+                UpdateStatus(status => status with { LastError = IndexVectorStore.VectorUnavailableMessage, UpdatedAt = DateTimeOffset.UtcNow });
                 return;
             }
             if (!TryGetEmbeddingService(out _))
             {
-                UpdateStatus(status => status with { LastError = "lang.kitopia.semantic_model_missing" });
+                UpdateStatus(status => status with { LastError = "lang.kitopia.semantic_model_missing", UpdatedAt = DateTimeOffset.UtcNow });
                 return;
             }
 
             if (applicationKeys is not null)
             {
-                var applications = new List<SearchEntry>(applicationKeys.Count);
+                var applications = new List<IndexedEntry>(applicationKeys.Count);
                 var ignoredPaths = GetIgnoredPathSnapshot();
                 foreach (var key in applicationKeys)
                 {
-                    if (IsIgnoredPath(key, ignoredPaths) || (IsSupportedDocument(Path.GetExtension(key)) &&
+                    if (IsIgnoredPath(key, ignoredPaths) || (IsSupportedDocument(Path.GetExtension(key.AsSpan())) &&
                         await _store.ContainsManagedFilePathAsync(key, operationToken))) continue;
                     lock (_entriesLock)
                     {
                         if (_entries.TryGetValue(key, out var item) && item.Source == IndexSource.Application)
-                            applications.Add(item.Entry);
+                            applications.Add(item);
                     }
                 }
-                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index" });
+                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index", UpdatedAt = DateTimeOffset.UtcNow });
                 await IndexGenericTextEntriesAsync(applications, null, operationToken);
                 return;
             }
@@ -1878,12 +1859,9 @@ public sealed class IndexService : IIndexService, IDisposable
             if (indexDocuments)
             {
                 await WaitIfPausedAsync(operationToken);
-                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index", CurrentItem = null });
-                var entries = GetGenericTextEntriesSnapshot();
-                // A managed document can also have an explicit entry. Its chunks take precedence,
-                // including when this attempt failed and the previous chunks are still live.
-                foreach (var path in documentPaths) entries.Remove(path);
-                if (!await IndexGenericTextEntriesAsync(entries.Values, staging, operationToken)) return;
+                UpdateStatus(status => status with { CurrentOperation = "lang.kitopia.updating_app_and_plugin_text_index", CurrentItem = null, UpdatedAt = DateTimeOffset.UtcNow });
+                var entries = GetGenericTextEntriesSnapshot(documentPaths);
+                if (!await IndexGenericTextEntriesAsync(entries, staging, operationToken)) return;
             }
 
             if (staging is not null)
@@ -1902,7 +1880,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
         catch (Exception exception)
         {
-            UpdateStatus(status => status with { LastError = exception.Message });
+            UpdateStatus(status => status with { LastError = exception.Message, UpdatedAt = DateTimeOffset.UtcNow });
             throw;
         }
         finally
@@ -1919,6 +1897,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 IsPaused = false,
                 CurrentOperation = null,
                 CurrentItem = null,
+                UpdatedAt = DateTimeOffset.UtcNow,
                 ProcessingImages = 0
             });
             _rebuildGate.Release();
@@ -2176,6 +2155,7 @@ public sealed class IndexService : IIndexService, IDisposable
         UpdateStatus(status => status with
         {
             CurrentOperation = "lang.kitopia.counting_files_to_index",
+            UpdatedAt = DateTimeOffset.UtcNow,
             CurrentItem = null,
             TotalFileItems = 0,
             CompletedFileItems = 0
@@ -2194,17 +2174,21 @@ public sealed class IndexService : IIndexService, IDisposable
         UpdateStatus(status => status with
         {
             CurrentOperation = "lang.kitopia.indexing_files",
+            UpdatedAt = DateTimeOffset.UtcNow,
             CurrentItem = null,
             TotalFileItems = documentPaths.Count + imagePaths.Count,
             CompletedFileItems = 0
         });
         var completedFileItems = 0;
 
-        void MarkCompleted()
+        void PublishCompleted(string? scanOperation = null)
         {
-            completedFileItems++;
             UpdateStatus(status => status with
             {
+                UpdatedAt = DateTimeOffset.UtcNow,
+                CurrentOperation = scanOperation ?? status.CurrentOperation,
+                CurrentItem = scanOperation is null ? status.CurrentItem : null,
+                ProcessingImages = scanOperation is null ? status.ProcessingImages : 0,
                 CompletedFileItems = completedFileItems,
                 TotalFileItems = Math.Max(status.TotalFileItems, completedFileItems)
             });
@@ -2219,15 +2203,46 @@ public sealed class IndexService : IIndexService, IDisposable
         {
             (FileIndexState? State, bool HasVector)[] page = [];
             var start = 0;
-            for (var i = 0; i < paths.Count; i++)
+            var pending = 0;
+            var lastProgress = Environment.TickCount64;
+            var scanOperation = kind == IndexFileKind.Document
+                ? "lang.kitopia.indexing_documents" : "lang.kitopia.preparing_image_index";
+            try
             {
-                if (staging is null && changedPaths is null && i == start + page.Length)
+                for (var i = 0; i < paths.Count; i++)
                 {
                     await WaitIfPausedAsync(cancellationToken);
-                    page = await _store.ReadFileStatesAsync(paths, i, kind, embeddingService.ModelId, cancellationToken);
-                    start = i;
+                    if (staging is null && changedPaths is null && i == start + page.Length)
+                    {
+                        page = await _store.ReadFileStatesAsync(paths, i, kind, embeddingService.ModelId, cancellationToken);
+                        start = i;
+                    }
+                    // No work to cancel or retry for a current file. Keep the first and last
+                    // item visible and flush skipped progress before any real work or exit.
+                    if (i > 0 && i < paths.Count - 1 && page.Length != 0
+                        && page[i - start] is { HasVector: true, State: { } state }
+                        && ConfigManger.Config?.enableSemanticSearch == true
+                        && TryGetFileFingerprint(paths[i]) is { } file && FileStateMatches(state, file))
+                    {
+                        completedFileItems++;
+                        if (++pending < 64 && Environment.TickCount64 - lastProgress < 100) continue;
+                        pending = 0;
+                        lastProgress = Environment.TickCount64;
+                        PublishCompleted(scanOperation);
+                        continue;
+                    }
+                    if (pending != 0)
+                    {
+                        pending = 0;
+                        PublishCompleted(scanOperation);
+                        await WaitIfPausedAsync(cancellationToken);
+                    }
+                    yield return (paths[i], page.Length == 0 ? null : page[i - start]);
                 }
-                yield return (paths[i], page.Length == 0 ? null : page[i - start]);
+            }
+            finally
+            {
+                if (pending != 0) PublishCompleted(scanOperation);
             }
         }
 
@@ -2235,9 +2250,9 @@ public sealed class IndexService : IIndexService, IDisposable
         {
             await foreach (var (path, lookup) in WithStatesAsync(documentPaths, IndexFileKind.Document))
             {
-                await WaitIfPausedAsync(cancellationToken);
                 UpdateStatus(status => status with
                 {
+                    UpdatedAt = DateTimeOffset.UtcNow,
                     CurrentOperation = "lang.kitopia.indexing_documents",
                     CurrentItem = path
                 });
@@ -2250,7 +2265,8 @@ public sealed class IndexService : IIndexService, IDisposable
                         complete = false;
                 }, cancellationToken, semantic: true)) return (documentPaths, false);
 
-                MarkCompleted();
+                completedFileItems++;
+                PublishCompleted();
             }
         }
 
@@ -2259,9 +2275,9 @@ public sealed class IndexService : IIndexService, IDisposable
         var batch = new List<FileIndexState>(ImageInferenceBatchSize);
         await foreach (var (path, lookup) in WithStatesAsync(imagePaths, IndexFileKind.Image))
         {
-            await WaitIfPausedAsync(cancellationToken);
             UpdateStatus(status => status with
             {
+                UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentOperation = "lang.kitopia.preparing_image_index",
                 ProcessingImages = 0,
                 CurrentItem = path
@@ -2278,7 +2294,8 @@ public sealed class IndexService : IIndexService, IDisposable
                 }, cancellationToken, semantic: true)) return (documentPaths, false);
                 if (workItem is null)
                 {
-                    MarkCompleted();
+                    completedFileItems++;
+                    PublishCompleted();
                     continue;
                 }
 
@@ -2288,7 +2305,7 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 complete = false;
                 Logger.Warning(exception, "Failed to index image {ImagePath}.", path);
-                UpdateStatus(status => status with { FailedImages = status.FailedImages + 1, LastError = exception.Message });
+                UpdateStatus(status => status with { FailedImages = status.FailedImages + 1, LastError = exception.Message, UpdatedAt = DateTimeOffset.UtcNow });
                 continue;
             }
 
@@ -2296,7 +2313,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         if (batch.Count > 0 && !await FlushImageBatchAsync()) return (documentPaths, false);
-        UpdateStatus(status => status with { ProcessingImages = 0, CurrentItem = null });
+        UpdateStatus(status => status with { ProcessingImages = 0, CurrentItem = null, UpdatedAt = DateTimeOffset.UtcNow });
         return (documentPaths, complete);
 
         async Task<bool> FlushImageBatchAsync()
@@ -2304,6 +2321,7 @@ public sealed class IndexService : IIndexService, IDisposable
             await WaitIfPausedAsync(cancellationToken);
             UpdateStatus(status => status with
             {
+                UpdatedAt = DateTimeOffset.UtcNow,
                 ProcessingImages = batch.Count,
                 CurrentOperation = "lang.kitopia.indexing_image_embeddings",
                 CurrentItem = null
@@ -2327,6 +2345,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 await WaitIfPausedAsync(cancellationToken);
                 UpdateStatus(status => status with
                 {
+                    UpdatedAt = DateTimeOffset.UtcNow,
                     CurrentOperation = "lang.kitopia.updating_image_index",
                     CurrentItem = item.Path
                 });
@@ -2335,12 +2354,14 @@ public sealed class IndexService : IIndexService, IDisposable
                     complete = false;
                     UpdateStatus(status => status with
                     {
+                        UpdatedAt = DateTimeOffset.UtcNow,
                         FailedImages = status.FailedImages + 1,
                         LastError = "图片向量处理失败"
                     });
                 }
 
-                MarkCompleted();
+                completedFileItems++;
+                PublishCompleted();
             }
 
             // A paused step retries the same batch; only reuse it after all results are accounted for.
@@ -2419,30 +2440,38 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     private async Task<bool> IndexGenericTextEntriesAsync(
-        IEnumerable<SearchEntry> entries, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken)
+        List<IndexedEntry> entries, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken)
     {
         if (ConfigManger.Config?.enableSemanticSearch != true) return false;
         if (!TryGetEmbeddingService(out var embeddingService)) return false;
-        foreach (var batch in entries.Chunk(32))
+        const int batchSize = IndexVectorStore.EntryBatchSize;
+        for (var start = 0; start < entries.Count; start += batchSize)
         {
             if (!await RunPausableStepAsync(async token =>
             {
-                var pending = new List<(string Key, string Fingerprint)>(batch.Length);
-                var contents = new List<string>(batch.Length);
-                foreach (var item in batch)
+                var count = Math.Min(batchSize, entries.Count - start);
+                var pending = new (string Key, string Fingerprint)[count];
+                for (var i = 0; i < count; i++)
                 {
-                    var fingerprint = EntryFingerprint(item);
-                    if (staging is not null || !await _store.HasTextVectorAsync(item.OnlyKey, embeddingService.ModelId, token, fingerprint))
-                    {
-                        pending.Add((item.OnlyKey, fingerprint));
-                        contents.Add(EmbeddingGemmaEmbeddingService.FormatDocument(CreateTextContent(item), item.DisplayName));
-                    }
+                    var item = entries[start + i].Entry;
+                    pending[i] = (item.OnlyKey, EntryFingerprint(item));
+                }
+                var current = staging is null
+                    ? await _store.ReadEntryMatchesAsync(pending, embeddingService.ModelId, token) : null;
+                List<string>? contents = null;
+                for (var i = 0; i < count; i++)
+                {
+                    if (current?[i] == true) continue;
+                    var item = entries[start + i].Entry;
+                    contents ??= new List<string>(count);
+                    if (contents.Count != i) pending[contents.Count] = pending[i];
+                    contents.Add(EmbeddingGemmaEmbeddingService.FormatDocument(CreateTextContent(item), item.DisplayName));
                 }
 
-                if (pending.Count == 0) return;
+                if (contents is null) return;
                 var vectors = await embeddingService.EmbedAsync(
                     contents, EmbeddingGemmaEmbeddingService.MetadataMaximumTokens, token);
-                for (var index = 0; index < pending.Count; index++)
+                for (var index = 0; index < contents.Count; index++)
                 {
                     var (key, fingerprint) = pending[index];
                     if (staging is null)
@@ -2466,8 +2495,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var force = staging is not null;
         try
         {
-            var file = TryGetFileFingerprint(path);
-            if (file is null) return false;
+            if (TryGetFileFingerprint(path) is not { } file) return false;
             var state = lookup.HasValue ? lookup.Value.State
                 : await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
             // Rebuilds must still protect an old vector with a missing fingerprint on extraction failure.
@@ -2535,7 +2563,7 @@ public sealed class IndexService : IIndexService, IDisposable
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Logger.Warning(exception, "Failed to index document content for {DocumentPath}.", path);
-            UpdateStatus(status => status with { LastError = exception.Message });
+            UpdateStatus(status => status with { LastError = exception.Message, UpdatedAt = DateTimeOffset.UtcNow });
             return false;
         }
     }
@@ -2608,6 +2636,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 token.ThrowIfCancellationRequested();
                 UpdateStatus(status => status with
                 {
+                    UpdatedAt = DateTimeOffset.UtcNow,
                     TotalEntries = total, ApplicationEntries = applications,
                     DocumentEntries = documents, ImageEntries = images,
                     TextVectorEntries = vectors.TextVectors, ImageVectorEntries = vectors.ImageVectors
@@ -2638,7 +2667,7 @@ public sealed class IndexService : IIndexService, IDisposable
         do
         {
             current = GetStatus();
-            next = update(current) with { UpdatedAt = DateTimeOffset.UtcNow };
+            next = update(current);
         } while (!ReferenceEquals(Interlocked.CompareExchange(ref _status, next, current), current));
 
         StatusChanged?.Invoke(this, next);
@@ -2684,7 +2713,7 @@ public sealed class IndexService : IIndexService, IDisposable
             var path = indexed.Entry.OnlyKey;
             if (await _store.ContainsManagedFilePathAsync(path, cancellationToken)) continue;
             if (indexed.Source == IndexSource.Image && HasSupportedImageExtension(path)) explicitImages++;
-            else if (indexed.Source is IndexSource.Document or IndexSource.Manual && IsSupportedDocument(Path.GetExtension(path)))
+            else if (indexed.Source is IndexSource.Document or IndexSource.Manual && IsSupportedDocument(Path.GetExtension(path.AsSpan())))
                 explicitDocuments++;
         }
         return (applications + managed.Total + explicitDocuments + explicitImages, applications,
@@ -2709,7 +2738,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 continue;
             }
 
-            if (includeDocuments && IsSupportedDocument(Path.GetExtension(path)))
+            if (includeDocuments && IsSupportedDocument(Path.GetExtension(path.AsSpan())))
             {
                 yield return (path, IndexFileKind.Document);
             }
@@ -2748,7 +2777,7 @@ public sealed class IndexService : IIndexService, IDisposable
             else if (includeDocuments
                      && indexed.Source is IndexSource.Document or IndexSource.Manual
                      && !HasSupportedImageExtension(path)
-                     && (!isManagedFile || !IsSupportedDocument(Path.GetExtension(path)))
+                     && (!isManagedFile || !IsSupportedDocument(Path.GetExtension(path.AsSpan())))
                      && TryGetFileFingerprint(path) is not null)
             {
                 yield return (path, IndexFileKind.Document);
@@ -2756,18 +2785,29 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private Dictionary<string, SearchEntry> GetGenericTextEntriesSnapshot()
+    private List<IndexedEntry> GetGenericTextEntriesSnapshot(List<string> documentPaths)
     {
         var ignoredPaths = GetIgnoredPathSnapshot();
+        List<IndexedEntry> entries;
+        HashSet<string>? explicitKeys;
         lock (_entriesLock)
         {
-            return _entries.Values
-                .Where(indexed => !IsIgnoredPath(indexed.Entry.OnlyKey, ignoredPaths)
-                                  && indexed.Source != IndexSource.Image
-                                  && (indexed.Source is not (IndexSource.Document or IndexSource.Manual or IndexSource.EverythingManaged)
-                                      || TryGetFileFingerprint(indexed.Entry.OnlyKey) is null))
-                .ToDictionary(indexed => indexed.Entry.OnlyKey, indexed => indexed.Entry, EntryKeyComparer);
+            if (_entries.Count == 0) return [];
+            explicitKeys = documentPaths.Count == 0 ? null : GetExplicitKeysSnapshot();
+            // Keep immutable entry references, not a second dictionary of large SearchEntry values.
+            entries = new List<IndexedEntry>(_entries.Values);
         }
+        // Preserve document precedence even after failed extraction, outside the interactive lock.
+        HashSet<string>? overlaps = null;
+        if (explicitKeys is not null)
+            foreach (var path in documentPaths)
+                if (explicitKeys.Contains(path)) (overlaps ??= new HashSet<string>(EntryKeyComparer)).Add(path);
+        entries.RemoveAll(indexed => indexed.Source == IndexSource.Image
+            || overlaps?.Contains(indexed.Entry.OnlyKey) == true
+            || IsIgnoredPath(indexed.Entry.OnlyKey, ignoredPaths)
+            || (indexed.Source is IndexSource.Document or IndexSource.Manual or IndexSource.EverythingManaged
+                && TryGetFileFingerprint(indexed.Entry.OnlyKey) is not null));
+        return entries;
     }
 
     private static FileFingerprint? TryGetFileFingerprint(string path)
@@ -2879,7 +2919,7 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private static bool IsAllowedFileExtension(string path, KitopiaConfig? config)
     {
-        var extension = Path.GetExtension(path);
+        var extension = Path.GetExtension(path.AsSpan());
         IEnumerable<string> configuredExtensions = config?.allowedFileExtensions ?? KitopiaConfig.DefaultAllowedFileExtensions;
         foreach (var configuredExtension in configuredExtensions)
         {
@@ -2888,13 +2928,13 @@ public sealed class IndexService : IIndexService, IDisposable
                 continue;
             }
 
-            var normalized = configuredExtension.Trim();
-            if (normalized == "*")
+            var normalized = configuredExtension.AsSpan().Trim();
+            if (normalized is "*")
             {
                 return true;
             }
 
-            if (string.IsNullOrEmpty(extension))
+            if (extension.IsEmpty)
             {
                 continue;
             }
@@ -2903,12 +2943,8 @@ public sealed class IndexService : IIndexService, IDisposable
             {
                 normalized = normalized[1..];
             }
-            else if (normalized[0] != '.')
-            {
-                normalized = "." + normalized;
-            }
-
-            if (extension.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            var candidate = normalized[0] == '.' ? extension : extension[1..];
+            if (candidate.Equals(normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -3016,16 +3052,13 @@ public sealed class IndexService : IIndexService, IDisposable
         entry = default;
         try
         {
-            var extension = Path.GetExtension(path);
-            var fileType = extension.ToLowerInvariant() switch
-            {
-                ".pdf" => PluginCore.FileType.PDF文档,
-                ".doc" or ".docx" => PluginCore.FileType.Word文档,
-                ".xls" or ".xlsx" => PluginCore.FileType.Excel文档,
-                ".ppt" or ".pptx" => PluginCore.FileType.PPT文档,
-                ".jpg" or ".jpeg" or ".png" or ".bmp" or ".webp" or ".gif" => PluginCore.FileType.图像,
-                _ => PluginCore.FileType.文件
-            };
+            var extension = Path.GetExtension(path.AsSpan());
+            const StringComparison ignoreCase = StringComparison.OrdinalIgnoreCase;
+            var fileType = extension.Equals(".pdf", ignoreCase) ? PluginCore.FileType.PDF文档
+                : extension.Equals(".doc", ignoreCase) || extension.Equals(".docx", ignoreCase) ? PluginCore.FileType.Word文档
+                : extension.Equals(".xls", ignoreCase) || extension.Equals(".xlsx", ignoreCase) ? PluginCore.FileType.Excel文档
+                : extension.Equals(".ppt", ignoreCase) || extension.Equals(".pptx", ignoreCase) ? PluginCore.FileType.PPT文档
+                : IsSupportedImage(extension) ? PluginCore.FileType.图像 : PluginCore.FileType.文件;
             entry = new SearchEntry
             {
                 DisplayName = Path.GetFileNameWithoutExtension(path),
@@ -3058,17 +3091,34 @@ public sealed class IndexService : IIndexService, IDisposable
         return TryCreateFileEntry(path, out entry);
     }
 
-    private static string EntryFingerprint(SearchEntry entry) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CreateTextContent(entry))));
+    private static string EntryFingerprint(SearchEntry entry)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        Span<byte> buffer = stackalloc byte[512];
+        // Match CreateTextContent without materializing the string for unchanged entries.
+        if (Utf8.TryWrite(buffer, $"{entry.DisplayName}\n{entry.FileType}\n{entry.OnlyKey}", out var length))
+            SHA256.HashData(buffer[..length], hash);
+        else
+            SHA256.HashData(Encoding.UTF8.GetBytes(CreateTextContent(entry)), hash);
+        return Convert.ToHexString(hash);
+    }
 
-    private static string CreateTextContent(SearchEntry entry) => string.Join('\n', entry.DisplayName, entry.FileType, entry.OnlyKey);
+    private static string CreateTextContent(SearchEntry entry) => $"{entry.DisplayName}\n{entry.FileType}\n{entry.OnlyKey}";
 
     private static string CreateFileTextContent(string path) =>
         string.Join('\n', Path.GetFileNameWithoutExtension(path), Path.GetExtension(path), path);
 
     private static bool HasSupportedImageExtension(string path) =>
         !IsAppleDoublePath(path)
-        && Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp" or ".webp" or ".gif";
+        && IsSupportedImage(Path.GetExtension(path.AsSpan()));
+
+    private static bool IsSupportedImage(ReadOnlySpan<char> extension) =>
+        extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsAppleDoublePath(string path)
     {
@@ -3128,7 +3178,7 @@ public sealed class IndexService : IIndexService, IDisposable
     }
 
     private sealed record IndexedEntry(SearchEntry Entry, IndexSource Source);
-    private sealed record FileFingerprint(long Length, long LastWriteUtcTicks);
+    private readonly record struct FileFingerprint(long Length, long LastWriteUtcTicks);
     private sealed record RankedVectorMatch(string Key, double Score, int Rank, string? EntryFingerprint);
     private sealed class CjkPinyinData(string[] full, uint fullMask, uint firstMask)
     {
@@ -3167,38 +3217,11 @@ public sealed class IndexService : IIndexService, IDisposable
         uint StartMask,
         bool HasNonLowerAscii,
         bool IsSingleLowerAsciiChar,
-        int[] RemainingAsciiChars,
-        double[] RemainingAsciiWeightDeductions);
+        (int Chars, double Deduction)[] Suffixes);
 
-    private readonly record struct SearchCandidateMatch(int CandidateIndex, double Weight, string Path)
-        : IComparable<SearchCandidateMatch>
+    private readonly record struct MatchPriority(double Weight, string Path) : IComparable<MatchPriority>
     {
-        public int CompareTo(SearchCandidateMatch other)
-        {
-            var comparison = Weight.CompareTo(other.Weight);
-            if (comparison != 0)
-            {
-                return comparison;
-            }
-
-            comparison = other.Path.Length.CompareTo(Path.Length);
-            if (comparison != 0)
-            {
-                return comparison;
-            }
-
-            return EntryKeyComparer.Compare(other.Path, Path);
-        }
-    }
-
-    private readonly record struct MergedCandidateMatch(
-        CandidateSnapshot Snapshot,
-        int CandidateIndex,
-        double Weight,
-        string Path)
-        : IComparable<MergedCandidateMatch>
-    {
-        public int CompareTo(MergedCandidateMatch other)
+        public int CompareTo(MatchPriority other)
         {
             var comparison = Weight.CompareTo(other.Weight);
             if (comparison != 0)

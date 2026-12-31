@@ -804,8 +804,51 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    public async Task ReadEntryMatchesAsync_UsesOriginalPositionsModelAndStamp()
+    {
+        var token = CancellationToken.None;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        await _store.UpsertTextAsync("app", "model", vector, token, entryFingerprint: "current");
+        await _store.UpsertTextAsync("legacy", "model", vector, token);
+        (string Key, string Fingerprint)[] entries = [("app", "old"), ("app", "current"), ("missing", "current"),
+            ("legacy", "current"), ("APP", "current"), ("app", "current")];
+        CollectionAssert.AreEqual(new[] { false, true, false, false, OperatingSystem.IsWindows(), true },
+            await _store.ReadEntryMatchesAsync(entries, "model", token));
+        Assert.IsFalse((await _store.ReadEntryMatchesAsync(entries, "old", token)).Any(match => match));
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            _store.ReadEntryMatchesAsync(entries, "model", new CancellationToken(true)));
+    }
+
+    [TestMethod]
+    public async Task SearchTextAsync_SecondWindowTieAndRepeatedDocument_PreserveExactOrder()
+    {
+        var token = CancellationToken.None;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var tied = new EmbeddingVector(768);
+        tied.Values[0] = 2;
+        tied.Values[1] = 3;
+        await _store.UpsertTextChunksAsync("first", "eg2", Enumerable.Repeat(query, 4096).ToArray(), token);
+        Assert.AreEqual("first", (await _store.SearchTextAsync("eg2", query, 3, token)).Single().Key);
+        await _store.UpsertTextChunksAsync("z", "eg2", Enumerable.Repeat(tied, 4097).ToArray(), token);
+        await _store.UpsertTextAsync("a", "eg2", tied, token, entryFingerprint: "stamp");
+        var exact = await _store.SearchTextAsync("eg2", query, 4097, token);
+        foreach (var limit in new[] { 2, 3, 4 })
+        {
+            var hits = await _store.SearchTextAsync("eg2", query, limit, token);
+            CollectionAssert.AreEqual(exact.Take(limit).Select(x => x.Key).ToArray(), hits.Select(x => x.Key).ToArray());
+            Assert.AreEqual("a", hits[1].Key);
+            Assert.AreEqual("stamp", hits[1].EntryFingerprint);
+            Assert.AreEqual(exact[1].Score, hits[1].Score, 1e-6);
+        }
+    }
+
+    [TestMethod]
     [DataRow(32)]
     [DataRow(3500)]
+    [DataRow(3998)]
+    [DataRow(4096)]
     public async Task SearchTextAsync_CrowdedTop100_RanksDistinctFilesAndPreservesStamps(int duplicates)
     {
         var token = CancellationToken.None;

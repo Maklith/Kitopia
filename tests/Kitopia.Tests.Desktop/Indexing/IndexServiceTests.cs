@@ -126,6 +126,41 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
+    public async Task TryGetValue_UsesCommittedManifestWhileVectorGateAndWriteTransactionAreBusy()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-pin-").FullName;
+        var db = Path.Combine(directory, "index.db");
+        var store = new IndexVectorStore(db);
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        try
+        {
+            var path = Path.Combine(directory, "pinned.MD");
+            await File.WriteAllTextAsync(path, "pinned");
+            // Simulate a persisted manifest, with the reader's first vector operation still pending.
+            await new IndexVectorStore(db).SynchronizeFileSourceAsync(IndexSource.Manual, [path], new HashSet<string>(), CancellationToken.None);
+            var gate = (SemaphoreSlim)typeof(IndexVectorStore).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+            await using var dbWriter = new SqliteConnection($"Data Source={db};Cache=Shared");
+            await dbWriter.OpenAsync();
+            using var transaction = dbWriter.BeginTransaction();
+            using var command = dbWriter.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM index_file_sources;";
+            await command.ExecuteNonQueryAsync();
+            await gate.WaitAsync();
+            try
+            {
+                Assert.IsTrue(await Task.Run(() => index.TryGetValue(path, out var entry) && entry.OnlyKey == path)
+                    .WaitAsync(TimeSpan.FromSeconds(3)));
+            }
+            finally { gate.Release(); }
+            transaction.Commit();
+            Assert.IsFalse(index.TryGetValue(path, out _));
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
+    }
+
+    [TestMethod]
     public async Task Dispose_CancelsAndDrainsPendingStatusReadsWhileStoreIsBusy()
     {
         using var index = new IndexService();
@@ -247,9 +282,10 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task IndexIncrementalAsync_ImagesFlushBeforePreparingNextBatchAndRecheckTail(bool disableAtTail)
+    [DataRow(false, 0)]
+    [DataRow(true, 0)]
+    [DataRow(false, 65)]
+    public async Task IndexIncrementalAsync_ImagesFlushBeforePreparingNextBatchAndRecheckTail(bool disableAtTail, int currentAfterBatch)
     {
         ConfigManger.Config.enableSemanticSearch = true;
         var directory = Directory.CreateTempSubdirectory("kitopia-image-batches-").FullName;
@@ -260,7 +296,7 @@ public sealed class IndexServiceTests
         {
             var model = await ConfigureTokenizerAsync(index, store, directory);
             // One current image supplies a reusable vector for nine new paths without running inference.
-            var paths = Enumerable.Range(0, 10).Select(i => Path.Combine(directory, $"{i}.png")).ToArray();
+            var paths = Enumerable.Range(0, 10 + currentAfterBatch).Select(i => Path.Combine(directory, $"{i:D3}.png")).ToArray();
             byte[] content = [1, 2, 3];
             foreach (var path in paths) await File.WriteAllBytesAsync(path, content);
             await store.SynchronizeFileSourceAsync(IndexSource.Manual, paths, new HashSet<string>(), token);
@@ -269,11 +305,18 @@ public sealed class IndexServiceTests
             var vector = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
             vector.Values[0] = 1;
             await store.UpsertImageAsync(source.Path, source.ImageFingerprint, model, vector, token, source);
+            foreach (var path in paths.Skip(9).Take(currentAfterBatch))
+            {
+                var state = source with { Path = path, LastWriteUtcTicks = File.GetLastWriteTimeUtc(path).Ticks };
+                await store.UpsertImageAsync(path, state.ImageFingerprint, model, vector, token, state);
+            }
 
+            IndexStatusSnapshot? skipped = null;
             var prepared = new HashSet<string>(IndexService.EntryKeyComparer);
             var batches = new List<(int Prepared, int Processing)>();
             void Observe(object? sender, IndexStatusSnapshot status)
             {
+                if (status.CompletedFileItems > 9) skipped ??= status;
                 if (status.CurrentOperation == "lang.kitopia.preparing_image_index" && status.CurrentItem is { } path
                     && !IndexService.EntryKeyComparer.Equals(path, source.Path)) prepared.Add(path);
                 if (status.CurrentOperation != "lang.kitopia.indexing_image_embeddings") return;
@@ -285,14 +328,21 @@ public sealed class IndexServiceTests
             await index.IndexIncrementalAsync(IndexRebuildScope.Images, token);
             index.StatusChanged -= Observe;
 
+            if (currentAfterBatch > 0)
+            {
+                Assert.IsNotNull(skipped);
+                Assert.AreEqual("lang.kitopia.preparing_image_index", skipped.CurrentOperation);
+                Assert.AreEqual(0, skipped.ProcessingImages);
+                Assert.IsNull(skipped.CurrentItem);
+            }
             CollectionAssert.AreEqual(new[] { (8, 8), (9, 1) }, batches.ToArray());
             var status = index.GetStatus();
             Assert.AreEqual(paths.Length, status.TotalFileItems);
-            Assert.AreEqual(disableAtTail ? 9 : 10, status.CompletedFileItems);
+            Assert.AreEqual(disableAtTail ? 9 : paths.Length, status.CompletedFileItems);
             Assert.AreEqual(0, status.ProcessingImages);
             Assert.AreEqual(0, status.FailedImages);
             Assert.IsNull(status.LastError);
-            Assert.AreEqual((0, disableAtTail ? 9 : 10), await store.GetCountsAsync(token));
+            Assert.AreEqual((0, disableAtTail ? 9 : paths.Length), await store.GetCountsAsync(token));
         }
         finally
         {
@@ -348,6 +398,69 @@ public sealed class IndexServiceTests
         {
             await DisposeAndDeleteAsync(index, directory);
         }
+    }
+
+    [TestMethod]
+    public async Task IndexIncrementalAsync_UnchangedFilesAndStampedApplications_CoalesceProgressAndSkipInference()
+    {
+        ConfigManger.Config.enableSemanticSearch = true;
+        var directory = Directory.CreateTempSubdirectory("kitopia-progress-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        var index = new IndexService();
+        var token = CancellationToken.None;
+        try
+        {
+            var model = await ConfigureTokenizerAsync(index, store, directory);
+            var vector = new EmbeddingVector(768);
+            vector.Values[0] = 1;
+            var paths = Enumerable.Range(0, 135).Select(i => Path.Combine(directory, $"{i:D3}.MD")).ToArray();
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, paths, new HashSet<string>(), token);
+            foreach (var path in paths)
+            {
+                await File.WriteAllTextAsync(path, "x");
+                var info = new FileInfo(path);
+                var state = new FileIndexState(path, IndexFileKind.Document, info.Length, info.LastWriteTimeUtc.Ticks, "hash", false, null);
+                await store.UpsertTextChunksAsync(path, model, [vector], token, state: state);
+            }
+            var apps = Enumerable.Range(0, 33).Select(i => new SearchEntry
+            {
+                OnlyKey = $"app:{i}", DisplayName = i == 32 ? new string('长', 500) : $"工具 {i}", FileType = FileType.应用程序
+            }).ToArray();
+            foreach (var app in apps)
+            {
+                var content = string.Join('\n', app.DisplayName, app.FileType, app.OnlyKey);
+                var stamp = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+                await store.UpsertTextAsync(app.OnlyKey, model, vector, token, entryFingerprint: stamp);
+            }
+            await index.SynchronizeApplicationsAsync(apps);
+            await index.StatusPublication;
+            var notifications = 0;
+            index.StatusChanged += (_, _) => Interlocked.Increment(ref notifications);
+            await index.IndexIncrementalAsync(IndexRebuildScope.Documents, token);
+            await index.StatusPublication;
+            var status = index.GetStatus();
+            Assert.IsNull(status.LastError);
+            Assert.AreEqual(paths.Length, status.CompletedFileItems);
+            Assert.AreEqual(paths.Length + apps.Length, status.TextVectorEntries);
+            Assert.IsTrue(notifications < paths.Length);
+            Assert.IsFalse(status.IsRebuilding);
+            Assert.IsNull(status.CurrentItem);
+
+            var stoppedAt = 0;
+            void StopAfterProgress(object? sender, IndexStatusSnapshot progress)
+            {
+                if (progress.CurrentOperation != "lang.kitopia.indexing_documents" || progress.CompletedFileItems < 2) return;
+                index.StatusChanged -= StopAfterProgress;
+                stoppedAt = progress.CompletedFileItems;
+                index.CancelIndexing();
+            }
+            index.StatusChanged += StopAfterProgress;
+            await index.IndexIncrementalAsync(IndexRebuildScope.Documents, token);
+            Assert.IsTrue(stoppedAt >= 2 && stoppedAt < paths.Length);
+            Assert.AreEqual(stoppedAt, index.GetStatus().CompletedFileItems);
+            Assert.IsFalse(index.GetStatus().IsRebuilding);
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
     }
 
     private static async Task<string> ConfigureTokenizerAsync(IndexService index, IndexVectorStore store, string directory)
@@ -518,6 +631,62 @@ public sealed class IndexServiceTests
         {
             await DisposeAndDeleteAsync(index, directory);
         }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SearchPinyin_EqualKeyAndScore_UseTransientNameAndHighlight(bool missingManagedFile)
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-transient-pinyin-").FullName;
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(index, new IndexVectorStore(Path.Combine(directory, "index.db")));
+        try
+        {
+            var key = Path.Combine(directory, "Archive.txt");
+            if (missingManagedFile)
+                await index.SynchronizeFilesAsync([key], IndexSource.EverythingManaged, CancellationToken.None);
+            else
+                index.TryAdd(new SearchEntry { OnlyKey = key, DisplayName = "Archive" });
+            await index.RebuildPinyinSearcherAsync();
+            var transient = new SearchEntry { OnlyKey = key, DisplayName = "A" };
+            var hit = index.SearchPinyin("a", 1, CancellationToken.None, [transient]).Single();
+            Assert.AreEqual("A", hit.Source.DisplayName);
+            CollectionAssert.AreEqual(new[] { true }, hit.CharMatchResults);
+            if (missingManagedFile)
+            {
+                // A higher-ranked stale path must not consume the key before it can be resolved.
+                var fallback = transient with { DisplayName = "ba" };
+                var valid = index.SearchPinyin("a", 1, CancellationToken.None, [fallback]).Single();
+                Assert.AreEqual("ba", valid.Source.DisplayName);
+                CollectionAssert.AreEqual(new[] { false, true }, valid.CharMatchResults);
+            }
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
+    }
+
+    [TestMethod]
+    public async Task SearchPinyin_DenseParallelTies_KeepBestKeysAcrossSnapshots()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-dense-pinyin-").FullName;
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(index, new IndexVectorStore(Path.Combine(directory, "index.db")));
+        try
+        {
+            var transient = Enumerable.Range(0, 4096).Reverse().Select(i => new SearchEntry
+                { OnlyKey = $"key:{i:D4}", DisplayName = "Archive" }).ToArray();
+            index.TryAdd(new SearchEntry { OnlyKey = "app", DisplayName = "Archive" });
+            await index.RebuildPinyinSearcherAsync();
+            foreach (var limit in new[] { 1, 10, 100, int.MaxValue })
+            {
+                var hits = index.SearchPinyin("a", limit, CancellationToken.None, transient);
+                var expected = transient.Reverse().Select(item => item.OnlyKey).Prepend("app").Take(limit).ToArray();
+                CollectionAssert.AreEqual(expected, hits.Select(hit => hit.Source.OnlyKey).ToArray());
+            }
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
     }
 
     [TestMethod]

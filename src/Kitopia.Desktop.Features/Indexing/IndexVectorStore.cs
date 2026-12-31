@@ -34,6 +34,12 @@ internal sealed class IndexVectorStore
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _fileSourceSyncGate = new(1, 1);
     private readonly string _connectionString;
+    private readonly string _manifestReader;
+    private static readonly string[] PathParameters = Enumerable.Range(0, FileSourceReadBatchSize).Select(i => $"$p{i}").ToArray();
+    internal const int EntryBatchSize = 32;
+    private static readonly string DocumentPageQuery = FileStateQuery(IndexFileKind.Document, FileSourceReadBatchSize);
+    private static readonly string ImagePageQuery = FileStateQuery(IndexFileKind.Image, FileSourceReadBatchSize);
+    private static readonly string EntryBatchQuery = EntryMatchesQuery(EntryBatchSize);
     private volatile bool _initialized;
     private volatile bool _vectorAvailable = true;
     private readonly string? _vectorExtensionPath;
@@ -68,6 +74,12 @@ internal sealed class IndexVectorStore
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared
+        }.ToString();
+        _manifestReader = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private
         }.ToString();
     }
 
@@ -462,10 +474,12 @@ internal sealed class IndexVectorStore
 
     public bool ContainsManagedFilePath(string path)
     {
-        _gate.Wait();
         try
         {
-            using var connection = OpenAsync(CancellationToken.None, loadVector: false).GetAwaiter().GetResult();
+            // History and pins only need the committed manifest. Never initialize vec0 or
+            // wait on the writer gate from the UI thread, even on the first lookup.
+            using var connection = new SqliteConnection(_manifestReader);
+            connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = ManagedPathQuery;
             command.Parameters.AddWithValue("$path", path);
@@ -474,10 +488,6 @@ internal sealed class IndexVectorStore
         catch (SqliteException)
         {
             return false;
-        }
-        finally
-        {
-            _gate.Release();
         }
     }
 
@@ -580,6 +590,18 @@ internal sealed class IndexVectorStore
         FileIndexState? state = null) =>
         UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken, state);
 
+    private static string FileStateQuery(IndexFileKind kind, int count)
+    {
+        var (table, key) = kind == IndexFileKind.Document ? (TextMetadataTable, "key") : (ImageMetadataTable, "path");
+        var values = string.Join(',', PathParameters.Take(count).Select((name, i) => $"({i},{name})"));
+        return $"""
+            WITH requested(idx, path) AS (VALUES {values})
+            SELECT r.idx, s.length, s.last_write_utc_ticks, s.content_hash, s.ocr_completed, s.ocr_model_id,
+                   EXISTS (SELECT 1 FROM {table} m WHERE m.{key} = r.path AND m.model_id = $model)
+            FROM requested r JOIN {FileStateTable} s ON s.path = r.path AND s.file_kind = $kind;
+            """;
+    }
+
     internal async Task<(FileIndexState? State, bool HasVector)[]> ReadFileStatesAsync(
         IReadOnlyList<string> paths, int start, IndexFileKind kind, string modelId, CancellationToken cancellationToken)
     {
@@ -591,22 +613,11 @@ internal sealed class IndexVectorStore
         {
             await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             await using var command = connection.CreateCommand();
-            var (table, key) = kind == IndexFileKind.Document ? (TextMetadataTable, "key") : (ImageMetadataTable, "path");
             // Keep the original path strings and order, including aliases under SQLite's path collation.
-            var values = new StringBuilder();
+            command.CommandText = count != FileSourceReadBatchSize ? FileStateQuery(kind, count)
+                : kind == IndexFileKind.Document ? DocumentPageQuery : ImagePageQuery;
             for (var i = 0; i < count; i++)
-            {
-                if (i != 0) values.Append(',');
-                var parameter = $"$p{i}";
-                values.Append('(').Append(i).Append(',').Append(parameter).Append(')');
-                command.Parameters.AddWithValue(parameter, paths[start + i]);
-            }
-            command.CommandText = $"""
-                WITH requested(idx, path) AS (VALUES {values})
-                SELECT r.idx, s.length, s.last_write_utc_ticks, s.content_hash, s.ocr_completed, s.ocr_model_id,
-                       EXISTS (SELECT 1 FROM {table} m WHERE m.{key} = r.path AND m.model_id = $model)
-                FROM requested r JOIN {FileStateTable} s ON s.path = r.path AND s.file_kind = $kind;
-                """;
+                command.Parameters.AddWithValue(PathParameters[i], paths[start + i]);
             command.Parameters.AddWithValue("$kind", (int)kind);
             command.Parameters.AddWithValue("$model", modelId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -708,6 +719,47 @@ internal sealed class IndexVectorStore
     public Task<bool> HasTextVectorAsync(string key, string modelId, CancellationToken cancellationToken,
         string? entryFingerprint = null) =>
         HasVectorAsync(TextMetadataTable, "key", key, modelId, cancellationToken, entryFingerprint);
+
+    private static string EntryMatchesQuery(int count)
+    {
+        var values = string.Join(',', Enumerable.Range(0, count)
+            .Select(i => $"({i},{PathParameters[2 * i]},{PathParameters[2 * i + 1]})"));
+        return $"""
+            WITH requested(idx, key, stamp) AS (VALUES {values})
+            SELECT idx FROM requested r WHERE EXISTS (
+                SELECT 1 FROM {TextMetadataTable} m
+                WHERE m.key = r.key AND m.model_id = $model AND m.entry_fingerprint = r.stamp);
+            """;
+    }
+
+    internal async Task<bool[]> ReadEntryMatchesAsync(
+        IReadOnlyList<(string Key, string Fingerprint)> entries, string modelId, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(entries.Count, EntryBatchSize);
+        var current = new bool[entries.Count];
+        if (entries.Count == 0) return current;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
+            if (!_vectorAvailable) return current;
+            using var command = connection.CreateCommand();
+            command.CommandText = entries.Count == EntryBatchSize ? EntryBatchQuery : EntryMatchesQuery(entries.Count);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                command.Parameters.AddWithValue(PathParameters[2 * i], entries[i].Key);
+                command.Parameters.AddWithValue(PathParameters[2 * i + 1], entries[i].Fingerprint);
+            }
+            command.Parameters.AddWithValue("$model", modelId);
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) current[reader.GetInt32(0)] = true;
+            return current;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public Task<bool> HasImageVectorAsync(string path, string modelId, CancellationToken cancellationToken) =>
         HasVectorAsync(ImageMetadataTable, "path", path, modelId, cancellationToken);
@@ -1355,6 +1407,7 @@ internal sealed class IndexVectorStore
             command.Parameters.Add("$queryVector", SqliteType.Blob).Value = query.Bytes;
             command.Parameters.AddWithValue("$modelId", modelId);
             command.Parameters.AddWithValue("$dimensions", query.Values.Length);
+            double boundaryDistance = 0;
             var matches = new List<VectorMatch>();
             var keys = new HashSet<string>(FilePathComparer);
             if (maximumResults <= MaximumVectorCandidates)
@@ -1400,6 +1453,42 @@ internal sealed class IndexVectorStore
                 }
                 exclude.Append(')');
             }
+            var boundaryOnly = false;
+            if (text && maximumResults <= MaximumVectorCandidates && matches.Count > 0)
+            {
+                // A dominant document filled the first window. Restrict one more KNN scan to
+                // mapped rows of the remaining keys instead of fetching every embedding by rowid.
+                cancellationToken.ThrowIfCancellationRequested();
+                command.CommandText = $"""
+                    SELECT metadata.key, MIN(vectors.distance) AS distance, metadata.entry_fingerprint,
+                           COUNT(*), MAX(MAX(vectors.distance)) OVER ()
+                    FROM {vectorTable} AS vectors
+                    CROSS JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
+                    WHERE vectors.embedding MATCH $queryVector AND k = {MaximumVectorCandidates}
+                      AND vectors.model_id = $modelId AND vectors.rowid IN (
+                          SELECT metadata.vector_rowid FROM {metadataTable} AS metadata
+                          WHERE metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude})
+                      AND metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude}
+                    GROUP BY metadata.key ORDER BY distance, metadata.key;
+                    """;
+                var firstCount = matches.Count;
+                var rows = await ReadMatchesAsync(filtered: true);
+                if (matches.Count < maximumResults && rows < MaximumVectorCandidates) return matches;
+                var floor = 1d - boundaryDistance;
+                if (matches.Count == maximumResults)
+                {
+                    if (matches[^1].Score > floor) return matches;
+                    // A tie may straddle k. All strictly better keys are known. Stream equal
+                    // distances in key order via the metadata primary key, stopping at TopK.
+                    command.Parameters.AddWithValue("$boundary", boundaryDistance);
+                    boundaryOnly = true;
+                }
+                while (matches.Count > firstCount && matches[^1].Score == floor)
+                {
+                    keys.Remove(matches[^1].Key);
+                    matches.RemoveAt(matches.Count - 1);
+                }
+            }
             command.CommandText = $"""
                 SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance, {fingerprint}, COUNT(*)
                 FROM {metadataTable} AS metadata
@@ -1407,18 +1496,20 @@ internal sealed class IndexVectorStore
                 WHERE vectors.model_id = $modelId AND metadata.model_id = $modelId
                   AND metadata.dimensions = $dimensions {exclude}
                 GROUP BY metadata.{keyColumn}
-                ORDER BY distance, metadata.{keyColumn};
+                {(boundaryOnly ? "HAVING MIN(vec_distance_cosine(vectors.embedding, $queryVector)) = $boundary" : "")}
+                ORDER BY {(boundaryOnly ? "" : "distance, ")}metadata.{keyColumn};
                 """;
             await ReadMatchesAsync();
             return matches;
 
-            async Task<int> ReadMatchesAsync()
+            async Task<int> ReadMatchesAsync(bool filtered = false)
             {
                 var rows = 0;
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (matches.Count < maximumResults && await reader.ReadAsync(cancellationToken))
                 {
                     // Unmapped vec0 hits consume k too. Count them before skipping the NULL group.
+                    if (filtered && rows == 0) boundaryDistance = reader.GetDouble(4);
                     rows += reader.GetInt32(3);
                     if (reader.IsDBNull(0)) continue;
                     var key = reader.GetString(0);
