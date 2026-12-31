@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
@@ -10,7 +12,8 @@ using PdfSharp.Pdf.IO;
 
 namespace Kitopia.Desktop.Features.Search.Semantic;
 
-internal delegate int TokenCounter(ReadOnlySpan<char> text);
+// Return the formatted probe when it can also serve as the emitted tokenizer input.
+internal delegate (int Count, string? Formatted) TokenCounter(ReadOnlySpan<char> text);
 
 internal static partial class DocumentTextExtractor
 {
@@ -71,12 +74,14 @@ internal static partial class DocumentTextExtractor
         DocumentContentSource source,
         TokenCounter countTokens,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        int maximumTokens = EmbeddingGemmaEmbeddingService.IndexingMaximumTokens)
+        int maximumTokens = EmbeddingGemmaEmbeddingService.IndexingMaximumTokens,
+        Func<ReadOnlySpan<char>, string>? formatChunk = null)
     {
+        var chunker = new TextChunker(countTokens, maximumTokens, formatChunk);
         var extension = Path.GetExtension(source.Path);
         if (IsPlainTextExtension(extension))
         {
-            await foreach (var chunk in ReadPlainTextChunksAsync(source.Path, countTokens, maximumTokens, cancellationToken))
+            await foreach (var chunk in ReadPlainTextChunksAsync(source.Path, chunker, cancellationToken))
             {
                 yield return chunk;
             }
@@ -86,7 +91,7 @@ internal static partial class DocumentTextExtractor
 
         if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var chunk in ReadPdfChunks(source.Path, countTokens, maximumTokens, cancellationToken))
+            foreach (var chunk in ReadPdfChunks(source.Path, chunker, cancellationToken))
             {
                 yield return chunk;
             }
@@ -94,7 +99,7 @@ internal static partial class DocumentTextExtractor
             yield break;
         }
 
-        await foreach (var chunk in ReadOpenXmlChunksAsync(source.Path, extension, countTokens, maximumTokens, cancellationToken))
+        await foreach (var chunk in ReadOpenXmlChunksAsync(source.Path, extension, chunker, cancellationToken))
         {
             yield return chunk;
         }
@@ -117,11 +122,9 @@ internal static partial class DocumentTextExtractor
 
     private static async IAsyncEnumerable<string> ReadPlainTextChunksAsync(
         string path,
-        TokenCounter countTokens,
-        int maximumTokens,
+        TextChunker chunker,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var chunker = new TextChunker(countTokens, maximumTokens);
         await using var stream = new FileStream(
             path,
             FileMode.Open,
@@ -155,9 +158,8 @@ internal static partial class DocumentTextExtractor
         }
     }
 
-    private static IEnumerable<string> ReadPdfChunks(string path, TokenCounter countTokens, int maximumTokens, CancellationToken cancellationToken)
+    private static IEnumerable<string> ReadPdfChunks(string path, TextChunker chunker, CancellationToken cancellationToken)
     {
-        var chunker = new TextChunker(countTokens, maximumTokens);
         using var document = TryOpenPdf(path);
         if (document is null)
         {
@@ -1105,8 +1107,7 @@ internal static partial class DocumentTextExtractor
     private static async IAsyncEnumerable<string> ReadOpenXmlChunksAsync(
         string path,
         string extension,
-        TokenCounter countTokens,
-        int maximumTokens,
+        TextChunker chunker,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var archive = TryOpenArchive(path);
@@ -1128,7 +1129,6 @@ internal static partial class DocumentTextExtractor
             _ => []
         };
 
-        var chunker = new TextChunker(countTokens, maximumTokens);
         var textBuffer = new char[4096];
         foreach (var entry in entries.OrderBy(entry => entry.FullName, StringComparer.OrdinalIgnoreCase))
         {
@@ -1375,16 +1375,20 @@ internal static partial class DocumentTextExtractor
         }
 
         var sampleLength = (int)Math.Min(stream.Length, 16 * 1024);
-        var sample = new byte[sampleLength];
-        if (sampleLength > 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(sampleLength);
+        try
         {
+            var sample = buffer.AsSpan(0, sampleLength);
             stream.ReadExactly(sample);
             stream.Position = 0;
+            if (IsValidUtf8(sample, sampleLength < stream.Length))
+            {
+                return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            }
         }
-
-        if (IsValidUtf8(sample, sampleLength < stream.Length))
+        finally
         {
-            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
 
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -1454,17 +1458,19 @@ internal static partial class DocumentTextExtractor
         private const int MaximumBufferedCharacters = 16 * 1024;
         private const int ForcedOverlapCharacters = 512;
         private readonly TokenCounter _countTokens;
+        private readonly Func<ReadOnlySpan<char>, string> _formatChunk;
         private readonly int _prefixTokens;
-        private readonly StringBuilder _text = new();
-        private char[] _tokenBuffer = [];
+        private readonly List<char> _text = new();
+        private string? _formattedBuffer;
         private bool _previousWasWhitespace;
         private int _nextTokenCheckLength;
 
-        public TextChunker(TokenCounter countTokens, int maximumTokens)
+        public TextChunker(TokenCounter countTokens, int maximumTokens, Func<ReadOnlySpan<char>, string>? formatChunk = null)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(maximumTokens, 2);
+            _formatChunk = formatChunk ?? (static text => text.ToString());
             _countTokens = countTokens;
-            _prefixTokens = countTokens(ReadOnlySpan<char>.Empty);
+            _prefixTokens = countTokens(ReadOnlySpan<char>.Empty).Count;
             _maximumTokens = maximumTokens;
             _nextTokenCheckLength = Math.Min(maximumTokens, MaximumBufferedCharacters);
         }
@@ -1475,95 +1481,98 @@ internal static partial class DocumentTextExtractor
             {
                 if (!_previousWasWhitespace)
                 {
-                    _text.Append(character is '\r' or '\n' ? '\n' : ' ');
+                    _text.Add(character is '\r' or '\n' ? '\n' : ' ');
                     _previousWasWhitespace = true;
                 }
-                else if (character is '\r' or '\n' && _text.Length > 0)
+                else if (character is '\r' or '\n' && _text.Count > 0)
                 {
                     _text[^1] = '\n';
                 }
+                else return null;
             }
             else if (!char.IsControl(character))
             {
-                _text.Append(character);
+                _text.Add(character);
                 _previousWasWhitespace = false;
             }
+            else return null;
 
-            if (_text.Length < _nextTokenCheckLength)
+            _formattedBuffer = null;
+            if (_text.Count < _nextTokenCheckLength)
             {
                 return null;
             }
 
-            var tokenCount = CountTokens(0, _text.Length);
-            if (tokenCount >= _maximumTokens)
+            var (tokenCount, formatted) = _countTokens(CollectionsMarshal.AsSpan(_text));
+            if (tokenCount >= _maximumTokens || _text.Count >= MaximumBufferedCharacters)
             {
-                return TakeChunk(forceCharacterLimit: false);
+                return TakeChunk(tokenCount, formatted);
             }
 
-            if (_text.Length >= MaximumBufferedCharacters)
-            {
-                return TakeChunk(forceCharacterLimit: true);
-            }
-
+            _formattedBuffer = formatted;
             // One Chinese character can be one token. Check at the earliest character
             // position that could reach the payload limit.
             _nextTokenCheckLength = Math.Min(
                 MaximumBufferedCharacters,
-                _text.Length + Math.Max(1, _maximumTokens - tokenCount));
+                _text.Count + (_maximumTokens - tokenCount));
             return null;
         }
 
         public string? Flush()
         {
-            var start = FindTrimmedStart(0, _text.Length);
-            var end = FindTrimmedEnd(start, _text.Length);
-            var value = start == end ? null : _text.ToString(start, end - start);
+            var text = CollectionsMarshal.AsSpan(_text).Trim();
+            var value = text.IsEmpty ? null : text.Length == _text.Count && _formattedBuffer is not null
+                ? _formattedBuffer : _formatChunk(text);
+            _formattedBuffer = null;
             _text.Clear();
             return value;
         }
 
         public TextChunkerCheckpoint CreateCheckpoint()
         {
-            return new TextChunkerCheckpoint(_text.Length, _previousWasWhitespace, _nextTokenCheckLength);
+            return new TextChunkerCheckpoint(_text.Count, _previousWasWhitespace, _nextTokenCheckLength);
         }
 
         public void RestoreCheckpoint(TextChunkerCheckpoint checkpoint)
         {
-            _text.Length = checkpoint.Length;
+            _formattedBuffer = null;
+            _text.RemoveRange(checkpoint.Length, _text.Count - checkpoint.Length);
             _previousWasWhitespace = checkpoint.PreviousWasWhitespace;
             _nextTokenCheckLength = checkpoint.NextTokenCheckLength;
         }
 
-        private string TakeChunk(bool forceCharacterLimit)
+        private string TakeChunk(int tokenCount, string? formatted)
         {
-            var breakIndex = FindBreakIndex(forceCharacterLimit);
-            var chunkStart = FindTrimmedStart(0, breakIndex);
-            var chunkEnd = FindTrimmedEnd(chunkStart, breakIndex);
-            var chunk = _text.ToString(chunkStart, chunkEnd - chunkStart);
+            var forceCharacterLimit = tokenCount < _maximumTokens;
+            // At the exact budget the complete prefix already fits. Only overshoots need a search.
+            var end = tokenCount > _maximumTokens ? FindMaximumPrefixLength(out formatted) : _text.Count;
+            var breakIndex = FindBreakIndex(end, forceCharacterLimit);
+            var text = CollectionsMarshal.AsSpan(_text);
+            var prefix = text[..breakIndex].TrimStart();
+            var content = prefix.TrimEnd();
+            (int Count, string? Formatted)? overlap = null;
             var overlapStart = forceCharacterLimit
-                ? FindForcedOverlapStart(chunk)
-                : FindOverlapStart(chunk);
+                ? FindForcedOverlapStart(content)
+                : FindOverlapStart(content, out overlap);
+            // Materialize the final tokenizer string before compacting the overlap in place.
+            var chunk = content.Length == end && formatted is not null ? formatted : _formatChunk(content);
+            var remainder = text[(breakIndex - prefix.Length + overlapStart)..].TrimStart();
+            // Span equality requires the exact same start and length, not merely an equal length.
+            var remainingTokens = _prefixTokens;
+            if (!remainder.IsEmpty)
+                (remainingTokens, _formattedBuffer) = overlap.HasValue && remainder == content[overlapStart..]
+                    ? overlap.Value : _countTokens(remainder);
+            _text.RemoveRange(0, text.Length - remainder.Length);
 
-            _text.Remove(0, chunkStart + overlapStart);
-            var remainderStart = FindTrimmedStart(0, _text.Length);
-            if (remainderStart > 0)
-            {
-                _text.Remove(0, remainderStart);
-            }
-
-            _previousWasWhitespace = _text.Length > 0 && char.IsWhiteSpace(_text[^1]);
-            var tokenCount = CountTokens(0, _text.Length);
+            _previousWasWhitespace = _text.Count > 0 && char.IsWhiteSpace(_text[^1]);
             _nextTokenCheckLength = Math.Min(
                 MaximumBufferedCharacters,
-                _text.Length + Math.Max(1, _maximumTokens - tokenCount));
+                _text.Count + Math.Max(1, _maximumTokens - remainingTokens));
             return chunk;
         }
 
-        private int FindBreakIndex(bool forceCharacterLimit)
+        private int FindBreakIndex(int breakIndex, bool forceCharacterLimit)
         {
-            var breakIndex = forceCharacterLimit
-                ? Math.Min(MaximumBufferedCharacters, _text.Length)
-                : FindMaximumPrefixLength();
             // Prefer a complete paragraph without producing very small chunks.
             for (var index = breakIndex - 1; index >= breakIndex / 2; index--)
             {
@@ -1581,16 +1590,20 @@ internal static partial class DocumentTextExtractor
             return breakIndex;
         }
 
-        private int FindMaximumPrefixLength()
+        private int FindMaximumPrefixLength(out string? formatted)
         {
+            formatted = null;
             var low = 1;
-            var high = _text.Length;
+            var text = CollectionsMarshal.AsSpan(_text);
+            var high = text.Length - 1;
             while (low < high)
             {
                 var middle = low + (high - low + 1) / 2;
-                if (CountTokens(0, middle) <= _maximumTokens)
+                var probe = _countTokens(text[..middle]);
+                if (probe.Count <= _maximumTokens)
                 {
                     low = middle;
+                    formatted = probe.Formatted;
                 }
                 else
                 {
@@ -1601,7 +1614,7 @@ internal static partial class DocumentTextExtractor
             return low;
         }
 
-        private static int FindForcedOverlapStart(string chunk)
+        private static int FindForcedOverlapStart(ReadOnlySpan<char> chunk)
         {
             var start = Math.Max(0, chunk.Length - ForcedOverlapCharacters);
             for (var index = start; index < chunk.Length; index++)
@@ -1615,20 +1628,23 @@ internal static partial class DocumentTextExtractor
             return start;
         }
 
-        private int FindOverlapStart(string chunk)
+        private int FindOverlapStart(ReadOnlySpan<char> chunk, out (int Count, string? Formatted)? overlap)
         {
+            overlap = null;
             var low = 0;
             var high = chunk.Length;
             while (low < high)
             {
                 var middle = low + (high - low) / 2;
-                if (_countTokens(chunk.AsSpan(middle)) - _prefixTokens > OverlapTokens)
+                var probe = _countTokens(chunk[middle..]);
+                if (probe.Count - _prefixTokens > OverlapTokens)
                 {
                     low = middle + 1;
                 }
                 else
                 {
                     high = middle;
+                    overlap = probe;
                 }
             }
 
@@ -1636,42 +1652,12 @@ internal static partial class DocumentTextExtractor
             {
                 if (char.IsWhiteSpace(chunk[index]) && index + 1 < chunk.Length)
                 {
+                    overlap = null;
                     return index + 1;
                 }
             }
 
             return low;
-        }
-
-        private int CountTokens(int start, int length)
-        {
-            if (_tokenBuffer.Length < length)
-            {
-                _tokenBuffer = new char[length];
-            }
-
-            _text.CopyTo(start, _tokenBuffer, 0, length);
-            return _countTokens(_tokenBuffer.AsSpan(0, length));
-        }
-
-        private int FindTrimmedStart(int start, int end)
-        {
-            while (start < end && char.IsWhiteSpace(_text[start]))
-            {
-                start++;
-            }
-
-            return start;
-        }
-
-        private int FindTrimmedEnd(int start, int end)
-        {
-            while (end > start && char.IsWhiteSpace(_text[end - 1]))
-            {
-                end--;
-            }
-
-            return end;
         }
 
         private static bool IsBreakCharacter(char character)

@@ -21,7 +21,7 @@ public sealed class EmbeddingGemmaImageProcessorTests
     [DataRow(false, false, false, 16)]
     [DataRow(true, false, false, 16)]
     [DataRow(false, true, false, 16)]
-    public void LoadPngRows_MultipleBlocks_MatchesFullImageHorizontalResize(bool alpha, bool grayscale, bool indexed, int bitDepth)
+    public void LoadPngRows_Streaming_MatchesFullImageHorizontalResize(bool alpha, bool grayscale, bool indexed, int bitDepth)
     {
         const int width = 257;
         const int height = 129;
@@ -76,7 +76,13 @@ public sealed class EmbeddingGemmaImageProcessorTests
                 writer.End();
             }
 
-            var (pixels, positions, softTokens) = EmbeddingGemmaImageProcessor.Process(path);
+            var pixels = new float[EmbeddingGemmaImageProcessor.PixelCount];
+            var positions = new long[EmbeddingGemmaImageProcessor.PositionCount];
+            Assert.ThrowsExactly<IOException>(() =>
+                EmbeddingGemmaImageProcessor.Process(path, pixels, positions, expectedHash: "stale"));
+            using var input = File.OpenRead(path);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input));
+            var softTokens = EmbeddingGemmaImageProcessor.Process(path, pixels, positions, expectedHash: hash);
 
             Assert.AreEqual(expectedSoftTokens, softTokens);
             Assert.HasCount(EmbeddingGemmaImageProcessor.MaximumPatches * 768, pixels);
@@ -113,7 +119,9 @@ public sealed class EmbeddingGemmaImageProcessorTests
                 File.WriteAllBytes(path, bytes);
             }
 
-            var (pixels, positions, softTokens) = EmbeddingGemmaImageProcessor.Process(path);
+            var pixels = new float[EmbeddingGemmaImageProcessor.PixelCount];
+            var positions = new long[EmbeddingGemmaImageProcessor.PositionCount];
+            var softTokens = EmbeddingGemmaImageProcessor.Process(path, pixels, positions);
 
             Assert.AreEqual(256, softTokens);
             Assert.HasCount(EmbeddingGemmaImageProcessor.MaximumPatches * 768, pixels);
@@ -156,6 +164,26 @@ public sealed class EmbeddingGemmaImageProcessorTests
         Assert.ThrowsExactly<OperationCanceledException>(() =>
             ImageInputLoader.LoadPngRows(stream, 8, 8, cancellation.Token));
         Assert.IsTrue(stream.CanRead);
+    }
+
+    [TestMethod]
+    public void LoadPngRows_CancelDuringSharedHash_StopsBeforeReadingWholeStream()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var stream = new CancelOnReadStream(cancellation);
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            ImageInputLoader.LoadPngRows(stream, 10, 10, cancellation.Token, "stale"));
+        Assert.IsTrue(stream.Position > 0 && stream.Position < stream.Length);
+    }
+
+    private sealed class CancelOnReadStream(CancellationTokenSource cancellation) : MemoryStream(new byte[128 * 1024])
+    {
+        public override int Read(Span<byte> buffer)
+        {
+            var read = base.Read(buffer);
+            cancellation.Cancel();
+            return read;
+        }
     }
 
     [TestMethod]

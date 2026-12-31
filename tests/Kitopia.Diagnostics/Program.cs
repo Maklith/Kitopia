@@ -17,6 +17,8 @@ internal static class Program
             args => WgcRecordingProbe.RunAsync(args)),
         ("search-latency", "Measure SearchPinyin cold/warm latency on an isolated index database. Args: [--windows]",
             args => SearchLatencyProbe.RunAsync(args)),
+        ("semantic-index", "Measure EG2 document preparation, image patches and SQLite vector replacement.",
+            _ => SemanticIndexProbe.RunAsync()),
         ("ocr-native-memory", "Measure ONNX Runtime native retention for PP-OCRv6 detector. Args: [--no-arena] [modelPath]",
             args =>
             {

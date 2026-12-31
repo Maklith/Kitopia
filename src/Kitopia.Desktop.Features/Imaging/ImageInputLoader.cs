@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+using System.Security.Cryptography;
 using Hjg.Pngcs;
 using OpenCvSharp;
 using Size = OpenCvSharp.Size;
@@ -71,7 +74,10 @@ internal static class ImageInputLoader
                 $"Image '{path}' is too large for bounded decoding ({dimensions.Width}x{dimensions.Height}).");
         }
 
-        var image = DecodeImage(path, readMode);
+        Mat image;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                   FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, useAsync: false))
+            image = DecodeImage(stream, readMode);
 
         try
         {
@@ -91,30 +97,23 @@ internal static class ImageInputLoader
         }
     }
 
-    internal static Mat DecodeImage(string path, ImreadModes mode)
+    internal static Mat DecodeImage(FileStream stream, ImreadModes mode, string? expectedHash = null)
     {
-        byte[] bytes;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-                   FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: false))
-        {
-            var length = stream.Length;
-            if (length <= 0)
-            {
-                throw new InvalidDataException($"Unable to decode empty image '{path}'.");
-            }
-            if (length > MaximumEncodedBytes)
-            {
-                throw new InvalidDataException(
-                    $"Image '{path}' ({length:N0} bytes) exceeds the {MaximumEncodedBytes:N0}-byte safety limit.");
-            }
+        var path = stream.Name;
+        var length = stream.Length;
+        if (length <= 0)
+            throw new InvalidDataException($"Unable to decode empty image '{path}'.");
+        if (length > MaximumEncodedBytes)
+            throw new InvalidDataException(
+                $"Image '{path}' ({length:N0} bytes) exceeds the {MaximumEncodedBytes:N0}-byte safety limit.");
 
-            bytes = new byte[(int)length];
-            stream.ReadExactly(bytes);
-        }
-
-        // OpenCvSharp's string overload marshals the path through an ANSI P/Invoke on
-        // Windows, which fails for valid Unicode paths. Decode the file bytes instead.
-        var image = Cv2.ImDecode(bytes, mode);
+        // Read directly into OpenCV's input buffer. Its path overload can lose Unicode on Windows.
+        using var encoded = new Mat(1, (int)length, MatType.CV_8UC1);
+        var bytes = encoded.AsSpan<byte>();
+        stream.ReadExactly(bytes);
+        if (expectedHash is not null && Convert.ToHexString(SHA256.HashData(bytes)) != expectedHash)
+            throw new IOException($"Image '{path}' changed before shared inference.");
+        var image = Cv2.ImDecode(encoded, mode);
         if (image.Empty())
         {
             image.Dispose();
@@ -190,6 +189,25 @@ internal static class ImageInputLoader
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: false);
+            return TryReadDimensions(stream, out size, out isJpeg, out isPng);
+        }
+        catch (Exception exception) when (exception is IOException
+                                         or UnauthorizedAccessException
+                                         or NotSupportedException
+                                         or ArgumentException
+                                         or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryReadDimensions(FileStream stream, out Size size, out bool isJpeg, out bool isPng)
+    {
+        size = default;
+        isJpeg = false;
+        isPng = false;
+        try
+        {
             Span<byte> signature = stackalloc byte[12];
             if (stream.Length < signature.Length)
             {
@@ -231,26 +249,37 @@ internal static class ImageInputLoader
                    && signature[8..12].SequenceEqual("WEBP"u8)
                    && TryReadWebpDimensions(stream, out size);
         }
-        catch (Exception exception) when (exception is IOException
-                                         or UnauthorizedAccessException
-                                         or NotSupportedException
-                                         or ArgumentException
-                                         or System.Security.SecurityException)
+        finally
         {
-            return false;
+            stream.Position = 0;
         }
     }
 
-    internal static Mat LoadPngRows(Stream stream, int targetWidth, int targetHeight, CancellationToken cancellationToken)
+    internal static Mat LoadPngRows(Stream stream, int targetWidth, int targetHeight, CancellationToken cancellationToken,
+        string? expectedHash = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(targetWidth, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(targetHeight, 1);
         PngReader? reader = null;
         Mat? resized = null;
-        Mat? block = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (expectedHash is not null)
+            {
+                // Streamed PNGs have no encoded Mat and no encoded byte limit. Bound cancellation latency.
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                Span<byte> buffer = stackalloc byte[16384];
+                int read;
+                while ((read = stream.Read(buffer)) != 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    hash.AppendData(buffer[..read]);
+                }
+                if (Convert.ToHexString(hash.GetHashAndReset()) != expectedHash)
+                    throw new IOException("PNG changed before shared inference.");
+                stream.Position = 0;
+            }
             reader = new PngReader(stream) { ShouldCloseStream = false, MaxTotalBytesRead = stream.Length };
             reader.SetUnpackedMode(true);
             var info = reader.ImgInfo;
@@ -261,62 +290,53 @@ internal static class ImageInputLoader
                 || (long)targetWidth * info.Rows > MaximumDecodedPixels)
                 throw new InvalidDataException($"PNG ({info.Cols}x{info.Rows}) cannot be streamed within the indexing memory budget (interlaced: {reader.IsInterlaced()}).");
             resized = new Mat(info.Rows, targetWidth, MatType.CV_8UC3);
-            var blockRows = Math.Min(info.Rows, Math.Min(64, Math.Max(1, 1024 * 1024 / info.Cols)));
-            block = new Mat(blockRows, info.Cols, MatType.CV_8UC3);
+            var needsResize = info.Cols != targetWidth;
+            var needsConversion = info.Indexed || info.Greyscale || info.Alpha;
+            var rgb = needsConversion && needsResize ? new byte[info.Cols * 3] : null;
+            var weights = needsResize ? BuildBicubicWeights(info.Cols, targetWidth) : default;
             var palette = info.Indexed ? reader.GetMetadata().GetPLTE() : null;
             if (info.Indexed && palette is null)
                 throw new InvalidDataException("Indexed PNG is missing a PLTE chunk.");
             var paletteCount = palette?.GetNentries() ?? 0;
             var maximumSample = (1 << Math.Min(8, info.BitDepth)) - 1;
-            // Horizontal resize is row-independent; streaming blocks bounds peak memory.
-            for (var startRow = 0; startRow < info.Rows; startRow += blockRows)
+            // Consume the decoder's row before it is reused; only non-RGB resizing needs a scratch row.
+            var output = resized.AsSpan<byte>();
+            for (var row = 0; row < info.Rows; row++)
             {
-                var count = Math.Min(blockRows, info.Rows - startRow);
-                unsafe
+                cancellationToken.ThrowIfCancellationRequested();
+                var samples = reader.ReadRowByte(row).ScanlineB;
+                var target = output.Slice(row * targetWidth * 3, targetWidth * 3);
+                if (needsConversion)
                 {
-                    for (var row = 0; row < count; row++)
+                    var destination = needsResize ? rgb.AsSpan() : target;
+                    for (var column = 0; column < info.Cols; column++)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var samples = reader.ReadRowByte(startRow + row).ScanlineB;
-                        var destination = new Span<byte>((void*)block.Ptr(row), info.Cols * 3);
-                        if (!info.Indexed && !info.Greyscale && !info.Alpha)
+                        var offset = column * info.Channels;
+                        var pixel = destination.Slice(column * 3, 3);
+                        if (info.Indexed)
                         {
-                            samples.AsSpan(0, info.Cols * 3).CopyTo(destination);
-                            continue;
+                            var paletteIndex = samples[offset];
+                            if (paletteIndex >= paletteCount)
+                                throw new InvalidDataException($"Indexed PNG palette index {paletteIndex} is out of range.");
+                            var color = palette!.GetEntry(paletteIndex);
+                            pixel[0] = (byte)(color >> 16);
+                            pixel[1] = (byte)(color >> 8);
+                            pixel[2] = (byte)color;
                         }
-                        for (var column = 0; column < info.Cols; column++)
-                        {
-                            var offset = column * info.Channels;
-                            var destinationOffset = column * 3;
-                            if (info.Indexed)
-                            {
-                                var paletteIndex = samples[offset];
-                                if (paletteIndex >= paletteCount)
-                                    throw new InvalidDataException($"Indexed PNG palette index {paletteIndex} is out of range.");
-                                var color = palette!.GetEntry(paletteIndex);
-                                destination[destinationOffset] = (byte)(color >> 16);
-                                destination[destinationOffset + 1] = (byte)(color >> 8);
-                                destination[destinationOffset + 2] = (byte)color;
-                            }
-                            else if (info.Greyscale)
-                            {
-                                var value = (byte)(samples[offset] * 255 / maximumSample);
-                                destination[destinationOffset] = value;
-                                destination[destinationOffset + 1] = value;
-                                destination[destinationOffset + 2] = value;
-                            }
-                            else
-                            {
-                                destination[destinationOffset] = samples[offset];
-                                destination[destinationOffset + 1] = samples[offset + 1];
-                                destination[destinationOffset + 2] = samples[offset + 2];
-                            }
-                        }
+                        else if (info.Greyscale) pixel.Fill((byte)(samples[offset] * 255 / maximumSample));
+                        else samples.AsSpan(offset, 3).CopyTo(pixel);
                     }
                 }
-                using var sourceRoi = count == blockRows ? null : new Mat(block, new Rect(0, 0, info.Cols, count));
-                using var destinationRoi = new Mat(resized, new Rect(0, startRow, targetWidth, count));
-                ResizeHorizontalBicubicRgb(sourceRoi ?? block, destinationRoi, targetWidth);
+                if (needsResize)
+                {
+                    unsafe
+                    {
+                        fixed (byte* source = rgb ?? samples)
+                        fixed (byte* destination = target)
+                            ResizeHorizontalRow(source, destination, weights.Starts!, weights.Weights!);
+                    }
+                }
+                else if (!needsConversion) samples.AsSpan(0, target.Length).CopyTo(target);
             }
             reader.End();
             reader = null;
@@ -351,7 +371,6 @@ internal static class ImageInputLoader
         }
         finally
         {
-            block?.Dispose();
             if (reader is not null)
             {
                 try { reader.End(); }
@@ -375,27 +394,30 @@ internal static class ImageInputLoader
         {
             for (var y = 0; y < height; y++)
             {
-                var srcRow = (byte*)source.Ptr(y);
-                var dstRow = (byte*)destination.Ptr(y);
-                for (var x = 0; x < targetWidth; x++)
-                {
-                    var start = starts[x] * 3;
-                    var kernel = weights[x];
-                    double r = 0, g = 0, b = 0;
-                    for (var k = 0; k < kernel.Length; k++)
-                    {
-                        var w = kernel[k];
-                        var offset = start + k * 3;
-                        r += srcRow[offset] * w;
-                        g += srcRow[offset + 1] * w;
-                        b += srcRow[offset + 2] * w;
-                    }
-                    var dstOffset = x * 3;
-                    dstRow[dstOffset] = ClampToByte(r);
-                    dstRow[dstOffset + 1] = ClampToByte(g);
-                    dstRow[dstOffset + 2] = ClampToByte(b);
-                }
+                ResizeHorizontalRow((byte*)source.Ptr(y), (byte*)destination.Ptr(y), starts, weights);
             }
+        }
+    }
+
+    private static unsafe void ResizeHorizontalRow(byte* srcRow, byte* dstRow, int[] starts, double[][] weights)
+    {
+        for (var x = 0; x < starts.Length; x++)
+        {
+            var start = starts[x] * 3;
+            var kernel = weights[x];
+            double r = 0, g = 0, b = 0;
+            for (var k = 0; k < kernel.Length; k++)
+            {
+                var w = kernel[k];
+                var offset = start + k * 3;
+                r += srcRow[offset] * w;
+                g += srcRow[offset + 1] * w;
+                b += srcRow[offset + 2] * w;
+            }
+            var dstOffset = x * 3;
+            dstRow[dstOffset] = ClampToByte(r);
+            dstRow[dstOffset + 1] = ClampToByte(g);
+            dstRow[dstOffset + 2] = ClampToByte(b);
         }
     }
 
@@ -423,10 +445,19 @@ internal static class ImageInputLoader
                 {
                     var w = kernel[k];
                     var srcRow = (byte*)source.Ptr(start + k);
-                    for (var i = 0; i < channelsLength; i++)
+                    var i = 0;
+                    if (Avx.IsSupported && Sse41.IsSupported)
                     {
-                        accum[i] += srcRow[i] * w;
+                        // Widen four adjacent channels without changing tap order or rounding.
+                        var weight = Vector256.Create(w);
+                        for (; i <= channelsLength - 4; i += 4)
+                        {
+                            var values = Avx.ConvertToVector256Double(Sse41.ConvertToVector128Int32(srcRow + i));
+                            var sum = Vector256.LoadUnsafe(ref accum[i]) + values * weight;
+                            sum.StoreUnsafe(ref accum[i]);
+                        }
                     }
+                    for (; i < channelsLength; i++) accum[i] += srcRow[i] * w;
                 }
                 var dstRow = (byte*)destination.Ptr(y);
                 for (var i = 0; i < channelsLength; i++)

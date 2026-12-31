@@ -1,5 +1,7 @@
-using System.Numerics;
+using System.Buffers;
 using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
@@ -8,6 +10,13 @@ using Serilog;
 using Tokenizers.HuggingFace.Tokenizer;
 
 namespace Kitopia.Desktop.Features.Search.Semantic;
+
+// Normalize directly into the float view of the byte[] that SQLite binds as a BLOB.
+internal readonly struct EmbeddingVector(int dimensions)
+{
+    public byte[] Bytes { get; } = new byte[checked(dimensions * sizeof(float))];
+    public Span<float> Values => MemoryMarshal.Cast<byte, float>(Bytes.AsSpan());
+}
 
 internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
 {
@@ -58,11 +67,14 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
         }
     }
 
-    public static string FormatDocument(string text, string? title = null) =>
-        $"title: {(string.IsNullOrWhiteSpace(title) ? "none" : title)} | text: {text}";
+    public static string FormatDocument(ReadOnlySpan<char> text, string? title = null) =>
+        string.Concat("title: ", string.IsNullOrWhiteSpace(title) ? "none" : title, " | text: ", text);
 
-    public int CountDocumentTokens(ReadOnlySpan<char> text, string? title) =>
-        _tokenizer.Encode(FormatDocument(text.ToString(), title), true).First().Ids.Count;
+    public (int Count, string Formatted) MeasureDocument(ReadOnlySpan<char> text, string? title)
+    {
+        var formatted = FormatDocument(text, title);
+        return (_tokenizer.Encode(formatted, true).First().Ids.Count, formatted);
+    }
 
     internal long[] EncodeInput(string text, int maximumTokens)
     {
@@ -70,29 +82,37 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumTokens, DocumentMaximumTokens);
         var ids = _tokenizer.Encode(text, true).First().Ids;
         var tokens = new long[Math.Min(ids.Count, maximumTokens)];
-        for (var index = 0; index < tokens.Length; index++) tokens[index] = ids[index];
-        // Right truncation reserves the tokenizer's EOS, as in Hugging Face post-processing.
-        if (ids.Count > maximumTokens) tokens[^1] = 1;
+        WriteTokenIds(ids, tokens);
         return tokens;
     }
 
-    public async Task<IReadOnlyList<float[]>> EmbedAsync(
+    private static void WriteTokenIds(IReadOnlyList<uint> ids, Span<long> tokens)
+    {
+        for (var index = 0; index < tokens.Length; index++) tokens[index] = ids[index];
+        // Right truncation reserves the tokenizer's EOS, as in Hugging Face post-processing.
+        if (ids.Count > tokens.Length) tokens[^1] = 1;
+    }
+
+    public async Task<IReadOnlyList<EmbeddingVector>> EmbedAsync(
         IReadOnlyList<string> texts, int maximumTokens, CancellationToken cancellationToken)
     {
         if (texts.Count == 0) return [];
-        var vectors = new List<float[]>(texts.Count);
-        var batch = new List<long[]>(MaximumBatchSize);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumTokens, 2);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumTokens, DocumentMaximumTokens);
+        var vectors = new List<EmbeddingVector>(texts.Count);
+        var batch = new List<IReadOnlyList<uint>>(MaximumBatchSize);
         var sequenceLength = 0;
         var isNpu = ConfigManger.Config.OnnxTargetDevices.GetValueOrDefault(
             EmbeddingGemmaModelPackage.TextModelSignName, "CPU") == "NPU(OpenVino)";
         foreach (var text in texts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var tokens = EncodeInput(text, maximumTokens);
-            // Reuse a small set of shapes for normal indexing; masks exclude padding.
-            var tokenLength = tokens.Length <= IndexingMaximumTokens
-                ? (int)BitOperations.RoundUpToPowerOf2((uint)tokens.Length)
-                : tokens.Length;
+            var tokens = _tokenizer.Encode(text, true).First().Ids;
+            // Retain tokenizer-owned IDs until the final shape is known. Widen only into the ONNX input.
+            var count = Math.Min(tokens.Count, maximumTokens);
+            var tokenLength = count <= IndexingMaximumTokens
+                ? (int)BitOperations.RoundUpToPowerOf2((uint)count)
+                : count;
             var paddedLength = Math.Max(sequenceLength, tokenLength);
             // NPU requests retain batch=1; queue up to four independently bounded requests.
             if (batch.Count > 0 && (batch.Count == MaximumBatchSize
@@ -100,7 +120,7 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
                                        && (paddedLength * (batch.Count + 1) > BatchTokenBudget
                                            || (long)paddedLength * paddedLength * (batch.Count + 1) > BatchAttentionBudget))))
             {
-                vectors.AddRange(await InferTextBatchAsync(batch, sequenceLength, Memory<float>.Empty, cancellationToken));
+                await InferTextBatchAsync(batch, maximumTokens, sequenceLength, Memory<float>.Empty, vectors, cancellationToken);
                 batch.Clear();
                 sequenceLength = 0;
             }
@@ -108,25 +128,31 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
             sequenceLength = Math.Max(sequenceLength, tokenLength);
         }
         if (batch.Count > 0)
-            vectors.AddRange(await InferTextBatchAsync(batch, sequenceLength, Memory<float>.Empty, cancellationToken));
+            await InferTextBatchAsync(batch, maximumTokens, sequenceLength, Memory<float>.Empty, vectors, cancellationToken);
         return vectors;
     }
 
-    public async Task<IReadOnlyList<float[]>> EmbedImagesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<EmbeddingVector>> EmbedImagesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? sharedImageHashes = null)
     {
         if (paths.Count == 0) return [];
-        var vectors = new List<float[]>(paths.Count);
+        cancellationToken.ThrowIfCancellationRequested();
+        var vectors = new List<EmbeddingVector>(paths.Count);
+        using var pixelBuffer = MemoryPool<float>.Shared.Rent(EmbeddingGemmaImageProcessor.PixelCount);
+        using var positionBuffer = MemoryPool<long>.Shared.Rent(EmbeddingGemmaImageProcessor.PositionCount);
+        var pixels = pixelBuffer.Memory[..EmbeddingGemmaImageProcessor.PixelCount];
+        var positions = positionBuffer.Memory[..EmbeddingGemmaImageProcessor.PositionCount];
         foreach (var path in paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Memory<float> features;
-            int softTokens;
-            var (pixels, positions, tokenCount) = await Task.Run(
-                () => EmbeddingGemmaImageProcessor.Process(path, cancellationToken), cancellationToken);
+            var softTokens = await Task.Run(
+                () => EmbeddingGemmaImageProcessor.Process(path, pixels.Span, positions.Span, cancellationToken,
+                    sharedImageHashes?.GetValueOrDefault(path)), cancellationToken);
             await _inferenceGate.WaitAsync(cancellationToken);
             try
             {
-                var result = await Task.Run(() =>
+                features = await Task.Run(() =>
                 {
                     var target = ConfigManger.Config.OnnxTargetDevices.GetValueOrDefault(EmbeddingGemmaModelPackage.VisionModelSignName, "CPU");
                     if (_visionDevice != target)
@@ -163,17 +189,16 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
                         "image_features", cancellationToken);
                     if (isNpu)
                     {
-                        if (output.Length != tokenCount * 512 && output.Length != MaximumImageTokens * 512)
+                        if (output.Length != softTokens * 512 && output.Length != MaximumImageTokens * 512)
                             throw new InvalidDataException($"Unexpected bounded vision embedding length {output.Length}.");
                         // CPU text sessions need only the valid prefix. NPU text pads a shorter
                         // result to the fixed 280-row input below.
                         if (ConfigManger.Config.OnnxTargetDevices.GetValueOrDefault(
                                 EmbeddingGemmaModelPackage.TextModelSignName, "CPU") != "NPU(OpenVino)")
-                            output = output[..(tokenCount * 512)];
+                            output = output[..(softTokens * 512)];
                     }
-                    return (output, tokenCount);
+                    return output;
                 }, cancellationToken);
-                (features, softTokens) = result;
             }
             finally
             {
@@ -181,19 +206,14 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
             }
             if (features.Length != softTokens * 512 && features.Length != MaximumImageTokens * 512)
                 throw new InvalidDataException($"The vision encoder returned {features.Length} values for {softTokens} tokens.");
-            var ids = new long[softTokens + 4];
-            ids[0] = 2;
-            ids[1] = 255999;
-            Array.Fill(ids, 258880L, 2, softTokens);
-            ids[^2] = 258882;
-            ids[^1] = 1;
-            vectors.AddRange(await InferTextBatchAsync([ids], ids.Length, features, cancellationToken));
+            await InferTextBatchAsync(null, softTokens + 4, softTokens + 4, features, vectors, cancellationToken);
         }
         return vectors;
     }
 
-    private async Task<float[][]> InferTextBatchAsync(
-        IReadOnlyList<long[]> batch, int sequenceLength, Memory<float> imageFeatures, CancellationToken cancellationToken)
+    private async Task InferTextBatchAsync(
+        IReadOnlyList<IReadOnlyList<uint>>? batch, int maximumTokens, int sequenceLength,
+        Memory<float> imageFeatures, List<EmbeddingVector> vectors, CancellationToken cancellationToken)
     {
         var target = ConfigManger.Config.OnnxTargetDevices.GetValueOrDefault(EmbeddingGemmaModelPackage.TextModelSignName, "CPU");
         var isNpu = target == "NPU(OpenVino)";
@@ -211,12 +231,26 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
                 imageFeatures = paddedFeatures;
             }
         }
-        var ids = new long[batch.Count * sequenceLength];
+        var count = batch?.Count ?? 1;
+        var ids = new long[count * sequenceLength];
         var mask = new long[ids.Length];
-        for (var index = 0; index < batch.Count; index++)
+        if (batch is null)
         {
-            batch[index].CopyTo(ids, index * sequenceLength);
-            Array.Fill(mask, 1L, index * sequenceLength, batch[index].Length);
+            ids[0] = 2;
+            ids[1] = 255999;
+            Array.Fill(ids, 258880L, 2, maximumTokens - 4);
+            ids[maximumTokens - 2] = 258882;
+            ids[maximumTokens - 1] = 1;
+            Array.Fill(mask, 1L, 0, maximumTokens);
+        }
+        else
+        {
+            for (var index = 0; index < count; index++)
+            {
+                var length = Math.Min(batch[index].Count, maximumTokens);
+                WriteTokenIds(batch[index], ids.AsSpan(index * sequenceLength, length));
+                Array.Fill(mask, 1L, index * sequenceLength, length);
+            }
         }
         Memory<float> output;
         Memory<float>[]? individualOutputs = null;
@@ -226,7 +260,7 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
             output = await Task.Run(() =>
             {
                 // Gemma's NPU batch>1 results are incorrect; concurrent runs each keep batch=1.
-                var runtimeBatchSize = isNpu ? 1 : batch.Count;
+                var runtimeBatchSize = isNpu ? 1 : count;
                 var features = imageFeatures;
                 var unusedFeatures = isNpu ? EmptyNpuFeatures.AsMemory() : Memory<float>.Empty;
                 (int, int, int)? shape = isNpu ? (runtimeBatchSize, sequenceLength, features.Length / 512) : null;
@@ -290,9 +324,9 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
                                 ("video_features", new Memory<int>([unusedFeatures.Length / 512, 512]), unusedFeatures),
                                 ("audio_features", new Memory<int>([unusedFeatures.Length / 512, 512]), unusedFeatures)
                             ], "sentence_embedding", cancellationToken);
-                        if (!isNpu || batch.Count == 1) return InferItem(0);
-                        var batchOutputs = new Memory<float>[batch.Count];
-                        Parallel.For(0, batch.Count, new ParallelOptions
+                        if (!isNpu || count == 1) return InferItem(0);
+                        var batchOutputs = new Memory<float>[count];
+                        Parallel.For(0, count, new ParallelOptions
                         {
                             MaxDegreeOfParallelism = MaximumBatchSize,
                             CancellationToken = cancellationToken
@@ -314,12 +348,12 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
                         if (attempt == 0)
                         {
                             Log.Warning(exception, "CUDA allocation failed for embedding batch {Count} x {Length}; retrying with a fresh session.",
-                                batch.Count, sequenceLength);
+                                count, sequenceLength);
                         }
                         else if (attempt == 1 && PluginOverall.GetOnnxRuntime("CPU") is not null)
                         {
                             Log.Warning(exception, "CUDA allocation failed after reload for embedding batch {Count} x {Length}; using CPU until sessions are released.",
-                                batch.Count, sequenceLength);
+                                count, sequenceLength);
                             runtimeTarget = "CPU";
                         }
                         else
@@ -334,29 +368,29 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
         {
             _inferenceGate.Release();
         }
-        if (individualOutputs is null && output.Length != batch.Count * VectorDimensions)
+        if (individualOutputs is null && output.Length != count * VectorDimensions)
             throw new InvalidDataException($"Unexpected sentence embedding length {output.Length}.");
-        var vectors = new float[batch.Count][];
-        for (var index = 0; index < batch.Count; index++)
+        for (var index = 0; index < count; index++)
         {
             var row = individualOutputs is null
                 ? output.Slice(index * VectorDimensions, VectorDimensions)
                 : individualOutputs[index];
             if (row.Length != VectorDimensions)
                 throw new InvalidDataException($"Unexpected sentence embedding length {row.Length}.");
-            var vector = row.ToArray();
+            var values = row.Span;
             var squaredLength = 0d;
-            foreach (var value in vector)
+            foreach (var value in values)
             {
                 if (!float.IsFinite(value)) throw new InvalidDataException("The embedding contains a non-finite value.");
                 squaredLength += (double)value * value;
             }
             if (squaredLength < 1e-16) throw new InvalidDataException("The model returned a zero embedding.");
             var length = Math.Sqrt(squaredLength);
-            for (var component = 0; component < vector.Length; component++) vector[component] = (float)(vector[component] / length);
-            vectors[index] = vector;
+            var vector = new EmbeddingVector(VectorDimensions);
+            var destination = vector.Values;
+            for (var component = 0; component < destination.Length; component++) destination[component] = (float)(values[component] / length);
+            vectors.Add(vector);
         }
-        return vectors;
     }
 
     private IInferenceSession CreateSession(string target, string fileName,

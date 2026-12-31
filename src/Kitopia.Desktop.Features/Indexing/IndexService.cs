@@ -1873,7 +1873,7 @@ public sealed class IndexService : IIndexService, IDisposable
             var entriesVersion = Volatile.Read(ref _entriesVersion);
             var ignored = rebuild ? GetIgnoredPathSnapshot() : null;
             await using var staging = rebuild ? await _store.BeginRebuildAsync(operationToken) : null;
-            var (files, complete) = await IndexFileVectorsAsync(indexDocuments, indexImages, staging, operationToken, changedPaths, deferredFiles);
+            var (documentPaths, complete) = await IndexFileVectorsAsync(indexDocuments, indexImages, staging, operationToken, changedPaths, deferredFiles);
             if (changedPaths is not null || (rebuild && !complete)) return;
             if (indexDocuments)
             {
@@ -1882,8 +1882,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 var entries = GetGenericTextEntriesSnapshot();
                 // A managed document can also have an explicit entry. Its chunks take precedence,
                 // including when this attempt failed and the previous chunks are still live.
-                foreach (var (path, kind) in files)
-                    if (kind == IndexFileKind.Document) entries.Remove(path);
+                foreach (var path in documentPaths) entries.Remove(path);
                 if (!await IndexGenericTextEntriesAsync(entries.Values, staging, operationToken)) return;
             }
 
@@ -2041,7 +2040,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var fingerprint = TryGetFileFingerprint(fullPath)
                           ?? throw new FileNotFoundException("Image file was not found.", fullPath);
         var existing = force ? null : await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
-        var imageIsCurrent = !force && await _store.HasImageVectorAsync(
+        var imageIsCurrent = existing is not null && await _store.HasImageVectorAsync(
             fullPath, imageEmbeddingService.ModelId, cancellationToken);
         var metadataMatches = !verifyContent && FileStateMatches(existing, fingerprint);
         if (!force && metadataMatches && imageIsCurrent)
@@ -2073,7 +2072,7 @@ public sealed class IndexService : IIndexService, IDisposable
             throw new InvalidOperationException("EmbeddingGemma 2 Q4 model files are unavailable.");
         }
 
-        Task SaveImageAsync(FileIndexState item, float[] vector) => staging is null
+        Task SaveImageAsync(FileIndexState item, EmbeddingVector vector) => staging is null
             ? _store.UpsertImageAsync(item.Path, item.ImageFingerprint, embeddingService.ModelId, vector, cancellationToken, item)
             : staging.StageAsync(item.Path, embeddingService.ModelId, [vector], null, item, cancellationToken);
 
@@ -2104,27 +2103,43 @@ public sealed class IndexService : IIndexService, IDisposable
             return failed;
         }
 
-        IReadOnlyList<float[]> vectors;
+        // Equal images in the same batch have no persisted source yet, especially during rebuilds.
+        var paths = new List<string>(pending.Count);
+        var vectorByHash = new Dictionary<string, int>(pending.Count, StringComparer.Ordinal);
+        Dictionary<string, string>? sharedImageHashes = null;
+        foreach (var item in pending)
+        {
+            if (vectorByHash.TryAdd(item.ContentHash, paths.Count)) paths.Add(item.Path);
+            else
+            {
+                sharedImageHashes ??= new Dictionary<string, string>(EntryKeyComparer);
+                sharedImageHashes[paths[vectorByHash[item.ContentHash]]] = item.ContentHash;
+            }
+        }
+
+        IReadOnlyList<EmbeddingVector> vectors;
         try
         {
-            vectors = await embeddingService.EmbedImagesAsync(
-                pending.Select(item => item.Path).ToArray(),
-                cancellationToken);
+            vectors = await embeddingService.EmbedImagesAsync(paths, cancellationToken, sharedImageHashes);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Logger.Warning(
                 exception,
                 "Failed to embed image vector batch for {ImageCount} images: {ImagePaths}.",
-                pending.Count,
-                pending.Select(item => item.Path).ToArray());
+                paths.Count,
+                paths);
 
             foreach (var item in pending)
             {
                 try
                 {
-                    var vector = (await embeddingService.EmbedImagesAsync([item.Path], cancellationToken))[0];
-                    await SaveImageAsync(item, vector);
+                    // A representative may have changed since preparation. Retry independently with fresh states.
+                    var current = sharedImageHashes is null ? item : await PrepareImageIndexAsync(
+                        item.Path, staging is not null, verifyContent: true, cancellationToken);
+                    if (current is null) continue;
+                    var vector = (await embeddingService.EmbedImagesAsync([current.Path], cancellationToken))[0];
+                    await SaveImageAsync(current, vector);
                 }
                 catch (Exception itemException) when (itemException is not OperationCanceledException)
                 {
@@ -2136,12 +2151,11 @@ public sealed class IndexService : IIndexService, IDisposable
             return failed;
         }
 
-        for (var index = 0; index < pending.Count; index++)
+        foreach (var item in pending)
         {
-            var item = pending[index];
             try
             {
-                await SaveImageAsync(item, vectors[index]);
+                await SaveImageAsync(item, vectors[vectorByHash[item.ContentHash]]);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -2153,7 +2167,7 @@ public sealed class IndexService : IIndexService, IDisposable
         return failed;
     }
 
-    private async Task<(List<(string Path, IndexFileKind Kind)> Files, bool Complete)> IndexFileVectorsAsync(
+    private async Task<(List<string> DocumentPaths, bool Complete)> IndexFileVectorsAsync(
         bool indexDocuments, bool indexImages, IndexVectorStore.Rebuild? staging, CancellationToken cancellationToken,
         IReadOnlyCollection<string>? changedPaths, IReadOnlySet<string>? deferredFiles)
     {
@@ -2164,20 +2178,22 @@ public sealed class IndexService : IIndexService, IDisposable
             TotalFileItems = 0,
             CompletedFileItems = 0
         });
-        var fileItems = new List<(string Path, IndexFileKind Kind)>();
+        var documentPaths = new List<string>();
+        var imagePaths = new List<string>();
         var complete = true;
         await foreach (var item in EnumerateIndexableFilePathsAsync(indexDocuments, indexImages, changedPaths, cancellationToken))
         {
             if (deferredFiles?.Contains(item.Path) == true) continue;
             await WaitIfPausedAsync(cancellationToken);
-            fileItems.Add(item);
+            if (item.Kind == IndexFileKind.Document) documentPaths.Add(item.Path);
+            else imagePaths.Add(item.Path);
         }
 
         UpdateStatus(status => status with
         {
             CurrentOperation = "lang.kitopia.indexing_files",
             CurrentItem = null,
-            TotalFileItems = fileItems.Count,
+            TotalFileItems = documentPaths.Count + imagePaths.Count,
             CompletedFileItems = 0
         });
         var completedFileItems = 0;
@@ -2194,8 +2210,8 @@ public sealed class IndexService : IIndexService, IDisposable
 
         if (indexDocuments)
         {
-            if (!TryGetEmbeddingService(out var documentEmbeddingService)) return (fileItems, false);
-            foreach (var (path, _) in fileItems.Where(item => item.Kind == IndexFileKind.Document))
+            if (!TryGetEmbeddingService(out var documentEmbeddingService)) return (documentPaths, false);
+            foreach (var path in documentPaths)
             {
                 await WaitIfPausedAsync(cancellationToken);
                 UpdateStatus(status => status with
@@ -2207,21 +2223,22 @@ public sealed class IndexService : IIndexService, IDisposable
                 {
                     if (!await IndexDocumentVectorAsync(path, staging, documentEmbeddingService, changedPaths is not null, token))
                         complete = false;
-                }, cancellationToken, semantic: true)) return (fileItems, false);
+                }, cancellationToken, semantic: true)) return (documentPaths, false);
 
                 MarkCompleted();
             }
         }
 
-        if (!indexImages) return (fileItems, complete);
+        if (!indexImages) return (documentPaths, complete);
 
-        var imageWorkItems = new List<FileIndexState>();
-        foreach (var (path, _) in fileItems.Where(item => item.Kind == IndexFileKind.Image))
+        var batch = new List<FileIndexState>(ImageInferenceBatchSize);
+        foreach (var path in imagePaths)
         {
             await WaitIfPausedAsync(cancellationToken);
             UpdateStatus(status => status with
             {
                 CurrentOperation = "lang.kitopia.preparing_image_index",
+                ProcessingImages = 0,
                 CurrentItem = path
             });
             try
@@ -2230,47 +2247,51 @@ public sealed class IndexService : IIndexService, IDisposable
                 if (!await RunPausableStepAsync(async token =>
                 {
                     workItem = await PrepareImageIndexAsync(path, staging is not null, changedPaths is not null, token);
-                }, cancellationToken, semantic: true)) return (fileItems, false);
+                }, cancellationToken, semantic: true)) return (documentPaths, false);
                 if (workItem is null)
                 {
                     MarkCompleted();
                     continue;
                 }
 
-                imageWorkItems.Add(workItem);
+                batch.Add(workItem);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 complete = false;
                 Logger.Warning(exception, "Failed to index image {ImagePath}.", path);
                 UpdateStatus(status => status with { FailedImages = status.FailedImages + 1, LastError = exception.Message });
+                continue;
             }
+
+            if (batch.Count == ImageInferenceBatchSize && !await FlushImageBatchAsync()) return (documentPaths, false);
         }
 
-        UpdateStatus(status => status with
-        {
-            ProcessingImages = imageWorkItems.Count,
-            CurrentOperation = "lang.kitopia.indexing_image_embeddings",
-            CurrentItem = null
-        });
-        foreach (var batch in imageWorkItems.Chunk(ImageInferenceBatchSize))
+        if (batch.Count > 0 && !await FlushImageBatchAsync()) return (documentPaths, false);
+        UpdateStatus(status => status with { ProcessingImages = 0, CurrentItem = null });
+        return (documentPaths, complete);
+
+        async Task<bool> FlushImageBatchAsync()
         {
             await WaitIfPausedAsync(cancellationToken);
-            var failedVectorItems = new HashSet<string>(EntryKeyComparer);
+            UpdateStatus(status => status with
+            {
+                ProcessingImages = batch.Count,
+                CurrentOperation = "lang.kitopia.indexing_image_embeddings",
+                CurrentItem = null
+            });
+            HashSet<string>? failedVectorItems = null;
             try
             {
                 if (!await RunPausableStepAsync(async token =>
                 {
                     failedVectorItems = await IndexImageVectorBatchAsync(batch, staging, token);
-                }, cancellationToken, semantic: true)) return (fileItems, false);
+                }, cancellationToken, semantic: true)) return false;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 Logger.Warning(exception, "Failed to run the image vector batch.");
-                foreach (var item in batch)
-                {
-                    failedVectorItems.Add(item.Path);
-                }
+                failedVectorItems = null;
             }
 
             foreach (var item in batch)
@@ -2281,7 +2302,7 @@ public sealed class IndexService : IIndexService, IDisposable
                     CurrentOperation = "lang.kitopia.updating_image_index",
                     CurrentItem = item.Path
                 });
-                if (failedVectorItems.Contains(item.Path))
+                if (failedVectorItems is null || failedVectorItems.Contains(item.Path))
                 {
                     complete = false;
                     UpdateStatus(status => status with
@@ -2293,10 +2314,11 @@ public sealed class IndexService : IIndexService, IDisposable
 
                 MarkCompleted();
             }
-        }
 
-        UpdateStatus(status => status with { ProcessingImages = 0, CurrentItem = null });
-        return (fileItems, complete);
+            // A paused step retries the same batch; only reuse it after all results are accounted for.
+            batch.Clear();
+            return true;
+        }
     }
 
     public void Dispose()
@@ -2418,7 +2440,9 @@ public sealed class IndexService : IIndexService, IDisposable
             var file = TryGetFileFingerprint(path);
             if (file is null) return false;
             var state = await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
-            var vectorExists = await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken);
+            // Rebuilds must still protect an old vector with a missing fingerprint on extraction failure.
+            var vectorExists = (force || state is not null)
+                               && await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken);
             // A watcher can report a same-size replacement with the original timestamp preserved.
             var metadataMatches = !force && !verifyContent && FileStateMatches(state, file);
             if (metadataMatches && vectorExists) return true;
@@ -2441,7 +2465,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 cancellationToken);
             if (!copied)
             {
-                IReadOnlyList<float[]> contentVectors = [];
+                IReadOnlyList<EmbeddingVector> contentVectors = [];
                 if (DocumentTextExtractor.TryCreateSource(path, out var source))
                 {
                     try
@@ -2486,20 +2510,20 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private static async Task<IReadOnlyList<float[]>> EmbedDocumentAsync(
+    private static async Task<IReadOnlyList<EmbeddingVector>> EmbedDocumentAsync(
         DocumentContentSource source,
         EmbeddingGemmaEmbeddingService embeddingService,
         CancellationToken cancellationToken)
     {
-        var vectors = new List<float[]>();
+        var vectors = new List<EmbeddingVector>();
         var chunks = new List<string>(32);
         var title = Path.GetFileName(source.Path);
         await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
                            source,
-                           text => embeddingService.CountDocumentTokens(text, title),
-                           cancellationToken))
+                           text => embeddingService.MeasureDocument(text, title),
+                           cancellationToken, formatChunk: text => EmbeddingGemmaEmbeddingService.FormatDocument(text, title)))
         {
-            chunks.Add(EmbeddingGemmaEmbeddingService.FormatDocument(chunk, title));
+            chunks.Add(chunk);
             if (chunks.Count < 32) continue;
             vectors.AddRange(await embeddingService.EmbedAsync(
                 chunks, EmbeddingGemmaEmbeddingService.IndexingMaximumTokens, cancellationToken));

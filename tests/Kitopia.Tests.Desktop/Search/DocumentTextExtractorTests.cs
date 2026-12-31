@@ -103,7 +103,7 @@ public sealed class DocumentTextExtractorTests
             var chunks = new List<string>();
             await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
                                source,
-                               _ => 1,
+                               _ => (1, null),
                                CancellationToken.None))
             {
                 chunks.Add(chunk);
@@ -313,6 +313,63 @@ public sealed class DocumentTextExtractorTests
     }
 
     [TestMethod]
+    public void TextChunker_ExactBudget_CountsFullPrefixOnceAndKeepsOverlap()
+    {
+        var largeProbes = 0;
+        var chunker = new DocumentTextExtractor.TextChunker(text =>
+        {
+            if (text.Length > 512) largeProbes++;
+            return (text.Length, null);
+        }, 1024);
+        var input = new string('a', 976) + new string('b', 48);
+        foreach (var character in input.AsSpan(0, 1023)) Assert.IsNull(chunker.Append(character));
+        Assert.AreEqual(input, chunker.Append(input[^1]));
+        Assert.AreEqual(1, largeProbes);
+        Assert.AreEqual(new string('b', 48), chunker.Flush());
+    }
+
+    [TestMethod]
+    public void TextChunker_FormatsOnlyEmittedContentAndKeepsOverlapUnformatted()
+    {
+        var chunker = new DocumentTextExtractor.TextChunker(text => (text.Length, null), 64,
+            text => EmbeddingGemmaEmbeddingService.FormatDocument(text, "notes"));
+        var input = new string('a', 16) + new string('b', 48);
+        foreach (var character in input.AsSpan(0, 63)) Assert.IsNull(chunker.Append(character));
+        Assert.AreEqual("title: notes | text: " + input, chunker.Append(input[^1]));
+        Assert.AreEqual("title: notes | text: " + input[16..], chunker.Flush());
+        Assert.IsNull(chunker.Flush());
+    }
+
+    [TestMethod]
+    [DataRow(64)]
+    [DataRow(80)]
+    public void TextChunker_UnchangedBoundary_ReusesFormattedProbeAndOverlap(int budget)
+    {
+        string? candidate = null, remainder = null;
+        var chunker = new DocumentTextExtractor.TextChunker(text =>
+        {
+            var formatted = EmbeddingGemmaEmbeddingService.FormatDocument(text, "notes");
+            if (text.Length == 64) candidate ??= formatted;
+            if (text.Length == 48) remainder ??= formatted;
+            return (text.Length + budget - 64, formatted);
+        }, budget, _ => throw new AssertFailedException("An unchanged candidate was formatted twice."));
+        var input = new string('a', budget);
+        foreach (var character in input.AsSpan(0, budget - 1)) Assert.IsNull(chunker.Append(character));
+        var chunk = chunker.Append(input[^1]);
+        Assert.AreEqual("title: notes | text: " + input[..64], chunk);
+        Assert.AreSame(candidate, chunk);
+        if (budget == 64) Assert.AreSame(remainder, chunker.Flush());
+    }
+
+    [TestMethod]
+    public void TextChunker_TrimmedBoundary_DoesNotReuseUntrimmedProbe()
+    {
+        var chunker = new DocumentTextExtractor.TextChunker(text => (text.Length, text.ToString()), 64);
+        foreach (var character in new string('x', 63)) Assert.IsNull(chunker.Append(character));
+        Assert.AreEqual(new string('x', 63), chunker.Append(' '));
+    }
+
+    [TestMethod]
     public async Task ExtractChunksAsync_DefaultBudget_PreservesAllTextIn1024TokenChunks()
     {
         ConfigManger.Config.plainTextExtensions.Add(".txt");
@@ -323,7 +380,7 @@ public sealed class DocumentTextExtractorTests
             Assert.IsTrue(DocumentTextExtractor.TryCreateSource(path, out var source));
             var chunks = new List<string>();
             await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
-                               source, text => text.Length + 20, CancellationToken.None))
+                               source, text => (text.Length + 20, null), CancellationToken.None))
                 chunks.Add(chunk);
             Assert.IsTrue(chunks[0].Length > 254);
             Assert.IsTrue(chunks.All(chunk => chunk.Length + 20 <= 1024));
@@ -381,7 +438,7 @@ public sealed class DocumentTextExtractorTests
             Assert.IsTrue(DocumentTextExtractor.TryCreateSource(path, out var source));
             var chunks = new List<string>();
             await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
-                               source, text => text.Length + 80, CancellationToken.None, maximumTokens: 254))
+                               source, text => (text.Length + 80, null), CancellationToken.None, maximumTokens: 254))
                 chunks.Add(chunk);
             Assert.IsTrue(chunks.All(chunk => chunk.Length + 80 <= 254));
             Assert.AreEqual(400 + 48 * (chunks.Count - 1), chunks.Sum(chunk => chunk.Length));
@@ -398,7 +455,7 @@ public sealed class DocumentTextExtractorTests
         var chunks = new List<string>();
         await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
                            source,
-                           text => text.Length,
+                           text => (text.Length, null),
                            CancellationToken.None,
                            maximumTokens: 254))
         {

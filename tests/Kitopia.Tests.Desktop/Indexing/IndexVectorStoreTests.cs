@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Kitopia.Desktop.Features.Indexing;
+using Kitopia.Desktop.Features.Search.Semantic;
 using Kitopia.Desktop.Features.Services.Config;
 using Microsoft.Data.Sqlite;
 
@@ -55,9 +56,9 @@ public sealed class IndexVectorStoreTests
         Assert.AreEqual((0, 0), await _store.GetCountsAsync(token));
         Assert.IsTrue(_store.ContainsManagedFilePath(document));
         CollectionAssert.AreEquivalent(new[] { document, image }, _store.ReadManagedFilePathsSnapshot(token));
-        Assert.IsEmpty(await _store.SearchImagesAsync("model", new float[768], 10, token));
+        Assert.IsEmpty(await _store.SearchImagesAsync("model", new(768), 10, token));
         await Assert.ThrowsExactlyAsync<PlatformNotSupportedException>(() =>
-            _store.UpsertTextAsync(document, "model", new float[768], token));
+            _store.UpsertTextAsync(document, "model", new(768), token));
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [image], NoProtectedKeys, token);
         CollectionAssert.AreEqual(new[] { image }, await ReadPathsAsync());
         await _store.RemoveMatchingPathsAsync(path => path == image, token);
@@ -101,8 +102,8 @@ public sealed class IndexVectorStoreTests
         var old = new FileIndexState(Path.Combine(_directory, "file"), kind, 1, 1, "old", false, null);
         var next = old with { Length = 2, LastWriteUtcTicks = 3, ContentHash = "next" };
         var source = next with { Path = Path.Combine(_directory, "source", "file") };
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         if (image)
         {
             await _store.UpsertImageAsync(old.Path, old.ImageFingerprint, "old", vector, token, old);
@@ -146,8 +147,8 @@ public sealed class IndexVectorStoreTests
     public async Task RebuildCleanup_InterruptedBeforeCommit_RollsBackBothChannelsAndStates(string fault)
     {
         var token = CancellationToken.None;
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         var document = new FileIndexState("report.txt", IndexFileKind.Document, 1, 2, "doc", false, null);
         var image = new FileIndexState("photo.png", IndexFileKind.Image, 3, 4, "img", false, null);
         await _store.UpsertTextChunksAsync(document.Path, "old", [vector, vector], token, state: document);
@@ -203,11 +204,28 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    public async Task Rebuild_InvalidChunkDimension_RollsBackPublicationAndFingerprint()
+    {
+        var token = CancellationToken.None;
+        var old = new FileIndexState("report.txt", IndexFileKind.Document, 1, 2, "old", false, null);
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        await _store.UpsertTextChunksAsync(old.Path, "old", [vector], token, state: old);
+        await using var rebuild = await _store.BeginRebuildAsync(token);
+        await rebuild.StageAsync(old.Path, "new", [vector, new(769)], TextContentKind.Document,
+            old with { ContentHash = "next" }, token);
+        await Assert.ThrowsAsync<SqliteException>(() => rebuild.CommitAsync(IndexRebuildScope.Documents, () => true, token));
+        Assert.AreEqual(old, await _store.GetFileStateAsync(old.Path, old.Kind, token));
+        await AssertStoredTextVectorsAsync(1);
+        Assert.AreEqual(old.Path, (await _store.SearchTextAsync("old", vector, 1, token)).Single().Key);
+    }
+
+    [TestMethod]
     public async Task RebuildCleanup_StagingFailsAfterBatch_AllowsQueriesAndIgnoresPartialKeysOnRetry()
     {
         var token = CancellationToken.None;
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         await _store.UpsertTextAsync("removed", "old", vector, token);
         await _store.UpsertTextAsync("retained", "old", vector, token);
         await using (var partial = await _store.BeginRebuildAsync(token))
@@ -232,8 +250,8 @@ public sealed class IndexVectorStoreTests
     public async Task RebuildCleanup_ScopedPass_KeepsFallbackAndNewModelChunksAndRemovesOnlyStaleData()
     {
         var token = CancellationToken.None;
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         var fallback = new FileIndexState("fallback.doc", IndexFileKind.Document, 1, 2, "doc", false, null);
         var image = new FileIndexState("photo.png", IndexFileKind.Image, 3, 4, "img", false, null);
         await _store.UpsertTextAsync(fallback.Path, "new", vector, token, fallback);
@@ -342,7 +360,7 @@ public sealed class IndexVectorStoreTests
         var old = new FileIndexState(Path.Combine(_directory, "report.txt"), IndexFileKind.Document, 1, 2, "hash", false, null);
         var moved = old with { Path = Path.Combine(_directory, "moved", "report.txt") };
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [old.Path], NoProtectedKeys, token);
-        await _store.UpsertTextChunksAsync(old.Path, "eg2", [new float[768], new float[768]], token, state: old);
+        await _store.UpsertTextChunksAsync(old.Path, "eg2", [new(768), new(768)], token, state: old);
 
         Assert.IsTrue(await _store.ApplyFileChangesAsync([moved.Path], [old.Path], token));
         Assert.IsFalse(_store.ContainsManagedFilePath(old.Path));
@@ -448,9 +466,9 @@ public sealed class IndexVectorStoreTests
             [document, image],
             NoProtectedKeys,
             CancellationToken.None);
-        await _store.UpsertTextChunksAsync(document, textModel, [new float[768], new float[768]], CancellationToken.None);
-        await _store.UpsertTextChunksAsync(image, textModel, [new float[768]], CancellationToken.None, TextContentKind.ImageOcr);
-        await _store.UpsertImageAsync(image, "1:1", imageModel, new float[768], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(document, textModel, [new(768), new(768)], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(image, textModel, [new(768)], CancellationToken.None, TextContentKind.ImageOcr);
+        await _store.UpsertImageAsync(image, "1:1", imageModel, new(768), CancellationToken.None);
         await _store.UpsertFileStateAsync(
             new FileIndexState(document, IndexFileKind.Document, 1, 1, "document", false, null),
             CancellationToken.None);
@@ -476,7 +494,7 @@ public sealed class IndexVectorStoreTests
         const string model = "text-model";
         await _store.SynchronizeFileSourceAsync(
             IndexSource.Manual, [document], NoProtectedKeys, CancellationToken.None);
-        await _store.UpsertTextAsync(document, model, new float[768], CancellationToken.None);
+        await _store.UpsertTextAsync(document, model, new(768), CancellationToken.None);
 
         await _store.SynchronizeFileSourceAsync(
             IndexSource.Manual, [], NoProtectedKeys, CancellationToken.None);
@@ -495,9 +513,9 @@ public sealed class IndexVectorStoreTests
             IndexSource.Manual, [ignoredDocument, sibling], NoProtectedKeys, CancellationToken.None);
         await _store.SynchronizeFileSourceAsync(
             IndexSource.EverythingManaged, [ignoredDocument, ignoredImage], NoProtectedKeys, CancellationToken.None);
-        await _store.UpsertTextChunksAsync(ignoredDocument, "text-model", [new float[768], new float[768]], CancellationToken.None);
-        await _store.UpsertImageAsync(ignoredImage, "1:1", "image-model", new float[768], CancellationToken.None);
-        await _store.UpsertTextChunksAsync(sibling, "text-model", [new float[768]], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(ignoredDocument, "text-model", [new(768), new(768)], CancellationToken.None);
+        await _store.UpsertImageAsync(ignoredImage, "1:1", "image-model", new(768), CancellationToken.None);
+        await _store.UpsertTextChunksAsync(sibling, "text-model", [new(768)], CancellationToken.None);
         await _store.UpsertFileStateAsync(
             new FileIndexState(ignoredDocument, IndexFileKind.Document, 1, 1, "ignored", false, null),
             CancellationToken.None);
@@ -523,8 +541,8 @@ public sealed class IndexVectorStoreTests
             [document, image],
             NoProtectedKeys,
             CancellationToken.None);
-        await _store.UpsertTextChunksAsync(document, textModel, [new float[768], new float[768]], CancellationToken.None);
-        await _store.UpsertImageAsync(image, "1:1", imageModel, new float[768], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(document, textModel, [new(768), new(768)], CancellationToken.None);
+        await _store.UpsertImageAsync(image, "1:1", imageModel, new(768), CancellationToken.None);
         await _store.UpsertFileStateAsync(
             new FileIndexState(document, IndexFileKind.Document, 1, 1, "document", false, null),
             CancellationToken.None);
@@ -548,12 +566,12 @@ public sealed class IndexVectorStoreTests
     {
         var image = Path.Combine(_directory, "image.png");
         var document = Path.Combine(_directory, "document.txt");
-        var query = new float[768];
-        query[0] = 1;
-        var documentVector = new float[768];
-        documentVector[1] = 1;
-        var entryVector = new float[768];
-        entryVector[0] = -1;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var documentVector = new EmbeddingVector(768);
+        documentVector.Values[1] = 1;
+        var entryVector = new EmbeddingVector(768);
+        entryVector.Values[0] = -1;
         var imageState = new FileIndexState(image, IndexFileKind.Image, 10, 20, "image-hash", true, ocrModel);
         var documentState = new FileIndexState(document, IndexFileKind.Document, 30, 40, "document-hash", false, null);
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [document, image], NoProtectedKeys, CancellationToken.None);
@@ -590,7 +608,7 @@ public sealed class IndexVectorStoreTests
         var alternateCasing = Path.Combine(_directory, "screen.png");
         const string model = "text-model";
         const string hash = "image-hash";
-        await _store.UpsertTextAsync(image, model, new float[768], CancellationToken.None);
+        await _store.UpsertTextAsync(image, model, new(768), CancellationToken.None);
         await _store.UpsertFileStateAsync(
             new FileIndexState(image, IndexFileKind.Image, 1, 1, hash, true, model),
             CancellationToken.None);
@@ -612,8 +630,8 @@ public sealed class IndexVectorStoreTests
         var state = new FileIndexState(document, IndexFileKind.Document, 123, 456, "hash", false, null);
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [document, image], NoProtectedKeys, CancellationToken.None);
         await _store.UpsertFileStateAsync(state, CancellationToken.None);
-        await _store.UpsertTextAsync(document, "old", new float[768], CancellationToken.None);
-        await _store.UpsertImageAsync(image, "1:1", "old", new float[768], CancellationToken.None);
+        await _store.UpsertTextAsync(document, "old", new(768), CancellationToken.None);
+        await _store.UpsertImageAsync(image, "1:1", "old", new(768), CancellationToken.None);
         await using (var connection = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}"))
         {
             await connection.OpenAsync();
@@ -633,12 +651,13 @@ public sealed class IndexVectorStoreTests
         }
         _store = new IndexVectorStore(Path.Combine(_directory, "index.db"));
         Assert.AreEqual((0, 0), await _store.GetCountsAsync(CancellationToken.None));
+        await AssertLookupIndexesAsync();
         CollectionAssert.AreEquivalent(new[] { document, image }, await ReadPathsAsync());
         Assert.AreEqual(state, await _store.GetFileStateAsync(document, IndexFileKind.Document, CancellationToken.None));
         Assert.IsFalse(await _store.HasTextVectorAsync(document, "old", CancellationToken.None));
         Assert.IsFalse(await _store.HasImageVectorAsync(image, "old", CancellationToken.None));
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         await _store.UpsertTextChunksAsync(document, "eg2", [vector], CancellationToken.None);
         await _store.UpsertImageAsync(image, "1:1", "eg2", vector, CancellationToken.None);
         Assert.AreEqual(document, (await _store.SearchTextAsync("eg2", vector, 10, CancellationToken.None))[0].Key);
@@ -651,10 +670,10 @@ public sealed class IndexVectorStoreTests
         var original = Path.Combine(_directory, "report.txt");
         var renamed = Path.Combine(_directory, "renamed.txt");
         var sameTitle = Path.Combine(_directory, "copy", "report.txt");
-        var vector = new float[768];
-        vector[0] = 1;
-        var otherChunk = new float[768];
-        otherChunk[1] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        var otherChunk = new EmbeddingVector(768);
+        otherChunk.Values[1] = 1;
         await _store.UpsertTextChunksAsync(original, "eg2", [vector, otherChunk], CancellationToken.None);
         await _store.UpsertFileStateAsync(new FileIndexState(original, IndexFileKind.Document, 1, 1, "hash", false, null), CancellationToken.None);
         var destination = new FileIndexState(sameTitle, IndexFileKind.Document, 1, 2, "hash", false, null);
@@ -672,17 +691,39 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    public async Task TryCopyImageVectorForContentHashAsync_MissingSourceRow_RollsBackDestination()
+    {
+        var token = CancellationToken.None;
+        var source = new FileIndexState("source.png", IndexFileKind.Image, 1, 2, "source", false, null);
+        var old = source with { Path = "target.png", ContentHash = "old" };
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        await _store.UpsertImageAsync(source.Path, source.ImageFingerprint, "new", vector, token, source);
+        await _store.UpsertImageAsync(old.Path, old.ImageFingerprint, "old", vector, token, old);
+        await using (var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}"))
+        {
+            await db.OpenAsync();
+            await ExecuteAsync(db, "UPDATE index_image_metadata SET vector_rowid = 999 WHERE path = 'source.png';");
+        }
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            _store.TryCopyImageVectorForContentHashAsync(source with { Path = old.Path }, "new", token));
+        Assert.AreEqual(old, await _store.GetFileStateAsync(old.Path, old.Kind, token));
+        Assert.AreEqual(old.Path, (await _store.SearchImagesAsync("old", vector, 1, token)).Single().Key);
+    }
+
+    [TestMethod]
     public async Task SearchTextAsync_UsesTheBestChunkAndReturnsDistinctFiles()
     {
         var document = Path.Combine(_directory, "long.txt");
         var sibling = Path.Combine(_directory, "other.txt");
-        var query = new float[768];
-        query[0] = 1;
-        var opposite = new float[768];
-        opposite[0] = -1;
-        var other = new float[768];
-        other[0] = 0.8f;
-        other[1] = 0.6f;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var opposite = new EmbeddingVector(768);
+        opposite.Values[0] = -1;
+        var other = new EmbeddingVector(768);
+        other.Values[0] = 0.8f;
+        other.Values[1] = 0.6f;
         await _store.UpsertTextChunksAsync(document, "eg2", [opposite, query, query, query], CancellationToken.None);
         await _store.UpsertTextChunksAsync(sibling, "eg2", [other], CancellationToken.None);
         await _store.UpsertTextAsync("another-model", "old", query, CancellationToken.None);
@@ -699,10 +740,10 @@ public sealed class IndexVectorStoreTests
     [TestMethod]
     public async Task SearchTextAsync_ChunksExceedingCandidateBudget_DoesNotHideOtherFiles()
     {
-        var query = new float[768];
-        query[0] = 1;
-        var other = new float[768];
-        other[1] = 1;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var other = new EmbeddingVector(768);
+        other.Values[1] = 1;
         await _store.UpsertTextChunksAsync("long", "eg2", Enumerable.Repeat(query, 4097).ToArray(), CancellationToken.None);
         await _store.UpsertTextChunksAsync("other", "eg2", [other], CancellationToken.None);
         var matches = await _store.SearchTextAsync("eg2", query, 2, CancellationToken.None);
@@ -712,12 +753,54 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WritingChunks_DirectBlobPreservesEachChunkAndRowMapping(bool rebuild)
+    {
+        var token = CancellationToken.None;
+        EmbeddingVector[] vectors = [new(768), new(768), new(768)];
+        vectors[0].Values[0] = 1;
+        vectors[1].Values[767] = -1;
+        vectors[2].Values[2] = 0.5f;
+        if (rebuild)
+        {
+            await using var generation = await _store.BeginRebuildAsync(token);
+            await generation.StageAsync("document", "eg2", vectors, TextContentKind.Document, null, token);
+            await generation.CommitAsync(IndexRebuildScope.Documents, () => true, token);
+        }
+        else
+        {
+            await _store.UpsertTextChunksAsync("document", "eg2", vectors, token);
+        }
+
+        await using var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}");
+        await db.OpenAsync();
+        db.EnableExtensions(true);
+        db.LoadExtension(IndexVectorStore.ResolveVectorExtension(RuntimeInformation.RuntimeIdentifier)!);
+        db.EnableExtensions(false);
+        await using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT m.chunk_index, v.embedding FROM index_text_metadata m
+            JOIN index_text_vectors v ON v.rowid = m.vector_rowid
+            WHERE m.key = 'document' ORDER BY m.chunk_index;
+            """;
+        await using var reader = await command.ExecuteReaderAsync();
+        for (var i = 0; i < vectors.Length; i++)
+        {
+            Assert.IsTrue(await reader.ReadAsync());
+            Assert.AreEqual(i, reader.GetInt32(0));
+            CollectionAssert.AreEqual(vectors[i].Bytes, (byte[])reader[1]);
+        }
+        Assert.IsFalse(await reader.ReadAsync());
+    }
+
+    [TestMethod]
     public async Task UpsertTextChunksAsync_ShorterDocument_ReplacesAllOldChunks()
     {
-        var first = new float[768];
-        first[0] = 1;
-        var last = new float[768];
-        last[1] = 1;
+        var first = new EmbeddingVector(768);
+        first.Values[0] = 1;
+        var last = new EmbeddingVector(768);
+        last.Values[1] = 1;
         await _store.UpsertTextChunksAsync("document", "eg2", [first, last, last], CancellationToken.None);
         await _store.UpsertTextChunksAsync("document", "eg2", [first], CancellationToken.None);
 
@@ -730,12 +813,12 @@ public sealed class IndexVectorStoreTests
     [TestMethod]
     public async Task UpsertTextChunksAsync_FailedReplacement_RollsBackEveryChunk()
     {
-        var vector = new float[768];
-        vector[0] = 1;
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
         await _store.UpsertTextChunksAsync("document", "eg2", [vector, vector], CancellationToken.None);
 
         await Assert.ThrowsAsync<SqliteException>(() => _store.UpsertTextChunksAsync(
-            "document", "replacement", [vector, new float[3]], CancellationToken.None));
+            "document", "replacement", [vector, new(3)], CancellationToken.None));
 
         await AssertStoredTextVectorsAsync(2);
         Assert.IsTrue(await _store.HasTextVectorAsync("document", "eg2", CancellationToken.None));
@@ -754,7 +837,7 @@ public sealed class IndexVectorStoreTests
     {
         var document = Path.Combine(_directory, "document.txt");
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [document], NoProtectedKeys, CancellationToken.None);
-        await _store.UpsertTextChunksAsync(document, "eg2", [new float[768], new float[768]], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(document, "eg2", [new(768), new(768)], CancellationToken.None);
         switch (operation)
         {
             case "delete":
@@ -786,8 +869,8 @@ public sealed class IndexVectorStoreTests
     [TestMethod]
     public async Task UpsertTextAsync_MetadataFallback_RemovesDocumentChunks()
     {
-        await _store.UpsertTextChunksAsync("document", "eg2", [new float[768], new float[768]], CancellationToken.None);
-        await _store.UpsertTextAsync("document", "eg2", new float[768], CancellationToken.None);
+        await _store.UpsertTextChunksAsync("document", "eg2", [new(768), new(768)], CancellationToken.None);
+        await _store.UpsertTextAsync("document", "eg2", new(768), CancellationToken.None);
         await AssertStoredTextVectorsAsync(1);
     }
 
@@ -798,24 +881,40 @@ public sealed class IndexVectorStoreTests
         var image = Path.Combine(_directory, "image.png");
         var state = new FileIndexState(document, IndexFileKind.Document, 123, 456, "hash", false, null);
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [document, image], NoProtectedKeys, CancellationToken.None);
-        await _store.UpsertTextChunksAsync(document, "eg2", [new float[768]], CancellationToken.None);
-        await _store.UpsertTextAsync("application", "eg2", new float[768], CancellationToken.None);
-        await _store.UpsertTextChunksAsync(image, "eg2", [new float[768]], CancellationToken.None, TextContentKind.ImageOcr);
-        await _store.UpsertImageAsync(image, "1:1", "eg2", new float[768], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(document, "eg2", [new(768)], CancellationToken.None);
+        await _store.UpsertTextAsync("application", "eg2", new(768), CancellationToken.None);
+        await _store.UpsertTextChunksAsync(image, "eg2", [new(768)], CancellationToken.None, TextContentKind.ImageOcr);
+        await _store.UpsertImageAsync(image, "1:1", "eg2", new(768), CancellationToken.None);
         await _store.UpsertFileStateAsync(state, CancellationToken.None);
         await ReplacePathTablesWithLegacyDefinitionsAsync();
         _store = new IndexVectorStore(Path.Combine(_directory, "index.db"));
 
         Assert.IsFalse(await _store.HasTextVectorAsync(document, "eg2", CancellationToken.None));
+        await AssertLookupIndexesAsync();
         Assert.IsTrue(await _store.HasTextVectorAsync("application", "eg2", CancellationToken.None));
         Assert.IsFalse(await _store.HasTextVectorAsync(image, "eg2", CancellationToken.None));
         Assert.IsTrue(await _store.HasImageVectorAsync(image, "eg2", CancellationToken.None));
         Assert.AreEqual(state, await _store.GetFileStateAsync(document, IndexFileKind.Document, CancellationToken.None));
         CollectionAssert.AreEquivalent(new[] { document, image }, await ReadPathsAsync());
         await AssertStoredTextVectorsAsync(1);
-        await _store.UpsertTextChunksAsync(document, "eg2", [new float[768], new float[768]], CancellationToken.None);
+        await _store.UpsertTextChunksAsync(document, "eg2", [new(768), new(768)], CancellationToken.None);
         _store = new IndexVectorStore(Path.Combine(_directory, "index.db"));
         await AssertStoredTextVectorsAsync(3);
+    }
+
+    private async Task AssertLookupIndexesAsync()
+    {
+        await using var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}");
+        await db.OpenAsync();
+        await using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(DISTINCT s.tbl_name)
+            FROM sqlite_master s JOIN pragma_index_info(s.name) i
+            WHERE s.type = 'index' AND i.seqno = 0 AND (
+                (s.tbl_name IN ('index_text_metadata', 'index_image_metadata') AND i.name = 'vector_rowid')
+                OR (s.tbl_name = 'index_file_states' AND i.name = 'content_hash'));
+            """;
+        Assert.AreEqual(3L, (long)(await command.ExecuteScalarAsync())!);
     }
 
     private async Task AssertStoredTextVectorsAsync(int expected)

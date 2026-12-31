@@ -7,6 +7,8 @@ internal static class EmbeddingGemmaImageProcessor
 {
     public const int MaximumPatches = 280 * 9;
     private const int PatchSize = 16;
+    public const int PixelCount = MaximumPatches * PatchSize * PatchSize * 3;
+    public const int PositionCount = MaximumPatches * 2;
     private const int PoolingSize = 3;
     private const long MaximumDecodedPixels = 64L * 1024 * 1024;
 
@@ -32,10 +34,16 @@ internal static class EmbeddingGemmaImageProcessor
         return (targetWidth, targetHeight);
     }
 
-    public static (float[] Pixels, long[] Positions, int SoftTokens) Process(string path, CancellationToken cancellationToken = default)
+    public static int Process(string path, Span<float> pixels, Span<long> positions,
+        CancellationToken cancellationToken = default, string? expectedHash = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!ImageInputLoader.TryReadDimensions(path, out var dimensions, out var isJpeg, out var isPng))
+        ArgumentOutOfRangeException.ThrowIfNotEqual(pixels.Length, PixelCount);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(positions.Length, PositionCount);
+        // Probe and decode the same open file even if its path is replaced while indexing.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            expectedHash is null ? FileShare.ReadWrite | FileShare.Delete : FileShare.Read);
+        if (!ImageInputLoader.TryReadDimensions(stream, out var dimensions, out var isJpeg, out var isPng))
         {
             throw new InvalidDataException($"Unable to read supported image dimensions from '{path}'.");
         }
@@ -45,17 +53,16 @@ internal static class EmbeddingGemmaImageProcessor
         var alreadyResized = false;
         if ((long)dimensions.Width * dimensions.Height <= MaximumDecodedPixels)
         {
-            decoded = DecodeRgb(path, ImreadModes.Color);
+            decoded = ImageInputLoader.DecodeImage(stream, ImreadModes.Color, expectedHash);
         }
         else if (isPng && (long)width * dimensions.Height <= MaximumDecodedPixels)
         {
-            using var stream = File.OpenRead(path);
-            decoded = ImageInputLoader.LoadPngRows(stream, width, height, cancellationToken);
+            decoded = ImageInputLoader.LoadPngRows(stream, width, height, cancellationToken, expectedHash);
             alreadyResized = true;
         }
         else if (isJpeg && ((long)dimensions.Width + 7) / 8 * (((long)dimensions.Height + 7) / 8) <= MaximumDecodedPixels)
         {
-            decoded = DecodeRgb(path, ImreadModes.ReducedColor8);
+            decoded = ImageInputLoader.DecodeImage(stream, ImreadModes.ReducedColor8, expectedHash);
         }
         else
         {
@@ -63,39 +70,47 @@ internal static class EmbeddingGemmaImageProcessor
         }
 
         using var image = decoded;
-        Mat finalImage;
+        var finalImage = image;
         Mat? horizontal = null;
         Mat? vertical = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (alreadyResized)
-            {
-                finalImage = image;
-            }
-            else
+            if (!alreadyResized)
             {
                 if (checked((long)image.Rows * width) > MaximumDecodedPixels)
                 {
                     throw new InvalidDataException($"Image '{path}' intermediate resize ({width}x{image.Rows}) exceeds the {MaximumDecodedPixels:N0}-pixel safety limit.");
                 }
                 // The official uint8 processor rounds and clips between separable resize passes.
-                horizontal = new Mat(image.Rows, width, MatType.CV_8UC3);
-                ImageInputLoader.ResizeHorizontalBicubicRgb(image, horizontal, width);
+                if (image.Cols != width)
+                {
+                    horizontal = new Mat(image.Rows, width, MatType.CV_8UC3);
+                    ImageInputLoader.ResizeHorizontalBicubicRgb(image, horizontal, width);
+                    finalImage = horizontal;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
-                vertical = new Mat(height, width, MatType.CV_8UC3);
-                ImageInputLoader.ResizeVerticalBicubicRgb(horizontal, vertical, height);
-                finalImage = vertical;
+                if (image.Rows != height)
+                {
+                    vertical = new Mat(height, width, MatType.CV_8UC3);
+                    ImageInputLoader.ResizeVerticalBicubicRgb(finalImage, vertical, height);
+                    finalImage = vertical;
+                }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             var patchWidth = width / PatchSize;
             var patchHeight = height / PatchSize;
-            var pixels = new float[MaximumPatches * PatchSize * PatchSize * 3];
-            var positions = new long[MaximumPatches * 2];
-            Array.Fill(positions, -1L);
+            var patches = patchWidth * patchHeight;
+            pixels[(patches * 768)..].Clear();
+            positions[(patches * 2)..].Fill(-1L);
+            // The streaming PNG reader supplies RGB; OpenCV supplies BGR. Swap only when packing.
+            var red = alreadyResized ? 0 : 2;
+            var blue = 2 - red;
             unsafe
             {
+                var data = (byte*)finalImage.Data;
+                var stride = finalImage.Step();
                 for (var patchY = 0; patchY < patchHeight; patchY++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -106,41 +121,25 @@ internal static class EmbeddingGemmaImageProcessor
                         positions[patch * 2 + 1] = patchY;
                         for (var y = 0; y < PatchSize; y++)
                         {
-                            var row = (byte*)finalImage.Ptr(patchY * PatchSize + y);
-                            var rowOffset = patchX * PatchSize * 3;
+                            var row = data + (patchY * PatchSize + y) * stride + patchX * PatchSize * 3;
                             for (var x = 0; x < PatchSize; x++)
                             {
                                 var offset = patch * 768 + (y * PatchSize + x) * 3;
-                                var pixelOffset = rowOffset + x * 3;
-                                pixels[offset] = row[pixelOffset] / 255f;
+                                var pixelOffset = x * 3;
+                                pixels[offset] = row[pixelOffset + red] / 255f;
                                 pixels[offset + 1] = row[pixelOffset + 1] / 255f;
-                                pixels[offset + 2] = row[pixelOffset + 2] / 255f;
+                                pixels[offset + 2] = row[pixelOffset + blue] / 255f;
                             }
                         }
                     }
                 }
             }
-            return (pixels, positions, patchWidth * patchHeight / (PoolingSize * PoolingSize));
+            return patches / (PoolingSize * PoolingSize);
         }
         finally
         {
             vertical?.Dispose();
             horizontal?.Dispose();
-        }
-    }
-
-    private static Mat DecodeRgb(string path, ImreadModes mode)
-    {
-        var image = ImageInputLoader.DecodeImage(path, mode);
-        try
-        {
-            Cv2.CvtColor(image, image, ColorConversionCodes.BGR2RGB);
-            return image;
-        }
-        catch
-        {
-            image.Dispose();
-            throw;
         }
     }
 }

@@ -147,7 +147,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var concurrent = await _service.EmbedAsync(longTexts, 1024, CancellationToken.None);
             for (var index = 0; index < expected.Count; index++)
             {
-                var cosine = concurrent[index].Zip(expected[index], (left, right) => (double)left * right).Sum();
+                var cosine = Dot(concurrent[index], expected[index]);
                 Assert.IsTrue(cosine > 0.9999, $"Long text {index}: cosine {cosine}.");
             }
         }
@@ -470,21 +470,21 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var title = Path.GetFileName(path);
             var chunks = new List<string>();
             await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
-                               source, text => _service.CountDocumentTokens(text, title), CancellationToken.None))
+                               source, text => (_service.MeasureDocument(text, title).Count, null), CancellationToken.None))
                 chunks.Add(EmbeddingGemmaEmbeddingService.FormatDocument(chunk, title));
             Assert.IsGreaterThan(1, chunks.Count);
             Assert.IsTrue(chunks.All(chunk => _service.EncodeInput(chunk, 8192).Length <= 1024));
             var method = typeof(IndexService).GetMethod("EmbedDocumentAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
-            var task = (Task<IReadOnlyList<float[]>>)method.Invoke(null, [source, _service, CancellationToken.None])!;
+            var task = (Task<IReadOnlyList<EmbeddingVector>>)method.Invoke(null, [source, _service, CancellationToken.None])!;
             var vectors = await task;
             Assert.HasCount(chunks.Count, vectors);
             foreach (var vector in vectors)
-                Assert.AreEqual(1d, Math.Sqrt(vector.Sum(value => (double)value * value)), 1e-6);
+                Assert.AreEqual(1d, Math.Sqrt(Dot(vector, vector)), 1e-6);
 
             var expected = await _service.EmbedAsync(chunks, 1024, CancellationToken.None);
             for (var index = 0; index < vectors.Count; index++)
-                Assert.IsTrue(vectors[index].Zip(expected[index], (left, right) => (double)left * right).Sum() > 0.99999);
-            Assert.IsTrue(vectors[0].Zip(vectors[^1], (left, right) => (double)left * right).Sum() < 0.999);
+                Assert.IsTrue(Dot(vectors[index], expected[index]) > 0.99999);
+            Assert.IsTrue(Dot(vectors[0], vectors[^1]) < 0.999);
         }
         finally
         {
@@ -495,10 +495,13 @@ public sealed class EmbeddingGemmaEmbeddingTests
     [TestMethod]
     public void Process_PatchOrderAndPadding_MatchesOfficialProcessor()
     {
+        var pixels = new float[EmbeddingGemmaImageProcessor.PixelCount];
+        var positions = new long[EmbeddingGemmaImageProcessor.PositionCount];
+        Array.Fill(pixels, float.NaN);
         foreach (var row in _reference.RootElement.GetProperty("images").EnumerateArray())
         {
             var path = Path.Combine(_referenceDirectory, row.GetProperty("file").GetString()!);
-            var (pixels, positions, softTokens) = EmbeddingGemmaImageProcessor.Process(path);
+            var softTokens = EmbeddingGemmaImageProcessor.Process(path, pixels, positions);
             Assert.AreEqual(row.GetProperty("soft_tokens").GetInt32(), softTokens);
             var expectedPositions = row.GetProperty("positions").EnumerateArray()
                 .SelectMany(position => position.EnumerateArray().Select(value => value.GetInt64())).ToArray();
@@ -507,7 +510,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var expectedPixels = row.GetProperty("pixel_values").EnumerateArray().Select(value => value.GetSingle()).ToArray();
             var maximumDifference = offsets.Select((offset, index) => Math.Abs(pixels[offset] - expectedPixels[index])).Max();
             Assert.IsTrue(maximumDifference <= 2f / 255f, $"Pixel difference: {maximumDifference}");
-            Assert.IsTrue(pixels.AsSpan(softTokens * 9 * 768).ToArray().All(value => value == 0));
+            Assert.IsTrue(pixels.AsSpan(softTokens * 9 * 768).IndexOfAnyExcept(0f) < 0);
         }
     }
 
@@ -613,14 +616,14 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var chunks = new List<string>();
             var title = Path.GetFileName(path);
             await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
-                               source, content => _service.CountDocumentTokens(content, title), CancellationToken.None))
+                               source, content => (_service.MeasureDocument(content, title).Count, null), CancellationToken.None))
                 chunks.Add(chunk);
 
             Assert.IsGreaterThan(1, chunks.Count);
-            Assert.IsTrue(chunks.All(chunk => _service.CountDocumentTokens(chunk, title) <= 1024));
+            Assert.IsTrue(chunks.All(chunk => _service.MeasureDocument(chunk, title).Count <= 1024));
             StringAssert.StartsWith(chunks[0], "begin_marker");
             StringAssert.EndsWith(chunks[^1], "unique_tail");
-            Assert.IsTrue(chunks.Sum(chunk => _service.CountDocumentTokens(chunk, title)) >= _service.CountDocumentTokens(text, title));
+            Assert.IsTrue(chunks.Sum(chunk => _service.MeasureDocument(chunk, title).Count) >= _service.MeasureDocument(text, title).Count);
         }
         finally
         {
@@ -645,8 +648,8 @@ public sealed class EmbeddingGemmaEmbeddingTests
         {
             await index.SynchronizeApplicationsAsync([entry]);
             await index.RebuildAsync(IndexRebuildScope.Documents);
-            var query = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
-            query[0] = 1;
+            var query = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+            query.Values[0] = 1;
             var first = (await store.SearchTextAsync(_service.ModelId, query, 1, token)).Single();
             Assert.IsNotNull(first.EntryFingerprint);
             var keys = await index.SynchronizeApplicationsAsync([entry with { DisplayName = "Second" }]);
@@ -717,6 +720,93 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexFileVectorsAsync_IdenticalImages_InferOnceAndStoreBothFingerprints(bool force)
+    {
+        var row = _reference.RootElement.GetProperty("images")[0];
+        var vision = new SchedulingSession { OutputLength = row.GetProperty("soft_tokens").GetInt32() * 512 };
+        var text = new SchedulingSession();
+        PluginOverall.OnnxRuntimes["EG2-Test"]["TestVision"] = () => vision;
+        PluginOverall.OnnxRuntimes["EG2-Test"]["EG2-Test-CPU"] = () => text;
+        ConfigManger.Config.OnnxTargetDevices[EmbeddingGemmaModelPackage.VisionModelSignName] = "TestVision";
+
+        await IndexImagePairAsync(force, replaceFirst: false);
+        Assert.HasCount(1, vision.Batches);
+        Assert.HasCount(1, text.Batches);
+    }
+
+    [TestMethod]
+    [TestCategory("ModelInference")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexFileVectorsAsync_RepresentativeReplaced_IndexesEachActualImage(bool force)
+    {
+        await IndexImagePairAsync(force, replaceFirst: true);
+    }
+
+    private static async Task IndexImagePairAsync(bool force, bool replaceFirst)
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-image-duplicates-").FullName;
+        var index = new IndexService();
+        var field = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var token = CancellationToken.None;
+        try
+        {
+            var row = _reference.RootElement.GetProperty("images")[0];
+            var source = Path.Combine(_referenceDirectory, row.GetProperty("file").GetString()!);
+            string[] paths = [Path.Combine(directory, "a.png"), Path.Combine(directory, "b.png")];
+            foreach (var path in paths) File.Copy(source, path);
+            var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, paths, new HashSet<string>(), token);
+            typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+            field.SetValue(index, new Lazy<EmbeddingGemmaEmbeddingService?>(() => _service));
+            ConfigManger.Config.enableSemanticSearch = true;
+            var replacement = _reference.RootElement.GetProperty("images")[1];
+            string? first = null;
+            var replaced = false;
+            if (replaceFirst)
+            {
+                index.StatusChanged += (_, status) =>
+                {
+                    if (status.CurrentOperation == "lang.kitopia.preparing_image_index") first ??= status.CurrentItem;
+                    if (replaced || status.CurrentOperation != "lang.kitopia.indexing_image_embeddings") return;
+                    File.Copy(Path.Combine(_referenceDirectory, replacement.GetProperty("file").GetString()!), first!, true);
+                    replaced = true;
+                };
+            }
+
+            if (force) await index.RebuildAsync(IndexRebuildScope.Images);
+            else await index.IndexIncrementalAsync(IndexRebuildScope.Images);
+
+            Assert.AreEqual(replaceFirst, replaced);
+            Assert.AreEqual((0, 2), await store.GetCountsAsync(token));
+            foreach (var path in paths)
+            {
+                var state = await store.GetFileStateAsync(path, IndexFileKind.Image, token);
+                Assert.IsNotNull(state);
+                Assert.AreEqual(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path))), state.ContentHash);
+                Assert.IsTrue(await store.IsCurrentImageAsync(path, state.ImageFingerprint, _service.ModelId, token));
+                if (!replaceFirst) continue;
+                var expected = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+                var componentIndex = 0;
+                foreach (var component in (path == first ? replacement : row).GetProperty("vector").EnumerateArray())
+                    expected.Values[componentIndex++] = component.GetSingle();
+                var match = (await store.SearchImagesAsync(_service.ModelId, expected, 1, token)).Single();
+                Assert.AreEqual(path, match.Key);
+                Assert.IsTrue(match.Score > 0.999);
+            }
+        }
+        finally
+        {
+            field.SetValue(index, null);
+            index.Dispose();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
     [TestCategory("ModelInference")]
     [DataRow(false)]
     [DataRow(true)]
@@ -733,8 +823,8 @@ public sealed class EmbeddingGemmaEmbeddingTests
             File.Copy(source, path);
             var info = new FileInfo(path);
             var contentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path)));
-            var vector = new float[768];
-            vector[0] = 1;
+            var vector = new EmbeddingVector(768);
+            vector.Values[0] = 1;
             var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
             await store.SynchronizeFileSourceAsync(IndexSource.Manual, [path], new HashSet<string>(), CancellationToken.None);
             await store.UpsertImageAsync(path, "current", _service.ModelId, vector, CancellationToken.None);
@@ -788,12 +878,12 @@ public sealed class EmbeddingGemmaEmbeddingTests
             index.TryAdd(new SearchEntry { OnlyKey = single, DisplayName = "sample1", FileType = FileType.文件 }, IndexSource.Image);
             index.TryAdd(new SearchEntry { OnlyKey = dual, DisplayName = lexicalMatch ? "people" : "sample2", FileType = FileType.文件 }, IndexSource.Image);
             var similarities = new[] { singleSimilarity, dualImageSimilarity, ocrSimilarity };
-            var vectors = new float[similarities.Length][];
+            var vectors = new EmbeddingVector[similarities.Length];
             for (var position = 0; position < similarities.Length; position++)
             {
-                vectors[position] = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
-                vectors[position][0] = (float)similarities[position];
-                vectors[position][1] = (float)Math.Sqrt(1 - similarities[position] * similarities[position]);
+                vectors[position] = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+                vectors[position].Values[0] = (float)similarities[position];
+                vectors[position].Values[1] = (float)Math.Sqrt(1 - similarities[position] * similarities[position]);
             }
             await store.UpsertImageAsync(single, "fixture", _service.ModelId, vectors[0], CancellationToken.None);
             await store.UpsertImageAsync(dual, "fixture", _service.ModelId, vectors[1], CancellationToken.None);
@@ -848,7 +938,7 @@ public sealed class EmbeddingGemmaEmbeddingTests
         };
         var index = new IndexService();
         var embeddingField = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Task<IReadOnlyList<float[]>>? indexingInference = null;
+        Task<IReadOnlyList<EmbeddingVector>>? indexingInference = null;
         try
         {
             var document = Path.Combine(directory, "archive.txt");
@@ -858,8 +948,8 @@ public sealed class EmbeddingGemmaEmbeddingTests
             var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
             await store.SynchronizeFileSourceAsync(
                 IndexSource.Manual, [document, image], new HashSet<string>(), cancellation.Token);
-            var vector = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
-            vector[0] = 1;
+            var vector = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+            vector.Values[0] = 1;
             await store.UpsertTextAsync(document, _service.ModelId, vector, cancellation.Token);
             await store.UpsertImageAsync(image, "1:1", _service.ModelId, vector, cancellation.Token);
             typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
@@ -1232,12 +1322,19 @@ public sealed class EmbeddingGemmaEmbeddingTests
         public void Dispose() => IsDisposed = true;
     }
 
-    private static void AssertVector(JsonElement row, float[] vector, double minimumCosine)
+    private static double Dot(EmbeddingVector left, EmbeddingVector right)
     {
-        Assert.HasCount(768, vector);
+        var sum = 0d;
+        for (var i = 0; i < left.Values.Length; i++) sum += (double)left.Values[i] * right.Values[i];
+        return sum;
+    }
+
+    private static void AssertVector(JsonElement row, EmbeddingVector vector, double minimumCosine)
+    {
+        Assert.AreEqual(768, vector.Values.Length);
         var expected = row.GetProperty("vector").EnumerateArray().Select(value => value.GetDouble()).ToArray();
-        var norm = Math.Sqrt(vector.Sum(value => (double)value * value));
-        var cosine = vector.Select((value, index) => value * expected[index]).Sum() / norm;
+        var norm = Math.Sqrt(Dot(vector, vector));
+        var cosine = expected.Select((value, index) => value * vector.Values[index]).Sum() / norm;
         Assert.AreEqual(1d, norm, 1e-6);
         Assert.IsTrue(cosine >= minimumCosine, $"Embedding cosine: {cosine}");
     }

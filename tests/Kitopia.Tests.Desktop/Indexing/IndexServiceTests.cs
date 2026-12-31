@@ -173,8 +173,8 @@ public sealed class IndexServiceTests
         try
         {
             Assert.IsFalse(EmbeddingGemmaModelPackage.IsComplete());
-            await store.UpsertTextChunksAsync("document.txt", "test-model", [new float[EmbeddingGemmaEmbeddingService.VectorDimensions]], CancellationToken.None);
-            await store.UpsertImageAsync("image.png", "fingerprint", "test-model", new float[EmbeddingGemmaEmbeddingService.VectorDimensions], CancellationToken.None);
+            await store.UpsertTextChunksAsync("document.txt", "test-model", [new(EmbeddingGemmaEmbeddingService.VectorDimensions)], CancellationToken.None);
+            await store.UpsertImageAsync("image.png", "fingerprint", "test-model", new(EmbeddingGemmaEmbeddingService.VectorDimensions), CancellationToken.None);
             await index.RebuildAsync(IndexRebuildScope.Files);
             var status = index.GetStatus();
             Assert.IsFalse(status.IsRebuilding);
@@ -202,21 +202,14 @@ public sealed class IndexServiceTests
         var token = CancellationToken.None;
         try
         {
-            // A real tokenizer passes model initialization; all faults occur before ONNX is needed.
-            await File.WriteAllTextAsync(Path.Combine(directory, "tokenizer.json"), """
-                {"version":"1.0","model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}}
-                """);
-            var embedding = new Lazy<EmbeddingGemmaEmbeddingService?>(() => new EmbeddingGemmaEmbeddingService(directory));
-            typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, embedding);
-            typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
-            var model = embedding.Value!.ModelId;
+            var model = await ConfigureTokenizerAsync(index, store, directory);
             var document = Path.Combine(directory, "report.txt");
             var image = Path.Combine(directory, "photo.png");
             var path = interruption == "image-error" ? image : document;
             await using var locked = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await store.SynchronizeFileSourceAsync(IndexSource.Manual, [path], new HashSet<string>(), token);
-            var vector = new float[EmbeddingGemmaEmbeddingService.VectorDimensions];
-            vector[0] = 1;
+            var vector = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+            vector.Values[0] = 1;
             var state = new FileIndexState(document, IndexFileKind.Document, 1, 2, "old", false, null);
             await store.UpsertTextChunksAsync(document, model, [vector, vector], token, state: state);
             await store.UpsertImageAsync(image, "1:2", model, vector, token);
@@ -251,6 +244,71 @@ public sealed class IndexServiceTests
         {
             await DisposeAndDeleteAsync(index, directory);
         }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexIncrementalAsync_ImagesFlushBeforePreparingNextBatchAndRecheckTail(bool disableAtTail)
+    {
+        ConfigManger.Config.enableSemanticSearch = true;
+        var directory = Directory.CreateTempSubdirectory("kitopia-image-batches-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        var index = new IndexService();
+        var token = CancellationToken.None;
+        try
+        {
+            var model = await ConfigureTokenizerAsync(index, store, directory);
+            // One current image supplies a reusable vector for nine new paths without running inference.
+            var paths = Enumerable.Range(0, 10).Select(i => Path.Combine(directory, $"{i}.png")).ToArray();
+            byte[] content = [1, 2, 3];
+            foreach (var path in paths) await File.WriteAllBytesAsync(path, content);
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, paths, new HashSet<string>(), token);
+            var source = new FileIndexState(paths[0], IndexFileKind.Image, content.Length,
+                File.GetLastWriteTimeUtc(paths[0]).Ticks, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)), false, null);
+            var vector = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+            vector.Values[0] = 1;
+            await store.UpsertImageAsync(source.Path, source.ImageFingerprint, model, vector, token, source);
+
+            var prepared = new HashSet<string>(IndexService.EntryKeyComparer);
+            var batches = new List<(int Prepared, int Processing)>();
+            void Observe(object? sender, IndexStatusSnapshot status)
+            {
+                if (status.CurrentOperation == "lang.kitopia.preparing_image_index" && status.CurrentItem is { } path
+                    && !IndexService.EntryKeyComparer.Equals(path, source.Path)) prepared.Add(path);
+                if (status.CurrentOperation != "lang.kitopia.indexing_image_embeddings") return;
+                batches.Add((prepared.Count, status.ProcessingImages));
+                if (disableAtTail && batches.Count == 2) ConfigManger.Config.enableSemanticSearch = false;
+            }
+
+            index.StatusChanged += Observe;
+            await index.IndexIncrementalAsync(IndexRebuildScope.Images, token);
+            index.StatusChanged -= Observe;
+
+            CollectionAssert.AreEqual(new[] { (8, 8), (9, 1) }, batches.ToArray());
+            var status = index.GetStatus();
+            Assert.AreEqual(paths.Length, status.TotalFileItems);
+            Assert.AreEqual(disableAtTail ? 9 : 10, status.CompletedFileItems);
+            Assert.AreEqual(0, status.ProcessingImages);
+            Assert.AreEqual(0, status.FailedImages);
+            Assert.IsNull(status.LastError);
+            Assert.AreEqual((0, disableAtTail ? 9 : 10), await store.GetCountsAsync(token));
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+
+    private static async Task<string> ConfigureTokenizerAsync(IndexService index, IndexVectorStore store, string directory)
+    {
+        await File.WriteAllTextAsync(Path.Combine(directory, "tokenizer.json"), """
+            {"version":"1.0","model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}}
+            """);
+        var embedding = new Lazy<EmbeddingGemmaEmbeddingService?>(() => new EmbeddingGemmaEmbeddingService(directory));
+        typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, embedding);
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        return embedding.Value!.ModelId;
     }
 
     [TestMethod]

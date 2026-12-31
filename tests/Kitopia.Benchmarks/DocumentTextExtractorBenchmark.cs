@@ -113,10 +113,7 @@ public class DocumentTextExtractorBenchmark
         }
     }
 
-    private static int CountCharacters(ReadOnlySpan<char> text)
-    {
-        return text.Length;
-    }
+    private static (int Count, string? Formatted) CountCharacters(ReadOnlySpan<char> text) => (text.Length, null);
 
     private static int CountCharactersString(string text)
     {

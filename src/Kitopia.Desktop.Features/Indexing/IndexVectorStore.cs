@@ -525,12 +525,12 @@ internal sealed class IndexVectorStore
         }
     }
 
-    public Task UpsertTextAsync(string key, string modelId, float[] vector, CancellationToken cancellationToken,
+    public Task UpsertTextAsync(string key, string modelId, EmbeddingVector vector, CancellationToken cancellationToken,
         FileIndexState? state = null, string? entryFingerprint = null) =>
         UpsertVectorAsync(TextVectorTable, TextMetadataTable, key, entryFingerprint, modelId, vector, TextContentKind.Entry, cancellationToken, state);
 
     public async Task UpsertTextChunksAsync(
-        string key, string modelId, IReadOnlyList<float[]> vectors, CancellationToken cancellationToken,
+        string key, string modelId, IReadOnlyList<EmbeddingVector> vectors, CancellationToken cancellationToken,
         TextContentKind contentKind = TextContentKind.Document, FileIndexState? state = null)
     {
         ArgumentNullException.ThrowIfNull(vectors);
@@ -541,12 +541,25 @@ internal sealed class IndexVectorStore
             await using var connection = await OpenAsync(cancellationToken, requireVector: true);
             using var transaction = connection.BeginTransaction();
             await DeleteMappedVectorAsync(connection, transaction, TextVectorTable, TextMetadataTable, "key", key, cancellationToken);
-            for (var chunkIndex = 0; chunkIndex < vectors.Count; chunkIndex++)
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            // All previous chunks were removed above. Capture the vec0 row id before any other insert.
+            insert.CommandText = $"""
+                INSERT INTO {TextVectorTable}(model_id, embedding) VALUES($modelId, $vector);
+                INSERT INTO {TextMetadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, updated_at)
+                VALUES($key, $chunk, $modelId, {EmbeddingGemmaEmbeddingService.VectorDimensions}, last_insert_rowid(), $kind, unixepoch());
+                """;
+            insert.Parameters.AddWithValue("$modelId", modelId);
+            insert.Parameters.AddWithValue("$key", key);
+            insert.Parameters.AddWithValue("$kind", (int)contentKind);
+            var chunk = insert.Parameters.Add("$chunk", SqliteType.Integer);
+            var embedding = insert.Parameters.Add("$vector", SqliteType.Blob);
+            if (vectors.Count > 1) insert.Prepare();
+            for (var i = 0; i < vectors.Count; i++)
             {
-                var vector = vectors[chunkIndex];
-                var rowId = await InsertVectorAsync(connection, transaction, TextVectorTable, modelId, vector, cancellationToken);
-                await UpsertMetadataAsync(connection, transaction, TextMetadataTable, "key", key, null,
-                    modelId, vector.Length, rowId, contentKind, cancellationToken, chunkIndex);
+                chunk.Value = i;
+                embedding.Value = vectors[i].Bytes;
+                await insert.ExecuteNonQueryAsync(cancellationToken);
             }
             if (state is not null) await WriteFileStateAsync(connection, transaction, state, cancellationToken);
             transaction.Commit();
@@ -561,7 +574,7 @@ internal sealed class IndexVectorStore
         string path,
         string fingerprint,
         string modelId,
-        float[] vector,
+        EmbeddingVector vector,
         CancellationToken cancellationToken,
         FileIndexState? state = null) =>
         UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken, state);
@@ -655,14 +668,14 @@ internal sealed class IndexVectorStore
 
     public Task<IReadOnlyList<VectorMatch>> SearchImagesAsync(
         string modelId,
-        ReadOnlyMemory<float> query,
+        EmbeddingVector query,
         int maximumResults,
         CancellationToken cancellationToken) =>
         SearchAsync(ImageVectorTable, ImageMetadataTable, "path", modelId, query, maximumResults, cancellationToken);
 
     public Task<IReadOnlyList<VectorMatch>> SearchTextAsync(
         string modelId,
-        ReadOnlyMemory<float> query,
+        EmbeddingVector query,
         int maximumResults,
         CancellationToken cancellationToken) =>
         SearchAsync(TextVectorTable, TextMetadataTable, "key", modelId, query, maximumResults, cancellationToken);
@@ -676,7 +689,7 @@ internal sealed class IndexVectorStore
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             if (!_vectorAvailable) return false;
             await using var command = connection.CreateCommand();
             command.CommandText = $"""
@@ -705,7 +718,7 @@ internal sealed class IndexVectorStore
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             if (!_vectorAvailable) return false;
             await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT 1 FROM {metadataTable} WHERE {keyColumn} = $key AND model_id = $modelId";
@@ -994,7 +1007,7 @@ internal sealed class IndexVectorStore
     {
         public ValueTask DisposeAsync() => connection.DisposeAsync();
 
-        internal async Task StageAsync(string key, string modelId, IReadOnlyList<float[]> vectors,
+        internal async Task StageAsync(string key, string modelId, IReadOnlyList<EmbeddingVector> vectors,
             TextContentKind? kind, FileIndexState? state, CancellationToken token, string? entryFingerprint = null)
         {
             ArgumentOutOfRangeException.ThrowIfZero(vectors.Count);
@@ -1004,15 +1017,25 @@ internal sealed class IndexVectorStore
             await ExecuteInTransactionAsync(connection, transaction,
                 "DELETE FROM temp.index_rebuild_vectors WHERE key = $key AND channel = $channel;",
                 token, ("$key", key), ("$channel", channel));
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO temp.index_rebuild_vectors(key, chunk_index, model_id, embedding, content_kind, fingerprint, channel)
+                VALUES ($key, $chunk, $model, $embedding, $kind, $fingerprint, $channel);
+                """;
+            insert.Parameters.AddWithValue("$key", key);
+            insert.Parameters.AddWithValue("$model", modelId);
+            insert.Parameters.AddWithValue("$kind", kind is null ? DBNull.Value : (int)kind);
+            insert.Parameters.AddWithValue("$fingerprint", (object?)(kind is null ? state?.ImageFingerprint : entryFingerprint) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$channel", channel);
+            var chunk = insert.Parameters.Add("$chunk", SqliteType.Integer);
+            var embedding = insert.Parameters.Add("$embedding", SqliteType.Blob);
+            if (vectors.Count > 1) insert.Prepare();
             for (var i = 0; i < vectors.Count; i++)
             {
-                await ExecuteInTransactionAsync(connection, transaction, """
-                    INSERT INTO temp.index_rebuild_vectors(key, chunk_index, model_id, embedding, content_kind, fingerprint, channel)
-                    VALUES ($key, $chunk, $model, $embedding, $kind, $fingerprint, $channel);
-                    """, token, ("$key", key), ("$chunk", i), ("$model", modelId), ("$embedding", ToBlob(vectors[i])),
-                    ("$kind", kind is null ? DBNull.Value : (int)kind),
-                    ("$fingerprint", (object?)(kind is null ? state?.ImageFingerprint : entryFingerprint) ?? DBNull.Value),
-                    ("$channel", channel));
+                chunk.Value = i;
+                embedding.Value = vectors[i].Bytes;
+                await insert.ExecuteNonQueryAsync(token);
             }
             if (state is not null) await WriteFileStateAsync(connection, transaction, state, token, staging: true);
             transaction.Commit();
@@ -1186,7 +1209,7 @@ internal sealed class IndexVectorStore
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var connection = await OpenAsync(cancellationToken);
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
             if (!_vectorAvailable) return (0, 0);
             return (
                 await CountAsync(connection, TextMetadataTable, cancellationToken),
@@ -1204,7 +1227,7 @@ internal sealed class IndexVectorStore
         string key,
         string? fingerprint,
         string modelId,
-        float[] vector,
+        EmbeddingVector vector,
         TextContentKind? textContentKind,
         CancellationToken cancellationToken,
         FileIndexState? state)
@@ -1225,7 +1248,7 @@ internal sealed class IndexVectorStore
                 key,
                 fingerprint,
                 modelId,
-                vector.Length,
+                vector.Values.Length,
                 vectorRowId,
                 textContentKind,
                 cancellationToken);
@@ -1243,7 +1266,7 @@ internal sealed class IndexVectorStore
         string metadataTable,
         string keyColumn,
         string modelId,
-        ReadOnlyMemory<float> query,
+        EmbeddingVector query,
         int maximumResults,
         CancellationToken cancellationToken)
     {
@@ -1265,11 +1288,11 @@ internal sealed class IndexVectorStore
                   AND metadata.dimensions = $dimensions
                 ORDER BY vectors.distance;
                 """;
-            command.Parameters.Add("$queryVector", SqliteType.Blob).Value = ToBlob(query.Span);
+            command.Parameters.Add("$queryVector", SqliteType.Blob).Value = query.Bytes;
             var candidateLimit = Math.Min(maximumResults, MaximumVectorCandidates);
             var limitParameter = command.Parameters.AddWithValue("$maximumResults", candidateLimit);
             command.Parameters.AddWithValue("$modelId", modelId);
-            command.Parameters.AddWithValue("$dimensions", query.Length);
+            command.Parameters.AddWithValue("$dimensions", query.Values.Length);
             var matches = new List<VectorMatch>();
             var keys = new HashSet<string>(FilePathComparer);
             while (true)
@@ -1362,6 +1385,10 @@ internal sealed class IndexVectorStore
                 }
             }
             if (requireVector && !_vectorAvailable) throw new PlatformNotSupportedException(VectorUnavailableMessage);
+            // One vec0 chunk holds 1024 × 768 floats (3 MiB). The default ~2 MiB page cache
+            // evicts pages of the active chunk on every insert/delete. Leave room for its metadata too.
+            if (requireVector || (!_initialized && _vectorAvailable))
+                await ExecuteAsync(connection, "PRAGMA main.cache_size = -4096;", cancellationToken);
             if (!_initialized)
             {
                 await ExecuteAsync(connection, "PRAGMA journal_mode = WAL;", cancellationToken);
@@ -1443,6 +1470,12 @@ internal sealed class IndexVectorStore
                 }
                 // Older chunk/collation migrations recreate the metadata table. Add the optional stamp last.
                 await EnsureTextColumnAsync(connection, "entry_fingerprint", "TEXT", cancellationToken);
+                // Table replacements above also drop the old lookup indexes.
+                await ExecuteAsync(connection, $"""
+                    CREATE INDEX IF NOT EXISTS idx_{TextMetadataTable}_vector_rowid ON {TextMetadataTable}(vector_rowid);
+                    CREATE INDEX IF NOT EXISTS idx_{ImageMetadataTable}_vector_rowid ON {ImageMetadataTable}(vector_rowid);
+                    CREATE INDEX IF NOT EXISTS idx_{FileStateTable}_content_hash ON {FileStateTable}(content_hash);
+                    """, cancellationToken);
                 // OCR is no longer indexed; retain the image/document vectors and file fingerprints.
                 if (_vectorAvailable)
                 {
@@ -1802,7 +1835,7 @@ internal sealed class IndexVectorStore
         SqliteTransaction transaction,
         string vectorTable,
         string modelId,
-        float[] vector,
+        EmbeddingVector vector,
         CancellationToken cancellationToken)
     {
         await using (var command = connection.CreateCommand())
@@ -1810,7 +1843,7 @@ internal sealed class IndexVectorStore
             command.Transaction = transaction;
             command.CommandText = $"INSERT INTO {vectorTable}(model_id, embedding) VALUES($modelId, $vector);";
             command.Parameters.AddWithValue("$modelId", modelId);
-            command.Parameters.Add("$vector", SqliteType.Blob).Value = ToBlob(vector);
+            command.Parameters.Add("$vector", SqliteType.Blob).Value = vector.Bytes;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -1828,23 +1861,17 @@ internal sealed class IndexVectorStore
         long sourceRowId,
         CancellationToken cancellationToken)
     {
-        byte[] embedding;
-        await using (var source = connection.CreateCommand())
-        {
-            source.Transaction = transaction;
-            source.CommandText = $"SELECT embedding FROM {vectorTable} WHERE rowid = $rowId;";
-            source.Parameters.AddWithValue("$rowId", sourceRowId);
-            embedding = (byte[])(await source.ExecuteScalarAsync(cancellationToken)
-                                 ?? throw new InvalidOperationException("The source vector no longer exists."));
-        }
-
         await using (var insert = connection.CreateCommand())
         {
             insert.Transaction = transaction;
-            insert.CommandText = $"INSERT INTO {vectorTable}(model_id, embedding) VALUES($modelId, $embedding);";
+            insert.CommandText = $"""
+                INSERT INTO {vectorTable}(model_id, embedding)
+                SELECT $modelId, embedding FROM {vectorTable} WHERE rowid = $rowId;
+                """;
             insert.Parameters.AddWithValue("$modelId", modelId);
-            insert.Parameters.Add("$embedding", SqliteType.Blob).Value = embedding;
-            await insert.ExecuteNonQueryAsync(cancellationToken);
+            insert.Parameters.AddWithValue("$rowId", sourceRowId);
+            if (await insert.ExecuteNonQueryAsync(cancellationToken) != 1)
+                throw new InvalidOperationException("The source vector no longer exists.");
         }
 
         await using var rowIdCommand = connection.CreateCommand();
@@ -2098,8 +2125,6 @@ internal sealed class IndexVectorStore
         command.CommandText = $"SELECT COUNT(*) FROM {table};";
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
-
-    private static byte[] ToBlob(ReadOnlySpan<float> values) => MemoryMarshal.AsBytes(values).ToArray();
 }
 
 internal sealed record VectorMatch(string Key, double Score, string? EntryFingerprint = null);
