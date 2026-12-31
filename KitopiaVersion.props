@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <KitopiaVersion>1.10.1</KitopiaVersion>
+    <KitopiaVersion>1.10.2</KitopiaVersion>
     <AvaloniaVersion>12.2.2</AvaloniaVersion>
   </PropertyGroup>
 </Project>
