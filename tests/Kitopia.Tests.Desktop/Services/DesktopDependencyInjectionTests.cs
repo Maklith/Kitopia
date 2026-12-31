@@ -96,8 +96,12 @@ public sealed class DesktopDependencyInjectionTests
             Ursa.Controls.OverlayDialogHost overlay;
             try
             {
+                var activationRequests = new List<bool>();
+                main.Opened += (_, _) => activationRequests.Add(main.ShowActivated);
                 main.Show();
+                Assert.IsTrue(main.ShowActivated, "Tray startup must restore the activation setting.");
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(main.IsVisible);
                 Assert.IsNull(main.DataContext);
                 var host = main.FindControl<ContentPresenter>("PageContentHost")!;
                 Assert.IsNull(host.Child);
@@ -106,6 +110,8 @@ public sealed class DesktopDependencyInjectionTests
                 Assert.IsTrue(((Bitmap)titleIcon).PixelSize is { Width: > 0 and <= 256, Height: > 0 and <= 256 },
                     "A tray-resident title bar should not decode the full-size artwork.");
                 main.Show();
+                CollectionAssert.AreEqual(new[] { false, true }, activationRequests,
+                    "Only the initial minimized tray window should open without activation.");
                 main.WindowState = WindowState.Normal;
                 var navigation = services.GetRequiredService<MainWindowViewModel>();
                 Assert.AreSame(navigation, main.DataContext);

@@ -155,14 +155,30 @@ public partial class MainWindow : UrsaWindow
     {
         // The lifetime shows a minimized owner once at startup. Its native handle is needed,
         // but navigation, account UI and the first page belong to the first user-visible show.
-        if (_createViewModel is { } create &&
-            (!_initialShow || _firstAutoHideCancelled || WindowState != WindowState.Minimized || ConfigManger.IsFirstRunSetupPending))
+        var trayStartup = _initialShow && !_firstAutoHideCancelled &&
+                          WindowState == WindowState.Minimized && !ConfigManger.IsFirstRunSetupPending;
+        if (!trayStartup && _createViewModel is { } create)
         {
             DataContext = create();
             _createViewModel = null;
         }
         _initialShow = false;
-        base.Show();
+        if (!trayStartup || !ShowActivated)
+        {
+            base.Show();
+            return;
+        }
+
+        // Win32 requests foreground activation even for a minimized window.
+        SetCurrentValue(ShowActivatedProperty, false);
+        try
+        {
+            base.Show();
+        }
+        finally
+        {
+            SetCurrentValue(ShowActivatedProperty, true);
+        }
     }
 
     internal void CancelFirstAutoHide()
