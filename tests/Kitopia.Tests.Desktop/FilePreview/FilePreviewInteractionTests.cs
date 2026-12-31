@@ -3,6 +3,8 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -417,6 +419,131 @@ public sealed class FilePreviewInteractionTests
             });
         }
     }
+
+    [TestMethod]
+    public Task LongText_RendersViewportAndCopiesAcrossUnrealizedLines() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            var text = string.Join(Environment.NewLine, Enumerable.Range(1, 640)
+                .Select(i => $"{i}\t中文🌲 https://example.org/ {new string('x', 90)}"));
+            File.WriteAllText(_text, text);
+            using var model = new MouseQuickWindowViewModel();
+            var control = new FilePreviewControl { DataContext = model };
+            var window = new Window { Content = control, Width = 640, Height = 480 };
+            try
+            {
+                window.Show();
+                await model.SetFilesAsync([_text]);
+                Dispatcher.UIThread.RunJobs();
+                var block = control.FindControl<SelectableTextBlock>("TextPreview")!;
+                var viewport = control.FindControl<ScrollViewer>("TextViewport")!;
+                Assert.AreEqual(text, block.Text);
+                Assert.IsTrue(block.TextLayout.TextLines.Count is > 0 and < 128);
+                Assert.IsTrue(block.TextLayout.Height >= viewport.Viewport.Height);
+                Assert.IsTrue(block.Focus());
+                window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
+                window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, "c");
+                Assert.AreEqual(text, await window.Clipboard!.TryGetTextAsync());
+                Assert.IsTrue(block.TextLayout.TextLines.Count < 128);
+                viewport.Offset = new Vector(0, 100 * block.LineHeight);
+                viewport.UpdateLayout();
+                Assert.IsTrue(block.TextLayout.Height >= viewport.Offset.Y + viewport.Viewport.Height);
+                Assert.IsTrue(block.TextLayout.TextLines.Count < 640);
+                viewport.ScrollToEnd();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(block.TextLayout.TextLines.Count > 640);
+                Assert.AreEqual(viewport.Extent.Height, viewport.Offset.Y + viewport.Viewport.Height, 1);
+                var last = block.TextLayout.TextLines[^1];
+                Assert.AreEqual(text.Length, last.FirstTextSourceIndex + last.Length);
+            }
+            finally
+            {
+                control.DataContext = null;
+                window.Close();
+            }
+        });
+
+    [TestMethod]
+    public Task LongText_SameExtentFileSwitch_FillsTallViewportWithoutScrolling() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            var second = Path.Combine(_directory, "second.txt");
+            File.WriteAllText(_text, string.Concat(Enumerable.Repeat("first\n", 640)));
+            File.WriteAllText(second, string.Concat(Enumerable.Repeat("second\n", 640)));
+            using var model = new MouseQuickWindowViewModel();
+            var control = new FilePreviewControl { DataContext = model, Height = 1900 };
+            var window = new Window { Content = control, Width = 640, Height = 1900 };
+            try
+            {
+                window.Show();
+                await model.SetFilesAsync([_text, second]);
+                Dispatcher.UIThread.RunJobs();
+                var block = control.FindControl<SelectableTextBlock>("TextPreview")!;
+                var viewport = control.FindControl<ScrollViewer>("TextViewport")!;
+                var extent = viewport.Extent;
+                Assert.IsGreaterThan(64 * block.LineHeight, viewport.Viewport.Height);
+                Assert.IsTrue(block.TextLayout.Height >= viewport.Viewport.Height);
+                await model.NextCommand.ExecuteAsync(null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.StartsWith("second", block.Text!);
+                Assert.AreEqual(extent, viewport.Extent);
+                Assert.AreEqual(0d, viewport.Offset.Y);
+                Assert.IsTrue(block.TextLayout.Height >= viewport.Viewport.Height);
+                Assert.IsTrue(block.TextLayout.TextLines.Count < 640);
+            }
+            finally
+            {
+                control.DataContext = null;
+                window.Close();
+            }
+        });
+
+    [TestMethod]
+    public Task LongText_WithFocus_PreservesQuickWindowNavigationAndShortText() =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            var path = Path.Combine(_directory, "long.txt");
+            File.WriteAllText(path, string.Concat(Enumerable.Repeat("sample text\n", 640)));
+            var model = new MouseQuickWindowViewModel();
+            var window = new MouseQuickWindow { DataContext = model };
+            try
+            {
+                window.Show();
+                await model.SetFilesAsync([path, _text]);
+                Dispatcher.UIThread.RunJobs();
+                var block = window.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+                var viewport = block.FindAncestorOfType<ScrollViewer>()!;
+                viewport.ScrollToEnd();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(0d, viewport.Offset.Y);
+                viewport.ScrollToHome();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0d, viewport.Offset.Y);
+                viewport.PageDown();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsGreaterThan(0d, viewport.Offset.Y);
+                Assert.IsTrue(block.Focus());
+                window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+                Assert.IsNotNull(model.NextCommand.ExecutionTask);
+                await model.NextCommand.ExecutionTask;
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(_text, model.SelectedPath);
+                Assert.AreEqual("Latest text preview", block.Text);
+                Assert.AreEqual(0d, viewport.Offset.Y);
+                Assert.AreEqual(0d, block.MinHeight);
+                await model.PreviousCommand.ExecuteAsync(null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(0d, viewport.Offset.Y);
+                Assert.IsTrue(block.TextLayout.TextLines.Count < 128);
+                Assert.IsTrue(block.Focus());
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Assert.IsFalse(window.IsVisible);
+            }
+            finally
+            {
+                if (window.IsVisible) window.Close();
+            }
+        });
 
     [TestMethod]
     public Task FilePreviewControl_LargeArchive_RealizesOnlyVisibleRowsAndOpensLastFolder() =>

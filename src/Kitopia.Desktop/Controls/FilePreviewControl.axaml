@@ -51,9 +51,9 @@
                    Width="{Binding #ImageViewport.Bounds.Width}" Height="{Binding #ImageViewport.Bounds.Height}"
                    RenderOptions.BitmapInterpolationMode="MediumQuality" RenderTransformOrigin="0%,0%" />
         </Grid>
-        <ScrollViewer Grid.Row="1" Padding="24" IsVisible="{Binding PreviewText, Converter={x:Static ObjectConverters.IsNotNull}}"
+        <ScrollViewer Grid.Row="1" Name="TextViewport" Padding="24" IsVisible="{Binding PreviewText, Converter={x:Static ObjectConverters.IsNotNull}}"
                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <SelectableTextBlock Text="{Binding PreviewText}" TextWrapping="Wrap" FontWeight="Normal"
+            <SelectableTextBlock Name="TextPreview" Text="{Binding PreviewText}" TextWrapping="Wrap" FontWeight="Normal"
                                  FontFamily="Cascadia Code, Consolas, Microsoft YaHei" FontSize="14" LineHeight="23"
                                  Foreground="{DynamicResource SemiColorText0}" />
         </ScrollViewer>

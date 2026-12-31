@@ -17,6 +17,7 @@ namespace Kitopia.Desktop.Controls;
 
 public partial class FilePreviewControl : UserControl
 {
+    private const int InitialTextLines = 64;
     private const double ImageZoomStep = 0.25;
     private MouseQuickWindowViewModel? _viewModel;
     private readonly MatrixTransform _imageTransform = new();
@@ -32,6 +33,8 @@ public partial class FilePreviewControl : UserControl
     public FilePreviewControl()
     {
         InitializeComponent();
+        TextPreview.PropertyChanged += TextPreview_OnPropertyChanged;
+        TextViewport.ScrollChanged += TextViewport_OnScrollChanged;
         ImagePreview.RenderTransformOrigin = RelativePoint.TopLeft;
         ImagePreview.RenderTransform = _imageTransform;
         ApplyImageTransform(ImageZoom.Value);
@@ -79,6 +82,47 @@ public partial class FilePreviewControl : UserControl
             StopImageDrag(_imageDragPointer);
         }
         if (e.PropertyName == nameof(MouseQuickWindowViewModel.NativePath)) UpdateNativePreview();
+    }
+
+    private void TextPreview_OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != TextBlock.TextProperty) return;
+        TextViewport.LayoutUpdated -= ScrollToMeasuredTextEnd;
+        TextViewport.ScrollToHome();
+        // Keep the entire string selectable. Hard breaks give a lower bound on the wrapped extent.
+        var lines = TextPreview.Text.AsSpan().Count('\n') + 1;
+        // Switching files at the same extent need not raise ScrollChanged.
+        var initial = Math.Max(InitialTextLines, (int)Math.Ceiling(TextViewport.Viewport.Height / TextPreview.LineHeight) + 1);
+        var defer = lines >= initial * 2;
+        TextPreview.MaxLines = defer ? initial : 0;
+        TextPreview.MinHeight = defer ? lines * TextPreview.LineHeight : 0;
+    }
+
+    private void TextViewport_OnScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        var limit = TextPreview.MaxLines;
+        if (limit == 0) return;
+        var bottom = TextViewport.Offset.Y + TextViewport.Viewport.Height;
+        if (bottom < limit * TextPreview.LineHeight) return;
+
+        // Grow geometrically, not on every wheel tick. A jump to the end must include soft wraps.
+        var next = Math.Max(limit * 4, (int)Math.Ceiling(bottom / TextPreview.LineHeight) + InitialTextLines);
+        if ((next + InitialTextLines) * TextPreview.LineHeight < TextPreview.MinHeight)
+        {
+            TextPreview.MaxLines = next;
+            return;
+        }
+
+        if (e.OffsetDelta.Y > 0 && bottom >= TextViewport.Extent.Height)
+            TextViewport.LayoutUpdated += ScrollToMeasuredTextEnd;
+        TextPreview.MaxLines = 0;
+        TextPreview.MinHeight = 0;
+    }
+
+    private void ScrollToMeasuredTextEnd(object? sender, EventArgs e)
+    {
+        TextViewport.LayoutUpdated -= ScrollToMeasuredTextEnd;
+        TextViewport.ScrollToEnd();
     }
 
     private void UpdateNativePreview()
