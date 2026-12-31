@@ -9,6 +9,7 @@ using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Kitopia.Desktop.Controls;
 using Kitopia.Desktop.Services;
 
 namespace KitopiaTest.Services;
@@ -393,6 +394,37 @@ public sealed class ThemeChangeTests
             return true;
         }, HeadlessTest.Profile.Theme);
     }
+
+    [TestMethod]
+    public Task FontIcon_InBoldButton_UsesNormalWeightForRegularAndFilledGlyphs() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            var icon = new FontIcon { Glyph = "\uf6aa", GlyphFilled = "\uf6b3" };
+            var button = new Button { FontWeight = FontWeight.Bold, Content = icon };
+            var window = new Window { Content = button };
+            try
+            {
+                window.Show();
+                var glyph = icon.GetVisualDescendants().OfType<TextBlock>().Single();
+                Assert.AreEqual(FontWeight.Normal, glyph.FontWeight);
+                Assert.AreEqual(icon.Glyph, glyph.Text);
+                var regular = glyph.FontFamily;
+
+                icon.IsFilled = true;
+                window.UpdateLayout();
+                Assert.AreNotEqual(regular, glyph.FontFamily);
+                Assert.AreEqual(icon.GlyphFilled, glyph.Text);
+                Assert.AreEqual(FontWeight.Normal, glyph.FontWeight);
+                Assert.AreEqual(FontWeight.Bold, button.FontWeight);
+
+                icon.FontWeight = FontWeight.SemiBold;
+                Assert.AreEqual(FontWeight.SemiBold, glyph.FontWeight);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
 
     private class TestPlatformSettings : DispatchProxy
     {

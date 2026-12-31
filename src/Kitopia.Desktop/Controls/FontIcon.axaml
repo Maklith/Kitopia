@@ -10,7 +10,8 @@
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="FontFamily" Value="{StaticResource FluentFont}" />
-        <!-- Set Defaults -->
+        <!-- Regular and Filled are separate faces. Inheriting button weight creates synthetic bold copies. -->
+        <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="Template">
             <ControlTemplate>
                 <TextBlock HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
