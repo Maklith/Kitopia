@@ -26,7 +26,7 @@ internal static class SemanticIndexProbe
             {
                 var count = 0;
                 await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(source,
-                                   text => service.MeasureDocument(text, title), CancellationToken.None,
+                                   service.CreateDocumentCounter(title), CancellationToken.None,
                                    formatChunk: text => EmbeddingGemmaEmbeddingService.FormatDocument(text, title)))
                     count += service.EncodeInput(chunk, 1024).Length;
                 return count;

@@ -665,6 +665,37 @@ public sealed class IndexVectorStoreTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ReadFileStatesAsync_PreservesPageOrderKindAndModelWithoutDuplicatingChunks(bool image)
+    {
+        var token = CancellationToken.None;
+        var kind = image ? IndexFileKind.Image : IndexFileKind.Document;
+        var paths = Enumerable.Range(0, 515).Select(i => $"file-{i}").ToArray();
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        var state = new FileIndexState(paths[511], kind, 123, 456, "hash", false, null);
+        if (image) await _store.UpsertImageAsync(state.Path, state.ImageFingerprint, "model", vector, token, state);
+        else await _store.UpsertTextChunksAsync(state.Path, "model", [vector, vector], token, state: state);
+        paths[512] = OperatingSystem.IsWindows() ? state.Path.ToUpperInvariant() : state.Path;
+        await _store.UpsertFileStateAsync(state with { Path = paths[513] }, token);
+        await _store.UpsertFileStateAsync(state with { Path = paths[514], Kind = image ? IndexFileKind.Document : IndexFileKind.Image }, token);
+        var first = await _store.ReadFileStatesAsync(paths, 0, kind, "model", token);
+        Assert.HasCount(512, first);
+        Assert.IsNull(first[510].State);
+        Assert.AreEqual((state, true), first[511]);
+        var tail = await _store.ReadFileStatesAsync(paths, first.Length, kind, "model", token);
+        Assert.HasCount(3, tail);
+        Assert.AreEqual((state with { Path = paths[512] }, true), tail[0]);
+        Assert.AreSame(paths[512], tail[0].State!.Path);
+        Assert.AreEqual((state with { Path = paths[513] }, false), tail[1]);
+        Assert.IsNull(tail[2].State);
+        Assert.IsFalse((await _store.ReadFileStatesAsync(paths, 512, kind, "old", token))[0].HasVector);
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            _store.ReadFileStatesAsync(paths, 0, kind, "model", new CancellationToken(true)));
+    }
+
+    [TestMethod]
     public async Task TryCopyDocumentTextForContentHashAsync_RequiresTheSameTitle()
     {
         var original = Path.Combine(_directory, "report.txt");
@@ -688,6 +719,41 @@ public sealed class IndexVectorStoreTests
         Assert.HasCount(1, matches);
         Assert.AreEqual(sameTitle, matches[0].Key);
         Assert.AreEqual(1d, matches[0].Score, 1e-6);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CopyDocumentChunks_RestoresCacheAndCommitsOnlyCompleteCopies(bool missingSecondRow)
+    {
+        var token = CancellationToken.None;
+        var source = new FileIndexState("src/a.md", IndexFileKind.Document, 1, 2, "source", false, null);
+        var old = source with { Path = "dest/a.md", ContentHash = "old" };
+        var next = source with { Path = old.Path };
+        var vector = new EmbeddingVector(768);
+        vector.Values[0] = 1;
+        await _store.UpsertTextChunksAsync(source.Path, "new", [vector, vector], token, state: source);
+        await _store.UpsertTextChunksAsync(old.Path, "old", [vector], token, state: old);
+        await using var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")};Cache=Shared");
+        await db.OpenAsync();
+        if (missingSecondRow)
+        {
+            await ExecuteAsync(db, "UPDATE index_text_metadata SET vector_rowid=999 WHERE chunk_index=1;");
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                _store.TryCopyDocumentTextForContentHashAsync(next, "new", token));
+            Assert.AreEqual(old, await _store.GetFileStateAsync(old.Path, old.Kind, token));
+            Assert.AreEqual(old.Path, (await _store.SearchTextAsync("old", vector, 1, token)).Single().Key);
+            Assert.IsFalse(await _store.HasTextVectorAsync(old.Path, "new", token));
+        }
+        else
+        {
+            Assert.IsTrue(await _store.TryCopyDocumentTextForContentHashAsync(next, "new", token));
+            Assert.AreEqual(next, await _store.GetFileStateAsync(next.Path, next.Kind, token));
+            await AssertStoredTextVectorsAsync(4);
+        }
+        await using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA main.cache_size;";
+        Assert.AreEqual(-4096L, await command.ExecuteScalarAsync());
     }
 
     [TestMethod]
@@ -735,6 +801,78 @@ public sealed class IndexVectorStoreTests
         Assert.AreEqual(1d, matches[0].Score, 1e-6);
         Assert.AreEqual(sibling, matches[1].Key);
         Assert.AreEqual(0.8d, matches[1].Score, 1e-6);
+    }
+
+    [TestMethod]
+    [DataRow(32)]
+    [DataRow(3500)]
+    public async Task SearchTextAsync_CrowdedTop100_RanksDistinctFilesAndPreservesStamps(int duplicates)
+    {
+        var token = CancellationToken.None;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        await _store.UpsertTextChunksAsync("dominant", "eg2", Enumerable.Repeat(query, duplicates).ToArray(), token);
+        for (var i = 0; i < 101; i++)
+        {
+            var vector = new EmbeddingVector(768);
+            vector.Values[0] = 1;
+            vector.Values[1] = i + 1;
+            await _store.UpsertTextAsync($"key-{i}", "eg2", vector, token, entryFingerprint: $"stamp-{i}");
+        }
+        var hits = await _store.SearchTextAsync("eg2", query, 100, token);
+        Assert.HasCount(100, hits);
+        Assert.AreEqual("dominant", hits[0].Key);
+        for (var i = 1; i < hits.Count; i++)
+        {
+            Assert.AreEqual($"key-{i - 1}", hits[i].Key);
+            Assert.AreEqual($"stamp-{i - 1}", hits[i].EntryFingerprint);
+            Assert.IsTrue(hits[i - 1].Score > hits[i].Score);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(2)]
+    [DataRow(4097)]
+    public async Task SearchTextAsync_UnicodeAliases_FillsDistinctResultsWithPlatformComparer(int limit)
+    {
+        var token = CancellationToken.None;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var other = new EmbeddingVector(768);
+        other.Values[1] = 1;
+        await _store.UpsertTextAsync("É.txt", "eg2", query, token);
+        await _store.UpsertTextAsync("é.txt", "eg2", query, token);
+        await _store.UpsertTextAsync("other", "eg2", other, token);
+        var matches = await _store.SearchTextAsync("eg2", query, limit, token);
+        Assert.HasCount(OperatingSystem.IsWindows() ? 2 : Math.Min(3, limit), matches);
+        if (OperatingSystem.IsWindows() || limit > 2) Assert.AreEqual("other", matches[^1].Key);
+        else Assert.AreEqual(1d, matches[^1].Score, 1e-6);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(4096)]
+    public async Task SearchTextAsync_UnmappedCandidate_DoesNotHideOtherFiles(int chunks)
+    {
+        var token = CancellationToken.None;
+        var query = new EmbeddingVector(768);
+        query.Values[0] = 1;
+        var other = new EmbeddingVector(768);
+        other.Values[1] = 1;
+        await _store.UpsertTextChunksAsync("first", "eg2", Enumerable.Repeat(query, chunks).ToArray(), token);
+        await _store.UpsertTextAsync("other", "eg2", other, token, entryFingerprint: "stamp");
+        await using (var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}"))
+        {
+            await db.OpenAsync();
+            await ExecuteAsync(db, "DELETE FROM index_text_metadata WHERE key = 'first' AND chunk_index = 0;");
+        }
+
+        var limit = chunks == 1 ? 1 : 2;
+        var hits = await _store.SearchTextAsync("eg2", query, limit, token);
+        Assert.HasCount(limit, hits);
+        if (limit == 2) Assert.AreEqual("first", hits[0].Key);
+        Assert.AreEqual("other", hits[^1].Key);
+        Assert.AreEqual("stamp", hits[^1].EntryFingerprint);
     }
 
     [TestMethod]

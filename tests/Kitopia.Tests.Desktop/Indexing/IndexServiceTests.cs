@@ -300,6 +300,56 @@ public sealed class IndexServiceTests
         }
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IndexIncrementalAsync_FileChangesAfterPageRead_RechecksDiskBeforeSkipping(bool image)
+    {
+        ConfigManger.Config.enableSemanticSearch = true;
+        var directory = Directory.CreateTempSubdirectory("kitopia-index-prefetch-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        var index = new IndexService();
+        var token = CancellationToken.None;
+        try
+        {
+            var model = await ConfigureTokenizerAsync(index, store, directory);
+            var name = image ? "sample.png" : "sample.md";
+            var source = Path.Combine(directory, name);
+            var target = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "copy")).FullName, name);
+            var kind = image ? IndexFileKind.Image : IndexFileKind.Document;
+            byte[] replacement = [1, 2, 3, 4];
+            await File.WriteAllBytesAsync(source, replacement);
+            await File.WriteAllBytesAsync(target, [0]);
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, [source, target], new HashSet<string>(), token);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(replacement));
+            foreach (var path in new[] { source, target })
+            {
+                var file = new FileInfo(path);
+                var state = new FileIndexState(path, kind, file.Length, file.LastWriteTimeUtc.Ticks,
+                    path == source ? hash : "previous", false, null);
+                var vector = new EmbeddingVector(768);
+                vector.Values[0] = path == source ? 1 : -1;
+                if (image) await store.UpsertImageAsync(path, state.ImageFingerprint, model, vector, token, state);
+                else await store.UpsertTextChunksAsync(path, model, [vector], token, state: state);
+            }
+            void ChangeTarget(object? sender, IndexStatusSnapshot status)
+            {
+                if (status.CurrentItem != target) return;
+                index.StatusChanged -= ChangeTarget;
+                File.WriteAllBytes(target, replacement);
+            }
+            index.StatusChanged += ChangeTarget;
+            await index.IndexIncrementalAsync(image ? IndexRebuildScope.Images : IndexRebuildScope.Documents, token);
+            Assert.AreEqual(hash, (await store.GetFileStateAsync(target, kind, token))?.ContentHash);
+            Assert.AreEqual(2, index.GetStatus().CompletedFileItems);
+            Assert.IsNull(index.GetStatus().LastError);
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+
     private static async Task<string> ConfigureTokenizerAsync(IndexService index, IndexVectorStore store, string directory)
     {
         await File.WriteAllTextAsync(Path.Combine(directory, "tokenizer.json"), """

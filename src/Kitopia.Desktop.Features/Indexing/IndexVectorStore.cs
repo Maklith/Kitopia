@@ -27,6 +27,7 @@ internal sealed class IndexVectorStore
     private const int FileSourceBatchSize = 256;
     private const int FileSourceReadBatchSize = 512;
     private const int MaximumVectorCandidates = 4096;
+    private const string VectorPageCache = "PRAGMA main.cache_size = -4096;";
     private static readonly StringComparer FilePathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static string FilePathCollation => OperatingSystem.IsWindows() ? " COLLATE NOCASE" : string.Empty;
@@ -411,12 +412,12 @@ internal sealed class IndexVectorStore
                 INNER JOIN {FileSourceScanTable} AS scan
                     ON scan.source = file.source
                    AND scan.generation = file.scan_generation
-                WHERE $lastPath IS NULL OR file.path > $lastPath{FilePathCollation}
+                {(lastPath is null ? "" : $"WHERE file.path > $lastPath{FilePathCollation}")}
                 GROUP BY file.path{FilePathCollation}
                 ORDER BY file.path{FilePathCollation}
                 LIMIT {FileSourceReadBatchSize};
                 """;
-            command.Parameters.AddWithValue("$lastPath", (object?)lastPath ?? DBNull.Value);
+            if (lastPath is not null) command.Parameters.AddWithValue("$lastPath", lastPath);
             var batch = new List<string>(FileSourceReadBatchSize);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -578,6 +579,51 @@ internal sealed class IndexVectorStore
         CancellationToken cancellationToken,
         FileIndexState? state = null) =>
         UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken, state);
+
+    internal async Task<(FileIndexState? State, bool HasVector)[]> ReadFileStatesAsync(
+        IReadOnlyList<string> paths, int start, IndexFileKind kind, string modelId, CancellationToken cancellationToken)
+    {
+        var count = Math.Min(FileSourceReadBatchSize, paths.Count - start);
+        var page = new (FileIndexState? State, bool HasVector)[count];
+        if (count == 0) return page;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken, loadVector: false);
+            await using var command = connection.CreateCommand();
+            var (table, key) = kind == IndexFileKind.Document ? (TextMetadataTable, "key") : (ImageMetadataTable, "path");
+            // Keep the original path strings and order, including aliases under SQLite's path collation.
+            var values = new StringBuilder();
+            for (var i = 0; i < count; i++)
+            {
+                if (i != 0) values.Append(',');
+                var parameter = $"$p{i}";
+                values.Append('(').Append(i).Append(',').Append(parameter).Append(')');
+                command.Parameters.AddWithValue(parameter, paths[start + i]);
+            }
+            command.CommandText = $"""
+                WITH requested(idx, path) AS (VALUES {values})
+                SELECT r.idx, s.length, s.last_write_utc_ticks, s.content_hash, s.ocr_completed, s.ocr_model_id,
+                       EXISTS (SELECT 1 FROM {table} m WHERE m.{key} = r.path AND m.model_id = $model)
+                FROM requested r JOIN {FileStateTable} s ON s.path = r.path AND s.file_kind = $kind;
+                """;
+            command.Parameters.AddWithValue("$kind", (int)kind);
+            command.Parameters.AddWithValue("$model", modelId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var i = reader.GetInt32(0);
+                page[i] = (new FileIndexState(paths[start + i], kind, reader.GetInt64(1), reader.GetInt64(2),
+                    reader.GetString(3), reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetString(5)),
+                    _vectorAvailable && reader.GetBoolean(6));
+            }
+            return page;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public async Task<FileIndexState?> GetFileStateAsync(
         string path,
@@ -779,9 +825,9 @@ internal sealed class IndexVectorStore
             while (await reader.ReadAsync(cancellationToken))
             {
                 // Titled documents with the same body can have different embeddings.
-                if (!string.Equals(Path.GetFileName(reader.GetString(0)), Path.GetFileName(destinationKey), StringComparison.Ordinal))
-                    continue;
-                sourceKey = reader.GetString(0);
+                var candidate = reader.GetString(0);
+                if (!Path.GetFileName(candidate.AsSpan()).SequenceEqual(Path.GetFileName(destinationKey.AsSpan()))) continue;
+                sourceKey = candidate;
                 break;
             }
         }
@@ -814,12 +860,39 @@ internal sealed class IndexVectorStore
             while (await reader.ReadAsync(cancellationToken))
                 sourceChunks.Add((reader.GetInt64(0), reader.GetInt32(1)));
         }
-        foreach (var (rowId, chunkIndex) in sourceChunks)
+        // A cross-chunk copy alternates reads and writes between two 3 MiB vec0 chunks.
+        // Restore the regular budget even if the caller cancels or a source row is missing.
+        var expandCache = sourceChunks.Count > 1;
+        try
         {
-            var vectorRowId = await CopyVectorAsync(connection, transaction, TextVectorTable, modelId, rowId, cancellationToken);
-            await UpsertMetadataAsync(connection, transaction, TextMetadataTable, "key", destinationKey, null,
-                modelId, EmbeddingGemmaEmbeddingService.VectorDimensions, vectorRowId,
-                TextContentKind.Document, cancellationToken, chunkIndex);
+            if (expandCache)
+                await ExecuteInTransactionAsync(connection, transaction, "PRAGMA main.cache_size = -8192;", cancellationToken);
+            await using var copy = connection.CreateCommand();
+            copy.Transaction = transaction;
+            copy.CommandText = $"""
+                INSERT INTO {TextVectorTable}(model_id, embedding)
+                SELECT $modelId, embedding FROM {TextVectorTable} WHERE rowid = $rowId AND model_id = $modelId;
+                INSERT INTO {TextMetadataTable}(key, chunk_index, model_id, dimensions, vector_rowid, content_kind, updated_at)
+                SELECT $key, $chunk, $modelId, {EmbeddingGemmaEmbeddingService.VectorDimensions}, last_insert_rowid(),
+                       {(int)TextContentKind.Document}, unixepoch() WHERE changes() = 1;
+                """;
+            copy.Parameters.AddWithValue("$modelId", modelId);
+            copy.Parameters.AddWithValue("$key", destinationKey);
+            var row = copy.Parameters.Add("$rowId", SqliteType.Integer);
+            var chunk = copy.Parameters.Add("$chunk", SqliteType.Integer);
+            if (expandCache) copy.Prepare();
+            foreach (var (rowId, chunkIndex) in sourceChunks)
+            {
+                row.Value = rowId;
+                chunk.Value = chunkIndex;
+                if (await copy.ExecuteNonQueryAsync(cancellationToken) != 2)
+                    throw new InvalidOperationException("The source vector no longer exists.");
+            }
+        }
+        finally
+        {
+            if (expandCache)
+                await ExecuteInTransactionAsync(connection, transaction, VectorPageCache, CancellationToken.None);
         }
         await WriteFileStateAsync(connection, transaction, destination, cancellationToken);
         transaction.Commit();
@@ -1277,57 +1350,82 @@ internal sealed class IndexVectorStore
             await using var connection = await OpenAsync(cancellationToken);
             if (!_vectorAvailable) return [];
             await using var command = connection.CreateCommand();
-            var fingerprint = metadataTable == TextMetadataTable ? "metadata.entry_fingerprint" : "NULL";
-            var nearestQuery = $"""
-                SELECT metadata.{keyColumn}, vectors.distance, {fingerprint}
-                FROM {vectorTable} AS vectors
-                INNER JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
-                WHERE vectors.embedding MATCH $queryVector
-                  AND k = $maximumResults
-                  AND vectors.model_id = $modelId
-                  AND metadata.dimensions = $dimensions
-                ORDER BY vectors.distance;
-                """;
+            var text = metadataTable == TextMetadataTable;
+            var fingerprint = text ? "metadata.entry_fingerprint" : "NULL";
             command.Parameters.Add("$queryVector", SqliteType.Blob).Value = query.Bytes;
-            var candidateLimit = Math.Min(maximumResults, MaximumVectorCandidates);
-            var limitParameter = command.Parameters.AddWithValue("$maximumResults", candidateLimit);
             command.Parameters.AddWithValue("$modelId", modelId);
             command.Parameters.AddWithValue("$dimensions", query.Values.Length);
             var matches = new List<VectorMatch>();
             var keys = new HashSet<string>(FilePathComparer);
-            while (true)
+            if (maximumResults <= MaximumVectorCandidates)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var fullScan = candidateLimit > MaximumVectorCandidates;
-                // vec0 bounds k. If many chunks from one file fill that budget, group
-                // an exact scan instead so other matching files cannot be crowded out.
-                command.CommandText = fullScan ? $"""
-                    SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance, {fingerprint}
-                    FROM {vectorTable} AS vectors
-                    INNER JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
-                    WHERE vectors.model_id = $modelId AND metadata.dimensions = $dimensions
-                    GROUP BY metadata.{keyColumn}
-                    ORDER BY distance, metadata.{keyColumn}
-                    LIMIT $maximumResults;
-                    """ : nearestQuery;
-                limitParameter.Value = fullScan ? maximumResults : candidateLimit;
-                matches.Clear();
-                keys.Clear();
-                var rowsRead = 0;
-                await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+                // Every MATCH scans the partition. Budget for duplicate chunks up front, using
+                // the covering (key, chunk_index) index; images already have one row per file.
+                var candidates = maximumResults;
+                if (text && maximumResults > 1 && maximumResults < MaximumVectorCandidates)
                 {
-                    while (await reader.ReadAsync(cancellationToken))
-                    {
-                        rowsRead++;
-                        var key = reader.GetString(0);
-                        if (!keys.Add(key)) continue;
-                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
-                        if (matches.Count == maximumResults) break;
-                    }
+                    command.CommandText = $"""
+                        SELECT COUNT(*) FROM (SELECT 1 FROM {TextMetadataTable}
+                            WHERE chunk_index > 0 LIMIT {MaximumVectorCandidates - maximumResults});
+                        """;
+                    candidates += Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
                 }
-                if (fullScan || matches.Count == maximumResults || rowsRead < candidateLimit)
-                    return matches;
-                candidateLimit *= 2;
+                command.Parameters.AddWithValue("$candidates", candidates);
+                command.CommandText = $"""
+                    SELECT metadata.{keyColumn}, MIN(vectors.distance) AS distance, {fingerprint}, COUNT(*)
+                    FROM {vectorTable} AS vectors
+                    LEFT JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
+                      AND metadata.dimensions = $dimensions AND metadata.model_id = $modelId
+                    WHERE vectors.embedding MATCH $queryVector AND k = $candidates
+                      AND vectors.model_id = $modelId
+                    GROUP BY metadata.{keyColumn}
+                    ORDER BY distance, metadata.{keyColumn};
+                    """;
+                var rows = await ReadMatchesAsync();
+                if (matches.Count == maximumResults || rows < candidates) return matches;
+            }
+
+            StringBuilder? exclude = null;
+            if (matches.Count > 0)
+            {
+                // vec0 caps k, and SQLite NOCASE covers fewer aliases than OrdinalIgnoreCase.
+                // The best chunk of every returned key is final. Score only the remaining keys.
+                exclude = new StringBuilder($"AND metadata.{keyColumn} NOT IN (");
+                for (var i = 0; i < matches.Count; i++)
+                {
+                    if (i != 0) exclude.Append(',');
+                    var parameter = $"$skip{i}";
+                    exclude.Append(parameter);
+                    command.Parameters.AddWithValue(parameter, matches[i].Key);
+                }
+                exclude.Append(')');
+            }
+            command.CommandText = $"""
+                SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance, {fingerprint}, COUNT(*)
+                FROM {metadataTable} AS metadata
+                CROSS JOIN {vectorTable} AS vectors ON vectors.rowid = metadata.vector_rowid
+                WHERE vectors.model_id = $modelId AND metadata.model_id = $modelId
+                  AND metadata.dimensions = $dimensions {exclude}
+                GROUP BY metadata.{keyColumn}
+                ORDER BY distance, metadata.{keyColumn};
+                """;
+            await ReadMatchesAsync();
+            return matches;
+
+            async Task<int> ReadMatchesAsync()
+            {
+                var rows = 0;
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (matches.Count < maximumResults && await reader.ReadAsync(cancellationToken))
+                {
+                    // Unmapped vec0 hits consume k too. Count them before skipping the NULL group.
+                    rows += reader.GetInt32(3);
+                    if (reader.IsDBNull(0)) continue;
+                    var key = reader.GetString(0);
+                    if (keys.Add(key))
+                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+                }
+                return rows;
             }
         }
         finally
@@ -1388,7 +1486,7 @@ internal sealed class IndexVectorStore
             // One vec0 chunk holds 1024 × 768 floats (3 MiB). The default ~2 MiB page cache
             // evicts pages of the active chunk on every insert/delete. Leave room for its metadata too.
             if (requireVector || (!_initialized && _vectorAvailable))
-                await ExecuteAsync(connection, "PRAGMA main.cache_size = -4096;", cancellationToken);
+                await ExecuteAsync(connection, VectorPageCache, cancellationToken);
             if (!_initialized)
             {
                 await ExecuteAsync(connection, "PRAGMA journal_mode = WAL;", cancellationToken);

@@ -89,6 +89,47 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    public void DocumentCounter_PrefixOverlapAndChangedProbes_MatchWholeInputTokenization()
+    {
+        const string title = "索引 notes <bos> 🐈.md";
+        var counter = _service.CreateDocumentCounter(title);
+        var body = string.Concat(Enumerable.Repeat("ab  中文 > </span>\n\n▁  β <|turn> 🐈 café!\n", 40));
+        void Compare(ReadOnlySpan<char> input)
+        {
+            var expected = _service.MeasureDocument(input, title);
+            var actual = counter(input);
+            Assert.AreEqual(expected.Count, actual.Count);
+            if (actual.Formatted is not null) Assert.AreEqual(expected.Formatted, actual.Formatted);
+        }
+        Compare("");
+        foreach (var separator in new[] { " ", "\n", "\n\n", "> </", "▁ ", "  ", "<|image|>", "\t", "👩‍💻" })
+            Compare(new string('x', 127) + separator + body);
+        for (var i = 0; i < body.Length; i += 17)
+        {
+            Compare(body.AsSpan(0, i));
+            Compare(body.AsSpan(i));
+        }
+        Compare(body.Replace("ab", "xy"));
+        Compare(body);
+        foreach (var mark in "。！？，；：、") Compare(new string('字', 128) + mark + body);
+        foreach (var value in "a字aa") Compare(new string(value, 4096));
+        for (var i = 0; i < 300; i++) Compare($"{i:D3}" + body[..250]);
+    }
+
+    [TestMethod]
+    public void TextChunker_CachedCounter_PreservesEveryBoundaryAndFormattedString()
+    {
+        const string title = "notes.md";
+        var counter = _service.CreateDocumentCounter(title);
+        string Format(ReadOnlySpan<char> value) => EmbeddingGemmaEmbeddingService.FormatDocument(value, title);
+        var reference = new DocumentTextExtractor.TextChunker(text => _service.MeasureDocument(text, title), 1024, Format);
+        var optimized = new DocumentTextExtractor.TextChunker(counter, 1024, Format);
+        foreach (var ch in string.Concat(Enumerable.Repeat("Apples grow in orchards. 中文文档索引检索内容。\n", 300)))
+            Assert.AreEqual(reference.Append(ch), optimized.Append(ch));
+        Assert.AreEqual(reference.Flush(), optimized.Flush());
+    }
+
+    [TestMethod]
     public async Task EmbedAsync_PaddedBatchAndSessionReload_MatchesOfficialQ4Vectors()
     {
         var rows = _reference.RootElement.GetProperty("texts").EnumerateArray().ToArray();

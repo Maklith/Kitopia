@@ -2030,7 +2030,8 @@ public sealed class IndexService : IIndexService, IDisposable
         string fullPath,
         bool force,
         bool verifyContent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (FileIndexState? State, bool HasVector)? lookup = null)
     {
         if (!TryGetEmbeddingService(out var imageEmbeddingService))
         {
@@ -2039,9 +2040,10 @@ public sealed class IndexService : IIndexService, IDisposable
 
         var fingerprint = TryGetFileFingerprint(fullPath)
                           ?? throw new FileNotFoundException("Image file was not found.", fullPath);
-        var existing = force ? null : await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
-        var imageIsCurrent = existing is not null && await _store.HasImageVectorAsync(
-            fullPath, imageEmbeddingService.ModelId, cancellationToken);
+        var existing = lookup.HasValue ? lookup.Value.State : force ? null
+            : await _store.GetFileStateAsync(fullPath, IndexFileKind.Image, cancellationToken);
+        var imageIsCurrent = lookup?.HasVector ?? (existing is not null && await _store.HasImageVectorAsync(
+            fullPath, imageEmbeddingService.ModelId, cancellationToken));
         var metadataMatches = !verifyContent && FileStateMatches(existing, fingerprint);
         if (!force && metadataMatches && imageIsCurrent)
         {
@@ -2208,10 +2210,30 @@ public sealed class IndexService : IIndexService, IDisposable
             });
         }
 
+        if (!TryGetEmbeddingService(out var embeddingService)) return (documentPaths, false);
+
+        // _rebuildGate serializes publication and cleanup. Only prefetch the normal incremental pass;
+        // rebuilds, watcher hints and retries need their own checks. Never hold the store gate over I/O.
+        async IAsyncEnumerable<(string Path, (FileIndexState? State, bool HasVector)? Lookup)> WithStatesAsync(
+            List<string> paths, IndexFileKind kind)
+        {
+            (FileIndexState? State, bool HasVector)[] page = [];
+            var start = 0;
+            for (var i = 0; i < paths.Count; i++)
+            {
+                if (staging is null && changedPaths is null && i == start + page.Length)
+                {
+                    await WaitIfPausedAsync(cancellationToken);
+                    page = await _store.ReadFileStatesAsync(paths, i, kind, embeddingService.ModelId, cancellationToken);
+                    start = i;
+                }
+                yield return (paths[i], page.Length == 0 ? null : page[i - start]);
+            }
+        }
+
         if (indexDocuments)
         {
-            if (!TryGetEmbeddingService(out var documentEmbeddingService)) return (documentPaths, false);
-            foreach (var path in documentPaths)
+            await foreach (var (path, lookup) in WithStatesAsync(documentPaths, IndexFileKind.Document))
             {
                 await WaitIfPausedAsync(cancellationToken);
                 UpdateStatus(status => status with
@@ -2219,9 +2241,12 @@ public sealed class IndexService : IIndexService, IDisposable
                     CurrentOperation = "lang.kitopia.indexing_documents",
                     CurrentItem = path
                 });
+                var prefetched = lookup;
                 if (!await RunPausableStepAsync(async token =>
                 {
-                    if (!await IndexDocumentVectorAsync(path, staging, documentEmbeddingService, changedPaths is not null, token))
+                    var current = prefetched;
+                    prefetched = null;
+                    if (!await IndexDocumentVectorAsync(path, staging, embeddingService, changedPaths is not null, token, current))
                         complete = false;
                 }, cancellationToken, semantic: true)) return (documentPaths, false);
 
@@ -2232,7 +2257,7 @@ public sealed class IndexService : IIndexService, IDisposable
         if (!indexImages) return (documentPaths, complete);
 
         var batch = new List<FileIndexState>(ImageInferenceBatchSize);
-        foreach (var path in imagePaths)
+        await foreach (var (path, lookup) in WithStatesAsync(imagePaths, IndexFileKind.Image))
         {
             await WaitIfPausedAsync(cancellationToken);
             UpdateStatus(status => status with
@@ -2244,9 +2269,12 @@ public sealed class IndexService : IIndexService, IDisposable
             try
             {
                 FileIndexState? workItem = null;
+                var prefetched = lookup;
                 if (!await RunPausableStepAsync(async token =>
                 {
-                    workItem = await PrepareImageIndexAsync(path, staging is not null, changedPaths is not null, token);
+                    var current = prefetched;
+                    prefetched = null;
+                    workItem = await PrepareImageIndexAsync(path, staging is not null, changedPaths is not null, token, current);
                 }, cancellationToken, semantic: true)) return (documentPaths, false);
                 if (workItem is null)
                 {
@@ -2432,17 +2460,19 @@ public sealed class IndexService : IIndexService, IDisposable
         IndexVectorStore.Rebuild? staging,
         EmbeddingGemmaEmbeddingService embeddingService,
         bool verifyContent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (FileIndexState? State, bool HasVector)? lookup)
     {
         var force = staging is not null;
         try
         {
             var file = TryGetFileFingerprint(path);
             if (file is null) return false;
-            var state = await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
+            var state = lookup.HasValue ? lookup.Value.State
+                : await _store.GetFileStateAsync(path, IndexFileKind.Document, cancellationToken);
             // Rebuilds must still protect an old vector with a missing fingerprint on extraction failure.
-            var vectorExists = (force || state is not null)
-                               && await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken);
+            var vectorExists = lookup?.HasVector ?? ((force || state is not null)
+                               && await _store.HasTextVectorAsync(path, embeddingService.ModelId, cancellationToken));
             // A watcher can report a same-size replacement with the original timestamp preserved.
             var metadataMatches = !force && !verifyContent && FileStateMatches(state, file);
             if (metadataMatches && vectorExists) return true;
@@ -2520,7 +2550,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var title = Path.GetFileName(source.Path);
         await foreach (var chunk in DocumentTextExtractor.ExtractChunksAsync(
                            source,
-                           text => embeddingService.MeasureDocument(text, title),
+                           embeddingService.CreateDocumentCounter(title),
                            cancellationToken, formatChunk: text => EmbeddingGemmaEmbeddingService.FormatDocument(text, title)))
         {
             chunks.Add(chunk);

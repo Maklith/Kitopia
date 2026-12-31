@@ -34,6 +34,7 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
     private static readonly float[] EmptyNpuImageFeatures = new float[MaximumImageTokens * 512];
     private readonly string _directoryPath;
     private readonly Tokenizer _tokenizer;
+    private readonly bool _canSplitDocumentProbes;
     private readonly SemaphoreSlim _inferenceGate = new(1, 1);
     private IInferenceSession? _textSession;
     private IInferenceSession? _visionSession;
@@ -45,7 +46,9 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
     {
         _directoryPath = directoryPath;
         using var tokenizerFile = File.OpenRead(Path.Combine(directoryPath, "tokenizer.json"));
-        ModelId = $"embeddinggemma-2-onnx-q4:{EmbeddingGemmaModelPackage.Revision}:768:ctx{DocumentMaximumTokens}:chunk{IndexingMaximumTokens}:metadata{MetadataMaximumTokens}:vision280:v2:{Convert.ToHexString(SHA256.HashData(tokenizerFile))}";
+        var tokenizerHash = Convert.ToHexString(SHA256.HashData(tokenizerFile));
+        ModelId = $"embeddinggemma-2-onnx-q4:{EmbeddingGemmaModelPackage.Revision}:768:ctx{DocumentMaximumTokens}:chunk{IndexingMaximumTokens}:metadata{MetadataMaximumTokens}:vision280:v2:{tokenizerHash}";
+        _canSplitDocumentProbes = tokenizerHash == "4D777EF5BDC1AA36227ABDFB77C3E49E7B9C892D16E1B6BDA41C393504828BE4";
         _tokenizer = Tokenizer.FromFile(Path.Combine(directoryPath, "tokenizer.json"));
     }
 
@@ -74,6 +77,62 @@ internal sealed class EmbeddingGemmaEmbeddingService : IDisposable
     {
         var formatted = FormatDocument(text, title);
         return (_tokenizer.Encode(formatted, true).First().Ids.Count, formatted);
+    }
+
+    internal TokenCounter CreateDocumentCounter(string? title)
+    {
+        if (!_canSplitDocumentProbes) return text => MeasureDocument(text, title);
+
+        // Only this tokenizer revision: no added token spans whitespace. LF only merges with LF;
+        // the normalized space (▁) only occurs inside runs of ▁ or in the token >▁</.
+        // No token joins a basic Han character with the CJK punctuation below. Split *before*
+        // the separator so a leading space stays attached to the following word.
+        const int minimumPart = 128;
+        const int characterBudget = 64 * 1024;
+        var cache = new Dictionary<(int Hash, int Length, bool First, bool Run), (int Count, string? Input)>();
+        var retained = 0;
+        return text =>
+        {
+            var count = 0;
+            var first = true;
+            do
+            {
+                var end = Math.Min(minimumPart, text.Length);
+                while (end < text.Length)
+                {
+                    if (text[end] == '\n' && text[end - 1] != '\n' ||
+                        text[end] == ' ' && text[end - 1] is not (' ' or '▁' or '>') ||
+                        text[end - 1] is >= '\u4e00' and <= '\u9fff' && text[end] is '。' or '！' or '？' or '，' or '；' or '：' or '、') break;
+                    end++;
+                }
+                var part = text[..end];
+                // A run is identified exactly by character and length. Don't retain thousands
+                // of repeated characters for each slightly different probe of an unbroken run.
+                var run = end >= minimumPart && !part.ContainsAnyExcept(part[0]);
+                var key = (run ? part[0] : string.GetHashCode(part), end, first, run);
+                if (!cache.TryGetValue(key, out var probe) ||
+                    !run && !probe.Input.AsSpan().EndsWith(part, StringComparison.Ordinal))
+                {
+                    var input = first ? FormatDocument(part, title) : part.ToString();
+                    probe = (_tokenizer.Encode(input, first).First().Ids.Count, input);
+                    if (cache.Count == 256 || !run && retained + input.Length > characterBudget)
+                    {
+                        cache.Clear();
+                        retained = 0;
+                    }
+                    if (run) cache[key] = (probe.Count, null);
+                    else if (input.Length <= characterBudget)
+                    {
+                        cache[key] = probe;
+                        retained += input.Length;
+                    }
+                }
+                count += probe.Count;
+                if (end == text.Length) return (count, first ? probe.Input : null);
+                first = false;
+                text = text[end..];
+            } while (true);
+        };
     }
 
     internal long[] EncodeInput(string text, int maximumTokens)
