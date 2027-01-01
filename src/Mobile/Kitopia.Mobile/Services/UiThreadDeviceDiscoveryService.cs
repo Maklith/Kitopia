@@ -51,7 +51,7 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         _disposed = true;
         ((INotifyCollectionChanged)_innerService.Devices).CollectionChanged -= OnDevicesChanged;
 
-        foreach (var device in _deviceMap.Keys.ToArray())
+        foreach (var device in _deviceMap.Keys)
         {
             device.PropertyChanged -= OnDevicePropertyChanged;
         }
@@ -70,7 +70,7 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
             if (_disposed) return;
             if (e.Action is NotifyCollectionChangedAction.Reset)
             {
-                foreach (var device in _deviceMap.Keys.ToArray())
+                foreach (var device in _deviceMap.Keys)
                 {
                     device.PropertyChanged -= OnDevicePropertyChanged;
                 }
@@ -105,13 +105,17 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
 
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        _ = e;
         if (sender is not DiscoveredDevice device) return;
+        // The mirror raises its own derived-property notifications from the underlying setters.
+        var property = e.PropertyName;
+        if (property is nameof(DiscoveredDevice.DisplayName) or nameof(DiscoveredDevice.ComputerName) or
+            nameof(DiscoveredDevice.OperatingSystemDisplayName) or nameof(DiscoveredDevice.HasIpv4) or
+            nameof(DiscoveredDevice.HasIpv6) or nameof(DiscoveredDevice.PreferredTransportAddress)) return;
 
         Dispatcher.UIThread.Post(() =>
         {
             if (_deviceMap.TryGetValue(device, out var mirroredDevice))
-                CopyDevice(device, mirroredDevice);
+                CopyDevice(device, mirroredDevice, property);
         });
     }
 
@@ -140,18 +144,19 @@ public sealed class UiThreadDeviceDiscoveryService : IDeviceDiscoveryService
         _uiSource.Remove(mirroredDevice);
     }
 
-    private static void CopyDevice(DiscoveredDevice source, DiscoveredDevice destination)
+    private static void CopyDevice(DiscoveredDevice source, DiscoveredDevice destination, string? property = null)
     {
-        destination.Id = source.Id;
-        destination.Name = source.Name;
-        destination.CustomName = source.CustomName;
-        destination.Ipv4Address = source.Ipv4Address;
-        destination.Ipv6Address = source.Ipv6Address;
-        destination.TcpPort = source.TcpPort;
-        destination.OperatingSystem = source.OperatingSystem;
-        destination.DiscoveryProtocolVersion = source.DiscoveryProtocolVersion;
-        destination.LastSeen = source.LastSeen;
-        destination.HasBluetooth = source.HasBluetooth;
-        destination.BluetoothLastSeenUtc = source.BluetoothLastSeenUtc;
+        var all = string.IsNullOrEmpty(property);
+        if (all || property == nameof(source.Id)) destination.Id = source.Id;
+        if (all || property == nameof(source.Name)) destination.Name = source.Name;
+        if (all || property == nameof(source.CustomName)) destination.CustomName = source.CustomName;
+        if (all || property == nameof(source.Ipv4Address)) destination.Ipv4Address = source.Ipv4Address;
+        if (all || property == nameof(source.Ipv6Address)) destination.Ipv6Address = source.Ipv6Address;
+        if (all || property == nameof(source.TcpPort)) destination.TcpPort = source.TcpPort;
+        if (all || property == nameof(source.OperatingSystem)) destination.OperatingSystem = source.OperatingSystem;
+        if (all || property == nameof(source.DiscoveryProtocolVersion)) destination.DiscoveryProtocolVersion = source.DiscoveryProtocolVersion;
+        if (all || property == nameof(source.LastSeen)) destination.LastSeen = source.LastSeen;
+        if (all || property == nameof(source.HasBluetooth)) destination.HasBluetooth = source.HasBluetooth;
+        if (all || property == nameof(source.BluetoothLastSeenUtc)) destination.BluetoothLastSeenUtc = source.BluetoothLastSeenUtc;
     }
 }

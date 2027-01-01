@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
 using Newtonsoft.Json;
@@ -74,6 +75,147 @@ public sealed class PluginVersionSelectionTests
 
         Assert.IsFalse(incompatible.CanInstallOnCurrentPlatform);
         Assert.AreSame(recommended, helper.TimelineVersionDetails!.Single(item => item.IsRecommended));
+    }
+
+    [TestMethod]
+    public async Task TimelineVersionDetails_BindingsSharePendingRequestAndProjectionUntilHistoryChanges()
+    {
+        var response = new TaskCompletionSource<List<VersionDetail>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        using var helper = new PluginInfoUiHelper
+        {
+            PluginBaseInfo = new PluginBaseInfo { NameSign = "first" },
+            FetchVersionDetails = (sign, _, _) =>
+            {
+                requests++;
+                return sign == "first" ? response.Task : Task.FromResult<List<VersionDetail>?>([]);
+            }
+        };
+        helper.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(helper.TimelineVersionDetails)) loaded.TrySetResult();
+        };
+        Assert.IsNull(helper.TimelineVersionDetails?.Count);
+        Assert.IsNull(helper.TimelineVersionDetails);
+        Assert.IsNull(helper.VersionDetails);
+        Assert.AreEqual(1, requests);
+        var current = Release(1, "1.0.0", null);
+        current.IsCurrent = true;
+        var audit = Release(1, "1.0.0", null);
+        audit.AuditEntryId = 10;
+        response.SetResult([audit, current]);
+        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var timeline = helper.TimelineVersionDetails!;
+        Assert.AreSame(current, timeline.Single());
+        Assert.AreSame(audit, current.Events.Single());
+        helper.OnlinePluginInfo = new OnlinePluginInfo { LastVersion = "2.0.0" };
+        Assert.AreSame(timeline, helper.TimelineVersionDetails);
+        var replacement = Release(2, "2.0.0", null);
+        helper.VersionDetails = [replacement];
+        Assert.AreSame(replacement, helper.TimelineVersionDetails!.Single());
+        helper.PluginBaseInfo = new PluginBaseInfo { NameSign = "second" };
+        Assert.IsEmpty(helper.TimelineVersionDetails!);
+        Assert.AreEqual(2, requests);
+    }
+
+    [TestMethod]
+    public void TimelineVersionDetails_FailureCanRetryAndDisposalCancelsPendingRequest()
+    {
+        var attempts = 0;
+        CancellationToken pending = default;
+        using var helper = new PluginInfoUiHelper
+        {
+            PluginBaseInfo = new PluginBaseInfo { NameSign = "retry" },
+            FetchVersionDetails = (_, _, token) =>
+            {
+                if (++attempts == 1) return Task.FromResult<List<VersionDetail>?>(null);
+                pending = token;
+                return WaitForCancellationAsync(token);
+            }
+        };
+        Assert.IsNull(helper.TimelineVersionDetails);
+        Assert.IsNull(helper.TimelineVersionDetails);
+        Assert.AreEqual(2, attempts);
+        helper.Dispose();
+        Assert.IsTrue(pending.IsCancellationRequested);
+        Assert.IsNull(helper.TimelineVersionDetails);
+        Assert.AreEqual(2, attempts);
+
+        static async Task<List<VersionDetail>?> WaitForCancellationAsync(CancellationToken token)
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return null;
+        }
+    }
+
+    [TestMethod]
+    public async Task CanUpdate_RepeatedBindingsSharePendingCheckAndCacheVersion()
+    {
+        var response = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        var info = new PluginBaseInfo { NameSign = "update-check", Version = "1.0.0" };
+        using var helper = new PluginInfoUiHelper
+        {
+            PluginBaseInfo = info,
+            PluginLocalInfo = new PluginLocalInfo { PluginBaseInfo = info },
+            FetchLatestVersion = (_, _) =>
+            {
+                requests++;
+                return response.Task;
+            }
+        };
+        helper.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(helper.CanUpdate)) loaded.TrySetResult();
+        };
+        Assert.IsNull(helper.CanUpdate);
+        Assert.IsNull(helper.CanUpdate);
+        Assert.AreEqual(1, requests);
+        response.SetResult("1.1.0");
+        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(true, helper.CanUpdate);
+        Assert.AreEqual("1.1.0", helper.CanUpdateVersion);
+        Assert.AreEqual(1, requests);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task CanUpdate_ReloadOrDispose_RejectsLateVersionAndKeepsNewResult()
+    {
+        var response = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        var info = new PluginBaseInfo { NameSign = "reload-update-check", Version = "1.0.0" };
+        var local = new PluginLocalInfo { PluginBaseInfo = info };
+        using var helper = new PluginInfoUiHelper
+        {
+            PluginBaseInfo = info,
+            PluginLocalInfo = local,
+            FetchLatestVersion = (_, _) => ++requests == 2 ? Task.FromResult<string?>("2.0.0") : response.Task
+        };
+        var stale = helper.CheckCanUpdate(default);
+        Assert.IsNull(helper.CanUpdate);
+        WeakReferenceMessenger.Default.Send(new PluginsReloaded());
+        helper.PluginLocalInfo = local;
+        Assert.AreEqual(true, helper.CanUpdate);
+        Assert.AreEqual("2.0.0", helper.CanUpdateVersion);
+        response.SetResult("1.0.0");
+        await stale;
+        Assert.AreEqual(true, helper.CanUpdate);
+        Assert.AreEqual("2.0.0", helper.CanUpdateVersion);
+
+        WeakReferenceMessenger.Default.Send(new PluginsReloaded());
+        Assert.IsNull(helper.CanUpdateVersion);
+        helper.PluginLocalInfo = local;
+        response = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = helper.CheckCanUpdate(default);
+        helper.Dispose();
+        response.SetResult("3.0.0");
+        await pending;
+        Assert.AreEqual(false, helper.CanUpdate);
+        Assert.IsNull(helper.CanUpdateVersion);
+        Assert.AreEqual(3, requests);
     }
 
     [TestMethod]

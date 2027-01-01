@@ -61,6 +61,45 @@ public sealed class SharedFileTransferPayloadHandlerTests
     }
 
     [TestMethod]
+    public async Task SaveAs_OnlyCommitsCompleteCopiesAndCleansPartialFiles()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, new string('a', 218) + ".bin");
+            await File.WriteAllTextAsync(path, "original");
+            var target = ChatFileSaveTarget.FromLocalPath(path);
+            using var source = new InterruptedCopy();
+            await Assert.ThrowsExactlyAsync<IOException>(() => target.CopyFromAsync(source));
+            Assert.AreEqual("original", await File.ReadAllTextAsync(path));
+            Assert.HasCount(1, directory.GetFiles());
+
+            await target.CopyFromAsync(new MemoryStream([1, 2, 3]));
+            CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(path));
+            Assert.HasCount(1, directory.GetFiles());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private sealed class InterruptedCopy : MemoryStream
+    {
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+            await destination.WriteAsync(new byte[] { 1 }, cancellationToken);
+            throw new IOException("Interrupted after the first byte");
+        }
+    }
+
+    [TestMethod]
+    public async Task SaveAs_StreamProviderTruncatesAndRewindsExistingContent()
+    {
+        var output = new MemoryStream(new byte[10]) { Position = 3 };
+        var target = new ChatFileSaveTarget("content://documents/file", null, _ => ValueTask.FromResult<Stream>(output));
+        await target.CopyFromAsync(new MemoryStream([4, 5]));
+        CollectionAssert.AreEqual(new byte[] { 4, 5 }, output.ToArray());
+    }
+
+    [TestMethod]
     public async Task HandleAsync_AcceptedSession_SavesFileAndPublishesCompleted()
     {
         var sink = new RecordingSink();
@@ -140,6 +179,35 @@ public sealed class SharedFileTransferPayloadHandlerTests
         Assert.IsNotNull(completed);
         Assert.AreEqual(payloadBytes.LongLength, completed.BytesTransferred);
         Assert.IsNull(completed.LocalFilePath);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_TargetTruncationFails_DisposesTargetWithoutConsumingPayload()
+    {
+        var sink = new RecordingSink();
+        using var store = new FileTransferSessionStore();
+        var handler = new FileTransferPayloadHandler(sink, store);
+        var id = Guid.NewGuid();
+        using var target = new MemoryStream([9], writable: false);
+        Assert.IsTrue(store.TryAdd(new FileTransferSession
+        {
+            ConversationId = "peer", TransferId = id, FileName = "file.bin", SizeBytes = 1,
+            IsIncoming = true, State = FileTransferState.Accepted,
+            OpenWriteStreamAsync = _ => ValueTask.FromResult<Stream>(target)
+        }));
+        var payload = PipeReader.Create(new MemoryStream([1]));
+        try
+        {
+            await Assert.ThrowsExactlyAsync<NotSupportedException>(() => handler.HandleAsync(
+                new FileChatMessage("peer", id, "file.bin", 1), payload, CancellationToken.None).AsTask());
+            Assert.IsFalse(target.CanRead);
+            Assert.IsFalse(store.TryGet(id, out _));
+            Assert.AreEqual(FileTransferStatus.Failed, ((FileTransferUpdatedEvent)sink.Events.Single()).Status);
+            var remaining = await payload.ReadAsync();
+            Assert.AreEqual(1L, remaining.Buffer.Length);
+            payload.AdvanceTo(remaining.Buffer.End);
+        }
+        finally { await payload.CompleteAsync(); }
     }
 
     [TestMethod]
@@ -226,7 +294,8 @@ public sealed class SharedFileTransferPayloadHandlerTests
         var sink = new RecordingSink();
         var store = new FileTransferSessionStore();
         var transferId = Guid.NewGuid();
-        var path = Path.Combine(Path.GetTempPath(), $"kitopia-incomplete-{transferId:D}.bin");
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "incomplete.bin");
         store.TryAdd(new FileTransferSession
         {
             ConversationId = "peer-1",
@@ -246,27 +315,25 @@ public sealed class SharedFileTransferPayloadHandlerTests
                 PipeReader.Create(new MemoryStream(new byte[] { 1, 2, 3 })),
                 CancellationToken.None));
 
-            Assert.IsFalse(File.Exists(path));
-            Assert.AreEqual(0, Directory.GetFiles(Path.GetTempPath(),
-                $".{Path.GetFileName(path)}.*.tmp").Length);
+            Assert.IsEmpty(directory.GetFiles());
             Assert.IsFalse(store.TryGet(transferId, out _));
         }
         finally
         {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
+            directory.Delete(recursive: true);
         }
     }
 
     [TestMethod]
-    public async Task HandleAsync_ExistingLocalTarget_ReplacesOnlyAfterCompletePayload()
+    [DataRow(8)]
+    [DataRow(214)]
+    public async Task HandleAsync_ExistingLocalTarget_ReplacesOnlyAfterCompletePayload(int stemLength)
     {
         var sink = new RecordingSink();
         var store = new FileTransferSessionStore();
         var transferId = Guid.NewGuid();
-        var path = Path.Combine(Path.GetTempPath(), $"kitopia-existing-{transferId:D}.bin");
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, new string('a', stemLength) + ".bin");
         var original = new byte[] { 9, 9, 9 };
         var replacement = new byte[] { 1, 2, 3, 4 };
         await File.WriteAllBytesAsync(path, original);
@@ -288,12 +355,11 @@ public sealed class SharedFileTransferPayloadHandlerTests
                 PipeReader.Create(new MemoryStream(replacement)), CancellationToken.None);
 
             CollectionAssert.AreEqual(replacement, await File.ReadAllBytesAsync(path));
-            Assert.AreEqual(0, Directory.GetFiles(Path.GetTempPath(),
-                $".{Path.GetFileName(path)}.*.tmp").Length);
+            Assert.HasCount(1, directory.GetFiles());
         }
         finally
         {
-            File.Delete(path);
+            directory.Delete(recursive: true);
         }
     }
 
@@ -303,7 +369,8 @@ public sealed class SharedFileTransferPayloadHandlerTests
         var sink = new RecordingSink();
         var store = new FileTransferSessionStore();
         var transferId = Guid.NewGuid();
-        var path = Path.Combine(Path.GetTempPath(), $"kitopia-existing-{transferId:D}.bin");
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "existing.bin");
         var original = new byte[] { 9, 9, 9 };
         await File.WriteAllBytesAsync(path, original);
         store.TryAdd(new FileTransferSession
@@ -326,22 +393,24 @@ public sealed class SharedFileTransferPayloadHandlerTests
                 CancellationToken.None));
 
             CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(path));
-            Assert.AreEqual(0, Directory.GetFiles(Path.GetTempPath(),
-                $".{Path.GetFileName(path)}.*.tmp").Length);
+            Assert.HasCount(1, directory.GetFiles());
         }
         finally
         {
-            File.Delete(path);
+            directory.Delete(recursive: true);
         }
     }
 
     [TestMethod]
-    public async Task HandleAsync_CancelledReceive_PreservesExistingLocalTarget()
+    [DataRow(8)]
+    [DataRow(214)]
+    public async Task HandleAsync_CancelledReceive_PreservesExistingLocalTarget(int stemLength)
     {
         var sink = new RecordingSink();
         var store = new FileTransferSessionStore();
         var transferId = Guid.NewGuid();
-        var path = Path.Combine(Path.GetTempPath(), $"kitopia-existing-{transferId:D}.bin");
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, new string('a', stemLength) + ".bin");
         var original = new byte[] { 9, 9, 9 };
         await File.WriteAllBytesAsync(path, original);
         store.TryAdd(new FileTransferSession
@@ -362,8 +431,7 @@ public sealed class SharedFileTransferPayloadHandlerTests
             var handler = new FileTransferPayloadHandler(sink, store);
             var receive = handler.HandleAsync(new FileChatMessage("peer-1", transferId, "shared.bin", 4),
                 pipe.Reader, cancellation.Token).AsTask();
-            Assert.AreEqual(1, Directory.GetFiles(Path.GetTempPath(),
-                $".{Path.GetFileName(path)}.*.tmp").Length);
+            Assert.HasCount(2, directory.GetFiles());
 
             cancellation.Cancel();
             try
@@ -376,14 +444,13 @@ public sealed class SharedFileTransferPayloadHandlerTests
             }
 
             CollectionAssert.AreEqual(original, await File.ReadAllBytesAsync(path));
-            Assert.AreEqual(0, Directory.GetFiles(Path.GetTempPath(),
-                $".{Path.GetFileName(path)}.*.tmp").Length);
+            Assert.HasCount(1, directory.GetFiles());
         }
         finally
         {
             await pipe.Writer.CompleteAsync();
             await pipe.Reader.CompleteAsync();
-            File.Delete(path);
+            directory.Delete(recursive: true);
         }
     }
 
@@ -502,7 +569,9 @@ public sealed class SharedFileTransferPayloadHandlerTests
     }
 
     [TestMethod]
-    public async Task ResumableFile_KeepsWrittenPrefixWhenListenerIsReboundDuringProgress()
+    [DataRow(4)]
+    [DataRow(214)]
+    public async Task ResumableFile_KeepsWrittenPrefixWhenListenerIsReboundDuringProgress(int stemLength)
     {
         const int prefixLength = 1024 * 1024;
         using var connection = new CancellationTokenSource();
@@ -515,7 +584,7 @@ public sealed class SharedFileTransferPayloadHandlerTests
         expected.WriteByte(42);
         var id = Guid.NewGuid();
         var directory = Directory.CreateTempSubdirectory("kitopia-attachment-rebind-");
-        var target = Path.Combine(directory.FullName, "file.bin");
+        var target = Path.Combine(directory.FullName, new string('a', stemLength) + ".bin");
         Assert.IsTrue(store.TryAdd(new FileTransferSession
         {
             ConversationId = "peer", TransferId = id, FileName = "file.bin", SizeBytes = expected.Length,
@@ -549,6 +618,7 @@ public sealed class SharedFileTransferPayloadHandlerTests
             }
             finally { await tail.CompleteAsync(); }
             CollectionAssert.AreEqual(expected.ToArray(), await File.ReadAllBytesAsync(target));
+            Assert.HasCount(1, directory.GetFiles());
         }
         finally
         {

@@ -399,21 +399,19 @@ public sealed class DownloadManager : IDisposable
         if (response.Content.Headers.ContentLength is > MaximumEnvelopeBytes)
             throw new InvalidDataException("The signed response exceeds its size limit.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var bounded = new MemoryStream();
+        using var bounded = new MemoryStream((int)(response.Content.Headers.ContentLength ?? 0));
         var buffer = new byte[8192];
         int read;
         while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
         {
             if (bounded.Length + read > MaximumEnvelopeBytes) throw new InvalidDataException("The signed response exceeds its size limit.");
-            await bounded.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            bounded.Write(buffer, 0, read);
         }
-        var document = JsonDocument.Parse(bounded.ToArray(), new JsonDocumentOptions { MaxDepth = 8, CommentHandling = JsonCommentHandling.Disallow });
-        using (document)
-        {
-            if (!document.RootElement.TryGetProperty("flag", out var flag) || flag.ValueKind != JsonValueKind.True ||
-                !document.RootElement.TryGetProperty("data", out var data)) throw new InvalidDataException("The server did not return a signed release envelope.");
-            return data.Deserialize<SignedEnvelope>(ResponseJson) ?? throw new JsonException("Empty signed release envelope.");
-        }
+        using var document = JsonDocument.Parse(bounded.GetBuffer().AsMemory(0, (int)bounded.Length),
+            new JsonDocumentOptions { MaxDepth = 8, CommentHandling = JsonCommentHandling.Disallow });
+        if (!document.RootElement.TryGetProperty("flag", out var flag) || flag.ValueKind != JsonValueKind.True ||
+            !document.RootElement.TryGetProperty("data", out var data)) throw new InvalidDataException("The server did not return a signed release envelope.");
+        return data.Deserialize<SignedEnvelope>(ResponseJson) ?? throw new JsonException("Empty signed release envelope.");
     }
 
     private static void ValidateSequence(string path, long version)

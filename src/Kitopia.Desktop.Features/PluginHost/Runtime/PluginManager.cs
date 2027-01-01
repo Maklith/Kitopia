@@ -77,22 +77,30 @@ public static class PluginManager
                 }
                 catch (Exception exception) { Logger.Error(exception, "启动时更新插件 {Plugin} 失败，保留更新标记", name); }
             }
-            foreach (var name in ConfigManger.Config.EnabledPluginInfos.Select(info => info.NameSign).ToArray())
-            {
-                if (EnablePlugins.ContainsKey(name)) continue;
-                try { await ApplyAsync(name, null, true, cancellationToken); }
-                catch (Exception exception)
-                {
-                    Logger.Error(exception, "启动插件 {Plugin} 失败", name);
-                    if (GetPluginLocalInfoByPlgStr(name) is { } info)
-                    {
-                        info.LoadFailed = true;
-                        info.LoadFailedReason = exception.Message;
-                    }
-                }
-            }
+            await EnableConfiguredPluginsAsync(cancellationToken);
             return true;
         }, refreshScenarios: static () => false);
+    }
+
+    internal static async Task EnableConfiguredPluginsAsync(CancellationToken cancellationToken)
+    {
+        // The first successful root synchronizes manifest metadata for the entire configured list.
+        // Later roots only need another commit if they add a dependency or change an installation.
+        var synchronized = new HashSet<string>();
+        foreach (var name in ConfigManger.Config.EnabledPluginInfos.Select(info => info.NameSign).ToArray())
+        {
+            if (EnablePlugins.ContainsKey(name)) continue;
+            try { await ApplyAsync(name, null, true, cancellationToken, startupConfigured: synchronized); }
+            catch (Exception exception)
+            {
+                Logger.Error(exception, "启动插件 {Plugin} 失败", name);
+                if (GetPluginLocalInfoByPlgStr(name) is { } info)
+                {
+                    info.LoadFailed = true;
+                    info.LoadFailedReason = exception.Message;
+                }
+            }
+        }
     }
 
     public static PluginLocalInfo? GetPluginLocalInfoByPlgStr(string plgStr)
@@ -466,7 +474,7 @@ public static class PluginManager
 
     private static async Task<bool> ApplyAsync(string name, PluginPackage? replacement, bool enable,
         CancellationToken cancellationToken, ScenarioRepair? repair = null,
-        IReadOnlyList<PluginLocalInfo>? expectedInstalled = null)
+        IReadOnlyList<PluginLocalInfo>? expectedInstalled = null, HashSet<string>? startupConfigured = null)
     {
         var packages = new List<PluginPackage>();
         if (replacement is not null) packages.Add(replacement);
@@ -480,7 +488,7 @@ public static class PluginManager
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RefreshInstalled();
+            if (startupConfigured is null) RefreshInstalled();
             var installedBefore = AllPluginInfos;
             if (expectedInstalled is not null && !MatchesInstalled(expectedInstalled))
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
@@ -519,8 +527,10 @@ public static class PluginManager
                 package.Dispose();
                 packages.Remove(package);
             }
-            var toEnable = new HashSet<string>(runningBefore);
-            if (enable) toEnable.UnionWith(closure);
+            // With no package changes, previously started roots were validated against this same snapshot.
+            var localStartup = startupConfigured is not null && packages.Count == 0;
+            var toEnable = localStartup ? closure : new HashSet<string>(runningBefore);
+            if (enable && !localStartup) toEnable.UnionWith(closure);
             foreach (var target in toEnable.Concat(closure).Distinct())
                 ValidateDependencies(candidates[target], candidates.Values, toEnable.Union(closure));
             var order = PluginDependencyService.TopologicalSort(candidates.Values.Where(info =>
@@ -550,6 +560,7 @@ public static class PluginManager
             // Downloads, confirmation and async unload can all yield to external changes. Never expand a staged plan.
             void ValidatePlan()
             {
+                startupConfigured?.Clear();
                 RefreshInstalled();
                 if (!MatchesInstalled(installedBefore) ||
                     !desiredBefore.Select(item => (item.NameSign, item.Version)).SequenceEqual(
@@ -600,27 +611,34 @@ public static class PluginManager
                 updatePending = true;
                 throw new IOException(Lang.Format("lang.kitopia.messages.plugin_value_directory_is_in_use_installation_will_be_retried_at_next_startup", replacement.Info.PluginBaseInfo.Name), exception);
             }
-            RefreshInstalled();
+            if (!localStartup) RefreshInstalled();
             foreach (var candidate in order)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var installed = GetPluginLocalInfoByPlgStr(candidate.ToPlgString())!;
+                var installed = GetPluginLocalInfoByPlgStr(candidate.ToPlgString());
                 if (installed is null || !SameContract(candidate, installed))
                     throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
                 if (EnablePlugins.ContainsKey(candidate.ToPlgString())) continue;
+                // An earlier plugin may have yielded or changed files. Recheck only the entry about to run.
+                if (localStartup && !SameContract(installed, PluginDiscoveryService.ReadPlugin(installed.Path)))
+                    throw new InvalidOperationException(Lang.Get("lang.kitopia.scenarios.repair_changed"));
                 await EnableOneAsync(installed);
                 started.Add(installed);
             }
             cancellationToken.ThrowIfCancellationRequested();
             // Services and native resources can only be checked after enablement, while rollback is still possible.
             repair?.ValidateApplied();
-            var desired = desiredBefore.Select(info => info.NameSign).ToHashSet();
-            if (enable) desired.UnionWith(closure);
-            ConfigManger.Config.EnabledPluginInfos.Clear();
-            foreach (var sign in desired)
-                ConfigManger.Config.EnabledPluginInfos.Add(GetPluginLocalInfoByPlgStr(sign)?.PluginBaseInfo ??
-                    desiredBefore.First(info => info.NameSign == sign));
-            ConfigManger.Save("KitopiaConfig");
+            if (startupConfigured is null || !closure.IsSubsetOf(startupConfigured))
+            {
+                var desired = desiredBefore.Select(info => info.NameSign).ToHashSet();
+                if (enable) desired.UnionWith(closure);
+                ConfigManger.Config.EnabledPluginInfos.Clear();
+                foreach (var sign in desired)
+                    ConfigManger.Config.EnabledPluginInfos.Add(GetPluginLocalInfoByPlgStr(sign)?.PluginBaseInfo ??
+                        desiredBefore.First(info => info.NameSign == sign));
+                ConfigManger.Save("KitopiaConfig");
+                startupConfigured?.UnionWith(desired);
+            }
             foreach (var package in packages) package.Complete();
             return true;
         }
@@ -646,6 +664,7 @@ public static class PluginManager
                     ConfigManger.Save("KitopiaConfig");
                 }
             }
+            startupConfigured?.Clear();
             RefreshInstalled();
             foreach (var original in stopped.AsEnumerable().Reverse())
             {

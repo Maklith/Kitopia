@@ -40,10 +40,11 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     private readonly CancellationTokenSource _receiveCancellation = new();
     private readonly Task _receiveTask;
     private readonly DispatcherTimer _displayContextSyncTimer;
-    private readonly DispatcherTimer _messageListAutoScrollTimer;
     private readonly Dictionary<string, DeviceConversationItem> _conversationLookup = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DiscoveredDevice> _trackedDevices = new(StringComparer.Ordinal);
     private readonly ObservableCollection<object> _emptyMessages = [];
+    // Transfer cards live as long as their conversation, including terminal cards (late events and duplicate offers).
+    private readonly Dictionary<(string DeviceId, Guid TransferId), FileChatMessageItem> _transferCards = [];
     private readonly Dictionary<Guid, CancellationTokenSource> _fileSendCancellations = new();
     private int _messageListVersion;
     private bool _disposed;
@@ -116,13 +117,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             Interval = TimeSpan.FromMilliseconds(300)
         };
         _displayContextSyncTimer.Tick += (_, _) => SyncDisplayContext();
-        _messageListAutoScrollTimer = new DispatcherTimer {
-            Interval = TimeSpan.FromMilliseconds(120)
-        };
-        _messageListAutoScrollTimer.Tick += (_, _) => {
-            _messageListAutoScrollTimer.Stop();
-            MessageListVersion++;
-        };
 
         _deviceDiscoveryService.Devices.CollectionChanged += OnDiscoveredDevicesCollectionChanged;
         Lang.Current.PropertyChanged += OnLanguageChanged;
@@ -245,7 +239,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         name = name.Trim();
         device.CustomName = name;
         _settings.SetCustomName(device.Id, name);
-        item.ApplyDevice(device);
     }
 
     [RelayCommand]
@@ -256,7 +249,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
 
         device.CustomName = string.Empty;
         _settings.RemoveCustomName(device.Id);
-        item.ApplyDevice(device);
     }
 
     private void ApplyItemCommands(DeviceChatMessageItem item)
@@ -293,20 +285,18 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
     }
 
-    private async Task LoadFileIconAsync(FileChatMessageItem item, string path)
+    private byte[]? LoadFileIcon(FileChatMessageItem item, string path)
     {
         try
         {
-            var iconPng = await Task.Run(() => _attachmentStore.GetFileIconPng(path));
-            var icon = CreateBitmap(iconPng);
-            if (icon is not null)
-            {
-                ExecuteOnUiThread(() => item.FileIcon = icon);
-            }
+            var png = _attachmentStore.GetFileIconPng(path);
+            if (png is { Length: > 0 }) ExecuteOnUiThread(() => item.FileIcon ??= CreateBitmap(png));
+            return png;
         }
         catch (Exception ex)
         {
             Logger.Debug(ex, "Load file icon failed. Path={Path}", path);
+            return null;
         }
     }
 
@@ -318,34 +308,39 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             return;
         }
 
-        var message = new DeviceChatMessageItem(text, isOutgoing: true, DateTimeOffset.Now) {
-            IsPending = true
-        };
+        MessageText = string.Empty;
+        IsSending = true;
+        try {
+            if (await SendTextAsync(conversation, text) is { } error)
+                _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.device_chat"),
+                    Lang.Format("lang.kitopia.message_send_failed_value", error), ChatNotificationKind.Error);
+        }
+        finally {
+            IsSending = false;
+        }
+    }
 
+    private async Task<string?> SendTextAsync(DeviceConversationItem conversation, string text)
+    {
+        var message = new DeviceChatMessageItem(text, isOutgoing: true, DateTimeOffset.Now) { IsPending = true };
         ApplyItemCommands(message);
         conversation.Messages.Add(message);
         conversation.SetLastMessage(text, message.Timestamp);
         conversation.UnreadCount = 0;
-        MessageText = string.Empty;
         SortConversations();
-        RequestMessageListAutoScroll();
-
-        IsSending = true;
         try {
-            await SendToConversationAsync(conversation, text);
-            message.IsPending = false;
-            message.IsFailed = false;
+            await _messageAppService.SendTextChatAsync(conversation.DeviceId, text,
+                transportPreference: conversation.ChatTransportPreference);
+            return null;
         }
         catch (Exception ex) {
-            message.IsPending = false;
             message.IsFailed = true;
             DeviceCommunicationDiagnostics.Error(nameof(DeviceCommunicationPageViewModel),
                 $"Send chat message failed. DeviceId={conversation.DeviceId}", ex);
-            _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.device_chat"),
-                Lang.Format("lang.kitopia.message_send_failed_value", GetSendFailureMessage(ex)), ChatNotificationKind.Error);
+            return GetSendFailureMessage(ex);
         }
         finally {
-            IsSending = false;
+            message.IsPending = false;
         }
     }
 
@@ -395,23 +390,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         return !IsSending && SelectedConversation is { IsOnline: true };
     }
 
-    private async Task SendToConversationAsync(DeviceConversationItem conversation, string text) {
-        await _messageAppService.SendTextChatAsync(
-            conversation.DeviceId,
-            text,
-            transportPreference: conversation.ChatTransportPreference);
-    }
-
-    private async Task SendImageToConversationAsync(DeviceConversationItem conversation, ImageChatMessage message,
-        Stream stream) {
-        await _messageAppService.SendImageChatAsync(conversation.DeviceId, message, stream);
-    }
-
-    private async Task SendFileToConversationAsync(DeviceConversationItem conversation, FileChatMessage message,
-        Stream stream, CancellationToken cancellationToken = default) {
-        await _messageAppService.SendFileChatAsync(conversation.DeviceId, message, stream, cancellationToken);
-    }
-
     private async Task RunReceiveLoopAsync(CancellationToken token) {
         try {
             await foreach (var evt in _messageAppService.ReceiveAsync(token)) {
@@ -449,7 +427,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
 
         if (_clipboardService is null) {
             var clipText = await _platform.PromptTextAsync(Lang.Get("lang.kitopia.paste_and_send"), Lang.Get("lang.kitopia.enter_text_to_send"), null);
-            if (!string.IsNullOrWhiteSpace(clipText)) {
+            if (!_disposed && conversation == SelectedConversation && CanOperateConversation() && !string.IsNullOrWhiteSpace(clipText)) {
                 MessageText = clipText;
                 await SendMessageAsync();
             }
@@ -457,74 +435,40 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         var clipboard = await _clipboardService.ReadAsync();
+        if (_disposed || conversation != SelectedConversation || !CanOperateConversation()) return;
 
         var text = clipboard.Text?.Trim();
-        if (!string.IsNullOrWhiteSpace(text)) {
-            if (!string.IsNullOrWhiteSpace(text)) {
-                var textMessage = new DeviceChatMessageItem(text, isOutgoing: true, DateTimeOffset.Now) {
-                    IsPending = true
-                };
-                ApplyItemCommands(textMessage);
-                conversation.Messages.Add(textMessage);
-                conversation.SetLastMessage(text, textMessage.Timestamp);
-                conversation.UnreadCount = 0;
-                SortConversations();
-                RequestMessageListAutoScroll();
-
-                try {
-                    await SendToConversationAsync(conversation, text);
-                    textMessage.IsPending = false;
-                    textMessage.IsFailed = false;
-                }
-                catch (Exception ex) {
-                    textMessage.IsPending = false;
-                    textMessage.IsFailed = true;
-                    DeviceCommunicationDiagnostics.Error(nameof(DeviceCommunicationPageViewModel),
-                        $"Send clipboard text failed. DeviceId={conversation.DeviceId}", ex);
-                    errors.Add(GetSendFailureMessage(ex));
-                }
-            }
-        }
+        if (!string.IsNullOrWhiteSpace(text) && await SendTextAsync(conversation, text) is { } error)
+            errors.Add(error);
 
         if (clipboard.ImagePng is { Length: > 0 } && !conversation.HasLocalNetworkEndpoint)
             errors.Add(Lang.Get("lang.kitopia.bluetooth_files_require_wlan"));
 
         if (clipboard.ImagePng is { Length: > 0 } imageBytes && conversation.HasLocalNetworkEndpoint) {
+            var imageBubble = DeviceChatMessageItem.CreateImage(imageBytes, isOutgoing: true, DateTimeOffset.Now);
+            ApplyItemCommands(imageBubble);
+            imageBubble.IsPending = true;
+            conversation.Messages.Add(imageBubble);
+            conversation.SetLastMessage(Lang.Get("lang.kitopia.image_message"), imageBubble.Timestamp);
+            SortConversations();
             try {
-                    var imageBubble =
-                        DeviceChatMessageItem.CreateImage(imageBytes, isOutgoing: true, DateTimeOffset.Now);
-                    ApplyItemCommands(imageBubble);
-                    imageBubble.IsPending = true;
-                    conversation.Messages.Add(imageBubble);
-                    conversation.SetLastMessage(Lang.Get("lang.kitopia.image_message"), imageBubble.Timestamp);
-                    SortConversations();
-                    RequestMessageListAutoScroll();
-
-                    await using var imageStream = new MemoryStream(imageBytes, writable: false);
-                    var imageMessage = new ImageChatMessage(conversation.DeviceId, Guid.NewGuid(),
-                        imageBytes.LongLength,
-                        "image/png", false);
-                    try {
-                        await SendImageToConversationAsync(conversation, imageMessage, imageStream);
-                        imageBubble.IsPending = false;
-                        imageBubble.IsFailed = false;
-                    }
-                    catch {
-                        imageBubble.IsPending = false;
-                        imageBubble.IsFailed = true;
-                        throw;
-                    }
+                using var imageStream = new MemoryStream(imageBytes, writable: false);
+                var imageMessage = new ImageChatMessage(conversation.DeviceId, Guid.NewGuid(),
+                    imageBytes.LongLength, "image/png", false);
+                await _messageAppService.SendImageChatAsync(conversation.DeviceId, imageMessage, imageStream);
             }
             catch (Exception ex) {
+                imageBubble.IsFailed = true;
                 DeviceCommunicationDiagnostics.Error(nameof(DeviceCommunicationPageViewModel),
                     $"Send clipboard image failed. DeviceId={conversation.DeviceId}", ex);
                 errors.Add(GetSendFailureMessage(ex));
             }
+            finally { imageBubble.IsPending = false; }
         }
 
         if (clipboard.Files.Count > 0) {
             if (conversation.HasLocalNetworkEndpoint)
-                QueueFilesForSending(conversation, clipboard.Files, errors);
+                QueueFilesForSending(conversation, clipboard.Files);
             else errors.Add(Lang.Get("lang.kitopia.bluetooth_files_require_wlan"));
         }
 
@@ -542,10 +486,10 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         var filePaths = await _attachmentStore.PickFilesToSendAsync();
-        SendFiles(filePaths);
+        if (conversation == SelectedConversation) SendFiles(filePaths);
     }
 
-    public bool CanSendFiles => !IsSending && SelectedConversation is { IsOnline: true, HasLocalNetworkEndpoint: true };
+    public bool CanSendFiles => !_disposed && !IsSending && SelectedConversation is { IsOnline: true, HasLocalNetworkEndpoint: true };
 
     public void SendFiles(IReadOnlyCollection<string> filePaths) {
         ArgumentNullException.ThrowIfNull(filePaths);
@@ -555,22 +499,19 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             return;
         }
 
-        QueueFilesForSending(conversation, filePaths, []);
+        QueueFilesForSending(conversation, filePaths);
     }
 
-    private void QueueFilesForSending(DeviceConversationItem conversation, IReadOnlyCollection<string> filePaths,
-        List<string> errors) {
+    private void QueueFilesForSending(DeviceConversationItem conversation, IReadOnlyCollection<string> filePaths) {
+        if (_disposed) return;
         foreach (var filePath in filePaths) {
-            if (!File.Exists(filePath)) continue;
-
+            if (string.IsNullOrWhiteSpace(filePath)) continue;
             var fileInfo = new FileInfo(filePath);
+            if (!fileInfo.Exists) {
+                _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.failed_to_send_file"), fileInfo.Name, ChatNotificationKind.Error);
+                continue;
+            }
             var transferId = Guid.NewGuid();
-
-            var fileMessage = new FileChatMessage(
-                conversation.DeviceId,
-                transferId,
-                fileInfo.Name,
-                fileInfo.Length);
             var fileBubble = new FileChatMessageItem(fileInfo.Name, fileInfo.Length, isOutgoing: true,
                 DateTimeOffset.Now)
             {
@@ -578,6 +519,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
                 TrackingTransferId = transferId,
                 LocalFilePath = filePath
             };
+            _transferCards.Add((conversation.DeviceId, transferId), fileBubble);
             ApplyItemCommands(fileBubble);
             conversation.Messages.Add(fileBubble);
 
@@ -586,48 +528,37 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             var cts = new CancellationTokenSource();
             lock (_fileSendCancellations) { _fileSendCancellations[transferId] = cts; }
 
-            var capturedPath = filePath;
-            var capturedBubble = fileBubble;
-            var capturedConversation = conversation;
-            var capturedToken = cts.Token;
+            var token = cts.Token;
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    var iconPng = _attachmentStore.GetFileIconPng(capturedPath);
-                    var icon = CreateBitmap(iconPng);
-                    if (icon is not null)
+                    var iconPng = LoadFileIcon(fileBubble, filePath);
+                    token.ThrowIfCancellationRequested();
+                    var message = new FileChatMessage(conversation.DeviceId, transferId, fileInfo.Name, fileInfo.Length, iconPng);
+                    await using (var fs = File.OpenRead(filePath))
                     {
-                        ExecuteOnUiThread(() => capturedBubble.FileIcon = icon);
-                    }
-                    var msgWithIcon = new FileChatMessage(
-                        capturedConversation.DeviceId,
-                        transferId,
-                        fileInfo.Name,
-                        fileInfo.Length,
-                        iconPng);
-                    await using (var fs = File.OpenRead(capturedPath))
-                    {
-                        await SendFileToConversationAsync(capturedConversation, msgWithIcon, fs, capturedToken);
+                        await _messageAppService.SendFileChatAsync(conversation.DeviceId, message, fs, token);
                     }
                     ExecuteOnUiThread(() =>
                     {
-                        if (!capturedBubble.IsTransferActive) return;
-                        capturedBubble.Status = FileTransferStatus.Completed;
-                        capturedBubble.ReceiveProgress = 1d;
+                        if (!fileBubble.IsTransferActive) return;
+                        fileBubble.Status = FileTransferStatus.Completed;
+                        fileBubble.ReceiveProgress = 1d;
                     });
                 }
                 catch (Exception ex)
                 {
-                    if (capturedToken.IsCancellationRequested) return;
+                    if (token.IsCancellationRequested) return;
+                    Logger.Warning(ex, "Send file failed. TransferId={TransferId}", transferId);
                     ExecuteOnUiThread(() =>
                     {
-                        if (capturedBubble.IsTransferActive) capturedBubble.Status = FileTransferStatus.Failed;
+                        // MessageAppService publishes Timeout before throwing. Either UI callback can arrive first.
+                        if (fileBubble.IsTransferActive) fileBubble.Status = FileTransferStatus.Failed;
+                        else if (fileBubble.Status != FileTransferStatus.Timeout) return;
+                        _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.failed_to_send_file"),
+                            $"{fileInfo.Name}: {GetSendFailureMessage(ex)}", ChatNotificationKind.Error);
                     });
-                    lock (errors)
-                    {
-                        errors.Add($"file:{Path.GetFileName(capturedPath)}:{ex.Message}");
-                    }
                 }
                 finally
                 {
@@ -638,7 +569,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         SortConversations();
-        RequestMessageListAutoScroll();
     }
 
     private bool CanAcceptIncomingOffer(FileChatMessageItem? item) =>
@@ -665,11 +595,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             offer.Status = FileTransferStatus.Accepted;
             offer.ReceiveProgress = 0d;
             offer.LocalFilePath = saveTarget.LocalPath;
-            await _messageAppService.AcceptFileAsync(
-                conversation.DeviceId,
-                transferId,
-                saveTarget.DisplayPath,
-                saveTarget.OpenWriteAsync);
+            await saveTarget.AcceptAsync(_messageAppService, conversation.DeviceId, transferId);
             conversation.SetLastMessage(Lang.Format("lang.kitopia.file_value", offer.FileName) + " " + offer.StateText, DateTimeOffset.Now);
             SortConversations();
         }
@@ -685,10 +611,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             return;
         }
 
-        var conversation = Conversations.FirstOrDefault(c => c.DeviceId == offer.ConversationId);
-        if (conversation is null) {
-            return;
-        }
+        if (!TryGetConversation(offer.ConversationId, out var conversation)) return;
 
         try {
             offer.Status = FileTransferStatus.Rejected;
@@ -759,16 +682,20 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     private async Task SaveAsFileAsync(FileChatMessageItem? item)
     {
         if (item?.CanUseLocalFile != true) return;
-        var saveTarget = await _attachmentStore.PickSaveTargetAsync(item.FileName);
-        if (saveTarget is null) return;
-        await using var src = File.OpenRead(item.LocalFilePath!);
-        await using var dst = await saveTarget.OpenWriteAsync(CancellationToken.None);
-        if (dst.CanSeek)
+        try
         {
-            dst.SetLength(0);
+            var saveTarget = await _attachmentStore.PickSaveTargetAsync(item.FileName);
+            if (saveTarget is null || _disposed || saveTarget.LocalPath == item.LocalFilePath) return;
+            await using var src = File.OpenRead(item.LocalFilePath!);
+            await saveTarget.CopyFromAsync(src, _receiveCancellation.Token);
         }
-
-        await src.CopyToAsync(dst);
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Save attachment failed");
+            if (!_disposed) _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.save_as"),
+                $"{item.FileName}: {Lang.Get("lang.kitopia.failed")}", ChatNotificationKind.Error);
+        }
     }
 
     [RelayCommand]
@@ -881,12 +808,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         return conversation is not null;
     }
 
-    private static FileChatMessageItem? FindFileItemByTransferId(DeviceConversationItem conversation, Guid transferId)
-    {
-        return conversation.Messages.OfType<FileChatMessageItem>()
-            .FirstOrDefault(item => item.TrackingTransferId == transferId);
-    }
-
     private void OnDiscoveredDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) {
         if (_disposed) {
             return;
@@ -896,22 +817,40 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     }
 
     private void OnTrackedDevicePropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        if (_disposed || sender is not DiscoveredDevice device) {
-            return;
-        }
+        if (_disposed || sender is not DiscoveredDevice device || e.PropertyName is not
+            (null or "" or nameof(DiscoveredDevice.Name) or nameof(DiscoveredDevice.CustomName) or
+             nameof(DiscoveredDevice.OperatingSystem) or nameof(DiscoveredDevice.DiscoveryProtocolVersion) or
+             nameof(DiscoveredDevice.Ipv4Address) or nameof(DiscoveredDevice.Ipv6Address) or
+             nameof(DiscoveredDevice.TcpPort) or nameof(DiscoveredDevice.HasBluetooth))) return;
 
         ExecuteOnUiThread(() => {
             if (!_trackedDevices.TryGetValue(device.Id, out var current) || !ReferenceEquals(current, device)) return;
-            _conversationLookup[device.Id].ApplyDevice(device);
-            OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
-            OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
-            OnPropertyChanged(nameof(CurrentConversationTitle));
-            OnPropertyChanged(nameof(CurrentConversationSubtitle));
-            OnPropertyChanged(nameof(CanChooseChatTransport));
-            OnPropertyChanged(nameof(CanSendFiles));
-            SendFileCommand.NotifyCanExecuteChanged();
-            AcceptIncomingOfferCommand.NotifyCanExecuteChanged();
-            SortConversations();
+            var conversation = _conversationLookup[device.Id];
+            var previousName = conversation.DisplayName;
+            var wasLegacy = conversation.IsLegacyDevice;
+            var hadEndpoint = conversation.HasLocalNetworkEndpoint;
+            var routeChanged = conversation.HasBluetooth != device.HasBluetooth || conversation.TcpPort != device.TcpPort ||
+                               !conversation.Ipv4Address.Equals(device.Ipv4Address) || !conversation.Ipv6Address.Equals(device.Ipv6Address);
+            conversation.ApplyDevice(device);
+            if (wasLegacy != conversation.IsLegacyDevice) {
+                OnPropertyChanged(nameof(ShowLegacyCompatibilityRequiredPrompt));
+                OnPropertyChanged(nameof(ShowMissingDevicesCompatibilityHint));
+            }
+            if (previousName != conversation.DisplayName) {
+                if (conversation == SelectedConversation) OnPropertyChanged(nameof(CurrentConversationTitle));
+                SortConversations();
+            }
+            if (hadEndpoint != conversation.HasLocalNetworkEndpoint) {
+                AcceptIncomingOfferCommand.NotifyCanExecuteChanged();
+                if (conversation == SelectedConversation) {
+                    OnPropertyChanged(nameof(CanSendFiles));
+                    SendFileCommand.NotifyCanExecuteChanged();
+                }
+            }
+            if (routeChanged && conversation == SelectedConversation) {
+                OnPropertyChanged(nameof(CurrentConversationSubtitle));
+                OnPropertyChanged(nameof(CanChooseChatTransport));
+            }
         });
     }
 
@@ -936,7 +875,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             }
 
             SortConversations();
-            RequestMessageListAutoScroll();
         });
     }
 
@@ -962,7 +900,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             }
 
             SortConversations();
-            RequestMessageListAutoScroll();
         });
     }
 
@@ -971,7 +908,8 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
 
         ExecuteOnUiThread(() => {
             var conversation = GetOrCreateConversation(message.ConversationId);
-            if (FindFileItemByTransferId(conversation, message.TransferId) is not null) return;
+            var key = (message.ConversationId, message.TransferId);
+            if (_transferCards.ContainsKey(key)) return;
 
             var fileBubble = new FileChatMessageItem(
                 message.FileName ?? Lang.Get("lang.kitopia.unknown_file"),
@@ -983,18 +921,11 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
                 TrackingTransferId = message.TransferId
             };
 
+            _transferCards.Add(key, fileBubble);
             fileBubble.FileIcon = CreateBitmap(message.IconPng);
 
-            if (fileBubble.FileIcon is null)
-            {
-                var ext = !string.IsNullOrWhiteSpace(message.FileName)
-                    ? Path.GetExtension(message.FileName)
-                    : null;
-                if (ext is not null)
-                {
-                    _ = LoadFileIconAsync(fileBubble, $"file{ext}");
-                }
-            }
+            if (fileBubble.FileIcon is null && Path.GetExtension(message.FileName) is { Length: > 0 } ext)
+                _ = Task.Run(() => LoadFileIcon(fileBubble, $"file{ext}"));
 
             ApplyItemCommands(fileBubble);
             conversation.Messages.Add(fileBubble);
@@ -1010,7 +941,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             }
 
             SortConversations();
-            RequestMessageListAutoScroll();
         });
     }
 
@@ -1019,8 +949,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         ExecuteOnUiThread(() => {
             SyncDisplayContext();
             if (!TryGetConversation(message.ConversationId, out var conversation)) return;
-            var fileItem = FindFileItemByTransferId(conversation, message.TransferId);
-            if (fileItem is null) return;
+            if (!_transferCards.TryGetValue((message.ConversationId, message.TransferId), out var fileItem)) return;
 
             // Terminal states must not be undone by events already in flight.
             if (!fileItem.IsTransferActive && fileItem.Status != message.Status &&
@@ -1045,19 +974,21 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
                 if (message.Status == FileTransferStatus.Completed)
                 {
                     fileItem.ReceiveProgress = 1d;
-                    if (fileItem.HasLocalFile) _ = LoadFileIconAsync(fileItem, fileItem.LocalFilePath!);
+                    // Extension-bearing offers already requested a fallback icon on arrival.
+                    if (!fileItem.IsOutgoing && !fileItem.HasFileIcon && !Path.HasExtension(fileItem.FileName) && fileItem.HasLocalFile)
+                        _ = Task.Run(() => LoadFileIcon(fileItem, fileItem.LocalFilePath!));
                 }
             }
 
             conversation.SetLastMessage(Lang.Format("lang.kitopia.file_value", fileItem.FileName) + " " + fileItem.StateText,
                 message.TimestampUtc.ToLocalTime());
-            if (message.Status != FileTransferStatus.InProgress) SortConversations();
-            RequestMessageListAutoScroll();
+            if (message.Status != FileTransferStatus.InProgress) {
+                SortConversations();
+                // In-place changes to the last card can resize it without a collection notification.
+                if (conversation == SelectedConversation && conversation.Messages.LastOrDefault() == fileItem)
+                    MessageListVersion++;
+            }
         });
-    }
-
-    private void ShowPersistentFileSendErrorToast(string text) {
-        _ = _notificationSink.ShowAsync(Lang.Get("lang.kitopia.device_chat"), text, ChatNotificationKind.Error, persistent: true);
     }
 
     private void ShowIncomingNotification(DeviceConversationItem conversation, string preview)
@@ -1074,15 +1005,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         SyncDisplayContext();
         var mode = _messageAppService.ResolveIncomingDisplayMode(conversation.DeviceId);
         return mode == IncomingMessageDisplayMode.ShowInCurrentConversation;
-    }
-
-    private void RequestMessageListAutoScroll() {
-        if (_disposed) {
-            return;
-        }
-
-        _messageListAutoScrollTimer.Stop();
-        _messageListAutoScrollTimer.Start();
     }
 
     public void SyncDisplayContext() {
@@ -1133,13 +1055,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             conversation.UnreadCount = 0;
     }
 
-    private DeviceConversationItem? FindConversationByAddress(IPAddress remoteAddress) {
-        var normalized = NormalizeAddress(remoteAddress);
-        return Conversations.FirstOrDefault(conversation =>
-            NormalizeAddress(conversation.Ipv4Address).Equals(normalized) ||
-            NormalizeAddress(conversation.Ipv6Address).Equals(normalized));
-    }
-
     private void SyncConversationsFromDiscovery() {
         var discovered = _deviceDiscoveryService.Devices
             .Where(device => !string.IsNullOrWhiteSpace(device.Id))
@@ -1155,14 +1070,12 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         foreach (var device in discovered) {
-            if (!_trackedDevices.TryAdd(device.Id, device)) {
-                if (!ReferenceEquals(_trackedDevices[device.Id], device)) {
-                    _trackedDevices[device.Id].PropertyChanged -= OnTrackedDevicePropertyChanged;
-                    _trackedDevices[device.Id] = device;
-                }
+            if (_trackedDevices.TryGetValue(device.Id, out var tracked)) {
+                if (ReferenceEquals(tracked, device)) continue;
+                tracked.PropertyChanged -= OnTrackedDevicePropertyChanged;
             }
 
-            device.PropertyChanged -= OnTrackedDevicePropertyChanged;
+            _trackedDevices[device.Id] = device;
             device.PropertyChanged += OnTrackedDevicePropertyChanged;
             GetOrCreateConversation(device.Id, device);
         }
@@ -1218,6 +1131,7 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
     }
 
     private void SortConversations() {
+        if (Conversations.Count < 2) return;
         var selectedConversation = SelectedConversation;
         var sorted = Conversations
             .OrderByDescending(conversation => conversation.LastMessageAt ?? DateTimeOffset.MinValue)
@@ -1227,8 +1141,9 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
 
         for (var index = 0; index < sorted.Count; index++) {
             var target = sorted[index];
+            if (ReferenceEquals(Conversations[index], target)) continue;
             var current = Conversations.IndexOf(target);
-            if (current >= 0 && current != index) {
+            if (current >= 0) {
                 Conversations.Move(current, index);
             }
         }
@@ -1238,10 +1153,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
             Conversations.Contains(selectedConversation)) {
             SelectedConversation = selectedConversation;
         }
-    }
-
-    private static IPAddress NormalizeAddress(IPAddress address) {
-        return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
     }
 
     partial void OnSelectedConversationChanged(DeviceConversationItem? value) {
@@ -1257,7 +1168,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         OnPropertyChanged(nameof(CurrentMessages));
         OnPropertyChanged(nameof(CurrentConversationTitle));
         OnPropertyChanged(nameof(CurrentConversationSubtitle));
-        RequestMessageListAutoScroll();
         SendMessageCommand.NotifyCanExecuteChanged();
         PasteSendCommand.NotifyCanExecuteChanged();
         SendFileCommand.NotifyCanExecuteChanged();
@@ -1281,7 +1191,6 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         _disposed = true;
         _receiveCancellation.Cancel();
         _displayContextSyncTimer.Stop();
-        _messageListAutoScrollTimer.Stop();
         _deviceDiscoveryService.Devices.CollectionChanged -= OnDiscoveredDevicesCollectionChanged;
         Lang.Current.PropertyChanged -= OnLanguageChanged;
         foreach (var trackedDevice in _trackedDevices.Values) {
@@ -1289,6 +1198,8 @@ public partial class DeviceCommunicationPageViewModel : ObservableObject, IDispo
         }
 
         _trackedDevices.Clear();
+        foreach (var card in _transferCards.Values) card.FileIcon = null;
+        _transferCards.Clear();
 
         lock (_fileSendCancellations)
         {
@@ -1501,7 +1412,6 @@ public partial class DeviceChatMessageItem : ObservableObject {
 
     public System.Windows.Input.ICommand? CopyImageCommand { get; set; }
 
-    public bool IsIncoming => !IsOutgoing;
     public bool HasImage => ImageBytes is { Length: > 0 };
     public bool HasText => !string.IsNullOrWhiteSpace(Text);
     public string TimeText => Timestamp.ToLocalTime().ToString("HH:mm");
@@ -1516,7 +1426,6 @@ public partial class DeviceChatMessageItem : ObservableObject {
         OnPropertyChanged(nameof(HasState));
     }
 
-    partial void OnIsOutgoingChanged(bool value) => OnPropertyChanged(nameof(IsIncoming));
     partial void OnTimestampChanged(DateTimeOffset value) => OnPropertyChanged(nameof(TimeText));
     partial void OnTextChanged(string value) => OnPropertyChanged(nameof(HasText));
 

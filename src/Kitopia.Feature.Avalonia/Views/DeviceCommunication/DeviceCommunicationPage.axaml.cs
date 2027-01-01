@@ -22,8 +22,8 @@ public partial class DeviceCommunicationPage : UserControl
 {
     private DeviceCommunicationPageViewModel? _boundViewModel;
     private INotifyCollectionChanged? _boundMessages;
-    private ScrollViewer? _conversationScrollViewer;
-    private ItemsControl? _conversationItemsControl;
+    private bool _scrollPending;
+    private bool _rebuildPending;
     private Border? _imagePreviewOverlay;
     private Canvas? _imagePreviewCanvas;
     private Image? _imagePreviewContent;
@@ -52,8 +52,6 @@ public partial class DeviceCommunicationPage : UserControl
         PreviewImageCommand = new RelayCommand<DeviceChatMessageItem>(ShowImagePreview);
         CopyTextCommand = new AsyncRelayCommand<SelectableTextBlock>(CopyMessageTextAsync, CanCopyMessageText);
         InitializeComponent();
-        _conversationScrollViewer = this.FindControl<ScrollViewer>("ConversationScrollViewer");
-        _conversationItemsControl = this.FindControl<ItemsControl>("ConversationItemsControl");
         _imagePreviewOverlay = this.FindControl<Border>("ImagePreviewOverlay");
         _imagePreviewCanvas = this.FindControl<Canvas>("ImagePreviewCanvas");
         _imagePreviewContent = this.FindControl<Image>("ImagePreviewContent");
@@ -105,7 +103,6 @@ public partial class DeviceCommunicationPage : UserControl
             CloseImagePreview();
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             UnbindCurrentMessages();
-            SetConversationItemsSource(null);
         }
 
         _boundViewModel = viewModel;
@@ -113,8 +110,6 @@ public partial class DeviceCommunicationPage : UserControl
         {
             _boundViewModel.PropertyChanged += OnViewModelPropertyChanged;
             BindCurrentMessages();
-            SetConversationItemsSource(_boundViewModel.CurrentMessages);
-            ScrollToLatest();
             _boundViewModel.IsCompact = Bounds.Width > 0 && Bounds.Width < CompactWidthThreshold;
         }
     }
@@ -125,14 +120,13 @@ public partial class DeviceCommunicationPage : UserControl
         {
             CloseImagePreview();
             BindCurrentMessages();
-            SetConversationItemsSource(_boundViewModel?.CurrentMessages);
-            ScrollToLatest();
             return;
         }
 
         if (e.PropertyName == nameof(DeviceCommunicationPageViewModel.MessageViewRefreshVersion))
         {
-            RebuildCurrentMessageVisuals();
+            _rebuildPending = true;
+            ScrollToLatest();
             return;
         }
 
@@ -144,15 +138,13 @@ public partial class DeviceCommunicationPage : UserControl
 
     private void BindCurrentMessages()
     {
+        var messages = _boundViewModel!.CurrentMessages;
+        if (ReferenceEquals(_boundMessages, messages)) return;
         UnbindCurrentMessages();
-
-        if (_boundViewModel?.CurrentMessages is not INotifyCollectionChanged messages)
-        {
-            return;
-        }
-
         _boundMessages = messages;
         _boundMessages.CollectionChanged += OnCurrentMessagesCollectionChanged;
+        ConversationItemsControl.ItemsSource = messages;
+        ScrollToLatest();
     }
 
     private void UnbindCurrentMessages()
@@ -164,63 +156,39 @@ public partial class DeviceCommunicationPage : UserControl
 
         _boundMessages.CollectionChanged -= OnCurrentMessagesCollectionChanged;
         _boundMessages = null;
+        _rebuildPending = false;
+        ConversationItemsControl.ItemsSource = null;
     }
 
     private void OnCurrentMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScrollToLatest();
 
-    private void SetConversationItemsSource(System.Collections.IEnumerable? source)
-    {
-        _conversationItemsControl ??= this.FindControl<ItemsControl>("ConversationItemsControl");
-        if (_conversationItemsControl is null)
-        {
-            return;
-        }
-
-        _conversationItemsControl.ItemsSource = source;
-    }
-
-    private void RebuildCurrentMessageVisuals()
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            _conversationItemsControl ??= this.FindControl<ItemsControl>("ConversationItemsControl");
-            if (_conversationItemsControl is null || _boundViewModel is null)
-            {
-                return;
-            }
-
-            _conversationItemsControl.ItemsSource = null;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_conversationItemsControl is null || _boundViewModel is null)
-                {
-                    return;
-                }
-
-                _conversationItemsControl.ItemsSource = _boundViewModel.CurrentMessages;
-                ScrollToLatest();
-            }, DispatcherPriority.Render);
-        }, DispatcherPriority.Loaded);
-    }
-
     private void ScrollToLatest()
     {
+        if (_scrollPending) return;
+        _scrollPending = true;
         Dispatcher.UIThread.Post(() =>
         {
-            _conversationScrollViewer ??= this.FindControl<ScrollViewer>("ConversationScrollViewer");
-            if (_conversationScrollViewer is null)
+            _scrollPending = false;
+            if (_boundViewModel is null) return;
+            if (_rebuildPending)
             {
+                _rebuildPending = false;
+                ConversationItemsControl.ItemsSource = null;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_boundViewModel is null) return;
+                    ConversationItemsControl.ItemsSource = _boundViewModel.CurrentMessages;
+                    ScrollToLatest();
+                }, DispatcherPriority.Render);
                 return;
             }
 
-            if (_conversationItemsControl is { ItemCount: > 0 } list)
-            {
-                list.ScrollIntoView(list.ItemCount - 1);
-            }
-
+            var list = ConversationItemsControl;
+            if (list.ItemCount == 0) return;
+            list.ScrollIntoView(list.ItemCount - 1);
             Dispatcher.UIThread.Post(() =>
             {
-                _conversationScrollViewer?.ScrollToEnd();
+                if (!_scrollPending && _boundViewModel is not null) ConversationScrollViewer.ScrollToEnd();
             }, DispatcherPriority.Render);
         }, DispatcherPriority.Loaded);
     }
@@ -234,7 +202,6 @@ public partial class DeviceCommunicationPage : UserControl
         {
             _boundViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             UnbindCurrentMessages();
-            SetConversationItemsSource(null);
             _boundViewModel = null;
         }
     }

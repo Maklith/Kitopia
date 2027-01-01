@@ -206,17 +206,17 @@ public sealed class BluetoothTextChatService : IBluetoothTextChatService
         ReadOnlyMemory<byte> payload,
         CancellationToken cancellationToken)
     {
-        if (!BluetoothTextMessageCodec.TryGetSenderPublicKey(payload.Span, out var senderPublicKey) ||
+        if (BluetoothTextMessageCodec.ReadPacket(payload.Span) is not { } packet ||
             !_identityStore.TryGetIdentity(out var localIdentity))
         {
             return null;
         }
 
         var device = _discoveryService.Devices.FirstOrDefault(item =>
-            item.HasBluetooth && string.Equals(item.Id, senderPublicKey, StringComparison.Ordinal));
+            item.HasBluetooth && string.Equals(item.Id, packet.SenderPublicKey, StringComparison.Ordinal));
         if (device is null ||
             !BluetoothTextMessageCodec.TryDecrypt(
-                payload.Span,
+                packet,
                 localIdentity,
                 device.Id,
                 out var text,

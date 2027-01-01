@@ -222,30 +222,14 @@ public partial class TaskEditor : UrsaWindow
         if (TaskEditorViewModel.CurrentDragPayload is ScenarioMethodNode fromListNode)
         {
             var command = Add.Command;
-            if (command != null &&
-                command.CanExecute(fromListNode)) // Check if the command is not null and can be executed
+            if (command?.CanExecute(fromListNode) == true)
             {
                 var point = e.GetPosition(Editor);
                 point -= new Point(Editor.ViewTranslateTransform.X, Editor.ViewTranslateTransform.Y);
                 fromListNode.Location = point;
-                command.Execute(fromListNode); // Pass null or any other parameter as needed
+                command.Execute(fromListNode);
             }
         }
-    }
-
-    private void NodifyEditor_DragOver(object sender, DragEventArgs e)
-    {
-        //throw new System.NotImplementedException();
-    }
-
-    private void NodifyEditor_DragEnter(object sender, DragEventArgs e)
-    {
-        //throw new System.NotImplementedException();
-    }
-
-    private void NodifyEditor_DragLeave(object sender, DragEventArgs e)
-    {
-        //throw new System.NotImplementedException();
     }
 
     public void BaseConnection_OnSplit(object sender, ConnectionEventArgs e)

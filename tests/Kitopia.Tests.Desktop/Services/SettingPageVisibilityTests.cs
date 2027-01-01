@@ -628,6 +628,57 @@ public sealed class SettingPageVisibilityTests
         });
     }
 
+    [TestMethod]
+    public Task ConditionalSettings_SearchAndCategoryRespectLiveConditions() => HeadlessTest.RunAsync(() =>
+    {
+        var originalServices = ServiceManager.Services;
+        var originalConfigs = ConfigManger.Configs;
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        var window = new Window { Width = 900, Height = 700 };
+        try
+        {
+            ServiceManager.Services = provider;
+            var config = new VisibilityConfig { Name = "test-visibility" };
+            ConfigManger.Configs = new() { [config.Name] = config };
+            var page = new SettingPage();
+            page.LoadAllConfigs();
+            window.Content = page;
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var search = page.FindControl<TextBox>("SearchBox")!;
+            var empty = page.FindControl<StackPanel>("EmptyResultPanel")!;
+            var rows = page.GetLogicalDescendants().OfType<SettingsExpander>().ToDictionary(row => (string)row.Header!);
+            var tab = page.FindControl<StackPanel>("CategoryTabsPanel")!.Children.OfType<Button>()
+                .Single(button => Equals(button.Tag, "Disabled settings"));
+            tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            search.Text = "Accent";
+            Assert.IsTrue(empty.IsVisible);
+            config.Enabled = true;
+            config.OnConfigChanged(this, nameof(config.Enabled), true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(rows["Accent"].IsEffectivelyVisible);
+            Assert.IsFalse(empty.IsVisible);
+            config.Enabled = false;
+            config.OnConfigChanged(this, nameof(config.Enabled), false);
+            Assert.IsTrue(empty.IsVisible);
+            Assert.IsFalse(rows["Fallback"].IsVisible, "A newly eligible row must still match the query.");
+            search.Text = string.Empty;
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsTrue(rows["Fallback"].IsEffectivelyVisible);
+            Assert.IsFalse(rows["Enabled"].IsEffectivelyVisible, "Clearing search must restore the selected category.");
+            Assert.IsFalse(rows["Accent"].IsVisible);
+        }
+        finally
+        {
+            try { window.Close(); }
+            finally
+            {
+                ConfigManger.Configs = originalConfigs;
+                ServiceManager.Services = originalServices;
+            }
+        }
+    });
+
     [ConfigName("外观")]
     public sealed class VisibilityConfig : ConfigBase
     {

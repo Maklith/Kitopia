@@ -107,7 +107,8 @@ public partial class ConnectorItem : ObservableRecipient
         }
     }
 
-    internal bool IsMissingInput(ConnectorItem? source, ObservableCollection<ConnectionItem> connections)
+    internal bool IsMissingInput(ConnectorItem? source, ObservableCollection<ConnectionItem> connections,
+        ILookup<ConnectorItem, ConnectorItem>? sources = null)
     {
         if (!IsRequiredInput) return false;
         // Trace only pass-through nodes. A real producer's value is unknown until execution.
@@ -128,7 +129,7 @@ public partial class ConnectorItem : ObservableRecipient
                 default:
                     return false;
             }
-            source = literal.GetSourceOrNextConnectorItems(connections, true).FirstOrDefault();
+            source = (sources?[literal] ?? literal.GetSourceOrNextConnectorItems(connections, true)).FirstOrDefault();
         }
         if (!literal.InputObject.IsSelf) return true;
         return literal.InputObject.Value switch

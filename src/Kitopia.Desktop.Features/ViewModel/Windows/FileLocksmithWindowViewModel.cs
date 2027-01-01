@@ -274,13 +274,12 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(Processes));
     }
 
-    private void BuildTree(IEnumerable<FileLockInfo> records)
+    private void BuildTree(IReadOnlyCollection<FileLockInfo> records)
     {
         SaveExpansionStates(TreeNodes);
         string? selectedKey = SelectedNode?.NodeKey;
 
-        var recordList = records.ToList();
-        if (recordList.Count == 0)
+        if (records.Count == 0)
         {
             TreeNodes = [];
             return;
@@ -299,8 +298,7 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
             {
                 if (string.IsNullOrWhiteSpace(p)) continue;
                 string norm = Path.TrimEndingDirectorySeparator(Path.GetFullPath(p));
-                explicitTargetPaths.Add(norm);
-                if (Directory.Exists(norm))
+                if (explicitTargetPaths.Add(norm) && Directory.Exists(norm))
                 {
                     explicitTargetDirs.Add(norm);
                 }
@@ -317,100 +315,25 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
 
         // Pre-create root directory nodes for explicit target directories so they appear at root
         foreach (var targetDir in explicitTargetDirs)
-        {
-            if (!dirNodeDict.TryGetValue(targetDir, out _))
-            {
-                bool isExp = true;
-                if (_expansionStateCache.TryGetValue($"dir:{targetDir}", out bool cached))
-                {
-                    isExp = cached;
-                }
+            GetOrCreateDirectoryHierarchy(targetDir, targetDir, dirNodeDict, rootList);
 
-                string folderName = Path.GetFileName(targetDir);
-                if (string.IsNullOrEmpty(folderName)) folderName = targetDir;
-
-                var dirNode = new FileLockTreeNodeViewModel
-                {
-                    NodeType = LockTreeNodeType.Directory,
-                    Title = folderName,
-                    Subtitle = targetDir,
-                    FilePath = targetDir,
-                    IsExpanded = isExp
-                };
-                RegisterNode(dirNode);
-                dirNodeDict[targetDir] = dirNode;
-                rootList.Add(dirNode);
-            }
-        }
-
-        var pathGroups = recordList
-            .GroupBy(r => r.FilePath, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key)
-            .ToList();
+        var pathGroups = records.GroupBy(r => r.FilePath, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key);
 
         foreach (var group in pathGroups)
         {
             string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(group.Key));
-            bool isDirectory = Directory.Exists(fullPath);
+            // An empty boundary walks to the volume root; null keeps this item at the top level.
+            string? enclosingDir = string.Empty;
+            if (hasExplicitTargets)
+                enclosingDir = explicitTargetPaths.Contains(fullPath) ? null : FindEnclosingDirectory(fullPath, explicitTargetDirs);
 
-            if (isDirectory)
+            if (Directory.Exists(fullPath))
             {
-                var dirProcs = group.Where(r => r.ProcessId > 0).ToList();
-                bool isSelfLocked = dirProcs.Count > 0;
-
-                FileLockTreeNodeViewModel dirNode;
-                if (explicitTargetPaths.Contains(fullPath))
+                var dirNode = GetOrCreateDirectoryHierarchy(fullPath, enclosingDir ?? fullPath, dirNodeDict, rootList);
+                foreach (var rec in group)
                 {
-                    if (!dirNodeDict.TryGetValue(fullPath, out dirNode!))
-                    {
-                        bool isExp = true;
-                        if (_expansionStateCache.TryGetValue($"dir:{fullPath}", out bool cached))
-                        {
-                            isExp = cached;
-                        }
-
-                        string folderName = Path.GetFileName(fullPath);
-                        if (string.IsNullOrEmpty(folderName)) folderName = fullPath;
-
-                        dirNode = new FileLockTreeNodeViewModel
-                        {
-                            NodeType = LockTreeNodeType.Directory,
-                            Title = folderName,
-                            Subtitle = fullPath,
-                            FilePath = fullPath,
-                            IsExpanded = isExp
-                        };
-                        RegisterNode(dirNode);
-                        dirNodeDict[fullPath] = dirNode;
-                        rootList.Add(dirNode);
-                    }
-                }
-                else if (hasExplicitTargets)
-                {
-                    string? enclosingDir = FindEnclosingDirectory(fullPath, explicitTargetDirs);
-                    if (enclosingDir != null)
-                    {
-                        dirNode = GetOrCreateDirectoryHierarchy(fullPath, enclosingDir, dirNodeDict, rootList);
-                    }
-                    else
-                    {
-                        dirNode = GetOrCreateDirectoryHierarchy(fullPath, fullPath, dirNodeDict, rootList);
-                    }
-                }
-                else
-                {
-                    dirNode = GetOrCreateDirectoryHierarchy(fullPath, "", dirNodeDict, rootList);
-                }
-
-                if (isSelfLocked)
-                {
-                    dirNode.IsSelfLocked = true;
-                    dirNode.SelfLockCount = dirProcs.Count;
-                    dirNode.State = Lang.Get("lang.kitopia.locked");
-                }
-
-                foreach (var rec in dirProcs)
-                {
+                    if (rec.ProcessId <= 0) continue;
+                    dirNode.SelfLockCount++;
                     var procNode = new FileLockTreeNodeViewModel
                     {
                         NodeType = LockTreeNodeType.Process,
@@ -424,8 +347,12 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
                         IsLocked = true,
                         SourceRecord = rec
                     };
-                    RegisterNode(procNode);
                     dirNode.Children.Insert(0, procNode);
+                }
+                if (dirNode.SelfLockCount > 0)
+                {
+                    dirNode.IsSelfLocked = true;
+                    dirNode.State = Lang.Get("lang.kitopia.locked");
                 }
             }
             else
@@ -439,25 +366,18 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
                     ? (isFileDriver ? Lang.Get("lang.kitopia.driver_lock") : Lang.Get("lang.kitopia.locked"))
                     : Lang.Get("lang.kitopia.idle");
 
-                string fileKey = $"file:{fullPath}";
-                bool isFileExp = isFileLocked;
-                if (_expansionStateCache.TryGetValue(fileKey, out bool cachedFile))
-                {
-                    isFileExp = cachedFile;
-                }
-
+                var parentDir = Path.GetDirectoryName(fullPath);
                 var fileNode = new FileLockTreeNodeViewModel
                 {
                     NodeType = LockTreeNodeType.File,
                     Title = fileName,
-                    Subtitle = Path.GetDirectoryName(fullPath) ?? "",
+                    Subtitle = parentDir ?? string.Empty,
                     FilePath = fullPath,
                     State = fileState,
                     IsLocked = isFileLocked,
                     IsDriverModule = isFileDriver,
-                    IsExpanded = isFileExp
+                    IsExpanded = _expansionStateCache.GetValueOrDefault($"file:{fullPath}", isFileLocked)
                 };
-                RegisterNode(fileNode);
 
                 foreach (var rec in group)
                 {
@@ -477,54 +397,14 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
                             IsDriverModule = rec.IsDriverModule,
                             SourceRecord = rec
                         };
-                        RegisterNode(procNode);
                         fileNode.Children.Add(procNode);
                     }
                 }
 
-                if (explicitTargetPaths.Contains(fullPath))
-                {
-                    // Target file: Display directly on root!
+                if (enclosingDir is null || string.IsNullOrEmpty(parentDir))
                     rootList.Add(fileNode);
-                }
-                else if (hasExplicitTargets)
-                {
-                    string? enclosingDir = FindEnclosingDirectory(fullPath, explicitTargetDirs);
-                    if (enclosingDir != null)
-                    {
-                        string parentDir = Path.GetDirectoryName(fullPath) ?? "";
-                        if (string.Equals(parentDir, enclosingDir, StringComparison.OrdinalIgnoreCase))
-                        {
-                            dirNodeDict[enclosingDir].Children.Add(fileNode);
-                        }
-                        else if (!string.IsNullOrEmpty(parentDir))
-                        {
-                            var parentNode = GetOrCreateDirectoryHierarchy(parentDir, enclosingDir, dirNodeDict, rootList);
-                            parentNode.Children.Add(fileNode);
-                        }
-                        else
-                        {
-                            dirNodeDict[enclosingDir].Children.Add(fileNode);
-                        }
-                    }
-                    else
-                    {
-                        rootList.Add(fileNode);
-                    }
-                }
                 else
-                {
-                    string parentDir = Path.GetDirectoryName(fullPath) ?? "";
-                    if (!string.IsNullOrEmpty(parentDir))
-                    {
-                        var parentNode = GetOrCreateDirectoryHierarchy(parentDir, "", dirNodeDict, rootList);
-                        parentNode.Children.Add(fileNode);
-                    }
-                    else
-                    {
-                        rootList.Add(fileNode);
-                    }
-                }
+                    GetOrCreateDirectoryHierarchy(parentDir, enclosingDir, dirNodeDict, rootList).Children.Add(fileNode);
             }
         }
 
@@ -535,7 +415,7 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
 
         if (OnlyLocked)
         {
-            rootList = PruneUnlockedNodes(rootList);
+            PruneUnlockedNodes(rootList);
         }
 
         TreeNodes = new ObservableCollection<FileLockTreeNodeViewModel>(rootList);
@@ -567,23 +447,13 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
     {
         foreach (var node in nodes)
         {
+            if (node.IsProcess) continue;
             _expansionStateCache[node.NodeKey] = node.IsExpanded;
-            if (node.Children.Count > 0)
+            if (node.IsDirectory && node.Children.Count > 0)
             {
                 SaveExpansionStates(node.Children);
             }
         }
-    }
-
-    private void RegisterNode(FileLockTreeNodeViewModel node)
-    {
-        node.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(FileLockTreeNodeViewModel.IsExpanded))
-            {
-                _expansionStateCache[node.NodeKey] = node.IsExpanded;
-            }
-        };
     }
 
     private static FileLockTreeNodeViewModel? FindNodeByKey(IEnumerable<FileLockTreeNodeViewModel> nodes, string key)
@@ -598,7 +468,7 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
         return null;
     }
 
-    private FileLockTreeNodeViewModel GetOrCreateDirectoryHierarchy(
+    private static FileLockTreeNodeViewModel GetOrCreateDirectoryHierarchy(
         string dirPath,
         string rootDir,
         Dictionary<string, FileLockTreeNodeViewModel> cache,
@@ -613,56 +483,20 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
         string folderName = Path.GetFileName(normDir);
         if (string.IsNullOrEmpty(folderName)) folderName = normDir;
 
-        string nodeKey = $"dir:{normDir}";
-        bool isExp = true;
-        if (_expansionStateCache.TryGetValue(nodeKey, out bool cached))
-        {
-            isExp = cached;
-        }
-
         var node = new FileLockTreeNodeViewModel
         {
             NodeType = LockTreeNodeType.Directory,
             Title = folderName,
             Subtitle = normDir,
-            FilePath = normDir,
-            IsExpanded = isExp
+            FilePath = normDir
         };
-        RegisterNode(node);
         cache[normDir] = node;
 
-        if (!string.IsNullOrEmpty(rootDir) && normDir.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.Equals(normDir, rootDir, StringComparison.OrdinalIgnoreCase))
-            {
-                if (!rootList.Contains(node)) rootList.Add(node);
-                return node;
-            }
-
-            string parentDir = Path.GetDirectoryName(normDir) ?? "";
-            if (!string.IsNullOrEmpty(parentDir))
-            {
-                var parentNode = GetOrCreateDirectoryHierarchy(parentDir, rootDir, cache, rootList);
-                parentNode.Children.Add(node);
-            }
-            else
-            {
-                rootList.Add(node);
-            }
-        }
+        var parentDir = Path.GetDirectoryName(normDir);
+        if (string.Equals(normDir, rootDir, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(parentDir))
+            rootList.Add(node);
         else
-        {
-            string parentDir = Path.GetDirectoryName(normDir) ?? "";
-            if (!string.IsNullOrEmpty(parentDir) && !string.Equals(parentDir, normDir, StringComparison.OrdinalIgnoreCase))
-            {
-                var parentNode = GetOrCreateDirectoryHierarchy(parentDir, rootDir, cache, rootList);
-                parentNode.Children.Add(node);
-            }
-            else
-            {
-                rootList.Add(node);
-            }
-        }
+            GetOrCreateDirectoryHierarchy(parentDir, rootDir, cache, rootList).Children.Add(node);
 
         return node;
     }
@@ -694,44 +528,20 @@ public partial class FileLocksmithWindowViewModel : ObservableObject
         }
 
         node.ChildLockCount = childLocks;
-        if (!_expansionStateCache.ContainsKey(node.NodeKey))
-        {
-            node.IsExpanded = node.IsSelfLocked || node.HasChildLocks;
-            _expansionStateCache[node.NodeKey] = node.IsExpanded;
-        }
+        node.IsExpanded = _expansionStateCache.GetValueOrDefault(node.NodeKey, node.IsSelfLocked || node.HasChildLocks);
 
         return childLocks;
     }
 
-    private static List<FileLockTreeNodeViewModel> PruneUnlockedNodes(List<FileLockTreeNodeViewModel> nodes)
+    private static void PruneUnlockedNodes(IList<FileLockTreeNodeViewModel> nodes)
     {
-        var result = new List<FileLockTreeNodeViewModel>();
-        foreach (var node in nodes)
+        for (var i = nodes.Count - 1; i >= 0; i--)
         {
-            if (node.IsDirectory)
-            {
-                var filteredChildren = PruneUnlockedNodes(node.Children.ToList());
-                node.Children.Clear();
-                foreach (var c in filteredChildren) node.Children.Add(c);
-
-                if (node.IsSelfLocked || node.HasChildLocks || node.Children.Count > 0)
-                {
-                    result.Add(node);
-                }
-            }
-            else if (node.IsFile)
-            {
-                if (node.IsLocked)
-                {
-                    result.Add(node);
-                }
-            }
-            else
-            {
-                result.Add(node);
-            }
+            var node = nodes[i];
+            if (node.IsDirectory) PruneUnlockedNodes(node.Children);
+            if (node.IsFile && !node.IsLocked || node.IsDirectory && !node.HasAnyLock && !node.HasChildren)
+                nodes.RemoveAt(i);
         }
-        return result;
     }
 
     public void SetMonitoredFolder(string folderPath)

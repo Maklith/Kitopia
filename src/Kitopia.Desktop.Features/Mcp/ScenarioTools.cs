@@ -263,11 +263,17 @@ public sealed class ScenarioTools(IServiceProvider services) : IDisposable
         var draft = draftId == null ? new ScenarioDraft(original) : Draft(draftId, expectedRevision);
         try
         {
-            var version = dryRun || plan != null ? new ScenarioCatalog(Registry, draft.Graph).Version() : null;
-            if (plan != null && (plan.OriginalVersion != draft.OriginalVersion || version != plan.CatalogVersion))
-                throw new McpException("PLAN_STALE: target or catalog changed; repeat dryRun");
+            string? version = null;
+            void CheckCatalog(string current)
+            {
+                if (plan != null && (plan.OriginalVersion != draft.OriginalVersion || current != plan.CatalogVersion))
+                    throw new McpException("PLAN_STALE: target or catalog changed; repeat dryRun");
+                version = current;
+            }
             var key = dryRun ? Guid.NewGuid().ToString("N") : null;
-            var diagnostics = draft.Apply(JsonSerializer.SerializeToElement(operations, Json), Registry, null, ct, dryRun, key, includeGraph);
+            var diagnostics = draft.Apply(JsonSerializer.SerializeToElement(operations, Json), Registry, null, ct,
+                dryRun, key, includeGraph, unpublished: draftId == null,
+                checkCatalog: dryRun || plan != null ? CheckCatalog : null);
             if (dryRun)
             {
                 var result = Response(diagnostics!);

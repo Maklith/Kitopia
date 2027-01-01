@@ -123,7 +123,7 @@ public partial class KitopiaExplorerCommand
             cbSize = (uint)Marshal.SizeOf<MENUITEMINFO>(),
             fMask = MIIM_STRING | MIIM_ID | MIIM_BITMAP,
             dwTypeData = item.Title,
-            hbmpItem = GetLegacyMenuBitmap(CommandHelper.ResolvePath(item.Icon))
+            hbmpItem = GetLegacyMenuBitmap(item.Icon)
         };
 
         if (item.SubItems != null && item.SubItems.Count > 0)

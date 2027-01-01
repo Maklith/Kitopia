@@ -72,8 +72,6 @@ public sealed class ScreenRecordingService : IScreenRecordingService
         Exception? audioFailure = null;
         var firstFrame = true;
         var recordingStarted = false;
-        var nextFrameAt = TimeSpan.Zero;
-        var frameInterval = TimeSpan.FromSeconds(1d / settings.FramesPerSecond);
         using var recording = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var stopClock = cancellationToken.Register(clock.Stop);
         var affinityApplied = new List<nint>();
@@ -90,7 +88,6 @@ public sealed class ScreenRecordingService : IScreenRecordingService
                 settings.IncludeCursor, converter =>
                 {
                     var frameAt = clock.Elapsed;
-                    if (!firstFrame && frameAt < nextFrameAt) return;
                     if (firstFrame)
                     {
                         clock.Start();
@@ -103,19 +100,12 @@ public sealed class ScreenRecordingService : IScreenRecordingService
                     encoder ??= new ScreenRecordingEncoder(ffmpeg, settings.OutputPath, settings.Codec,
                         settings.Container, settings.FramesPerSecond, settings.VideoBitrateMbps,
                         converter.Width, converter.Height, audioPath);
-                    var frameSlot = TimeSpan.FromTicks(frameAt.Ticks / frameInterval.Ticks * frameInterval.Ticks);
-                    while (nextFrameAt < frameSlot)
-                    {
-                        encoder.WriteRepeatedFrame(recording.Token);
-                        nextFrameAt += frameInterval;
-                    }
-                    encoder.WriteFrame(converter, recording.Token);
+                    if (!encoder.WriteFrameAt(frameAt, converter, recording.Token)) return;
                     if (!recordingStarted && encoder.HasEncodedFrame)
                     {
                         recordingStarted = true;
                         onRecordingStarted();
                     }
-                    nextFrameAt = frameSlot + frameInterval;
                 }, recording.Token), recording.Token);
 
             try { await videoTask.ConfigureAwait(false); }
@@ -143,11 +133,7 @@ public sealed class ScreenRecordingService : IScreenRecordingService
             using var finish = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             try
             {
-                while (nextFrameAt < clock.Elapsed)
-                {
-                    encoder.WriteRepeatedFrame(finish.Token);
-                    nextFrameAt += frameInterval;
-                }
+                encoder.FillToDuration(clock.Elapsed, finish.Token);
                 await encoder.FinishAsync(finish.Token, includeAudio: audioFailure is null).ConfigureAwait(false);
             }
             catch (OperationCanceledException exception) when (finish.IsCancellationRequested)

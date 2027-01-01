@@ -347,23 +347,8 @@ public static class ScenarioGraphEditing
                     errors.Add(new { code = "missing_method", nodeIndex = i });
                     continue;
                 }
-                var declarations = method.Type switch
-                {
-                    ScenarioMethodType.VariableGet or ScenarioMethodType.VariableSet => graph.Values,
-                    ScenarioMethodType.TempVariableGet or ScenarioMethodType.TempVariableSet => graph.TempValue,
-                    ScenarioMethodType.InputVariableGet => graph.InputValue,
-                    _ => null
-                };
-                if (declarations != null)
-                {
-                    if (method.ValueName == null || !declarations.TryGetValue(method.ValueName, out var value))
-                        errors.Add(new { code = "missing_declaration", nodeIndex = i, name = method.ValueName });
-                    else if (method.Type == ScenarioMethodType.VariableSet &&
-                             node.Input.ElementAtOrDefault(1)?.InputObject.SerializeType != value.SerializeType ||
-                             method.Type is ScenarioMethodType.VariableGet or ScenarioMethodType.InputVariableGet &&
-                             node.Output.ElementAtOrDefault(1)?.InputObject.SerializeType != value.SerializeType)
-                        errors.Add(new { code = "changed_declaration_type", nodeIndex = i, name = method.ValueName });
-                }
+                if (node.ResolveVariable(graph.Values, graph.TempValue, graph.InputValue).Error is { } code)
+                    errors.Add(new { code, nodeIndex = i, name = method.ValueName });
                 if (node.ProgrammingInputError() is { } error)
                     errors.Add(new { code = error == "invalidSchema" ? "invalid_schema" : "invalid_expression", nodeIndex = i });
                 if (method.Type == ScenarioMethodType.PluginMethod && method.Method == null)

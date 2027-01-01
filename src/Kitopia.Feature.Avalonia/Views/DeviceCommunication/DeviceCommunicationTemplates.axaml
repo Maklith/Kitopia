@@ -7,96 +7,41 @@
     <SolidColorBrush x:Key="OutgoingBubbleBrush" Color="{DynamicResource SemiBlue5Color}" Opacity="0.86" />
 
     <DataTemplate x:Key="DefaultChatMessageTemplate" x:DataType="vm:DeviceChatMessageItem">
-        <StackPanel Margin="0,0,0,8">
-            <Border MaxWidth="420" Padding="10"
-                    IsVisible="{Binding IsIncoming}"
-                    Background="{StaticResource IncomingBubbleBrush}"
-                    CornerRadius="10"
-                    HorizontalAlignment="Left">
-                <StackPanel Spacing="6">
-                    <views:ChatMessageImage x:Name="IncomingImage" IsVisible="{Binding HasImage}"
-                                            MaxWidth="320" MaxHeight="320" Stretch="Uniform" Cursor="Hand">
-                        <views:ChatMessageImage.ContextFlyout>
-                            <MenuFlyout>
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.enlarge'}"
-                                          Command="{Binding $parent[views:DeviceCommunicationPage].PreviewImageCommand}"
-                                          CommandParameter="{Binding .}" />
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.copy_image'}"
-                                          Command="{Binding CopyImageCommand}"
-                                          CommandParameter="{Binding .}" />
-                            </MenuFlyout>
-                        </views:ChatMessageImage.ContextFlyout>
-                    </views:ChatMessageImage>
-                    <TextBlock Text="{Binding #IncomingImage.ErrorText}"
-                               IsVisible="{Binding #IncomingImage.ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
-                                         IsVisible="{Binding HasText}">
-                        <SelectableTextBlock.ContextFlyout>
-                            <MenuFlyout>
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.copy'}"
-                                          InputGesture="Ctrl+C"
-                                          Command="{Binding $parent[views:DeviceCommunicationPage].CopyTextCommand}"
-                                          CommandParameter="{Binding $parent[SelectableTextBlock]}" />
-                            </MenuFlyout>
-                        </SelectableTextBlock.ContextFlyout>
-                    </SelectableTextBlock>
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                        <TextBlock Text="{Binding TimeText}"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource SemiColorText2}" />
-                        <TextBlock Grid.Column="1" Text="{Binding StateText}" TextWrapping="Wrap"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource SemiColorText2}"
-                                   IsVisible="{Binding HasState}" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border MaxWidth="420" Padding="10"
-                    IsVisible="{Binding IsOutgoing}"
-                    Background="{StaticResource OutgoingBubbleBrush}"
-                    CornerRadius="10"
-                    HorizontalAlignment="Right">
-                <StackPanel Spacing="6">
-                    <views:ChatMessageImage x:Name="OutgoingImage" IsVisible="{Binding HasImage}"
-                                            MaxWidth="320" MaxHeight="320" Stretch="Uniform" Cursor="Hand">
-                        <views:ChatMessageImage.ContextFlyout>
-                            <MenuFlyout>
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.enlarge'}"
-                                          Command="{Binding $parent[views:DeviceCommunicationPage].PreviewImageCommand}"
-                                          CommandParameter="{Binding .}" />
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.copy_image'}"
-                                          Command="{Binding CopyImageCommand}"
-                                          CommandParameter="{Binding .}" />
-                            </MenuFlyout>
-                        </views:ChatMessageImage.ContextFlyout>
-                    </views:ChatMessageImage>
-                    <TextBlock Text="{Binding #OutgoingImage.ErrorText}" Foreground="White"
-                               IsVisible="{Binding #OutgoingImage.ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
-                                         IsVisible="{Binding HasText}"
-                                         Foreground="White">
-                        <SelectableTextBlock.ContextFlyout>
-                            <MenuFlyout>
-                                <MenuItem Header="{DynamicResource 'lang.kitopia.copy'}"
-                                          InputGesture="Ctrl+C"
-                                          Command="{Binding $parent[views:DeviceCommunicationPage].CopyTextCommand}"
-                                          CommandParameter="{Binding $parent[SelectableTextBlock]}" />
-                            </MenuFlyout>
-                        </SelectableTextBlock.ContextFlyout>
-                    </SelectableTextBlock>
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                        <TextBlock Text="{Binding TimeText}"
-                                   FontSize="11"
-                                   Foreground="White" Opacity="0.85" />
-                        <TextBlock Grid.Column="1" Text="{Binding StateText}" TextWrapping="Wrap"
-                                   FontSize="11"
-                                   Foreground="White" Opacity="0.85"
-                                   IsVisible="{Binding HasState}" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-        </StackPanel>
+        <Border Classes="chat-bubble" Classes.outgoing="{Binding IsOutgoing}"
+                Margin="0,0,0,8" MaxWidth="420" Padding="10" CornerRadius="10">
+            <StackPanel Spacing="6">
+                <views:ChatMessageImage x:Name="MessageImage" IsVisible="{Binding HasImage}"
+                                        MaxWidth="320" MaxHeight="320" Stretch="Uniform" Cursor="Hand">
+                    <views:ChatMessageImage.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuItem Header="{DynamicResource 'lang.kitopia.enlarge'}"
+                                      Command="{Binding $parent[views:DeviceCommunicationPage].PreviewImageCommand}"
+                                      CommandParameter="{Binding .}" />
+                            <MenuItem Header="{DynamicResource 'lang.kitopia.copy_image'}"
+                                      Command="{Binding CopyImageCommand}"
+                                      CommandParameter="{Binding .}" />
+                        </MenuFlyout>
+                    </views:ChatMessageImage.ContextFlyout>
+                </views:ChatMessageImage>
+                <TextBlock Text="{Binding #MessageImage.ErrorText}"
+                           IsVisible="{Binding #MessageImage.ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" IsVisible="{Binding HasText}">
+                    <SelectableTextBlock.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuItem Header="{DynamicResource 'lang.kitopia.copy'}"
+                                      InputGesture="Ctrl+C"
+                                      Command="{Binding $parent[views:DeviceCommunicationPage].CopyTextCommand}"
+                                      CommandParameter="{Binding $parent[SelectableTextBlock]}" />
+                        </MenuFlyout>
+                    </SelectableTextBlock.ContextFlyout>
+                </SelectableTextBlock>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <TextBlock Classes="chat-meta" Text="{Binding TimeText}" />
+                    <TextBlock Classes="chat-meta" Grid.Column="1" Text="{Binding StateText}" TextWrapping="Wrap"
+                               IsVisible="{Binding HasState}" />
+                </Grid>
+            </StackPanel>
+        </Border>
     </DataTemplate>
 
     <DataTemplate x:Key="FileChatMessageTemplate" x:DataType="vm:FileChatMessageItem">

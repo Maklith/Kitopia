@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Localization;
 using PluginCore.CustomScenario;
@@ -65,7 +66,7 @@ public partial class CustomScenario
     private async Task InvokeFunctionNodeAsync(ScenarioMethodNode node, ExecutionPhase phase,
         ObservableDictionary<string, CustomScenarioValue> inputs, CancellationToken token)
     {
-        var started = DateTime.Now;
+        var started = Stopwatch.GetTimestamp();
         var kind = node.ScenarioMethod?.Type ?? throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.invalid"));
         switch (kind)
         {
@@ -110,7 +111,7 @@ public partial class CustomScenario
                 }
                 break;
         }
-        node.PublishOutputs(node.Output, Connections, started);
+        node.PublishOutputs(node.Output, phase.Graph.Targets, started);
 
         async Task<object?> CallAsync(int index, object? argument, CancellationToken ct)
         {
@@ -125,7 +126,8 @@ public partial class CustomScenario
             using var frame = new CustomScenario(this, node, name);
             ScenarioGraph.CopyGraph(phase.Program, frame, null, component);
             var entry = frame.Nodes.OfType<ScenarioMethodNode>().Single(n => n.ScenarioMethod?.Type == ScenarioMethodType.Function);
-            var scope = new ExecutionPhase(phase, frame.GetIterationOwners()!, argument, kind == ScenarioMethodType.ParallelCall);
+            var graph = new ScenarioGraph(frame.Connections);
+            var scope = new ExecutionPhase(phase, graph, frame.GetIterationOwners(graph)!, argument, kind == ScenarioMethodType.ParallelCall);
             try
             {
                 var completed = await frame.ExecuteBranchAsync(entry, inputs, ct, null, scope, null).ConfigureAwait(false);

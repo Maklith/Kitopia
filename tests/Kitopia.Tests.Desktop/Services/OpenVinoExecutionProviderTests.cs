@@ -47,10 +47,16 @@ public sealed class OpenVinoExecutionProviderTests
             }
             List<(string, Memory<int>, Memory<float>)> inputs =
                 [("input", new int[] { 1, 16 }, Enumerable.Repeat(1f, 16).ToArray())];
+            Assert.HasCount(2, session.OutputShape);
+            using var cancellation = new CancellationTokenSource();
+            var first = session.Infer(inputs);
             var sum = session.Infer([], inputs, "output", CancellationToken.None);
             var constant = session.Infer([], inputs, "/model/constant/output_0", CancellationToken.None);
+            var cancellable = session.Infer(inputs, cancellation.Token);
             CollectionAssert.AreEqual(Enumerable.Repeat(2f, 16).ToArray(), sum.ToArray());
             CollectionAssert.AreEqual(Enumerable.Repeat(1f, 16).ToArray(), constant.ToArray());
+            CollectionAssert.AreEqual(sum.ToArray(), first.ToArray());
+            CollectionAssert.AreEqual(sum.ToArray(), cancellable.ToArray());
         }
         finally
         {

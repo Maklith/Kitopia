@@ -43,7 +43,6 @@ public sealed class FileTransferPayloadHandler
             cancellationToken, receiveCancellationToken);
         var receiveToken = linkedCancellation.Token;
         var totalBytes = session.SizeBytes;
-        string? temporaryPath = null;
 
         long receivedBytes = 0;
         long lastReportedBytes = 0;
@@ -80,23 +79,8 @@ public sealed class FileTransferPayloadHandler
 
         try
         {
-            Stream fileStream;
-            if (session.OpenWriteStreamAsync is { } openWriteStreamAsync)
-            {
-                fileStream = await openWriteStreamAsync(receiveToken);
-                if (fileStream.CanSeek)
-                {
-                    fileStream.SetLength(0);
-                }
-            }
-            else
-            {
-                temporaryPath = CreateStagingPath(session);
-                fileStream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                    64 * 1024, useAsync: true);
-            }
-
-            await using (fileStream)
+            var localPath = session.OpenWriteStreamAsync is null ? session.SavePath : null;
+            await ChatFileSaveTarget.WriteAsync(localPath, session.OpenWriteStreamAsync, async fileStream =>
             {
                 await using var progressStream = new ProgressReportingWriteStream(fileStream, totalBytes, ReportProgressAsync);
                 await payload.CopyToAsync(progressStream, receiveToken);
@@ -121,15 +105,7 @@ public sealed class FileTransferPayloadHandler
                             DateTimeOffset.UtcNow),
                         receiveToken);
                 }
-
-                await fileStream.FlushAsync(receiveToken);
-            }
-
-            receiveToken.ThrowIfCancellationRequested();
-            if (temporaryPath is not null)
-            {
-                CommitLocalFile(temporaryPath, session.SavePath!);
-            }
+            }, receiveToken);
 
             _fileTransferSessionStore.TryUpdateState(message.ChannelId, FileTransferState.Receiving, FileTransferState.Completed);
             _fileTransferSessionStore.TryRemove(message.ChannelId, out _);
@@ -187,19 +163,6 @@ public sealed class FileTransferPayloadHandler
         finally
         {
             session.ReceiveCancellation?.Dispose();
-            if (temporaryPath is not null)
-            {
-                try
-                {
-                    File.Delete(temporaryPath);
-                }
-                catch (IOException)
-                {
-                }
-                catch (UnauthorizedAccessException)
-                {
-                }
-            }
         }
     }
 
@@ -242,7 +205,10 @@ public sealed class FileTransferPayloadHandler
         byte[]? imageBytes = null;
         try
         {
-            var stagingPath = session.StagingPath ?? CreateStagingPath(session);
+            if (image is null && session.OpenWriteStreamAsync is null)
+                ArgumentException.ThrowIfNullOrWhiteSpace(session.SavePath);
+            var localPath = image is null && session.OpenWriteStreamAsync is null ? session.SavePath : null;
+            var stagingPath = session.StagingPath ?? ChatFileSaveTarget.CreateStagingPath(localPath);
             var mode = session.StagingPath is null ? FileMode.CreateNew : FileMode.Open;
             await using (var staging = new FileStream(stagingPath, mode, FileAccess.ReadWrite,
                              FileShare.None, 64 * 1024, FileOptions.Asynchronous))
@@ -306,9 +272,9 @@ public sealed class FileTransferPayloadHandler
             }
 
             receiveCancellation.ThrowIfCancellationRequested();
-            if (!interrupted && image is null && session.OpenWriteStreamAsync is null)
+            if (!interrupted && localPath is not null)
             {
-                CommitLocalFile(stagingPath, session.SavePath!);
+                ChatFileSaveTarget.CommitLocalFile(stagingPath, localPath);
             }
         }
         catch
@@ -350,22 +316,6 @@ public sealed class FileTransferPayloadHandler
             LocalFilePath = status == FileTransferStatus.Completed && Path.IsPathRooted(session.SavePath)
                 ? session.SavePath : null
         }, token);
-
-    private static string CreateStagingPath(FileTransferSession session)
-    {
-        var localFile = session is { IsDirectImage: false, OpenWriteStreamAsync: null };
-        var directory = localFile ? Path.GetDirectoryName(session.SavePath!) : Path.GetTempPath();
-        directory = string.IsNullOrWhiteSpace(directory) ? Directory.GetCurrentDirectory() : directory;
-        Directory.CreateDirectory(directory);
-        var prefix = localFile ? Path.GetFileName(session.SavePath!) : "kitopia-attachment";
-        return Path.Combine(directory, $".{prefix}.{Guid.NewGuid():N}.tmp");
-    }
-
-    private static void CommitLocalFile(string stagingPath, string savePath)
-    {
-        if (File.Exists(savePath)) File.Replace(stagingPath, savePath, null);
-        else File.Move(stagingPath, savePath);
-    }
 
     private sealed class ProgressReportingWriteStream : Stream
     {

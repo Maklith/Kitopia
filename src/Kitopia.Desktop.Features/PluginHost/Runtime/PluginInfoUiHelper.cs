@@ -50,12 +50,11 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
             var item = (PluginInfoUiHelper)recipient;
             item.PluginLocalInfo = PluginManager.GetPluginLocalInfoByPlgStr(item.PluginBaseInfo.NameSign);
             if (item.PluginLocalInfo is { } local) item.PluginBaseInfo = local.PluginBaseInfo;
-            item._canUpdate = null;
+            item.ResetUpdateCheck();
             item.OnPropertyChanged(nameof(PluginLocalInfo));
             item.OnPropertyChanged(nameof(Version));
             item.OnPropertyChanged(nameof(DescriptionShort));
             item.OnPropertyChanged(nameof(InLocal));
-            item.OnPropertyChanged(nameof(CanUpdate));
             item.OnPropertyChanged(nameof(CanRemove));
             item.OnPropertyChanged(nameof(CanSwitch));
         });
@@ -86,7 +85,14 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
         set
         {
             // PluginBaseInfo equality compares only NameSign, not updated metadata.
+            var previousSign = _pluginBaseInfo.NameSign;
             _pluginBaseInfo = value;
+            if (previousSign is not null && !string.Equals(previousSign, value.NameSign, StringComparison.OrdinalIgnoreCase))
+            {
+                if (PluginLocalInfo?.PluginBaseInfo.NameSign == previousSign) PluginLocalInfo = null;
+                ResetUpdateCheck();
+                VersionDetails = null;
+            }
             var dependencies = value.OptionalDependencies ?? [];
             if (OptionalDependencies.Count != dependencies.Count || OptionalDependencies.Any(item =>
                     !dependencies.TryGetValue(item.NameSign, out var range) || range != item.VersionRange ||
@@ -440,64 +446,97 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(RatingScoreText));
                 OnPropertyChanged(nameof(RatingDisplayText));
                 OnPropertyChanged(nameof(RatingStar));
-                OnPropertyChanged(nameof(TimelineVersionDetails));
             }
         }
     }
     [Required] public bool IsLocal { get; init; }
 
     private bool? _canUpdate;
+    private Task<string?>? _updateRequest;
+    internal Func<string, CancellationToken, Task<string?>> FetchLatestVersion { get; init; } =
+        PluginNetworkService.GetLatestVersionAsync;
+
+    private void ResetUpdateCheck()
+    {
+        lock (_cancellationTokenSource)
+        {
+            _updateRequest = null;
+            _canUpdate = null;
+            CanUpdateVersion = null;
+        }
+        OnPropertyChanged(nameof(CanUpdate));
+    }
 
     public bool? CanUpdate
     {
         get
         {
-            if ((IsHostBundled && !PluginReleaseRules.IsBundledPluginUpdateAllowed(PluginBaseInfo.NameSign)) ||
-                IsDownloading) return false;
-            if (_canUpdate is null)
-
-                lock (_cancellationTokenSource)
-                {
-                    if (_cancellationTokenSource.IsCancellationRequested) return false;
-                    ResiliencePipeline.ExecuteAsync(CheckCanUpdate, _cancellationTokenSource.Token);
-                }
-
-            return _canUpdate;
+            lock (_cancellationTokenSource)
+            {
+                if (_disposed || (IsHostBundled && !PluginReleaseRules.IsBundledPluginUpdateAllowed(PluginBaseInfo.NameSign)) ||
+                    IsDownloading) return false;
+                if (_canUpdate is null && _updateRequest is null)
+                    _ = CheckCanUpdate(_cancellationTokenSource.Token);
+                return _canUpdate;
+            }
         }
-        set => SetProperty(ref _canUpdate, value);
+        set
+        {
+            lock (_cancellationTokenSource)
+            {
+                _updateRequest = null;
+                SetProperty(ref _canUpdate, value);
+            }
+        }
     }
 
     public async ValueTask CheckCanUpdate(CancellationToken cts)
     {
-        if (PluginLocalInfo is null)
-        {
-            PluginLocalInfo = PluginManager.GetPluginLocalInfoByPlgStr(PluginBaseInfo.NameSign);
-            if (PluginLocalInfo is null)
-            {
-                CanUpdate = false;
-                return;
-            }
-        }
-
-        var latestVersion = await PluginNetworkService.GetLatestVersionAsync(PluginBaseInfo.NameSign, cts);
-        if (!string.IsNullOrWhiteSpace(latestVersion))
-        {
-            CanUpdate = PluginDependencyService.IsVersionNewer(latestVersion, PluginLocalInfo.PluginBaseInfo.Version);
-            CanUpdateVersion = CanUpdate == true ? latestVersion : null;
-        }
-        else
+        if (_disposed || cts.IsCancellationRequested) return;
+        var sign = PluginBaseInfo.NameSign;
+        var local = PluginLocalInfo ??= PluginManager.GetPluginLocalInfoByPlgStr(sign);
+        if (local is null)
         {
             CanUpdate = false;
             CanUpdateVersion = null;
+            return;
         }
+
+        var request = _updateRequest = ResiliencePipeline.ExecuteAsync<string?>(
+            async token => await FetchLatestVersion(sign, token), cts).AsTask();
+        string? latestVersion = null;
+        try
+        {
+            latestVersion = await request;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            Logger.Error(exception, "检查插件 {NameSign} 更新失败", sign);
+        }
+
+        lock (_cancellationTokenSource)
+        {
+            if (_updateRequest != request) return;
+            _updateRequest = null;
+            if (_disposed || cts.IsCancellationRequested || PluginLocalInfo != local) return;
+            _canUpdate = !string.IsNullOrWhiteSpace(latestVersion) &&
+                         PluginDependencyService.IsVersionNewer(latestVersion, local.PluginBaseInfo.Version);
+            CanUpdateVersion = _canUpdate == true ? latestVersion : null;
+        }
+        OnPropertyChanged(nameof(CanUpdate));
     }
 
     [ObservableProperty] private string? _canUpdateVersion;
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_cancellationTokenSource)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _updateRequest = null;
+        }
         WeakReferenceMessenger.Default.UnregisterAll(this);
         foreach (var item in OptionalDependencies) item.Dispose();
         _cancellationTokenSource.Cancel();
@@ -552,26 +591,33 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
     }
 
     private List<VersionDetail>? _versionDetails;
+    private IReadOnlyList<VersionDetail>? _timeline;
+    private Task<List<VersionDetail>?>? _versionRequest;
+    internal Func<string, string?, CancellationToken, Task<List<VersionDetail>?>> FetchVersionDetails { get; init; } =
+        PluginNetworkService.GetVersionDetailsAsync;
 
     public List<VersionDetail>? VersionDetails
     {
         get
         {
-            if (_versionDetails is null)
-                lock (_cancellationTokenSource)
-                {
-                    if (_cancellationTokenSource.IsCancellationRequested) return null;
-                    ResiliencePipeline.ExecuteAsync(GetVersionDetails, _cancellationTokenSource.Token);
-                }
-
-            return _versionDetails;
+            lock (_cancellationTokenSource)
+            {
+                if (!_disposed && _versionDetails is null && _versionRequest is null &&
+                    !string.IsNullOrWhiteSpace(PluginBaseInfo.NameSign))
+                    _ = LoadVersionDetailsAsync(PluginBaseInfo.NameSign);
+                return _versionDetails;
+            }
         }
         set
         {
-            if (SetProperty(ref _versionDetails, value))
+            lock (_cancellationTokenSource)
             {
-                OnPropertyChanged(nameof(TimelineVersionDetails));
+                _versionRequest = null;
+                _timeline = null;
+                _versionDetails = value;
             }
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TimelineVersionDetails));
         }
     }
 
@@ -579,28 +625,30 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
     {
         get
         {
-            if (VersionDetails is not { } details) return null;
-
-            var timeline = details
-                .GroupBy(detail => detail.Id)
-                .Select(group =>
-                {
-                    var events = group
-                        .OrderByDescending(detail => detail.Updatetime)
-                        .ThenByDescending(detail => detail.AuditEntryId ?? 0)
-                        .ToList();
-                    var current = events.FirstOrDefault(detail => detail.IsCurrent) ?? events[0];
-                    current.CreateTime = events.Min(detail => detail.CreateTime);
-                    current.Events = events.Where(detail => detail.AuditEntryId.HasValue).ToList();
-                    return current;
-                })
-                .OrderByDescending(detail => detail, VersionDetailComparer.Instance)
-                .ToList();
-            var candidate = PluginNetworkService.SelectInstallCandidate(timeline);
-            foreach (var release in timeline)
-                release.IsRecommended = release == candidate && release.CurrentPlatformCompatibility?.SupportsHost == true;
-            return timeline;
+            lock (_cancellationTokenSource)
+                return _timeline ??= VersionDetails is { } details ? BuildTimeline(details) : null;
         }
+    }
+
+    private static IReadOnlyList<VersionDetail> BuildTimeline(List<VersionDetail> details)
+    {
+        var timeline = details
+            .GroupBy(detail => detail.Id)
+            .Select(group =>
+            {
+                var events = group.OrderByDescending(detail => detail.Updatetime)
+                    .ThenByDescending(detail => detail.AuditEntryId ?? 0).ToList();
+                var current = events.FirstOrDefault(detail => detail.IsCurrent) ?? events[0];
+                current.CreateTime = events.Min(detail => detail.CreateTime);
+                current.Events = events.Where(detail => detail.AuditEntryId.HasValue).ToList();
+                return current;
+            })
+            .OrderByDescending(detail => detail, VersionDetailComparer.Instance)
+            .ToList();
+        var candidate = PluginNetworkService.SelectInstallCandidate(timeline);
+        foreach (var release in timeline)
+            release.IsRecommended = release == candidate && release.CurrentPlatformCompatibility?.SupportsHost == true;
+        return timeline;
     }
 
     private sealed class VersionDetailComparer : IComparer<VersionDetail>
@@ -622,8 +670,30 @@ public partial class PluginInfoUiHelper : ObservableObject, IDisposable
         }
     }
 
-    private async ValueTask GetVersionDetails(CancellationToken cts)
+    private async Task LoadVersionDetailsAsync(string sign)
     {
-        VersionDetails = await PluginNetworkService.GetVersionDetailsAsync(PluginBaseInfo.NameSign, null, cts);
+        var request = _versionRequest = ResiliencePipeline.ExecuteAsync<List<VersionDetail>?>(
+            async token => await FetchVersionDetails(sign, null, token), _cancellationTokenSource.Token).AsTask();
+        List<VersionDetail>? details = null;
+        try
+        {
+            details = await request;
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception exception)
+        {
+            Logger.Error(exception, "获取插件 {NameSign} 版本详情失败", sign);
+        }
+
+        lock (_cancellationTokenSource)
+        {
+            // A new plugin or an explicitly supplied history supersedes the pending response.
+            if (_versionRequest != request) return;
+            _versionRequest = null;
+            if (_disposed || details is null) return;
+            _versionDetails = details;
+        }
+        OnPropertyChanged(nameof(VersionDetails));
+        OnPropertyChanged(nameof(TimelineVersionDetails));
     }
 }

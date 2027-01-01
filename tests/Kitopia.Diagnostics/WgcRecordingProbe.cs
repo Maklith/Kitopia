@@ -44,6 +44,8 @@ internal static class WgcRecordingProbe
         captureInfo.RequestRect = new Rect(0, 0, captureWidth, captureHeight);
 
         Form? patternForm = null;
+        var paints = 0;
+        var initialPaints = 0;
         var formReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstFrameSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var uiThread = new Thread(() =>
@@ -52,6 +54,7 @@ internal static class WgcRecordingProbe
             {
                 Application.EnableVisualStyles();
                 patternForm = CreatePatternWindow(screen, captureWidth, captureHeight);
+                patternForm.Paint += (_, _) => Interlocked.Increment(ref paints);
                 patternForm.Shown += (_, _) => formReady.TrySetResult();
                 Application.Run(patternForm);
             }
@@ -93,8 +96,6 @@ internal static class WgcRecordingProbe
         var submitTimes = new List<double>();
         var encodedFrames = 0;
         var skippedFrames = 0;
-        var interval = TimeSpan.FromSeconds(1d / fps);
-        var nextFrameAt = TimeSpan.Zero;
         var captureClock = new Stopwatch();
         var ffmpeg = new Ffmpeg(ffmpegDirectory);
         var benchmarkStart = Stopwatch.StartNew();
@@ -108,18 +109,14 @@ internal static class WgcRecordingProbe
             var captureTask = Task.Run(() => ScreenCaptureByWgc.CaptureFrames(captureInfo, false, null,
                 stop.Token, onGpuFrame: converter =>
                 {
-                    if (!captureClock.IsRunning)
+                    var frameAt = captureClock.Elapsed;
+                    if (encoder is null)
                     {
+                        initialPaints = Volatile.Read(ref paints);
                         captureClock.Start();
                         firstFrameSeen.TrySetResult();
                     }
-                    var frameAt = captureClock.Elapsed;
                     callbackTimes.Add(frameAt.TotalMilliseconds);
-                    if (frameAt < nextFrameAt)
-                    {
-                        skippedFrames++;
-                        return;
-                    }
 
                     if (encoder is null)
                     {
@@ -129,11 +126,13 @@ internal static class WgcRecordingProbe
                             capturedWidth, capturedHeight, null);
                     }
                     var submitStarted = Stopwatch.GetTimestamp();
-                    encoder.WriteFrame(converter, stop.Token);
+                    if (!encoder.WriteFrameAt(frameAt, converter, stop.Token))
+                    {
+                        skippedFrames++;
+                        return;
+                    }
                     submitTimes.Add(Stopwatch.GetElapsedTime(submitStarted).TotalMilliseconds);
                     encodedFrames++;
-                    nextFrameAt += interval;
-                    if (nextFrameAt <= frameAt) nextFrameAt = frameAt + interval;
                 }));
 
             var firstCapture = await Task.WhenAny(firstFrameSeen.Task, captureTask);
@@ -148,6 +147,7 @@ internal static class WgcRecordingProbe
                 await captureTask;
             await durationTask;
             captureClock.Stop();
+            var patternPaints = Volatile.Read(ref paints) - initialPaints;
             stop.Cancel();
             try
             {
@@ -162,12 +162,11 @@ internal static class WgcRecordingProbe
             if (encodedFrames == 0 || encoder is null)
                 throw new InvalidOperationException("WGC produced no frames for the benchmark.");
             if (!encoder.UsedNvenc) throw new InvalidOperationException("The production encoder fell back instead of using NVENC.");
-            var finalWriteStarted = Stopwatch.GetTimestamp();
-            encoder.WriteFinalFrame(CancellationToken.None);
-            submitTimes.Add(Stopwatch.GetElapsedTime(finalWriteStarted).TotalMilliseconds);
-            var finalFrameRepeats = 1;
+            using var finish = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var beforeStop = encoder.FramesWritten;
+            encoder.FillToDuration(captureDuration, finish.Token);
             var finalizeStarted = Stopwatch.GetTimestamp();
-            await encoder.FinishAsync(CancellationToken.None);
+            await encoder.FinishAsync(finish.Token);
             var finalizeMs = Stopwatch.GetElapsedTime(finalizeStarted).TotalMilliseconds;
             benchmarkStart.Stop();
 
@@ -184,13 +183,16 @@ internal static class WgcRecordingProbe
                 codec = "h264_nvenc",
                 targetFps = fps,
                 captureDurationSeconds = captureDuration.TotalSeconds,
+                patternPaints,
+                patternPaintFps = patternPaints / captureDuration.TotalSeconds,
                 wgcCallbackFrames = callbackTimes.Count,
                 wgcCallbackFps = callbackTimes.Count / captureDuration.TotalSeconds,
                 fpsLimitedCaptureFramesWritten = encodedFrames,
-                finalFrameRepeats,
-                encoderInputFrames = encodedFrames + finalFrameRepeats,
+                gapFrameRepeats = beforeStop - encodedFrames,
+                finalFrameRepeats = encoder.FramesWritten - beforeStop,
+                encoderInputFrames = encoder.FramesWritten,
                 fpsLimitSkippedFrames = skippedFrames,
-                encoderInputFps = (encodedFrames + finalFrameRepeats) / captureDuration.TotalSeconds,
+                encoderInputFps = encoder.FramesWritten / captureDuration.TotalSeconds,
                 callbackIntervalMs = SummarizeIntervals(callbackTimes),
                 gpuToNvencSubmitMs = Summarize(submitTimes),
                 finalizeMs,

@@ -55,8 +55,8 @@ public sealed class OpenCvNodes
         return new Rect(x, y, width, height);
     }
 
-    // A BGRA input only needs a disposable view. Never take ownership of the upstream Mat.
-    internal static Mat Bgra(ScreenCaptureResult image, CancellationToken ct, Size? required = null)
+    // Borrowed from the upstream node; never mutate or dispose it.
+    internal static Mat GetImageSource(ScreenCaptureResult image, CancellationToken ct, Size? required)
     {
         ct.ThrowIfCancellationRequested();
         var source = image.Source;
@@ -65,14 +65,26 @@ public sealed class OpenCvNodes
         CheckSize(source.Width, source.Height);
         if (required.HasValue && source.Size() != required.Value)
             throw new ArgumentException(Lang.Get("lang.kitopiaex.opencv.size_mismatch"), nameof(image));
-        if (source.Type() == MatType.CV_8UC4)
-            return source.SubMat(new Rect(0, 0, source.Width, source.Height));
-        if (source.Type() != MatType.CV_8UC1 && source.Type() != MatType.CV_8UC3)
+        if (source.Type() != MatType.CV_8UC4 && source.Type() != MatType.CV_8UC1 && source.Type() != MatType.CV_8UC3)
             throw new ArgumentException(Lang.Get("lang.kitopiaex.opencv.pixel_format"), nameof(image));
+        return source;
+    }
+
+    internal static Mat Bgra(ScreenCaptureResult image, CancellationToken ct, Size? required = null) =>
+        ToBgr(GetImageSource(image, ct, required), withAlpha: true);
+
+    private static Mat ToBgr(Mat source, bool withAlpha = false)
+    {
+        var channels = source.Channels();
+        if (channels == (withAlpha ? 4 : 3))
+            return source.SubMat(new Rect(0, 0, source.Width, source.Height));
         var result = new Mat();
         try
         {
-            Cv2.CvtColor(source, result, source.Channels() == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA);
+            var conversion = withAlpha
+                ? channels == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA
+                : channels == 1 ? ColorConversionCodes.GRAY2BGR : ColorConversionCodes.BGRA2BGR;
+            Cv2.CvtColor(source, result, conversion);
             return result;
         }
         catch
@@ -461,27 +473,39 @@ public sealed class OpenCvNodes
     public TemplateMatch MatchTemplate(ScreenCaptureResult image, ScreenCaptureResult template,
         [SelfInput] double minimumScore = 0.95, CancellationToken ct = default)
     {
-        using var source = Bgra(image, ct);
-        using var pattern = Bgra(template, ct);
+        ct.ThrowIfCancellationRequested();
         CheckRange(minimumScore, 0, 1);
-        if (pattern.Width > source.Width || pattern.Height > source.Height)
-            throw new ArgumentException(Lang.Get("lang.kitopiaex.opencv.template_fit"), nameof(template));
-        if (source.Width * source.Height > 4096 * 2160 || pattern.Width > 1024 || pattern.Height > 1024)
+        using var sample = PrepareTemplate(template, ct);
+        return MatchPreparedTemplate(image, sample, minimumScore, ct);
+    }
+
+    internal static Mat PrepareTemplate(ScreenCaptureResult template, CancellationToken ct)
+    {
+        var pattern = GetImageSource(template, ct, null);
+        if (pattern.Width > 1024 || pattern.Height > 1024)
             throw new ArgumentOutOfRangeException(nameof(template), Lang.Get("lang.kitopiaex.opencv.match_limit"));
-        using var scene = new Mat();
-        using var sample = new Mat();
+        return ToBgr(pattern);
+    }
+
+    internal static TemplateMatch MatchPreparedTemplate(ScreenCaptureResult image, Mat template, double minimumScore,
+        CancellationToken ct)
+    {
+        var source = GetImageSource(image, ct, null);
+        if (template.Width > source.Width || template.Height > source.Height)
+            throw new ArgumentException(Lang.Get("lang.kitopiaex.opencv.template_fit"), nameof(template));
+        if (source.Width * source.Height > 4096 * 2160)
+            throw new ArgumentOutOfRangeException(nameof(template), Lang.Get("lang.kitopiaex.opencv.match_limit"));
+        using var scene = ToBgr(source);
         using var scores = new Mat();
-        Cv2.CvtColor(source, scene, ColorConversionCodes.BGRA2BGR);
-        Cv2.CvtColor(pattern, sample, ColorConversionCodes.BGRA2BGR);
         ct.ThrowIfCancellationRequested();
         // Pixel RMSE is defined even for a constant or completely black template.
-        Cv2.MatchTemplate(scene, sample, scores, TemplateMatchModes.SqDiff);
+        Cv2.MatchTemplate(scene, template, scores, TemplateMatchModes.SqDiff);
         ct.ThrowIfCancellationRequested();
         Cv2.MinMaxLoc(scores, out _, out _, out var location, out _);
-        using var best = scene.SubMat(new Rect(location.X, location.Y, sample.Width, sample.Height));
-        var error = Cv2.Norm(best, sample, NormTypes.L2);
-        var score = Math.Clamp(1 - error / (255 * Math.Sqrt(sample.Width * sample.Height * 3)), 0, 1);
-        return new TemplateMatch(score >= minimumScore, score, location.X, location.Y, pattern.Width, pattern.Height);
+        using var best = scene.SubMat(new Rect(location.X, location.Y, template.Width, template.Height));
+        var error = Cv2.Norm(best, template, NormTypes.L2);
+        var score = Math.Clamp(1 - error / (255 * Math.Sqrt(template.Width * template.Height * 3)), 0, 1);
+        return new TemplateMatch(score >= minimumScore, score, location.X, location.Y, template.Width, template.Height);
     }
 
     [AutoUnbox]

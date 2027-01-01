@@ -379,7 +379,8 @@ internal static class ImageInputLoader
         }
     }
 
-    internal static void ResizeHorizontalBicubicRgb(Mat source, Mat destination, int targetWidth)
+    internal static void ResizeHorizontalBicubicRgb(Mat source, Mat destination, int targetWidth,
+        int maxWorkers = 1, CancellationToken cancellationToken = default)
     {
         var sourceWidth = source.Cols;
         var height = source.Rows;
@@ -390,10 +391,21 @@ internal static class ImageInputLoader
         }
 
         var (starts, weights) = BuildBicubicWeights(sourceWidth, targetWidth);
-        unsafe
+        // Partition by row, not by tap: preserve the reference processor's summation order.
+        var workers = (long)height * Math.Max(sourceWidth, targetWidth) < 262144
+            ? 1 : Math.Clamp(maxWorkers, 1, Math.Min(4, height));
+        if (workers == 1) ResizeRows(0);
+        else Parallel.For(0, workers, new ParallelOptions
         {
-            for (var y = 0; y < height; y++)
+            CancellationToken = cancellationToken, MaxDegreeOfParallelism = workers
+        }, ResizeRows);
+
+        unsafe void ResizeRows(int partition)
+        {
+            var end = height * (partition + 1) / workers;
+            for (var y = height * partition / workers; y < end; y++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 ResizeHorizontalRow((byte*)source.Ptr(y), (byte*)destination.Ptr(y), starts, weights);
             }
         }

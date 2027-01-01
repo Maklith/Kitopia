@@ -275,11 +275,19 @@ public sealed class AdvancedImageNodes
     public ScreenCaptureResult ApplyMask(ScreenCaptureResult image, ScreenCaptureResult mask, [SelfInput] bool inverse = false,
         CancellationToken ct = default) => Transform(image, ct, (source, result) =>
     {
-        using var layer = Bgra(mask, ct, source.Size());
-        using var gray = new Mat();
+        var gray = GetImageSource(mask, ct, source.Size());
+        using var scratch = new Mat();
+        if (gray.Channels() != 1)
+        {
+            Cv2.CvtColor(gray, scratch, gray.Channels() == 3 ? ColorConversionCodes.BGR2GRAY : ColorConversionCodes.BGRA2GRAY);
+            gray = scratch;
+        }
+        if (inverse)
+        {
+            Cv2.BitwiseNot(gray, scratch);
+            gray = scratch;
+        }
         using var alpha = new Mat();
-        Cv2.CvtColor(layer, gray, ColorConversionCodes.BGRA2GRAY);
-        if (inverse) Cv2.BitwiseNot(gray, gray);
         Cv2.ExtractChannel(source, alpha, 3);
         Cv2.Multiply(alpha, gray, alpha, 1.0 / 255);
         source.CopyTo(result);

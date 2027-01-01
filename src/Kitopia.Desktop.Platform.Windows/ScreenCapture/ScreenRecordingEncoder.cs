@@ -87,6 +87,38 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         Add(_cpuStartInfo, "-f", container, _partialPath);
     }
 
+    internal long FramesWritten { get; private set; }
+
+    // Derive every slot from the original clock: rounding a single frame interval drifts over time.
+    internal static long FrameSlot(TimeSpan elapsed, int fps) =>
+        checked(elapsed.Ticks * fps) / TimeSpan.TicksPerSecond;
+
+    internal bool WriteFrameAt(TimeSpan elapsed, D3D11ColorConverter converter, CancellationToken cancellationToken)
+    {
+        var slot = FrameSlot(elapsed, _fps);
+        if (slot < FramesWritten) return false;
+        if (FramesWritten > 0) RepeatUntil(slot, cancellationToken);
+        WriteFrame(converter, cancellationToken);
+        FramesWritten++;
+        return true;
+    }
+
+    internal void FillToDuration(TimeSpan duration, CancellationToken cancellationToken)
+    {
+        if (FramesWritten == 0 || duration <= TimeSpan.Zero) return;
+        // The stop timestamp is exclusive, even on an exact frame boundary.
+        RepeatUntil(FrameSlot(duration - TimeSpan.FromTicks(1), _fps) + 1, cancellationToken);
+    }
+
+    private void RepeatUntil(long frameCount, CancellationToken cancellationToken)
+    {
+        while (FramesWritten < frameCount)
+        {
+            WriteRepeatedFrame(cancellationToken);
+            FramesWritten++;
+        }
+    }
+
     public void WriteFrame(D3D11ColorConverter converter, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(converter);
@@ -115,34 +147,42 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
             return;
         }
 
-        using var frame = converter.Convert();
-        WriteFrame(frame, cancellationToken);
+        var frame = PrepareCpuFrame(converter.Convert(), Width, Height);
+        try
+        {
+            WriteRawFrame(frame, cancellationToken);
+        }
+        catch
+        {
+            frame.Dispose();
+            throw;
+        }
+        _lastFrame?.Dispose();
+        _lastFrame = frame;
     }
 
-    public void WriteFrame(Mat frame, CancellationToken cancellationToken)
+    // Consumes the independently owned readback. Keep the previous frame until this one is written.
+    internal static Mat PrepareCpuFrame(Mat frame, int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(frame);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (_finished) throw new InvalidOperationException("The video encoder is already finished.");
-        using var resized = new Mat();
-        var source = frame;
-        if (frame.Width != Width || frame.Height != Height)
+        if (frame.Width == width && frame.Height == height) return frame;
+        using (frame)
         {
-            if (frame.Width <= Width && frame.Height <= Height &&
-                Width - frame.Width <= 1 && Height - frame.Height <= 1)
+            var resized = new Mat();
+            try
             {
-                Cv2.CopyMakeBorder(frame, resized, 0, Height - frame.Height, 0, Width - frame.Width,
-                    BorderTypes.Replicate);
+                if (width - frame.Width is 0 or 1 && height - frame.Height is 0 or 1)
+                    Cv2.CopyMakeBorder(frame, resized, 0, height - frame.Height, 0, width - frame.Width,
+                        BorderTypes.Replicate);
+                else
+                    Cv2.Resize(frame, resized, new OpenCvSharp.Size(width, height), 0, 0, InterpolationFlags.Area);
+                return resized;
             }
-            else
+            catch
             {
-                Cv2.Resize(frame, resized, new OpenCvSharp.Size(Width, Height), 0, 0, InterpolationFlags.Area);
+                resized.Dispose();
+                throw;
             }
-            source = resized;
         }
-        _lastFrame ??= new Mat();
-        source.CopyTo(_lastFrame);
-        WriteRawFrame(_lastFrame, cancellationToken);
     }
 
     public void WriteRepeatedFrame(CancellationToken cancellationToken)
@@ -151,16 +191,6 @@ internal sealed class ScreenRecordingEncoder : IAsyncDisposable
         if (_nvenc is not null)
         {
             _nvenc.WriteRepeatedFrame();
-            return;
-        }
-        if (_lastFrame is { } frame) WriteRawFrame(frame, cancellationToken);
-    }
-
-    public void WriteFinalFrame(CancellationToken cancellationToken)
-    {
-        if (_nvenc is not null)
-        {
-            _nvenc.WriteFinalFrame();
             return;
         }
         if (_lastFrame is { } frame) WriteRawFrame(frame, cancellationToken);

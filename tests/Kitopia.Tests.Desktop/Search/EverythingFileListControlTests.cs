@@ -240,6 +240,69 @@ public sealed class EverythingFileListControlTests
     }
 
     [TestMethod]
+    [DataRow(0, false)]
+    [DataRow(0, true)]
+    [DataRow(100, false)]
+    public async Task SearchWindow_LeavingEmptyDirectoryQuery_CancelsPendingPageAndPreservesHistory(
+        int blockedOffset, bool fail)
+    {
+        await RunAsync(async (window, model, _) =>
+        {
+            await WaitForAsync(() => model.IsEverythingConnected);
+            const string recent = @"C:\Files\recent.txt";
+            var index = (SearchServicesProxy)ServiceManager.RequiredServices.GetRequiredService<IIndexService>();
+            index.Results = [new SearchIndexResult(new SearchEntry
+            {
+                OnlyKey = recent, DisplayName = "recent.txt", FileType = FileType.文件
+            }, 1, null)];
+            ConfigManger.Config!.verticalEmptySearchResults = true;
+            ConfigManger.Config.lastOpens[recent] = new HistoryItem { AccessTimes = [DateTime.Now] };
+            ConfigManger.Config.ignoreItems.Add(@"C:\Files\ignored");
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            SearchServicesProxy.PagedEverythingResults = (_, offset, count) =>
+            {
+                if (offset == blockedOffset)
+                {
+                    started.TrySetResult();
+                    if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                    if (fail) throw new InvalidOperationException("Late directory failure");
+                    if (offset == 0) return [new SearchViewItem { OnlyKey = @"C:\Files\late.txt", ItemDisplayName = "late.txt" }];
+                }
+                return offset <= blockedOffset ? IgnoredPage(offset, count) : [];
+            };
+
+            window.ShowDirectorySearch(@"C:\Files", string.Empty, new PixelRect(0, 0, 1000, 800));
+            var pending = model.ActiveSearchTask;
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var token = SearchServicesProxy.EverythingCalls.Last().CancellationToken;
+                Assert.IsFalse(model.LoadMoreEverythingCommand.CanExecute(null));
+                window.Show();
+                Assert.IsTrue(token.IsCancellationRequested);
+                Assert.IsFalse(model.IsDirectorySearch);
+                Assert.IsFalse(model.IsEverythingMode);
+                var history = model.Items.Single();
+                Assert.AreEqual(recent, history.OnlyKey);
+
+                release.Set();
+                await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(history, model.Items.Single());
+                Assert.AreSame(history, model.SelectedItem);
+                Assert.IsTrue(model.IsEverythingConnected);
+                Assert.AreEqual(blockedOffset / 100 + 1, SearchServicesProxy.EverythingCalls.Count);
+            }
+            finally
+            {
+                release.Set();
+                await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        });
+    }
+
+    [TestMethod]
     [DataRow(false, false, false)]
     [DataRow(false, true, false)]
     [DataRow(false, false, true)]
@@ -402,8 +465,11 @@ public sealed class EverythingFileListControlTests
                 var input = window.FindControl<TextBox>("tx")!;
                 Assert.AreSame(input, window.FocusManager!.GetFocusedElement());
                 Assert.AreEqual("d", input.Text);
+                var calls = SearchServicesProxy.EverythingCalls.Count;
                 window.KeyTextInput("esign");
-                await WaitForAsync(() => model.Search == "design" && model.IsEverythingConnected);
+                await WaitForAsync(() => model.Search == "design" && model.IsEverythingConnected
+                                         && SearchServicesProxy.EverythingCalls.Count > calls
+                                         && SearchServicesProxy.EverythingCalls[^1].Keyword.EndsWith("<design>", StringComparison.Ordinal));
                 Assert.AreEqual("\"C:\\Projects\\Kitopia\\\" <design>", SearchServicesProxy.EverythingCalls.Last().Keyword);
                 window.Hide();
                 Dispatcher.UIThread.RunJobs();
@@ -449,8 +515,10 @@ public sealed class EverythingFileListControlTests
             }
             Assert.AreEqual(1, textBox.CaretIndex);
             Assert.AreEqual(textBox.SelectionStart, textBox.SelectionEnd);
+            var calls = SearchServicesProxy.EverythingCalls.Count;
             window.KeyTextInput("esign");
-            await WaitForAsync(() => model.Search == "design" && model.Items.Count == 3);
+            await WaitForAsync(() => model.Search == "design" && model.Items.Count == 3
+                                     && SearchServicesProxy.EverythingCalls.Count > calls);
             Assert.AreEqual("\"C:\\Projects\\Kitopia\\\" <design>", SearchServicesProxy.EverythingCalls.Last().Keyword);
         });
     }
@@ -566,6 +634,84 @@ public sealed class EverythingFileListControlTests
             Assert.IsFalse(everythingControl.IsVisible);
 
             return Task.CompletedTask;
+        });
+    }
+
+    private static List<SearchViewItem> IgnoredPage(int offset, int count) =>
+        Enumerable.Range(offset, count).Select(i => new SearchViewItem
+        {
+            OnlyKey = $@"C:\Files\ignored\file_{i}.txt", ItemDisplayName = $"file_{i}.txt"
+        }).ToList();
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SearchWindow_FullyIgnoredPages_ContinueUntilVisibleRowsOrEnd(bool hasVisibleRow)
+    {
+        await RunAsync(async (_, model, _) =>
+        {
+            ConfigManger.Config!.ignoreItems.Add(@"C:\Files\ignored");
+            var visible = new SearchViewItem { OnlyKey = @"C:\Files\visible.txt", ItemDisplayName = "visible.txt" };
+            SearchServicesProxy.PagedEverythingResults = (_, offset, count) =>
+            {
+                if (offset < 200) return IgnoredPage(offset, count);
+                if (offset > 200) return [];
+                if (!hasVisibleRow) return IgnoredPage(offset, 3);
+                return [.. IgnoredPage(offset, count - 1), visible];
+            };
+
+            model.Search = "@sample";
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            CollectionAssert.AreEqual(new[] { 0, 100, 200 },
+                SearchServicesProxy.EverythingCalls.Select(call => call.Offset).ToArray());
+            Assert.IsTrue(model.IsEverythingConnected);
+            Assert.AreEqual(hasVisibleRow, model.LoadMoreEverythingCommand.CanExecute(null));
+            if (!hasVisibleRow)
+            {
+                Assert.IsEmpty(model.Items);
+                Assert.IsNull(model.SelectedItem);
+                return;
+            }
+
+            Assert.AreSame(visible, model.Items.Single());
+            Assert.AreSame(visible, model.SelectedItem);
+            await model.LoadMoreEverythingCommand.ExecuteAsync(null);
+            Assert.AreEqual(300, SearchServicesProxy.EverythingCalls.Last().Offset);
+            Assert.IsFalse(model.LoadMoreEverythingCommand.CanExecute(null));
+        });
+    }
+
+    [TestMethod]
+    public async Task SearchWindow_IgnoredPageBeforeFailure_RetriesFailedOffsetAndKeepsSelection()
+    {
+        await RunAsync(async (_, model, _) =>
+        {
+            ConfigManger.Config!.ignoreItems.Add(@"C:\Files\ignored");
+            var first = new SearchViewItem { OnlyKey = @"C:\Files\first.txt", ItemDisplayName = "first.txt" };
+            var last = new SearchViewItem { OnlyKey = @"C:\Files\last.txt", ItemDisplayName = "last.txt" };
+            SearchServicesProxy.PagedEverythingResults = (_, offset, count) => offset switch
+            {
+                0 => [first, .. IgnoredPage(1, count - 1)],
+                100 => IgnoredPage(offset, count),
+                _ => throw new InvalidOperationException("Everything IPC failed")
+            };
+
+            model.Search = "@sample";
+            await model.ActiveSearchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreSame(first, model.SelectedItem);
+            await model.LoadMoreEverythingCommand.ExecuteAsync(null);
+            Assert.IsTrue(model.IsEverythingUnavailable);
+            Assert.AreSame(first, model.Items.Single());
+            Assert.IsTrue(model.LoadMoreEverythingCommand.CanExecute(null));
+
+            SearchServicesProxy.PagedEverythingResults = (_, _, _) => [last];
+            await model.LoadMoreEverythingCommand.ExecuteAsync(null);
+            CollectionAssert.AreEqual(new[] { 0, 100, 200, 200 },
+                SearchServicesProxy.EverythingCalls.Select(call => call.Offset).ToArray());
+            CollectionAssert.AreEqual(new[] { first, last }, model.Items.ToArray());
+            Assert.AreSame(first, model.SelectedItem);
+            Assert.IsTrue(model.IsEverythingConnected);
+            Assert.IsFalse(model.LoadMoreEverythingCommand.CanExecute(null));
         });
     }
 
@@ -1142,6 +1288,12 @@ public sealed class EverythingFileListControlTests
             {
                 OnSetForegroundWindow?.Invoke();
                 return null;
+            }
+            if (targetMethod.Name == nameof(IIndexService.TryGetValue))
+            {
+                var entry = Results.Select(result => result.Source).FirstOrDefault(entry => entry.OnlyKey == (string)args![0]!);
+                args![1] = entry;
+                return entry.OnlyKey is not null;
             }
             return targetMethod.Name switch
             {

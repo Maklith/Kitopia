@@ -12,6 +12,7 @@ namespace Kitopia.Desktop.Features.Services.Plugin;
 public class PluginDiscoveryService
 {
     private static readonly ILogger Logger = LogManager.Logger.ForContext<PluginDiscoveryService>();
+    private static readonly System.Text.Json.JsonSerializerOptions ManifestOptions = new() { AllowDuplicateProperties = false };
 
     public static List<PluginLocalInfo> DiscoverPlugins(string pluginsPath, bool handleRemovals = false)
     {
@@ -57,6 +58,7 @@ public class PluginDiscoveryService
             }
         }
 
+        var directories = new List<string>();
         foreach (var directoryInfo in pluginsDirectoryInfo.EnumerateDirectories())
         {
             if (directoryInfo.Name.StartsWith('.')) continue;
@@ -75,16 +77,31 @@ public class PluginDiscoveryService
                 continue;
             }
 
-            try
+            directories.Add(directoryInfo.FullName);
+        }
+
+        // Recovery/removal must stay serial. Read independent packages in directory order,
+        // without trusting timestamps or keeping mutable manifests across discoveries.
+        static PluginLocalInfo? ReadCandidate(string directory)
+        {
+            try { return ReadPlugin(directory); }
+            catch (FileNotFoundException error) when (error.FileName == Path.Combine(directory, "manifest.json"))
             {
-                if (File.Exists(Path.Combine(directoryInfo.FullName, "manifest.json")))
-                    candidates.Add(ReadPlugin(directoryInfo.FullName));
+                return null;
             }
-            catch (Exception e)
+            catch (Exception error)
             {
-                Logger.Error(e, $"读取插件元数据错误: {directoryInfo.FullName}");
+                Logger.Error(error, "读取插件元数据错误: {Directory}", directory);
+                return null;
             }
         }
+
+        IEnumerable<PluginLocalInfo?> packages = directories.Count < 4
+            ? directories.Select(ReadCandidate)
+            : directories.AsParallel().AsOrdered().WithDegreeOfParallelism(Math.Min(Environment.ProcessorCount, 4))
+                .Select(ReadCandidate);
+        foreach (var package in packages)
+            if (package is not null) candidates.Add(package);
 
         var duplicates = candidates.GroupBy(plugin => plugin.ToPlgString(), StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -108,14 +125,14 @@ public class PluginDiscoveryService
     internal static PluginLocalInfo ReadPlugin(string directory)
     {
         var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(Path.Combine(directory, "manifest.json")),
-            new System.Text.Json.JsonSerializerOptions { AllowDuplicateProperties = false })
+            ManifestOptions)
                        ?? throw new InvalidDataException("插件清单为空。");
         ValidatePluginSign(manifest.NameSign);
         if (!NuGetVersion.TryParse(manifest.Version, out _))
             throw new InvalidDataException($"插件版本无效：{manifest.Version}");
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)) + Path.DirectorySeparatorChar;
         var main = Path.GetFullPath(Path.Combine(root, manifest.Main));
-        if (!main.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(main))
+        if (!main.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new InvalidDataException($"插件入口无效：{manifest.Main}");
         if (manifest.Dependencies is null) throw new InvalidDataException("插件依赖不能为空。");
         if (manifest.OptionalDependencies is null) throw new InvalidDataException("插件可选依赖不能为空。");
@@ -144,7 +161,12 @@ public class PluginDiscoveryService
             (!manifest.Dependencies.Remove("Kitopia", out var guard) || guard != "[0.0.0]" ||
              manifest.SupportedPlatforms is not { Count: > 0 }))
             throw new InvalidDataException("Invalid v2 manifest: missing legacy guard or platforms.");
-        var hostError = InspectHostRequirements(main, manifest);
+        string? hostError;
+        try { hostError = InspectHostRequirements(main, manifest); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException($"插件入口无效：{manifest.Main}", error);
+        }
         var supportedPlatforms = (manifest.SupportedPlatforms ?? [])
             .Select(PluginNetworkService.NormalizePlatformIdentifier)
             .Where(static item => !string.IsNullOrWhiteSpace(item))

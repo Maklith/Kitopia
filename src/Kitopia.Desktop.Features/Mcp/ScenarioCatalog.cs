@@ -387,18 +387,20 @@ internal sealed class ScenarioCatalog(IActionRegistry? registry, Scenario graph)
             return 10000 - (hits * 100 + score * 10) * 50 / tokens.Length -
                 (item.Node.Input.Any(p => p.InputObject.SerializeType == typeof(IReadOnlyList<string>)) ? 1 : 0);
         }
-        var results = Items.Where(p => category == null || p.Value.Category.Contains(category, StringComparison.OrdinalIgnoreCase) ||
+        var eligible = Items.Where(p => category == null || p.Value.Category.Contains(category, StringComparison.OrdinalIgnoreCase) ||
                 category == "filesystem" && p.Key.Contains(":path.", StringComparison.Ordinal))
             .Select(p => (p.Key, Rank: plan || terms.Length == 0 ? 0 : terms.Min(t => entryByTerm.ContainsKey(t) ? int.MaxValue : Rank(p.Key, p.Value, t)),
                 Item: port == null ? p.Value : new NodeSearchItemViewModel(p.Value.Node, p.Value.Category, port)))
-            .Where(p => p.Rank != int.MaxValue && (port == null || p.Item.Ports.Length > 0))
-            .OrderBy(p => p.Rank >= 0 && p.Item.Legacy).ThenBy(p => p.Rank).ThenBy(p => p.Item.MatchRank)
-            .ThenBy(p => p.Item.OpensTool).ThenBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => new { id = p.Key, item = p.Item, batch = p.Item.Node.Input.Any(input =>
+            .Where(p => p.Rank != int.MaxValue && (port == null || p.Item.Ports.Length > 0));
+        if (!plan)
+            eligible = eligible.OrderBy(p => p.Rank >= 0 && p.Item.Legacy).ThenBy(p => p.Rank).ThenBy(p => p.Item.MatchRank)
+                .ThenBy(p => p.Item.OpensTool).ThenBy(p => p.Key, StringComparer.Ordinal);
+        var results = eligible.Select(p => new { id = p.Key, item = p.Item, batch = p.Item.Node.Input.Any(input =>
                 input.InputObject.SerializeType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(input.InputObject.SerializeType)) })
             .ToArray();
-        var matches = results.Where(p => (batch == null || batch == p.batch) && Matches(p.item.Node.Input, inputType) &&
-            Matches(p.item.Node.Output, outputType)).ToArray();
+        var matches = batch == null && inputType == null && outputType == null ? results :
+            results.Where(p => (batch == null || batch == p.batch) && Matches(p.item.Node.Input, inputType) &&
+                Matches(p.item.Node.Output, outputType)).ToArray();
         if (plan)
         {
             // Rank each task independently so a broad keyword cannot crowd out the other tasks.

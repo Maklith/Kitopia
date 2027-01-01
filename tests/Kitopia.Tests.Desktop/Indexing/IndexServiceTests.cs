@@ -152,10 +152,14 @@ public sealed class IndexServiceTests
             {
                 Assert.IsTrue(await Task.Run(() => index.TryGetValue(path, out var entry) && entry.OnlyKey == path)
                     .WaitAsync(TimeSpan.FromSeconds(3)));
+                var matches = await Task.Run(() => store.ReadManagedFileMatches([path], CancellationToken.None))
+                    .WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.IsTrue(matches.Contains(path));
             }
             finally { gate.Release(); }
             transaction.Commit();
             Assert.IsFalse(index.TryGetValue(path, out _));
+            Assert.IsEmpty(store.ReadManagedFileMatches([path], CancellationToken.None));
         }
         finally { await DisposeAndDeleteAsync(index, directory); }
     }
@@ -485,6 +489,20 @@ public sealed class IndexServiceTests
     }
 
     [TestMethod]
+    public void CreatePinyinMatcher_InterleavedQueries_KeepIndependentKeywordsAndPinyinRules()
+    {
+        var windows = IndexService.CreatePinyinMatcher("BJCK");
+        var reports = IndexService.CreatePinyinMatcher("  EDITOR  report ");
+        Assert.IsTrue(windows("编辑窗口"));
+        Assert.IsTrue(reports("Editor - Report"));
+        Assert.IsFalse(windows("Editor - Report"));
+        Assert.IsFalse(reports("Report - Editor"));
+        Assert.IsTrue(windows("编辑窗口"));
+        Assert.IsFalse(IndexService.CreatePinyinMatcher(" \t ")("编辑窗口"));
+        Assert.IsFalse(IndexService.CreatePinyinMatcher(null)("Editor"));
+    }
+
+    [TestMethod]
     public async Task SearchPinyin_TransientEntries_AreRankedWithIndexedEntriesWithoutPersistence()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"kitopia-transient-pinyin-{Guid.NewGuid():N}");
@@ -542,6 +560,28 @@ public sealed class IndexServiceTests
         {
             await DisposeAndDeleteAsync(index, directory);
         }
+    }
+
+    [TestMethod]
+    public async Task SearchPinyin_WarmedSnapshot_RechecksMissingAndRecreatedFilesInRankOrder()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-ranked-").FullName;
+        var index = new IndexService();
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        try
+        {
+            var paths = Enumerable.Range(0, 80).Select(i => Path.Combine(directory, $"测试Écho{i:D3}.txt")).ToArray();
+            foreach (var path in paths.Skip(20)) File.WriteAllText(path, "");
+            await index.SynchronizeFilesAsync(paths, IndexSource.Manual);
+            await index.WarmManagedFilesAsync(default);
+            string[] Query() => index.SearchPinyin("测试écho", 32, default).Select(hit => hit.Source.OnlyKey).ToArray();
+            CollectionAssert.AreEqual(paths[20..52], Query());
+            File.Delete(paths[21]);
+            File.WriteAllText(paths[0], "");
+            CollectionAssert.AreEqual(new[] { paths[0], paths[20] }.Concat(paths[22..52]).ToArray(), Query());
+        }
+        finally { await DisposeAndDeleteAsync(index, directory); }
     }
 
     [TestMethod]
@@ -1021,6 +1061,65 @@ public sealed class IndexServiceTests
             if (missingExtension) StringAssert.Contains(index.GetStatus().LastError!, "sqlite-vec");
             else Assert.IsNull(index.GetStatus().LastError);
             Assert.IsTrue(store.ContainsManagedFilePath(path));
+        }
+        finally
+        {
+            await DisposeAndDeleteAsync(index, directory);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(10)]
+    [DataRow(4097)]
+    public async Task MergeSearchResults_StoredVectors_OnlyDocumentWinnersCarryChunks(int limit)
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-chunk-results-").FullName;
+        var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+        var index = new IndexService();
+        typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+        var token = CancellationToken.None;
+        try
+        {
+            var report = Path.Combine(directory, "quarterly.md");
+            var first = Path.Combine(directory, "notes.txt");
+            var fallback = Path.Combine(directory, "empty.pdf");
+            var image = Path.Combine(directory, "photo.png");
+            var ignored = Path.Combine(directory, "ignored.txt");
+            var orphan = Path.Combine(directory, "orphan.txt");
+            var missing = Path.Combine(directory, "missing.txt");
+            foreach (var path in new[] { report, first, fallback, image, ignored, orphan })
+                await File.WriteAllTextAsync(path, "fixture");
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual,
+                [report, first, fallback, image, ignored, missing], new HashSet<string>(), token);
+            index.TryAdd(new SearchEntry { OnlyKey = "app:old", DisplayName = "Renamed" }, IndexSource.Application);
+            var query = new EmbeddingVector(768);
+            query.Values[0] = 1;
+            var other = new EmbeddingVector(768);
+            other.Values[0] = 0.8f;
+            other.Values[1] = 0.6f;
+            await store.UpsertTextChunksAsync(report, "eg2", [other, query, other], token);
+            await store.UpsertTextChunksAsync(first, "eg2", [other], token);
+            await store.UpsertTextChunksAsync(fallback, "eg2", [other], token, TextContentKind.Entry);
+            await store.UpsertImageAsync(image, "1:2", "eg2", query, token);
+            await store.UpsertTextAsync("app:old", "eg2", other, token, entryFingerprint: "stale");
+            foreach (var path in new[] { ignored, orphan, missing })
+                await store.UpsertTextChunksAsync(path, "eg2", [other], token);
+
+            var lexical = index.SearchPinyin("quarterly", limit, token);
+            Assert.IsNull(lexical.Single().SemanticContentChunkIndex);
+            var textHits = await store.SearchTextAsync("eg2", query, limit, token);
+            var imageHits = await store.SearchImagesAsync("eg2", query, limit, token);
+            ConfigManger.Config.ignoreItems.Add(ignored);
+            var results = index.MergeSearchResults(lexical, [textHits, imageHits], limit, token);
+
+            Assert.HasCount(4, results);
+            Assert.AreEqual(report, results[0].Source.OnlyKey);
+            Assert.AreEqual(2d / 61, results[0].Weight, 1e-6);
+            Assert.AreSame(lexical[0].CharMatchResults, results[0].CharMatchResults);
+            Assert.AreEqual(1, results[0].SemanticContentChunkIndex);
+            Assert.AreEqual(0, results.Single(r => r.Source.OnlyKey == first).SemanticContentChunkIndex);
+            Assert.IsNull(results.Single(r => r.Source.OnlyKey == fallback).SemanticContentChunkIndex);
+            Assert.IsNull(results.Single(r => r.Source.OnlyKey == image).SemanticContentChunkIndex);
         }
         finally
         {

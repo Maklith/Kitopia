@@ -488,7 +488,7 @@ public partial class SubExplorerCommand : IExplorerCommand
     public void GetIcon(IShellItemArray? psiItemArray, out string ppszIcon)
     {
         LogStatic("SubCommand GetIcon called");
-        ppszIcon = CommandHelper.ResolvePath(_item.Icon);
+        ppszIcon = _item.Icon;
     }
 
     public void GetToolTip(IShellItemArray? psiItemArray, out string ppszInfotip)

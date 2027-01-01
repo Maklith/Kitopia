@@ -282,6 +282,12 @@ public sealed class PluginDownloadProgressTests
                     var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
                     Assert.AreEqual(item.CanRemove, buttons.Any(b => b.Command == manager.DeleteCommand));
                     Assert.AreEqual(item.CanUpdate == true, buttons.Any(b => b.Command == manager.UpdateCommand));
+                    if (item.CanUpdate == true)
+                    {
+                        var version = buttons.Single(b => ToolTip.GetTip(b) as string == item.CanUpdateVersion);
+                        Assert.AreSame(manager.ShowPluginDetailCommand, version.Command);
+                        Assert.AreSame(item, version.CommandParameter);
+                    }
                     Assert.AreEqual(item.CanSwitch && item.PluginLocalInfo?.LoadFailed != true, buttons.Any(b => b.Command == manager.SwitchCommand));
                     Assert.AreEqual(item.IsDownloading, card.GetVisualDescendants().OfType<ProgressBar>().Any(b => b.IsEffectivelyVisible));
                 }

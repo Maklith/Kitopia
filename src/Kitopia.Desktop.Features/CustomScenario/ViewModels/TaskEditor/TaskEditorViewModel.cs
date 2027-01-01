@@ -875,12 +875,16 @@ public partial class TaskEditorViewModel : ObservableRecipient
     [RelayCommand]
     private void CleanUnusedNode()
     {
+        if (!CanEdit) return;
+        var removed = false;
         for (var i = Graph.Nodes.Count - 1; i >= 2; i--)
-            if (!Graph.Nodes[i].IsUsed(Graph.Connections))
-            {
-                IsModified = true;
-                DelNode(Graph.Nodes[i]);
-            }
+        {
+            var node = Graph.Nodes[i];
+            if (!node.IsUsed(Graph.Connections)) removed |= RemoveNode(Graph, node);
+        }
+        if (!removed) return;
+        IsModified = true;
+        Graph.Run(realTime: true);
     }
 
     [RelayCommand]
@@ -924,7 +928,7 @@ public partial class TaskEditorViewModel : ObservableRecipient
         }
         RefreshTriggerFields();
         InputValues.PropertyChanged -= OnScenarioInputsChanged;
-        InputValues = ScenarioModel.CopyValues(Scenario.InputValue);
+        InputValues = _graphDraft?.InputValue ?? ScenarioModel.CopyValues(Scenario.InputValue);
         InputValues.PropertyChanged += OnScenarioInputsChanged;
         _autoCreatedInputNames.Clear();
         _autoCreatedInputNames.UnionWith(Scenario.AutoCreatedInputNames);

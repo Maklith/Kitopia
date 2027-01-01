@@ -22,6 +22,7 @@
 
     <ItemGroup>
         <Compile Include="..\OnnxRuntime.Shared\RuntimeAvailabilityProbe.cs" Link="RuntimeAvailabilityProbe.cs" />
+        <Compile Include="..\OnnxRuntime.Shared\RuntimeSession.cs" Link="RuntimeSession.cs" />
         <ProjectReference Include="..\..\src\Kitopia.Desktop.PluginSdk\Kitopia.Desktop.PluginSdk.csproj">
             <Private>false</Private>
             <ExcludeAssets>runtime;native</ExcludeAssets>

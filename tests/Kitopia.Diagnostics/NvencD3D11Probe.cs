@@ -103,7 +103,7 @@ internal static class NvencD3D11Probe
                             throw new InvalidOperationException($"The production encoder fell back instead of using NVENC: {failure}");
                         }
                     }
-                    encoder.WriteFinalFrame(CancellationToken.None);
+                    encoder.WriteRepeatedFrame(CancellationToken.None);
                     // Keep one probe-owned reference across FinishAsync, which releases the encoder and its frames.
                     pool = FFmpegApi.av_buffer_ref(FramesRef(Nvenc(encoder)!));
                     if (pool == null) throw new InvalidOperationException("Could not retain the NVENC frame pool for verification.");

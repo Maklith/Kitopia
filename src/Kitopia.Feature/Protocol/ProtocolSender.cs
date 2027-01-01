@@ -12,6 +12,7 @@ public sealed class ProtocolSender
         leaveOpen: true);
 
     private readonly Func<PipeReader, CancellationToken, Task> _sendAsync;
+    internal Action? OnPayloadRead { get; init; }
 
     public ProtocolSender(Func<PipeReader, CancellationToken, Task> sendAsync)
     {
@@ -47,8 +48,9 @@ public sealed class ProtocolSender
         }
 
         var frameHeader = ProtocolFrame.BuildHeader(envelopeBytes.Length, payloadLength);
-        var progressStream = new ProgressReportingReadStream(payloadStream, payloadLength, progressCallback);
-        return SendPrefixAndPayloadAsync(frameHeader, envelopeBytes, progressStream, cancellationToken);
+        if (progressCallback is not null || OnPayloadRead is not null)
+            payloadStream = new ProgressReportingReadStream(payloadStream, payloadLength, progressCallback, OnPayloadRead);
+        return SendPrefixAndPayloadAsync(frameHeader, envelopeBytes, payloadStream, cancellationToken);
     }
 
     private async Task SendPrefixAndPayloadAsync(
@@ -157,15 +159,18 @@ public sealed class ProtocolSender
         private readonly Stream _inner;
         private readonly long _total;
         private readonly Func<long, long, ValueTask>? _callback;
+        private readonly Action? _onPayloadRead;
         private long _sent;
         private long _lastReportedBytes;
         private int _lastReportedPercent = -1;
 
-        public ProgressReportingReadStream(Stream inner, long total, Func<long, long, ValueTask>? callback)
+        public ProgressReportingReadStream(Stream inner, long total, Func<long, long, ValueTask>? callback,
+            Action? onPayloadRead)
         {
             _inner = inner;
             _total = total;
             _callback = callback;
+            _onPayloadRead = onPayloadRead;
         }
 
         public override bool CanRead => _inner.CanRead;
@@ -197,10 +202,11 @@ public sealed class ProtocolSender
 
         private ValueTask Report(int read)
         {
-            if (read <= 0 || _callback is null)
-            {
-                return ValueTask.CompletedTask;
-            }
+            if (read <= 0) return ValueTask.CompletedTask;
+
+            // A slow transfer can stay active below both progress reporting thresholds.
+            _onPayloadRead?.Invoke();
+            if (_callback is null) return ValueTask.CompletedTask;
 
             _sent += read;
             var percent = _total > 0

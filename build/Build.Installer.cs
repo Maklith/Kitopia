@@ -97,26 +97,44 @@ partial class Build
 
         WriteInstallerInfo(installerAssets / "info.json", runtime);
 
-        var staging = ArtifactsDirectory / "installer-input" / runtime;
-        staging.DeleteDirectory();
-        CopyDirectory(ArtifactsDirectory / "windows" / runtime, staging);
+        CreateInstallerArchives(ArtifactsDirectory / "windows" / runtime, installerAssets);
+    }
 
+    internal static void CreateInstallerArchives(string published, string installerAssets)
+    {
         // The Rust installer applies Zstandard to each archive; stored ZIP entries avoid double compression.
-        var pluginsArchive = installerAssets / "plugins.zip";
-        pluginsArchive.DeleteFile();
-        (staging / "plugins").ZipTo(pluginsArchive,
-            compressionLevel: CompressionLevel.NoCompression, fileMode: FileMode.Create);
-        (staging / "plugins").DeleteDirectory();
+        string[] separateDirectories = ["plugins", "Ocr"];
+        foreach (var name in separateDirectories)
+        {
+            var archive = Path.Combine(installerAssets, name + ".zip");
+            File.Delete(archive);
+            ZipFile.CreateFromDirectory(Path.Combine(published, name), archive, CompressionLevel.NoCompression, false);
+        }
 
-        var ocrModelArchive = installerAssets / "Ocr.zip";
-        ocrModelArchive.DeleteFile();
-        (staging / "Ocr").ZipTo(ocrModelArchive,
-            compressionLevel: CompressionLevel.NoCompression, fileMode: FileMode.Create);
-        (staging / "Ocr").DeleteDirectory();
+        var appArchive = Path.Combine(installerAssets, "App.zip");
+        File.Delete(appArchive);
+        using var app = ZipFile.Open(appArchive, ZipArchiveMode.Create);
+        AddDirectory(new DirectoryInfo(published), "");
 
-        var appArchive = installerAssets / "App.zip";
-        appArchive.DeleteFile();
-        staging.ZipTo(appArchive, compressionLevel: CompressionLevel.NoCompression, fileMode: FileMode.Create);
+        void AddDirectory(DirectoryInfo directory, string prefix)
+        {
+            var empty = true;
+            foreach (var item in directory.EnumerateFileSystemInfos())
+            {
+                empty = false;
+                if (item is DirectoryInfo child)
+                {
+                    if (prefix.Length == 0 && Array.Exists(separateDirectories, name =>
+                            name.Equals(child.Name, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+                        continue;
+                    AddDirectory(child, prefix + child.Name + "/");
+                }
+                else
+                    app.CreateEntryFromFile(item.FullName, prefix + item.Name, CompressionLevel.NoCompression);
+            }
+            if (empty && prefix.Length != 0)
+                app.CreateEntry(prefix, CompressionLevel.NoCompression);
+        }
     }
 
     void WriteInstallerInfo(AbsolutePath infoPath, string runtime)

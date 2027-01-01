@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics;
 using Kitopia.Desktop.Features.Utils;
 using Kitopia.Feature.Localization;
 using PluginCore.CustomScenario;
@@ -19,34 +20,34 @@ public partial class CustomScenario
     }
 
     // A scope owns its body, not its continuation. Never enter another scope via a captured flow edge.
-    internal Dictionary<ScenarioNodeBase, ScenarioMethodNode>? GetIterationOwners()
+    internal Dictionary<ScenarioNodeBase, ScenarioMethodNode>? GetIterationOwners(ScenarioGraph? graph = null)
     {
         var owners = new Dictionary<ScenarioNodeBase, ScenarioMethodNode>();
         var bodies = new Dictionary<ScenarioMethodNode, HashSet<ScenarioNodeBase>>();
-        var outgoing = Connections.ToLookup(edge => edge.Source.Source);
+        graph ??= new ScenarioGraph(Connections);
         foreach (var loop in Nodes.OfType<ScenarioMethodNode>())
         {
             if (loop.ScenarioMethod is not { HasBody: true } method) continue;
             var ports = method.BodyPorts;
             if (method.Type == ScenarioMethodType.ForEach && (loop.Output.Count != 5 || loop.Input.Count != 2)) return null;
-            var body = Descendants(loop.Output.Take(ports), outgoing);
-            if (body.Contains(loop) || body.Overlaps(Descendants(loop.Output.Skip(ports), outgoing))) return null;
+            var body = graph.Descendants(loop.Output.Take(ports));
+            if (body.Contains(loop) || body.Overlaps(graph.Descendants(loop.Output.Skip(ports)))) return null;
             bodies.Add(loop, body);
             if (method.Type is not (ScenarioMethodType.While or ScenarioMethodType.WaitUntil)) continue;
 
             // Poll a private data expression, never replay a shared producer or a flow-controlled side effect.
-            if (loop.Input.Count < 2 || !ScenarioGraph.HasFlowInput(loop, Connections)) return null;
-            var pending = new Stack<ScenarioNodeBase>(loop.Input[1].GetSourceOrNextPointItems(Connections, true));
+            if (loop.Input.Count < 2 || !graph.HasFlowInput(loop)) return null;
+            var pending = new Stack<ScenarioNodeBase>(graph.Sources[loop.Input[1]].Select(port => port.Source));
             var predicate = new HashSet<ScenarioNodeBase>();
             while (pending.TryPop(out var source))
             {
                 if (source is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Default }) continue;
                 if (!predicate.Add(source)) continue;
-                if (source is ScenarioMethodNode { ScenarioMethod.HasBody: true } || ScenarioGraph.HasFlowInput(source, Connections) ||
+                if (source is ScenarioMethodNode { ScenarioMethod.HasBody: true } || graph.HasFlowInput(source) ||
                     !body.Add(source)) return null;
-                foreach (var dependency in ScenarioGraph.GetDataDependencies(source, Connections)) pending.Push(dependency);
+                foreach (var dependency in graph.GetDataDependencies(source)) pending.Push(dependency);
             }
-            if (predicate.Any(node => outgoing[node].Any(edge => edge.Target != loop.Input[1] &&
+            if (predicate.Any(node => graph.Outgoing[node].Any(edge => edge.Target != loop.Input[1] &&
                     !predicate.Contains(edge.Target.Source)))) return null;
         }
 
@@ -69,7 +70,7 @@ public partial class CustomScenario
             var owner = owners.GetValueOrDefault(node);
             if (node.ScenarioMethod?.Type == ScenarioMethodType.Collect &&
                 (owner?.ScenarioMethod?.Type != ScenarioMethodType.ForEach || !collectors.Add(owner) ||
-                 node.Input.Count != 3 || !Connections.Any(edge => edge.Target == node.Input[1]))) return null;
+                 node.Input.Count != 3 || !graph.Sources.Contains(node.Input[1]))) return null;
             if (node.ScenarioMethod?.Type is ScenarioMethodType.Break or ScenarioMethodType.Continue &&
                 owner?.ScenarioMethod?.Type is not (ScenarioMethodType.ForEach or ScenarioMethodType.Repeat or ScenarioMethodType.While))
                 return null;
@@ -83,31 +84,14 @@ public partial class CustomScenario
         return owners;
     }
 
-    private HashSet<ScenarioNodeBase> Descendants(IEnumerable<ConnectorItem> outputs,
-        ILookup<ScenarioNodeBase, ConnectionItem> outgoing)
-    {
-        var pending = new Stack<ScenarioNodeBase>(outputs.SelectMany(port => port.GetSourceOrNextPointItems(Connections, false)));
-        var visited = new HashSet<ScenarioNodeBase>();
-        while (pending.TryPop(out var node))
-        {
-            if (!visited.Add(node)) continue;
-            foreach (var edge in outgoing[node])
-            {
-                if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } nested &&
-                    nested.Output.IndexOf(edge.Source) < nested.ScenarioMethod.BodyPorts) continue;
-                pending.Push(edge.Target.Source);
-            }
-        }
-        return visited;
-    }
-
     private static bool Exited(IEnumerable<ScenarioNodeBase> completed) => completed.Any(node =>
         node is ScenarioMethodNode { ScenarioMethod.Type: ScenarioMethodType.Stop or ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn });
 
     // Policy belongs to the host, never to a saved graph. All nested bodies share this phase's budget.
-    private sealed class ExecutionPhase(Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners, CustomScenario program,
+    private sealed class ExecutionPhase(ScenarioGraph graph, Dictionary<ScenarioNodeBase, ScenarioMethodNode> owners, CustomScenario program,
         Dictionary<string, HashSet<ScenarioNodeBase>> functions, int remaining)
     {
+        internal ScenarioGraph Graph { get; } = graph;
         internal Dictionary<ScenarioNodeBase, ScenarioMethodNode> Owners { get; } = owners;
         internal CustomScenario Program { get; } = program;
         internal Dictionary<string, HashSet<ScenarioNodeBase>> Functions { get; } = functions;
@@ -117,8 +101,8 @@ public partial class CustomScenario
         internal object? Argument { get; }
         internal object? Result { get; set; }
 
-        internal ExecutionPhase(ExecutionPhase caller, Dictionary<ScenarioNodeBase, ScenarioMethodNode> scopedOwners,
-            object? argument, bool parallel) : this(scopedOwners, caller.Program, caller.Functions, 0)
+        internal ExecutionPhase(ExecutionPhase caller, ScenarioGraph graph, Dictionary<ScenarioNodeBase, ScenarioMethodNode> scopedOwners,
+            object? argument, bool parallel) : this(graph, scopedOwners, caller.Program, caller.Functions, 0)
         {
             Root = caller.Root ?? caller;
             Depth = caller.Depth + 1;
@@ -137,10 +121,10 @@ public partial class CustomScenario
 
     private async Task ExecuteScopeAsync(ScenarioMethodNode loop, ObservableDictionary<string, CustomScenarioValue> inputs,
         CancellationToken token, HashSet<ScenarioNodeBase> executed, IReadOnlySet<ScenarioNodeBase>? available,
-        ExecutionPhase phase)
+        ExecutionPhase phase, List<ScenarioNodeBase>? newlyCompleted)
     {
         var owners = phase.Owners;
-        var started = DateTime.Now;
+        var started = Stopwatch.GetTimestamp();
         var outer = new HashSet<ScenarioNodeBase>(executed) { loop };
         if (available is not null) outer.UnionWith(available);
         var body = owners.Where(pair => pair.Value == loop).Select(pair => pair.Key).ToArray();
@@ -169,7 +153,7 @@ public partial class CustomScenario
             foreach (var node in completed)
                 if ((owners.GetValueOrDefault(node) != loop || node is ScenarioMethodNode
                         { ScenarioMethod.Type: ScenarioMethodType.Return or ScenarioMethodType.FunctionReturn or ScenarioMethodType.Stop }) && outer.Add(node))
-                    executed.Add(node);
+                    if (executed.Add(node)) newlyCompleted?.Add(node);
             ReleaseRunImages(outer);
         }
         async Task<bool> RunBody(int iteration)
@@ -177,7 +161,7 @@ public partial class CustomScenario
             (phase.Root ?? phase).EnterBody();
             var index = kind == ScenarioMethodType.ForEach ? 2 : 1;
             outputs[index].InputObject.Value = iteration;
-            loop.PublishOutputs(outputs.Skip(1).Take(index), Connections);
+            loop.PublishOutputs(outputs.Skip(1).Take(index), phase.Graph.Targets);
             try
             {
                 await ExecuteBranchAsync(loop, inputs, token, outer, phase, loop, completed).ConfigureAwait(false);
@@ -189,7 +173,7 @@ public partial class CustomScenario
         }
         async Task<bool> CheckCondition(CancellationToken checkToken)
         {
-            var source = loop.Input[1].GetSourceOrNextPointItems(Connections, true).Single();
+            var source = phase.Graph.Sources[loop.Input[1]].Single().Source;
             if (await TryInvokeNodeAsync(source, inputs, completed, outer, false, checkToken, phase).ConfigureAwait(false) != true ||
                 loop.Input[1].RuntimeValue is not bool condition)
                 throw new InvalidOperationException(Lang.Get("lang.kitopia.nodes.invalid"));
@@ -303,6 +287,6 @@ public partial class CustomScenario
             }
         }
         token.ThrowIfCancellationRequested();
-        loop.PublishOutputs(outputs.Skip(loop.ScenarioMethod.BodyPorts), Connections, started);
+        loop.PublishOutputs(outputs.Skip(loop.ScenarioMethod.BodyPorts), phase.Graph.Targets, started);
     }
 }

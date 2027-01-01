@@ -10,6 +10,23 @@ namespace KitopiaTest.Services;
 public sealed class ExplorerContextMenuIconTests
 {
     [TestMethod]
+    public void BuildArguments_PreservesQuotingPlaceholderPrecedenceAndInvocationCount()
+    {
+        var method = typeof(CommandHelper).GetMethod("BuildArguments", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string[] Expand(string? args, List<string> paths) =>
+            ((IEnumerable<(string Mode, string Arguments)>)method.Invoke(null, [args, paths])!)
+            .Select(entry => entry.Arguments).ToArray();
+
+        List<string> files = ["a b.png", "c.jpg"];
+        const string quoted = "\"a b.png\" \"c.jpg\"";
+        CollectionAssert.AreEqual(new[] { $"--all {quoted} {quoted} %1" }, Expand("--all \"{all}\" \"%*\" %1", files));
+        CollectionAssert.AreEqual(new[] { "\"a b.png\" \"a b.png\"", "\"c.jpg\" \"c.jpg\"" }, Expand("\"{0}\" \"%1\"", files));
+        CollectionAssert.AreEqual(new[] { $"--open {quoted}" }, Expand("--open", files));
+        CollectionAssert.AreEqual(new[] { quoted }, Expand(null, files));
+        CollectionAssert.AreEqual(new[] { "--open %1" }, Expand("--open %1", []));
+    }
+
+    [TestMethod]
     [DoNotParallelize]
     public void MenuBackground_LightAndDarkThemes_ReturnUsableColorsWithoutLeakingGdiObjects()
     {

@@ -10,6 +10,21 @@ namespace KitopiaTest.Search;
 public sealed class EmbeddingGemmaImageProcessorTests
 {
     [TestMethod]
+    public void ResizeHorizontalBicubicRgb_ParallelPartitions_MatchSerialOnStridedOddRows()
+    {
+        using var image = new Mat(515, 1025, MatType.CV_8UC3);
+        Cv2.Randu(image, Scalar.All(0), Scalar.All(256));
+        using var roi = image.SubMat(new Rect(1, 1, 1023, 513));
+        using var expected = new Mat(roi.Rows, 641, roi.Type());
+        using var actual = new Mat(roi.Rows, 641, roi.Type());
+        ImageInputLoader.ResizeHorizontalBicubicRgb(roi, expected, 641);
+        ImageInputLoader.ResizeHorizontalBicubicRgb(roi, actual, 641, 4);
+        Assert.AreEqual(0d, Cv2.Norm(expected, actual, NormTypes.L1));
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            ImageInputLoader.ResizeHorizontalBicubicRgb(roi, actual, 641, 4, new CancellationToken(true)));
+    }
+
+    [TestMethod]
     [DataRow(false, false, false, 8)]
     [DataRow(true, false, false, 8)]
     [DataRow(false, true, false, 8)]

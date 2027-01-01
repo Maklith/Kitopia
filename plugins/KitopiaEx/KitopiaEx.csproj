@@ -4,6 +4,7 @@
         <TargetFramework>net10.0</TargetFramework>
         <Nullable>enable</Nullable>
         <EnableDynamicLoading>true</EnableDynamicLoading>
+        <DefineConstants>$(DefineConstants);KITOPIAEX</DefineConstants>
         <AssemblyName>KitopiaEx</AssemblyName>
         <RootNamespace>KitopiaEx</RootNamespace>
         <Version>1.9.1</Version>
@@ -22,6 +23,7 @@
 
     <ItemGroup>
         <EmbeddedResource Include="lang\*.json" />
+        <Compile Include="..\..\src\Kitopia.Desktop.Features\Translation\BingTranslationService.cs" Link="Translate\BingTranslationService.cs" />
         <ProjectReference Include="..\..\src\Kitopia.Desktop.PluginSdk\Kitopia.Desktop.PluginSdk.csproj" GlobalPropertiesToRemove="KitopiaExTestBuild">
             <Private>false</Private>
             <ExcludeAssets>runtime;native</ExcludeAssets>

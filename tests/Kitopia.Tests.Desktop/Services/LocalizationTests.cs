@@ -9,8 +9,10 @@ using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Messaging;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Account;
@@ -315,8 +317,13 @@ public sealed class LocalizationTests
                 Dispatcher.UIThread.RunJobs();
                 var title = selection.GetLogicalDescendants().OfType<TextBlock>()
                     .Single(label => label.Text == "KitopiaEx主配置文件");
-                var header = settings.GetLogicalDescendants().OfType<Expander>()
-                    .Select(expander => expander.Header).OfType<TextBlock>().Single();
+                var translate = settings.FindControl<StackPanel>("CategoryTabsPanel")!.Children.OfType<Button>()
+                    .Single(button => Equals(button.Tag, "lang.kitopiaex.translate"));
+                translate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                var categories = settings.FindControl<ItemsControl>("Categories")!;
+                var header = categories.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(label => label.IsEffectivelyVisible && label.Text == "KitopiaEx主配置文件");
 
                 foreach (var language in new[] { "en-US", "zh-CN" })
                 {
@@ -324,6 +331,7 @@ public sealed class LocalizationTests
                     Dispatcher.UIThread.RunJobs();
                     var expected = language == "en-US" ? "KitopiaEx settings" : "KitopiaEx主配置文件";
                     Assert.AreEqual(expected, title.Text);
+                    Assert.IsTrue(header.IsEffectivelyVisible);
                     Assert.AreEqual(expected, header.Text);
                     Assert.AreEqual("lang.kitopiaex.kitopiaex_settings", viewModel.SettingItems.Single().Title);
                 }

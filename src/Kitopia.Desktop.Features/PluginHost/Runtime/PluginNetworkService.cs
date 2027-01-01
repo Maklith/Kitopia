@@ -85,6 +85,7 @@ public class PluginNetworkService
 
         var queryString = string.Join("&", queryParams);
         var pageResult = await GetPluginDataAsync<PluginPage>($"all?{queryString}", cancellationToken, client, account);
+        cancellationToken.ThrowIfCancellationRequested();
         if (pageResult?.Items is { Count: > 0 } items)
         {
             foreach (var plugin in items)

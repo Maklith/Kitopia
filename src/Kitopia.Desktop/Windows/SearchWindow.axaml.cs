@@ -276,7 +276,9 @@ public partial class SearchWindow : Window
             if (model.IsDirectorySearch)
             {
                 model.DirectorySearchPath = null;
-                model.Search = string.Empty;
+                // An empty directory query still has a scope, but assigning the same text won't trigger ToSearch.
+                if (model.Search == string.Empty) model.ToSearch(string.Empty);
+                else model.Search = string.Empty;
                 model.LoadLastImmediately();
             }
             else if (string.IsNullOrEmpty(model.Search))

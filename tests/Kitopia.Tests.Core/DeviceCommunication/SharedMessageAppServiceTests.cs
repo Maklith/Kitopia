@@ -45,7 +45,9 @@ public sealed class SharedMessageAppServiceTests
     }
 
     [TestMethod]
-    public async Task AcceptFileAsync_WithWriteStreamFactory_RegistersNonLocalSaveTarget()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AcceptAsync_RegistersLocalPathOrProviderStream(bool local)
     {
         var listener = new RecordingLocalDataListener();
         using var discovery = new FakeDeviceDiscoveryService();
@@ -56,7 +58,7 @@ public sealed class SharedMessageAppServiceTests
             TcpPort = 45000
         });
 
-        var sessionStore = new FileTransferSessionStore();
+        using var sessionStore = new FileTransferSessionStore();
         var incoming = new IncomingMessageBuffer();
         var service = new MessageAppService(
             new MessageCodecRegistry(),
@@ -74,25 +76,31 @@ public sealed class SharedMessageAppServiceTests
             Assert.IsTrue(await received.MoveNextAsync());
         }
 
-        await service.AcceptFileAsync(
-            "peer-1",
-            transferId,
-            "content://kitopia/shared.bin",
-            _ => new ValueTask<Stream>(target));
+        var saveTarget = local
+            ? ChatFileSaveTarget.FromLocalPath(Path.Combine(Path.GetTempPath(), "shared.bin")) with { DisplayPath = "shared.bin" }
+            : new ChatFileSaveTarget("content://kitopia/shared.bin", null, _ => new ValueTask<Stream>(target));
+        await saveTarget.AcceptAsync(service, "peer-1", transferId, receiveCancellation.Token);
 
         Assert.IsTrue(sessionStore.TryGet(transferId, out var session));
-        Assert.AreEqual("content://kitopia/shared.bin", session.SavePath);
+        Assert.AreEqual(saveTarget.LocalPath ?? saveTarget.DisplayPath, session.SavePath);
         Assert.AreEqual(4, session.SizeBytes);
         Assert.IsTrue(session.IsIncoming);
-        Assert.IsNotNull(session.OpenWriteStreamAsync);
-        Assert.AreSame(target, await session.OpenWriteStreamAsync(CancellationToken.None));
+        if (local)
+        {
+            Assert.IsNull(session.OpenWriteStreamAsync, "Local files must use the staged commit path.");
+        }
+        else
+        {
+            Assert.IsNotNull(session.OpenWriteStreamAsync);
+            Assert.AreSame(target, await session.OpenWriteStreamAsync(CancellationToken.None));
+        }
         Assert.AreEqual(2, listener.SendCount);
         await using var acceptedEvents = service.ReceiveAsync(receiveCancellation.Token).GetAsyncEnumerator();
         Assert.IsTrue(await acceptedEvents.MoveNextAsync());
         var accepted = (FileTransferUpdatedEvent)acceptedEvents.Current;
         Assert.AreEqual(FileTransferStatus.Accepted, accepted.Status);
         Assert.AreEqual(FileTransferDirection.Download, accepted.Direction);
-        Assert.IsNull(accepted.LocalFilePath);
+        Assert.AreEqual(saveTarget.LocalPath, accepted.LocalFilePath);
     }
 
     [TestMethod]
@@ -221,7 +229,9 @@ public sealed class SharedMessageAppServiceTests
     }
 
     [TestMethod]
-    public async Task SendImage_NoConfirmedProgressDoesNotExtendRetryWindow()
+    [DataRow(3)]
+    [DataRow(512)]
+    public async Task SendImage_EachReadRenewsExchangeButNotUnconfirmedRetryWindow(int size)
     {
         using var discovery = new FakeDeviceDiscoveryService();
         var peer = new DiscoveredDevice { Id = "receiver", Ipv4Address = IPAddress.Loopback, TcpPort = 45000 };
@@ -236,12 +246,13 @@ public sealed class SharedMessageAppServiceTests
         using var sessions = new FileTransferSessionStore();
         var sender = new MessageAppService(new MessageCodecRegistry(),
             new DeviceTransportService(listener, discovery, timeProvider: time), new IncomingMessageBuffer(), sessions);
-        using var source = new MemoryStream([1, 2, 3]);
+        using var source = new SingleByteReadStream(size);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         await Assert.ThrowsExactlyAsync<TimeoutException>(() => sender.SendImageChatAsync(peer.Id,
-            new ImageChatMessage(peer.Id, Guid.NewGuid(), 3, "image/png", true), source, deadline.Token).AsTask());
+            new ImageChatMessage(peer.Id, Guid.NewGuid(), size, "image/png", true), source, deadline.Token).AsTask());
         CollectionAssert.AreEqual(new long[] { 0, 0 }, listener.PayloadOffsets);
-        Assert.AreEqual(3L, source.Position);
+        Assert.AreEqual((long)size, source.Position);
+        Assert.AreEqual(size * 2, time.Renewals, "Each positive read, even below 1%, must renew the exchange; EOF must not.");
     }
 
     [TestMethod]
@@ -482,8 +493,15 @@ public sealed class SharedMessageAppServiceTests
         }
     }
 
+    private sealed class SingleByteReadStream(int size) : MemoryStream(new byte[size])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+    }
+
     private sealed class ExchangeClock : TimeProvider
     {
+        public int Renewals { get; private set; }
         private long _ticks;
         private ExchangeTimer? _current;
 
@@ -494,14 +512,18 @@ public sealed class SharedMessageAppServiceTests
         public TaskCompletionSource<TimeSpan> FirstTimer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            _current = new ExchangeTimer(callback, state);
+            _current = new ExchangeTimer(this, callback, state);
             FirstTimer.TrySetResult(dueTime);
             return _current;
         }
 
-        private sealed class ExchangeTimer(TimerCallback callback, object? state) : ITimer
+        private sealed class ExchangeTimer(ExchangeClock clock, TimerCallback callback, object? state) : ITimer
         {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                clock.Renewals++;
+                return true;
+            }
             public void Fire() => callback(state);
             public void Dispose() { }
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;

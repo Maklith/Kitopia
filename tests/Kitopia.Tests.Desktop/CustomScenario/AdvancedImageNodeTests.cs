@@ -137,6 +137,25 @@ public sealed class AdvancedImageNodeTests
         Assert.AreEqual(source.At<Vec4b>(0, 2), masked.At<Vec4b>(0, 2));
         Assert.AreEqual((byte)128, inverted.At<Vec4b>(0, 0).Item3);
         Assert.AreEqual((byte)0, inverted.At<Vec4b>(0, 2).Item3);
+        Assert.AreEqual((byte)0, mask.At<byte>(0, 0));
+        Assert.AreEqual((byte)128, mask.At<byte>(0, 1));
+        Assert.AreEqual((byte)255, mask.At<byte>(0, 2));
+        Assert.AreEqual(new Vec4b(40, 20, 10, 128), source.At<Vec4b>(0, 0));
+    }
+
+    [TestMethod]
+    [DataRow(3)]
+    [DataRow(4)]
+    public void ApplyMask_ColorMask_UsesLuminanceAndIgnoresMaskAlpha(int channels)
+    {
+        using var source = new Mat(2, 2, MatType.CV_8UC4, new Scalar(12, 34, 56, 255));
+        using var mask = new Mat(2, 2, MatType.CV_8UC(channels), new Scalar(0, 0, 255, 0));
+        var image = new ScreenCaptureResult { Source = source };
+        var layer = new ScreenCaptureResult { Source = mask };
+        using var masked = _nodes.ApplyMask(image, layer).Source!;
+        using var inverted = _nodes.ApplyMask(image, layer, true).Source!;
+        Assert.AreEqual(new Vec4b(12, 34, 56, 76), masked.At<Vec4b>(0, 1));
+        Assert.AreEqual(new Vec4b(12, 34, 56, 179), inverted.At<Vec4b>(0, 1));
     }
 
     [TestMethod]

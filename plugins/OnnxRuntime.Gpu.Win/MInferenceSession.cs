@@ -1,13 +1,10 @@
-﻿using System.Threading;
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
 using PluginCore.Onnx;
 
 namespace OnnxRuntime.Gpu.Win;
 
-
-public class MInferenceSession : IInferenceSession
+public class MInferenceSession : Shared.RuntimeSession, IInferenceSession
 {
     static MInferenceSession() => Shared.RuntimeAvailabilityProbe.ConfigureNativeLibraryResolution();
 
@@ -23,27 +20,15 @@ public class MInferenceSession : IInferenceSession
         return Shared.RuntimeAvailabilityProbe.Check(options, requireExecutionProvider: true, requireCudnn: true);
     }
 
-    private InferenceSession? _inferenceSession;
-    private IReadOnlyList<string> _inputNames = [];
-    private IReadOnlyList<int[]> _outputShape = [];
-    public void InitSession(string modelPath) => InitSession(modelPath, useCpuMemoryArena: true);
-
-    public void InitSession(string modelPath, bool useCpuMemoryArena) => InitSession(modelPath, useCpuMemoryArena, 0);
-
-    public void InitSession(string modelPath, bool useCpuMemoryArena, int intraOpNumThreads) =>
+    public override void InitSession(string modelPath, bool useCpuMemoryArena, int intraOpNumThreads) =>
         InitSession(modelPath, useCpuMemoryArena, intraOpNumThreads, gpuMemoryLimitBytes: 0);
 
     public void InitSession(string modelPath, bool useCpuMemoryArena, int intraOpNumThreads, long gpuMemoryLimitBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(gpuMemoryLimitBytes);
         _ = _cudnnLibraries.Value;
-        using var sessionOptions = new SessionOptions
-        {
-            EnableCpuMemArena = useCpuMemoryArena, EnableMemoryPattern = false,
-            IntraOpNumThreads = intraOpNumThreads, InterOpNumThreads = 1
-        };
-        sessionOptions.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
-        sessionOptions.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
+        using var sessionOptions = new SessionOptions();
+        ConfigureSession(sessionOptions, useCpuMemoryArena, intraOpNumThreads);
         using var cudaOptions = new OrtCUDAProviderOptions();
         var providerOptions = new Dictionary<string, string> { ["arena_extend_strategy"] = "kSameAsRequested" };
         if (gpuMemoryLimitBytes > 0)
@@ -59,9 +44,7 @@ public class MInferenceSession : IInferenceSession
         {
             throw new OutOfMemoryException("CUDA could not load the model within the available GPU memory or arena limit.", exception);
         }
-        _inferenceSession?.Dispose();
-        _inferenceSession = session;
-        CacheMetadata(session);
+        ReplaceSession(session);
     }
 
     public void InitSession(byte[] modelData)
@@ -69,132 +52,23 @@ public class MInferenceSession : IInferenceSession
         _ = _cudnnLibraries.Value;
         using var sessionOptions = new SessionOptions();
         sessionOptions.AppendExecutionProvider_CUDA();
-        var session = new InferenceSession(modelData, sessionOptions);
-        _inferenceSession?.Dispose();
-        _inferenceSession = session;
-        CacheMetadata(session);
+        ReplaceSession(new InferenceSession(modelData, sessionOptions));
     }
 
-    public IReadOnlyList<string> InputNames => _inputNames;
-
-    public IReadOnlyList<int[]> OutputShape => _outputShape;
-    public Memory<float> Infer(List<(string, Memory<int>, Memory<float>)> inputs)
-    {
-        var namedOnnxValues = inputs.Select(e=>NamedOnnxValue.CreateFromTensor(e.Item1, new DenseTensor<float>( e.Item3, e.Item2.Span))).ToList();
-        using var outputs = _inferenceSession?.Run(namedOnnxValues)
-                            ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        return outputs[0].AsTensor<float>().ToArray();
-    }
-
-    public Memory<float> Infer(List<(string, Memory<int>, Memory<float>)> inputs, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var session = _inferenceSession ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        var namedOnnxValues = inputs.Select(e => NamedOnnxValue.CreateFromTensor(e.Item1,
-            new DenseTensor<float>(e.Item3, e.Item2.Span))).ToList();
-        using var runOptions = new RunOptions();
-        using var registration = cancellationToken.Register(() => runOptions.Terminate = true);
-        try
-        {
-            using var outputs = session.Run(namedOnnxValues, session.OutputMetadata.Keys.ToArray(), runOptions);
-            cancellationToken.ThrowIfCancellationRequested();
-            return outputs[0].AsTensor<float>().ToArray();
-        }
-        catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-    }
-
-    public Memory<float> InferInt64(List<(string, Memory<int>, Memory<long>)> inputs)
-    {
-        var namedOnnxValues = inputs
-            .Select(e => NamedOnnxValue.CreateFromTensor(e.Item1, new DenseTensor<long>(e.Item3, e.Item2.Span)))
-            .ToList();
-        using var outputs = _inferenceSession?.Run(namedOnnxValues)
-                            ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        return outputs[0].AsTensor<float>().ToArray();
-    }
-
-    public Memory<float> InferInt64(
-        List<(string, Memory<int>, Memory<long>)> inputs,
-        string outputName)
-    {
-        var namedOnnxValues = inputs
-            .Select(e => NamedOnnxValue.CreateFromTensor(e.Item1, new DenseTensor<long>(e.Item3, e.Item2.Span)))
-            .ToList();
-        using var outputs = _inferenceSession?.Run(namedOnnxValues, [outputName])
-                            ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        return outputs[0].AsTensor<float>().ToArray();
-    }
-
-    public Memory<float> InferInt64(
-        List<(string, Memory<int>, Memory<long>)> inputs,
-        string outputName,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var session = _inferenceSession ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        var namedOnnxValues = inputs.Select(e => NamedOnnxValue.CreateFromTensor(e.Item1,
-            new DenseTensor<long>(e.Item3, e.Item2.Span))).ToList();
-        using var runOptions = new RunOptions();
-        using var registration = cancellationToken.Register(() => runOptions.Terminate = true);
-        try
-        {
-            using var outputs = session.Run(namedOnnxValues, [outputName], runOptions);
-            cancellationToken.ThrowIfCancellationRequested();
-            return outputs[0].AsTensor<float>().ToArray();
-        }
-        catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-    }
-    
-    public Memory<float> Infer(
+    public override Memory<float> Infer(
         List<(string, Memory<int>, Memory<long>)> int64Inputs,
         List<(string, Memory<int>, Memory<float>)> floatInputs,
         string outputName,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var session = _inferenceSession ?? throw new InvalidOperationException("The inference session has not been initialized.");
-        var inputs = new List<NamedOnnxValue>(int64Inputs.Count + floatInputs.Count);
-        foreach (var (name, shape, data) in int64Inputs)
-            inputs.Add(NamedOnnxValue.CreateFromTensor(name, new DenseTensor<long>(data, shape.Span)));
-        foreach (var (name, shape, data) in floatInputs)
-            inputs.Add(NamedOnnxValue.CreateFromTensor(name, new DenseTensor<float>(data, shape.Span)));
-        using var runOptions = new RunOptions();
-        using var registration = cancellationToken.Register(() => runOptions.Terminate = true);
         try
         {
-            using var outputs = session.Run(inputs, [outputName], runOptions);
-            cancellationToken.ThrowIfCancellationRequested();
-            return outputs[0].AsTensor<float>().ToArray();
-        }
-        catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(cancellationToken);
+            return base.Infer(int64Inputs, floatInputs, outputName, cancellationToken);
         }
         catch (OnnxRuntimeException exception) when (IsAllocationFailure(exception))
         {
             throw new OutOfMemoryException("CUDA could not allocate inference memory within the available GPU memory or arena limit.", exception);
         }
-    }
-
-
-    public void Dispose()
-    {
-        _inferenceSession?.Dispose();
-        _inferenceSession = null;
-        _inputNames = [];
-        _outputShape = [];
-    }
-
-    private void CacheMetadata(InferenceSession session)
-    {
-        _inputNames = session.InputMetadata.Keys.ToArray();
-        _outputShape = session.OutputMetadata.Select(entry => entry.Value.Dimensions).ToArray();
     }
 
     // ORT reports allocator failures as FAIL, the same code used by unrelated execution errors.

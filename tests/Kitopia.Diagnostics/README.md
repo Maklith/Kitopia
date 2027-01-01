@@ -68,4 +68,4 @@ Measure live WGC `CreateForWindow` capture through the production D3D11 shader-t
 dotnet run --project tests/Kitopia.Diagnostics/Kitopia.Diagnostics.csproj -c Debug -- wgc-recording 8 30 artifacts/verification/wgc-recording-benchmark/run.mp4 artifacts/ffmpeg/win-x64/tools/ffmpeg
 ```
 
-Arguments are duration in seconds (3-60), target FPS (15, 30, or 60), a new output MP4 path, and the FFmpeg tools directory.
+Arguments are duration in seconds (3-60), target FPS (15, 30, or 60), a new output MP4 path, and the FFmpeg tools directory. The probe captures only its pattern window and uses the production encoder's clock-based frame slots and stop-time padding. Compare paint events, WGC callbacks, accepted captures, gap repeats and final repeats separately; encoder input FPS includes repeats. Submit timing includes catch-up work for each accepted callback. Check the decoded frame count and duration from ffprobe, not just the container rate. The probe does not exercise recording controls or audio.

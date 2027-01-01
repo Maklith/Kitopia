@@ -349,6 +349,61 @@ public sealed class TranslationServiceTests
     }
 
     [TestMethod]
+    public async Task BingTranslate_LateAuthenticationFailure_ReusesAlreadyRefreshedSession()
+    {
+        var pages = 0;
+        var posts = 0;
+        var slowPost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new HttpClient(new TestHandler(async (request, cancellationToken) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($$"""
+                        <div id="rich_tta" data-iid="translator.5023"></div>
+                        <script>var _G = {IG:"test"}; var params_AbusePreventionHelper = [123,"token-{{Interlocked.Increment(ref pages)}}",3600000];</script>
+                        """)
+                };
+
+            Interlocked.Increment(ref posts);
+            var form = System.Web.HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(cancellationToken));
+            if (form["token"] == "token-1")
+            {
+                if (form["text"] == "slow")
+                {
+                    slowPost.SetResult();
+                    await release.Task.WaitAsync(cancellationToken);
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden);
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"statusCode":401}""") };
+            }
+
+            Assert.AreEqual("token-2", form["token"]);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""[{"translations":[{"text":"translated"}]}]""")
+            };
+        }));
+        var service = new BingTranslationService(client);
+        var slow = service.TranslateAsync("slow");
+        try
+        {
+            await slowPost.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual("translated", await service.TranslateAsync("fast").WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        Assert.AreEqual("translated", await slow.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(2, pages);
+        Assert.AreEqual(4, posts);
+    }
+
+    [TestMethod]
     public async Task Translate_ProviderChanges_UsesNewSelectionOnNextCall()
     {
         var config = new TestConfigService();

@@ -42,7 +42,7 @@ public sealed class LayeringConventionTests
     // Compatibility ceiling, not an allowance for new lookups. Lower it when migrating legacy consumers.
     [TestMethod]
     [DataRow("Kitopia.Desktop", 25, 63)]
-    [DataRow("Kitopia.Desktop.Features", 31, 119)]
+    [DataRow("Kitopia.Desktop.Features", 28, 106)]
     [DataRow("Kitopia.Desktop.Platform.Windows", 3, 5)]
     [DataRow("Kitopia.Desktop.Platform.Linux", 0, 0)]
     public void Desktop_GlobalServiceLookupsDoNotGrow(string project, int maxFiles, int maxReferences)

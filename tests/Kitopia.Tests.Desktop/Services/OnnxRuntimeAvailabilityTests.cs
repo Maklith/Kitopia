@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -6,6 +7,7 @@ using Avalonia.Threading;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Kitopia.Desktop.Abstractions.Shell;
+using Kitopia.Desktop.Features.Ocr;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Interfaces;
 using Kitopia.Desktop.Features.Services.Onnx;
@@ -432,6 +434,32 @@ public sealed class OnnxRuntimeAvailabilityTests
         public void Open(string path, string? arguments = "", string? workingDirectory = "") => LastOpened = path;
         public void RunAsAdmin(string path, string arguments = "") => throw new NotSupportedException();
         public void OpenFolderAndSelect(string path) => throw new NotSupportedException();
+    }
+
+    [TestMethod]
+    public async Task OcrIdleRelease_SkipsBusyOrRenewedSessions_AndReleasesBothWhenDue()
+    {
+        using var service = new PaddleOcrService(null!);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(PaddleOcrService);
+        var detector = new LegacySession();
+        var recognizer = new LegacySession();
+        type.GetField("_detector", flags)!.SetValue(service, detector);
+        type.GetField("_recognizer", flags)!.SetValue(service, recognizer);
+        var gate = (SemaphoreSlim)type.GetField("_inferenceGate", flags)!.GetValue(service)!;
+        var deadline = type.GetField("_releaseAt", flags)!;
+        var callback = type.GetMethod("ReleaseIfIdle", flags)!.CreateDelegate<TimerCallback>(service);
+        await gate.WaitAsync();
+        try { callback(null); }
+        finally { gate.Release(); }
+        Assert.IsFalse(detector.Disposed || recognizer.Disposed);
+        deadline.SetValue(service, Environment.TickCount64 + 45_000);
+        callback(null);
+        Assert.IsFalse(detector.Disposed || recognizer.Disposed);
+        deadline.SetValue(service, Environment.TickCount64 - 1);
+        callback(null);
+        Assert.IsTrue(detector.Disposed && recognizer.Disposed);
+        await service.ReleaseSessionsAsync();
     }
 
     private class LegacySession : IInferenceSession

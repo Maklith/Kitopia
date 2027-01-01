@@ -1,4 +1,5 @@
 using Kitopia.Desktop.Features.Imaging;
+using Kitopia.Desktop.Features.Services.Config;
 using OpenCvSharp;
 
 namespace Kitopia.Desktop.Features.Search.Semantic;
@@ -86,7 +87,9 @@ internal static class EmbeddingGemmaImageProcessor
                 if (image.Cols != width)
                 {
                     horizontal = new Mat(image.Rows, width, MatType.CV_8UC3);
-                    ImageInputLoader.ResizeHorizontalBicubicRgb(image, horizontal, width);
+                    var cpuPercent = Math.Clamp(ConfigManger.Config?.indexingMaximumCpuUsagePercent ?? 50, 1, 100);
+                    ImageInputLoader.ResizeHorizontalBicubicRgb(image, horizontal, width,
+                        Environment.ProcessorCount * cpuPercent / 100, cancellationToken);
                     finalImage = horizontal;
                 }
                 cancellationToken.ThrowIfCancellationRequested();

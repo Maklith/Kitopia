@@ -144,8 +144,8 @@
                                                 <Button Theme="{DynamicResource KitopiaLinkButton}" IsVisible="{Binding CanUpdate}" MaxWidth="180"
                                                         ToolTip.Tip="{Binding CanUpdateVersion}"
                                                         Content="{Binding CanUpdateVersion, StringFormat='→ v{0}'}"
-                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginVersionInfoCommand}"
-                                                        CommandParameter="{Binding $self}" />
+                                                        Command="{Binding $parent[ItemsControl].((plugin:PluginManagerPageViewModel)DataContext).ShowPluginDetailCommand}"
+                                                        CommandParameter="{Binding}" />
                                             </WrapPanel>
                                         </Grid>
                                     </Grid>

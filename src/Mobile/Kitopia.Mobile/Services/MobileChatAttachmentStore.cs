@@ -1,21 +1,18 @@
-using Kitopia.Feature.Localization;
 using Avalonia.Platform.Storage;
 using Kitopia.Feature.DeviceCommunication.Application;
+using Kitopia.Feature.Localization;
 
 namespace Kitopia.Mobile.Services;
 
 public sealed class MobileChatAttachmentStore : IChatAttachmentStore
 {
     private readonly MobileTopLevelContext _topLevel;
-    private readonly string _cacheDirectory;
     private readonly string _incomingRootDirectory;
 
     public MobileChatAttachmentStore(MobileTopLevelContext topLevel)
     {
         _topLevel = topLevel;
-        _cacheDirectory = Path.Combine(Path.GetTempPath(), "Kitopia.Mobile", "picker-cache");
         _incomingRootDirectory = GetIncomingRootDirectory();
-        Directory.CreateDirectory(_cacheDirectory);
     }
 
     public async Task<IReadOnlyList<string>> PickFilesToSendAsync(
@@ -43,17 +40,7 @@ public sealed class MobileChatAttachmentStore : IChatAttachmentStore
                 return [];
             }
 
-            await using var source = await file.OpenReadAsync();
-            var tempPath = MobileFileCache.CreatePath(_cacheDirectory, file.Name);
-            await using var target = new FileStream(
-                tempPath,
-                FileMode.Create,
-                FileAccess.Write,
-                FileShare.None,
-                64 * 1024,
-                useAsync: true);
-            await source.CopyToAsync(target, cancellationToken);
-            return [tempPath];
+            return [await MobileFileCache.CopyAsync(file.Name, file.OpenReadAsync, cancellationToken: cancellationToken)];
         }
         finally
         {

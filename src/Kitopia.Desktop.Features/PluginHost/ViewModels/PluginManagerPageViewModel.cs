@@ -1,7 +1,6 @@
 #region
 
 using System.Collections.ObjectModel;
-using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -122,11 +121,6 @@ public partial class PluginManagerPageViewModel : ObservableRecipient
             {
                 ["pluginInfo"] = pluginInfoEx.PluginLocalInfo.ToPlgString()
             });
-    }
-
-    [RelayCommand]
-    private async Task ShowPluginVersionInfo(Control control)
-    {
     }
 
     [RelayCommand]

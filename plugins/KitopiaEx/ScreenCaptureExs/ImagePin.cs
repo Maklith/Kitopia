@@ -5,8 +5,8 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Threading;
 using KitopiaEx.Actions;
+using KitopiaEx.CustomScenarioMethods;
 using PluginCore;
-using PluginCore.ExMethod;
 
 namespace KitopiaEx.ScreenCaptureExs;
 
@@ -34,21 +34,30 @@ public sealed class ImagePin : IAction
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var bitmap = ActionInputs.Image(context).ToAWriteableBitmap();
-                var imagePin = new global::KitopiaEx.ImagePin.ImagePin { Image = { Source = bitmap } };
-                if (context.GetValue("capture") is ScreenCaptureResult capture && capture.Source != null &&
-                    capture.Info.RequestRect is { } rect)
+                var source = ActionInputs.Image(context);
+                var imagePin = new global::KitopiaEx.ImagePin.ImagePin();
+                try
                 {
-                    imagePin.Position = new PixelPoint(rect.X, rect.Y);
-                    imagePin.Width = rect.Width / imagePin.DesktopScaling;
-                    imagePin.Height = rect.Height / imagePin.DesktopScaling;
+                    Image.UpdateWindowImage(imagePin.Image, source);
+                    if (context.GetValue("capture") is ScreenCaptureResult capture && capture.Source != null &&
+                        capture.Info.RequestRect is { } rect)
+                    {
+                        imagePin.Position = new PixelPoint(rect.X, rect.Y);
+                        imagePin.Width = rect.Width / imagePin.DesktopScaling;
+                        imagePin.Height = rect.Height / imagePin.DesktopScaling;
+                    }
+                    else
+                    {
+                        imagePin.Width = source.Width / imagePin.DesktopScaling;
+                        imagePin.Height = source.Height / imagePin.DesktopScaling;
+                    }
+                    imagePin.Show();
                 }
-                else
+                catch
                 {
-                    imagePin.Width = bitmap.PixelSize.Width / imagePin.DesktopScaling;
-                    imagePin.Height = bitmap.PixelSize.Height / imagePin.DesktopScaling;
+                    imagePin.Close();
+                    throw;
                 }
-                imagePin.Show();
             });
         }
         finally { GC.KeepAlive(context); }

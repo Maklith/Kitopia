@@ -56,6 +56,28 @@ public sealed class DownloadResumeTests
     }
 
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(512 * 1024 + 1)]
+    public async Task GetManifestAsync_RejectsOversizedBodyEvenWhenLengthIsUnderstated(int declaredLength)
+    {
+        using var fixture = new DownloadFixture();
+        using var client = new HttpClient(new OversizedManifest(declaredLength));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://localhost/manifest");
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            fixture.Manager.GetManifestAsync(client, request, "plugin", default));
+    }
+
+    private sealed class OversizedManifest(int declaredLength) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = new ByteArrayContent(new byte[512 * 1024 + 1]);
+            body.Headers.ContentLength = declaredLength;
+            return Task.FromResult(new HttpResponseMessage { RequestMessage = request, Content = body });
+        }
+    }
+
+    [TestMethod]
     public async Task PausedDuringRead_RetryRemainsResumable()
     {
         using var fixture = new DownloadFixture();

@@ -381,6 +381,10 @@ public sealed class SemanticSearchStatusTests
                     : [index.PinyinResults[0], index.PinyinResults[1] with { SemanticContentChunkIndex = 2 }]);
                 await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Dispatcher.UIThread.RunJobs();
+                var contexts = (IReadOnlyDictionary<string, SearchResultContext>)typeof(SearchWindowViewModel)
+                    .GetField("_resultContexts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(model)!;
+                Assert.HasCount(additionalFile ? 0 : 1, contexts);
+                if (!additionalFile) Assert.AreEqual(2, contexts[selected.OnlyKey].SemanticContentChunkIndex);
                 Assert.AreSame(filter, model.FileTypes.Single(item => item.FileType == FileType.文件));
                 Assert.IsTrue(filter.IsChecked);
                 Assert.HasCount(additionalFile ? 2 : 1, model.ItemsViewList);

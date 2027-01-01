@@ -133,8 +133,8 @@ public class Image
 
     internal static void UpdateWindowImage(Avalonia.Controls.Image target, Mat source)
     {
-        if (source.Empty() || (source.Type() != MatType.CV_8UC4 && source.Type() != MatType.CV_8UC3 &&
-                               source.Type() != MatType.CV_8UC1))
+        if (source.IsDisposed || source.Empty() ||
+            (source.Type() != MatType.CV_8UC4 && source.Type() != MatType.CV_8UC3 && source.Type() != MatType.CV_8UC1))
             throw new ArgumentException(Lang.Get("lang.kitopiaex.no_image_data"), nameof(source));
 
         var previous = target.Source as WriteableBitmap;

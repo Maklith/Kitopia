@@ -66,7 +66,8 @@ public sealed class IndexMaintenanceService : IIndexMaintenanceService
                     }
                 }
                 RefreshWindowOpenEntries(rebuildPinyin: false);
-                await _index.RebuildPinyinSearcherAsync(token);
+                // Share the last committed manifest load with early searches, before discovery runs.
+                await Task.WhenAll(_index.RebuildPinyinSearcherAsync(token), _index.WarmManagedFilesAsync(token));
                 if (_files is not null) _fileWatcher = _files.WatchAsync(QueueFileChanges, _stopping);
                 await RefreshManagedFilesAsync(token);
                 token.ThrowIfCancellationRequested();

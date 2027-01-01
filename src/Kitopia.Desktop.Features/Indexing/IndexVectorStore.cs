@@ -445,12 +445,15 @@ internal sealed class IndexVectorStore
         }
     }
 
-    private static readonly string ManagedPathQuery = $"""
+    private static readonly string ManagedPathQuery = ManagedPathLookup("$path");
+    private static readonly string RequestedPathLookup = ManagedPathLookup("requested.path");
+
+    private static string ManagedPathLookup(string pathExpression) => $"""
         SELECT 1 FROM {FileSourceTable} AS file
         INNER JOIN {FileSourceScanTable} AS scan
             ON scan.source = file.source AND scan.generation = file.scan_generation
-        WHERE file.path = $path{FilePathCollation}
-        LIMIT 1;
+        WHERE file.path = {pathExpression}{FilePathCollation}
+        LIMIT 1
         """;
 
     public async Task<bool> ContainsManagedFilePathAsync(
@@ -489,6 +492,48 @@ internal sealed class IndexVectorStore
         {
             return false;
         }
+    }
+
+    internal HashSet<string> ReadManagedFileMatches(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var matches = new HashSet<string>(FilePathComparer);
+        if (paths.Count == 0) return matches;
+        try
+        {
+            // Same private, committed manifest as history and pins. Only multi-page reads need
+            // an explicit read transaction to keep a single generation across statements.
+            using var connection = new SqliteConnection(_manifestReader);
+            connection.Open();
+            using var transaction = paths.Count > FileSourceReadBatchSize ? connection.BeginTransaction(deferred: true) : null;
+            for (var start = 0; start < paths.Count; start += FileSourceReadBatchSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var count = Math.Min(paths.Count - start, FileSourceReadBatchSize);
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = $"""
+                    WITH requested(idx, path) AS (VALUES {RequestedPaths(count)})
+                    SELECT idx FROM requested WHERE EXISTS ({RequestedPathLookup});
+                    """;
+                for (var i = 0; i < count; i++)
+                    command.Parameters.AddWithValue(PathParameters[i], paths[start + i]);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    matches.Add(paths[start + reader.GetInt32(0)]);
+                }
+            }
+            transaction?.Commit();
+        }
+        catch (SqliteException)
+        {
+            // A missing or unreadable manifest is a miss, not permission to use orphan vectors.
+            matches.Clear();
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return matches;
     }
 
     public async Task<(int Total, int Documents, int Images)> GetManagedFileCountsAsync(
@@ -590,12 +635,14 @@ internal sealed class IndexVectorStore
         FileIndexState? state = null) =>
         UpsertVectorAsync(ImageVectorTable, ImageMetadataTable, path, fingerprint, modelId, vector, null, cancellationToken, state);
 
+    private static string RequestedPaths(int count) =>
+        string.Join(',', PathParameters.Take(count).Select((name, i) => $"({i},{name})"));
+
     private static string FileStateQuery(IndexFileKind kind, int count)
     {
         var (table, key) = kind == IndexFileKind.Document ? (TextMetadataTable, "key") : (ImageMetadataTable, "path");
-        var values = string.Join(',', PathParameters.Take(count).Select((name, i) => $"({i},{name})"));
         return $"""
-            WITH requested(idx, path) AS (VALUES {values})
+            WITH requested(idx, path) AS (VALUES {RequestedPaths(count)})
             SELECT r.idx, s.length, s.last_write_utc_ticks, s.content_hash, s.ocr_completed, s.ocr_model_id,
                    EXISTS (SELECT 1 FROM {table} m WHERE m.{key} = r.path AND m.model_id = $model)
             FROM requested r JOIN {FileStateTable} s ON s.path = r.path AND s.file_kind = $kind;
@@ -1404,6 +1451,10 @@ internal sealed class IndexVectorStore
             await using var command = connection.CreateCommand();
             var text = metadataTable == TextMetadataTable;
             var fingerprint = text ? "metadata.entry_fingerprint" : "NULL";
+            // With a single MIN, SQLite takes the bare metadata columns from a minimum-distance row.
+            var contentChunk = text
+                ? $"CASE WHEN metadata.content_kind = {(int)TextContentKind.Document} THEN metadata.chunk_index END"
+                : "NULL";
             command.Parameters.Add("$queryVector", SqliteType.Blob).Value = query.Bytes;
             command.Parameters.AddWithValue("$modelId", modelId);
             command.Parameters.AddWithValue("$dimensions", query.Values.Length);
@@ -1425,7 +1476,7 @@ internal sealed class IndexVectorStore
                 }
                 command.Parameters.AddWithValue("$candidates", candidates);
                 command.CommandText = $"""
-                    SELECT metadata.{keyColumn}, MIN(vectors.distance) AS distance, {fingerprint}, COUNT(*)
+                    SELECT metadata.{keyColumn}, MIN(vectors.distance) AS distance, {fingerprint}, COUNT(*), {contentChunk}
                     FROM {vectorTable} AS vectors
                     LEFT JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
                       AND metadata.dimensions = $dimensions AND metadata.model_id = $modelId
@@ -1459,17 +1510,22 @@ internal sealed class IndexVectorStore
                 // A dominant document filled the first window. Restrict one more KNN scan to
                 // mapped rows of the remaining keys instead of fetching every embedding by rowid.
                 cancellationToken.ThrowIfCancellationRequested();
+                // Compute the cutoff before grouping: a competing MAX in the group could select
+                // the worst chunk's metadata instead of the winner's.
                 command.CommandText = $"""
-                    SELECT metadata.key, MIN(vectors.distance) AS distance, metadata.entry_fingerprint,
-                           COUNT(*), MAX(MAX(vectors.distance)) OVER ()
-                    FROM {vectorTable} AS vectors
-                    CROSS JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
-                    WHERE vectors.embedding MATCH $queryVector AND k = {MaximumVectorCandidates}
-                      AND vectors.model_id = $modelId AND vectors.rowid IN (
-                          SELECT metadata.vector_rowid FROM {metadataTable} AS metadata
-                          WHERE metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude})
-                      AND metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude}
-                    GROUP BY metadata.key ORDER BY distance, metadata.key;
+                    WITH candidates AS (
+                        SELECT metadata.key, vectors.distance, metadata.entry_fingerprint,
+                               {contentChunk} AS content_chunk, MAX(vectors.distance) OVER () AS boundary
+                        FROM {vectorTable} AS vectors
+                        CROSS JOIN {metadataTable} AS metadata ON metadata.vector_rowid = vectors.rowid
+                        WHERE vectors.embedding MATCH $queryVector AND k = {MaximumVectorCandidates}
+                          AND vectors.model_id = $modelId AND vectors.rowid IN (
+                              SELECT metadata.vector_rowid FROM {metadataTable} AS metadata
+                              WHERE metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude})
+                          AND metadata.model_id = $modelId AND metadata.dimensions = $dimensions {exclude}
+                    )
+                    SELECT key, MIN(distance) AS best_distance, entry_fingerprint, COUNT(*), content_chunk, boundary
+                    FROM candidates GROUP BY key ORDER BY best_distance, key;
                     """;
                 var firstCount = matches.Count;
                 var rows = await ReadMatchesAsync(filtered: true);
@@ -1490,7 +1546,8 @@ internal sealed class IndexVectorStore
                 }
             }
             command.CommandText = $"""
-                SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance, {fingerprint}, COUNT(*)
+                SELECT metadata.{keyColumn}, MIN(vec_distance_cosine(vectors.embedding, $queryVector)) AS distance,
+                       {fingerprint}, COUNT(*), {contentChunk}
                 FROM {metadataTable} AS metadata
                 CROSS JOIN {vectorTable} AS vectors ON vectors.rowid = metadata.vector_rowid
                 WHERE vectors.model_id = $modelId AND metadata.model_id = $modelId
@@ -1509,12 +1566,13 @@ internal sealed class IndexVectorStore
                 while (matches.Count < maximumResults && await reader.ReadAsync(cancellationToken))
                 {
                     // Unmapped vec0 hits consume k too. Count them before skipping the NULL group.
-                    if (filtered && rows == 0) boundaryDistance = reader.GetDouble(4);
+                    if (filtered && rows == 0) boundaryDistance = reader.GetDouble(5);
                     rows += reader.GetInt32(3);
                     if (reader.IsDBNull(0)) continue;
                     var key = reader.GetString(0);
                     if (keys.Add(key))
-                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+                        matches.Add(new VectorMatch(key, 1d - reader.GetDouble(1),
+                            reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(4) ? null : reader.GetInt32(4)));
                 }
                 return rows;
             }
@@ -2316,7 +2374,7 @@ internal sealed class IndexVectorStore
     }
 }
 
-internal sealed record VectorMatch(string Key, double Score, string? EntryFingerprint = null);
+internal sealed record VectorMatch(string Key, double Score, string? EntryFingerprint = null, int? ContentChunkIndex = null);
 
 internal sealed record FileIndexState(
     string Path,

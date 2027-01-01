@@ -97,26 +97,24 @@ public static class BluetoothTextMessageCodec
 
     public static bool TryGetSenderPublicKey(ReadOnlySpan<byte> serialized, out string senderPublicKey)
     {
-        senderPublicKey = string.Empty;
-        if (serialized.IsEmpty || serialized.Length > MaximumPacketBytes)
-        {
-            return false;
-        }
+        senderPublicKey = ReadPacket(serialized)?.SenderPublicKey ?? string.Empty;
+        return senderPublicKey.Length != 0;
+    }
+
+    // The sender is only a discovery lookup key until TryDecrypt authenticates this packet.
+    internal static BluetoothTextMessagePacket? ReadPacket(ReadOnlySpan<byte> serialized)
+    {
+        if (serialized.IsEmpty || serialized.Length > MaximumPacketBytes) return null;
 
         try
         {
             var packet = JsonSerializer.Deserialize(serialized, DeviceCommunicationJsonSerializerContext.Default.BluetoothTextMessagePacket);
-            if (packet is null || packet.Version != CurrentVersion || string.IsNullOrWhiteSpace(packet.SenderPublicKey))
-            {
-                return false;
-            }
-
-            senderPublicKey = packet.SenderPublicKey;
-            return true;
+            return packet is { Version: CurrentVersion } && !string.IsNullOrWhiteSpace(packet.SenderPublicKey)
+                ? packet : null;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -127,28 +125,22 @@ public static class BluetoothTextMessageCodec
         out string text,
         out Guid messageId,
         out Guid receiptFor,
+        DateTimeOffset? now = null) =>
+        TryDecrypt(ReadPacket(serialized), recipient, expectedSenderPublicKey, out text, out messageId, out receiptFor, now);
+
+    internal static bool TryDecrypt(
+        BluetoothTextMessagePacket? packet,
+        DeviceIdentity recipient,
+        string expectedSenderPublicKey,
+        out string text,
+        out Guid messageId,
+        out Guid receiptFor,
         DateTimeOffset? now = null)
     {
         text = string.Empty;
         messageId = Guid.Empty;
         receiptFor = Guid.Empty;
-        if (serialized.IsEmpty || serialized.Length > MaximumPacketBytes ||
-            string.IsNullOrWhiteSpace(expectedSenderPublicKey))
-        {
-            return false;
-        }
-
-        BluetoothTextMessagePacket? packet;
-        try
-        {
-            packet = JsonSerializer.Deserialize(serialized, DeviceCommunicationJsonSerializerContext.Default.BluetoothTextMessagePacket);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-
-        if (packet is null || packet.Version != CurrentVersion || packet.MessageId == Guid.Empty ||
+        if (packet is null || string.IsNullOrWhiteSpace(expectedSenderPublicKey) || packet.MessageId == Guid.Empty ||
             !string.Equals(packet.SenderPublicKey, expectedSenderPublicKey, StringComparison.Ordinal) ||
             !string.Equals(packet.RecipientPublicKey, recipient.PublicKey, StringComparison.Ordinal) ||
             packet.Nonce is not { Length: NonceBytes } || packet.Tag is not { Length: TagBytes } ||

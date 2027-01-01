@@ -194,7 +194,11 @@ public partial class FileChatMessageItem : ObservableObject
     }
     partial void OnFileSizeBytesChanged(long value) => OnPropertyChanged(nameof(FileSizeText));
     partial void OnFileNameChanged(string value) => OnPropertyChanged(nameof(FileTypeText));
-    partial void OnFileIconChanged(Bitmap? value) => OnPropertyChanged(nameof(HasFileIcon));
+    partial void OnFileIconChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        oldValue?.Dispose();
+        OnPropertyChanged(nameof(HasFileIcon));
+    }
     partial void OnLocalFilePathChanged(string? value)
     {
         OnPropertyChanged(nameof(HasLocalFile));

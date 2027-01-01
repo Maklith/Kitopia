@@ -219,6 +219,102 @@ public sealed class ScenarioConnectionTests
     }
 
     [TestMethod]
+    public void CycleChecks_IndexEdgesOnceAndFollowEveryBranch()
+    {
+        var split = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        var leaf = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        var source = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        var reads = 0;
+        IEnumerable<ConnectionItem> Edges()
+        {
+            reads++;
+            yield return new ConnectionItem { Source = split.Output[0], Target = leaf.Input[0] };
+            yield return new ConnectionItem { Source = split.Output[1], Target = source.Input[0] };
+        }
+
+        Assert.IsFalse(ScenarioGraph.HasCycle(Edges()));
+        Assert.AreEqual(1, reads);
+        Assert.IsTrue(ScenarioGraph.WouldCreateCycle(Edges(), source.Output[0], split.Input[0]));
+        Assert.AreEqual(2, reads);
+        Assert.IsFalse(ScenarioGraph.WouldCreateCycle(Edges(), source.Output[0], leaf.Input[0]));
+        Assert.AreEqual(3, reads);
+        Assert.IsTrue(ScenarioGraph.HasCycle(Edges().Append(new ConnectionItem { Source = source.Output[0], Target = split.Input[0] })));
+    }
+
+    [TestMethod]
+    public void CleanUnusedNode_RemovesOnlyLooseNodesAndVerifiesOnce()
+    {
+        var editor = new TaskEditorViewModel();
+        using var graph = editor.Graph;
+        try
+        {
+            var start = (ScenarioMethodNode)graph.Nodes[0];
+            var tick = graph.Nodes[1];
+            var branch = new ScenarioMethod(ScenarioMethodType.Condition).GenerateNode();
+            graph.Nodes.Add(branch);
+            editor.Connect(start.Output[0], branch.Input[0]);
+            graph.Nodes.Add(new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode());
+            graph.Nodes.Add(new KnotNodeViewModel());
+            var errors = 0;
+            branch.PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName == nameof(branch.RunError) && branch.RunError != null) errors++;
+            };
+            editor.IsModified = false;
+            editor.IsPreview = true;
+            editor.CleanUnusedNodeCommand.Execute(null);
+            Assert.HasCount(5, graph.Nodes);
+            Assert.IsFalse(editor.IsModified);
+            editor.IsPreview = false;
+            editor.CleanUnusedNodeCommand.Execute(null);
+            Assert.IsTrue(editor.IsModified);
+            CollectionAssert.AreEqual(new ScenarioNodeBase[] { start, tick, branch }, graph.Nodes.ToArray());
+            Assert.AreSame(branch.Input[0], graph.Connections.Single().Target);
+            Assert.AreEqual(1, errors);
+            Assert.IsFalse(graph.HasInit);
+            editor.IsModified = false;
+            editor.CleanUnusedNodeCommand.Execute(null);
+            Assert.AreEqual(1, errors);
+            Assert.IsFalse(editor.IsModified);
+        }
+        finally { WeakReferenceMessenger.Default.UnregisterAll(editor); }
+    }
+
+    [TestMethod]
+    public void Load_RegisteredGraph_UsesIsolatedDraftInputsFromFirstNotification()
+    {
+        var editor = new TaskEditorViewModel();
+        using var saved = editor.Scenario;
+        var files = new[] { "original" };
+        saved.InputValue.Add("files", new CustomScenarioValue(typeof(string[]), files));
+        CustomScenarioManger.CustomScenarios.Add(saved);
+        try
+        {
+            var notified = false;
+            editor.PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName != nameof(editor.InputValues)) return;
+                notified = true;
+                Assert.AreSame(editor.Graph.InputValue, editor.InputValues);
+            };
+            editor.Load(saved);
+            Assert.IsTrue(notified);
+            Assert.AreNotSame(saved.InputValue["files"], editor.InputValues["files"]);
+            ((string[])editor.InputValues["files"].Value!)[0] = "edited";
+            Assert.AreEqual("original", files[0]);
+            editor.InputValues.Remove("files");
+            Assert.IsEmpty(editor.Graph.InputValue);
+            Assert.IsTrue(saved.InputValue.ContainsKey("files"));
+        }
+        finally
+        {
+            CustomScenarioManger.CustomScenarios.Remove(saved);
+            WeakReferenceMessenger.Default.UnregisterAll(editor);
+            if (editor.Graph != saved) editor.Graph.Dispose();
+        }
+    }
+
+    [TestMethod]
     public void ConnectionEdits_CheckMissingInputOnceAndPreserveCycleErrors()
     {
         var editor = new TaskEditorViewModel();

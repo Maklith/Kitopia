@@ -634,6 +634,53 @@ public sealed class FileLocksmithServiceTests
     }
 
     [TestMethod]
+    public void BuildTree_OverlappingTargets_KeepSelfLocksAndPruneOnlyEmptyDirectories()
+    {
+        var root = Directory.CreateTempSubdirectory("KitopiaTree");
+        try
+        {
+            var nested = root.CreateSubdirectory("nested").FullName;
+            var idle = root.CreateSubdirectory("idle").FullName;
+            var directFile = Path.Combine(nested, "direct.txt");
+            var childFile = Path.Combine(nested, "child.txt");
+            var vm = new FileLocksmithWindowViewModel(new FileLocksmithService())
+            {
+                AutoRefresh = false,
+                TargetPaths = [root.FullName, nested, nested + Path.DirectorySeparatorChar, idle, directFile]
+            };
+            vm.LoadProcesses([
+                new() { FilePath = root.FullName, ProcessId = 1, State = "已锁定" },
+                new() { FilePath = root.FullName, ProcessId = 2, State = "已锁定" },
+                new() { FilePath = childFile, ProcessId = 3, State = "已锁定" },
+                new() { FilePath = directFile, ProcessId = 4, State = "已锁定" },
+                new() { FilePath = idle, State = "空闲" }
+            ]);
+            Assert.AreEqual(4, vm.TreeNodes.Count);
+            var nestedNode = vm.TreeNodes.Single(node => node.FilePath == nested);
+            nestedNode.IsExpanded = false;
+            vm.SelectedNode = nestedNode;
+            vm.OnlyLocked = true;
+
+            CollectionAssert.AreEqual(new[] { root.FullName, nested, directFile },
+                vm.TreeNodes.Select(node => node.FilePath).ToArray());
+            var folder = vm.TreeNodes[0];
+            Assert.AreEqual(2, folder.SelfLockCount);
+            Assert.AreEqual(0, folder.ChildLockCount);
+            Assert.AreEqual(2, folder.Children.Count(node => node.IsProcess));
+            Assert.AreSame(vm.TreeNodes[1], vm.SelectedNode);
+            Assert.IsFalse(vm.TreeNodes[1].IsExpanded);
+            Assert.AreEqual(1, vm.TreeNodes[1].ChildLockCount);
+            Assert.AreEqual(childFile, vm.TreeNodes[1].Children.Single().FilePath);
+            vm.OnlyLocked = false;
+            Assert.IsTrue(vm.TreeNodes.Any(node => node.FilePath == idle));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void BuildTree_MultipleTargetFiles_DisplayedDirectlyAtRoot()
     {
         IFileLockService service = new FileLocksmithService();

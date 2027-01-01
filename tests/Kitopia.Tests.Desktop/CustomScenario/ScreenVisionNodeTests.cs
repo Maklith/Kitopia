@@ -123,20 +123,64 @@ public sealed class ScreenVisionNodeTests
     }
 
     [TestMethod]
-    public async Task WaitForImage_Retry_ReturnsPhysicalMatchCenterAndReleasesOnlyFrames()
+    [DataRow(1)]
+    [DataRow(3)]
+    [DataRow(4)]
+    public async Task WaitForImage_Retry_ReturnsPhysicalMatchCenterAndReleasesOnlyFrames(int channels)
     {
-        using var template = new Mat(2, 2, MatType.CV_8UC3, Scalar.All(255));
+        using var parent = new Mat(4, 4, MatType.CV_8UC(channels), Scalar.All(0));
+        using var template = parent.SubMat(new OpenCvSharp.Rect(1, 1, 2, 2));
+        template.SetTo(Scalar.All(255));
         _host.OnCapture = source =>
         {
             if (_host.Frames.Count == 1) return;
             Assert.IsTrue(_host.Frames[0].IsDisposed);
+            // Gray and BGRA must reuse the first conversion. BGR can share its original pixels.
+            if (channels != 3) template.SetTo(Scalar.All(0));
             using var patch = source.SubMat(new OpenCvSharp.Rect(4, 2, 2, 2));
-            patch.SetTo(Scalar.All(255));
+            patch.SetTo(new Scalar(255, 255, 255, 0));
         };
         var hit = await Vision.WaitForImage(_host.Screens[0], new ScreenCaptureResult { Source = template }, interval: 1);
         Assert.AreEqual(new Vision.Match(true, -12, -5, 2, 2), hit);
         Assert.HasCount(2, _host.Frames);
         Assert.IsTrue(_host.Frames.All(frame => frame.IsDisposed));
+        Assert.IsFalse(template.IsDisposed);
+    }
+
+    [TestMethod]
+    public async Task WaitForImage_InvalidScoreOrTemplate_RejectsWithoutReleasingInput()
+    {
+        var area = _host.Screens[0];
+        using var template = new Mat(2, 11, MatType.CV_8UC4, Scalar.All(255));
+        var input = new ScreenCaptureResult { Source = template };
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => Vision.WaitForImage(area, input, double.NaN));
+        Assert.IsEmpty(_host.Frames);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => Vision.WaitForImage(area, input));
+        using var oversized = new Mat(1, 1025, MatType.CV_8UC1, Scalar.All(255));
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() =>
+            Vision.WaitForImage(area, new ScreenCaptureResult { Source = oversized }));
+        Assert.IsTrue(_host.Frames.All(frame => frame.IsDisposed));
+        Assert.IsFalse(template.IsDisposed);
+        Assert.IsFalse(oversized.IsDisposed);
+    }
+
+    [TestMethod]
+    public async Task WaitForImage_TimeoutAndCancellation_KeepBorrowedTemplateAlive()
+    {
+        using var template = new Mat(2, 2, MatType.CV_8UC4, Scalar.All(255));
+        var input = new ScreenCaptureResult { Source = template };
+        var area = _host.Screens[0];
+        using var cancellation = new CancellationTokenSource();
+        _host.OnCapture = _ =>
+        {
+            if (_host.Frames.Count == 2) cancellation.Cancel();
+        };
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            Vision.WaitForImage(area, input, interval: 1, ct: cancellation.Token));
+        Assert.IsTrue(SpinWait.SpinUntil(() => _host.Frames.All(frame => frame.IsDisposed), TimeSpan.FromSeconds(5)));
+        _host.OnCapture = null;
+        var miss = await Vision.WaitForImage(area, input, timeout: 100, interval: 1000);
+        Assert.AreEqual(new Vision.Match(false, 0, 0, 0, 0), miss);
         Assert.IsFalse(template.IsDisposed);
     }
 

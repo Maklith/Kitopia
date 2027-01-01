@@ -953,6 +953,52 @@ public sealed class EmbeddingGemmaEmbeddingTests
     }
 
     [TestMethod]
+    public async Task SearchAsync_MixedSemanticHits_RequiresLiveManagedFilesAndPrefersExplicitEntries()
+    {
+        var directory = Directory.CreateTempSubdirectory("kitopia-search-manifest-").FullName;
+        using var probe = new SchedulingSession();
+        PluginOverall.OnnxRuntimes["EG2-Test"]["EG2-Test-CPU"] = () => probe;
+        var index = new IndexService();
+        var embedding = typeof(IndexService).GetField("_embeddingService", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        try
+        {
+            var token = CancellationToken.None;
+            var store = new IndexVectorStore(Path.Combine(directory, "index.db"));
+            typeof(IndexService).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(index, store);
+            embedding.SetValue(index, new Lazy<EmbeddingGemmaEmbeddingService?>(() => _service));
+            ConfigManger.Config.enableSemanticSearch = true;
+            var visible = Path.Combine(directory, "visible.txt");
+            var missing = Path.Combine(directory, "missing.txt");
+            var orphan = Path.Combine(directory, "orphan.txt");
+            var ignored = Path.Combine(directory, "ignored.txt");
+            var overlap = Path.Combine(directory, "overlap.txt");
+            await store.SynchronizeFileSourceAsync(IndexSource.Manual, [visible, missing, ignored, overlap], new HashSet<string>(), token);
+            var vector = new EmbeddingVector(EmbeddingGemmaEmbeddingService.VectorDimensions);
+            vector.Values[0] = 1;
+            foreach (var path in new[] { visible, missing, orphan, ignored, overlap })
+            {
+                if (path != missing) await File.WriteAllTextAsync(path, "data", token);
+                await store.UpsertTextAsync(path, _service.ModelId, vector, token);
+            }
+            var entry = new SearchEntry { OnlyKey = overlap, DisplayName = "Explicit", FileType = FileType.应用程序 };
+            Assert.IsTrue(index.TryAdd(entry));
+            ConfigManger.Config.ignoreItems.Add(ignored);
+
+            var results = await index.SearchAsync("people", 10, token, []);
+
+            CollectionAssert.AreEquivalent(new[] { visible, overlap }, results.Select(result => result.Source.OnlyKey).ToArray());
+            Assert.AreEqual(entry, results.Single(result => result.Source.OnlyKey == overlap).Source);
+        }
+        finally
+        {
+            embedding.SetValue(index, null);
+            index.Dispose();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task SearchAsync_IndexOperationInProgress_SearchesStoredVectorsOnSharedSession(bool paused)

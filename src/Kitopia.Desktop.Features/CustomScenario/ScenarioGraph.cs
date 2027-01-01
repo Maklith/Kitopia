@@ -1,11 +1,38 @@
-using System.Numerics;
 using System.Collections.ObjectModel;
+using System.Numerics;
+using Kitopia.Desktop.Features.Utils;
 using PluginCore.CustomScenario;
 
 namespace Kitopia.Desktop.Features.CustomScenario;
 
-internal static class ScenarioGraph
+internal sealed class ScenarioGraph(ObservableCollection<ConnectionItem> connections)
 {
+    // Index one stable wiring snapshot per run or function frame. Never cache it on an editable scenario.
+    internal ILookup<ConnectorItem, ConnectorItem> Sources => field ??= connections.ToLookup(e => e.Target, e => e.Source);
+    internal ILookup<ConnectorItem, ConnectorItem> Targets => field ??= connections.ToLookup(e => e.Source, e => e.Target);
+    internal ILookup<ScenarioNodeBase, ConnectionItem> Incoming => field ??= connections.ToLookup(e => e.Target.Source);
+    internal ILookup<ScenarioNodeBase, ConnectionItem> Outgoing => field ??= connections.ToLookup(e => e.Source.Source);
+
+    // Derived nodes may override the public validation or invocation hooks.
+    internal bool InputDataIsEnough(ScenarioNodeBase node) => node switch
+    {
+        ScenarioMethodNode method when method.GetType() == typeof(ScenarioMethodNode) => method.CheckInputs(connections, Sources),
+        KnotNodeViewModel knot when knot.GetType() == typeof(KnotNodeViewModel) => knot.Connector is { } port && Sources.Contains(port),
+        _ => node.InputDataIsEnough(connections)
+    };
+
+    internal ValueTask<bool> InvokeAsync(ScenarioNodeBase node, CancellationToken token,
+        ObservableDictionary<string, CustomScenarioValue> values,
+        ObservableDictionary<string, CustomScenarioValue> tempValues,
+        ObservableDictionary<string, CustomScenarioValue> inputs) => node switch
+    {
+        ScenarioMethodNode method when method.GetType() == typeof(ScenarioMethodNode) =>
+            method.InvokeWithTargetsAsync(token, Targets, values, tempValues, inputs),
+        KnotNodeViewModel { Connector: { } port } knot when knot.GetType() == typeof(KnotNodeViewModel) =>
+            new ValueTask<bool>(knot.Forward(Targets[port])),
+        _ => node.InvokeAsync(token, connections, values, tempValues, inputs)
+    };
+
     internal static bool CanAssign(Type source, Type target) => source == typeof(NodeConnectorClass) || target == typeof(NodeConnectorClass)
         ? source == target
         : target == typeof(System.Collections.IEnumerable)
@@ -103,25 +130,30 @@ internal static class ScenarioGraph
         }
     }
 
-    public static bool HasCycle(IEnumerable<ConnectionItem> connections)
-    {
-        var edges = connections.ToArray();
-        var visiting = new HashSet<ScenarioNodeBase>();
-        var visited = new HashSet<ScenarioNodeBase>();
+    private bool? _containsCycle;
+    internal bool ContainsCycle => _containsCycle ??= HasCycle(Outgoing);
 
+    public static bool HasCycle(IEnumerable<ConnectionItem> connections) =>
+        HasCycle(connections.ToLookup(edge => edge.Source.Source));
+
+    private static bool HasCycle(ILookup<ScenarioNodeBase, ConnectionItem> outgoing)
+    {
+        // Only nodes with outgoing edges can be part of a cycle.
+        var visiting = new Dictionary<ScenarioNodeBase, bool>(outgoing.Count);
         bool Visit(ScenarioNodeBase node)
         {
-            if (visiting.Contains(node)) return true;
-            if (!visited.Add(node)) return false;
-
-            visiting.Add(node);
-            foreach (var edge in edges.Where(edge => edge.Source.Source == node))
-                if (Visit(edge.Target.Source)) return true;
-            visiting.Remove(node);
+            if (visiting.TryGetValue(node, out var active)) return active;
+            visiting.Add(node, true);
+            foreach (var edge in outgoing[node])
+            {
+                var target = edge.Target.Source;
+                if (outgoing.Contains(target) && Visit(target)) return true;
+            }
+            visiting[node] = false;
             return false;
         }
 
-        return edges.Any(edge => Visit(edge.Source.Source));
+        return outgoing.Any(group => Visit(group.Key));
     }
 
     public static bool WouldCreateCycle(IEnumerable<ConnectionItem> connections, ConnectorItem source,
@@ -130,6 +162,7 @@ internal static class ScenarioGraph
         if (source.Source == target.Source) return true;
 
         var replacedFlowOutput = source.InputObject.SerializeType == typeof(NodeConnectorClass);
+        var outgoing = connections.ToLookup(edge => edge.Source.Source);
         var pending = new Stack<ScenarioNodeBase>();
         var visited = new HashSet<ScenarioNodeBase>();
         pending.Push(target.Source);
@@ -137,75 +170,80 @@ internal static class ScenarioGraph
         {
             if (node == source.Source) return true;
             if (!visited.Add(node)) continue;
-            foreach (var edge in connections)
-                if (edge.Source.Source == node && (!replacedFlowOutput || edge.Source != source))
+            foreach (var edge in outgoing[node])
+                if (!replacedFlowOutput || edge.Source != source)
                     pending.Push(edge.Target.Source);
         }
 
         return false;
     }
 
-    public static IEnumerable<ScenarioNodeBase> GetFlowSuccessors(ScenarioNodeBase node,
-        ObservableCollection<ConnectionItem> connections)
+    internal HashSet<ScenarioNodeBase> Descendants(IEnumerable<ConnectorItem> outputs)
     {
-        IEnumerable<ConnectorItem> outputs = node switch
+        var pending = new Stack<ScenarioNodeBase>(outputs.SelectMany(port => Targets[port]).Select(target => target.Source));
+        var visited = new HashSet<ScenarioNodeBase>();
+        while (pending.TryPop(out var node))
         {
-            ScenarioMethodNode methodNode => methodNode.Output.Where(output =>
-                output.InputObject.SerializeType == typeof(NodeConnectorClass) &&
-                !output.IsNotUsed),
-            KnotNodeViewModel { Connector: { } port } when port.InputObject.SerializeType == typeof(NodeConnectorClass) =>
-                [port],
-            _ => []
-        };
-
-        foreach (var output in outputs)
-            foreach (var edge in connections.Where(edge => edge.Source == output))
-                yield return edge.Target.Source;
+            if (!visited.Add(node)) continue;
+            foreach (var edge in Outgoing[node])
+            {
+                if (node is ScenarioMethodNode { ScenarioMethod.HasBody: true } nested &&
+                    nested.Output.IndexOf(edge.Source) < nested.ScenarioMethod.BodyPorts) continue;
+                pending.Push(edge.Target.Source);
+            }
+        }
+        return visited;
     }
 
-    public static IEnumerable<ScenarioNodeBase> GetDataSuccessors(ScenarioNodeBase node,
-        ObservableCollection<ConnectionItem> connections)
+    public IEnumerable<ScenarioNodeBase> GetFlowSuccessors(ScenarioNodeBase node)
     {
-        IEnumerable<ConnectorItem> outputs = node switch
+        if (node is KnotNodeViewModel { Connector: { } port } && port.InputObject.SerializeType == typeof(NodeConnectorClass))
+            foreach (var target in Targets[port]) yield return target.Source;
+        if (node is not ScenarioMethodNode method) yield break;
+        for (var i = 0; i < method.Output.Count; i++)
         {
-            ScenarioMethodNode methodNode => methodNode.Output.Where(output =>
-                output.InputObject.SerializeType != typeof(NodeConnectorClass)),
-            KnotNodeViewModel { Connector: { } port } when port.InputObject.SerializeType != typeof(NodeConnectorClass) =>
-                [port],
-            _ => []
-        };
-
-        foreach (var output in outputs)
-            foreach (var edge in connections.Where(edge => edge.Source == output &&
-                         edge.Target.InputObject.SerializeType != typeof(NodeConnectorClass)))
-                yield return edge.Target.Source;
+            var output = method.Output[i];
+            if (output.InputObject.SerializeType != typeof(NodeConnectorClass) || output.IsNotUsed) continue;
+            foreach (var target in Targets[output]) yield return target.Source;
+        }
     }
 
-    public static IEnumerable<ScenarioNodeBase> GetDataDependencies(ScenarioNodeBase node,
-        ObservableCollection<ConnectionItem> connections)
+    public IEnumerable<ScenarioNodeBase> GetDataSuccessors(ScenarioNodeBase node)
     {
-        IEnumerable<ConnectorItem> inputs = node switch
+        if (node is KnotNodeViewModel { Connector: { } port } && port.InputObject.SerializeType != typeof(NodeConnectorClass))
+            foreach (var target in Targets[port])
+                if (target.InputObject.SerializeType != typeof(NodeConnectorClass)) yield return target.Source;
+        if (node is not ScenarioMethodNode method) yield break;
+        for (var i = 0; i < method.Output.Count; i++)
         {
-            ScenarioMethodNode methodNode => methodNode.Input.Where(input =>
-                input.InputObject.SerializeType != typeof(NodeConnectorClass)),
-            KnotNodeViewModel { Connector: { } port } => [port],
-            _ => []
-        };
-
-        foreach (var input in inputs)
-            foreach (var edge in connections.Where(edge => edge.Target == input))
-                yield return edge.Source.Source;
+            var output = method.Output[i];
+            if (output.InputObject.SerializeType == typeof(NodeConnectorClass)) continue;
+            foreach (var target in Targets[output])
+                if (target.InputObject.SerializeType != typeof(NodeConnectorClass))
+                    yield return target.Source;
+        }
     }
 
-    public static bool HasFlowInput(ScenarioNodeBase node, ObservableCollection<ConnectionItem> connections)
+    public IEnumerable<ScenarioNodeBase> GetDataDependencies(ScenarioNodeBase node)
     {
-        if (node is KnotNodeViewModel knot)
-            return connections.Any(edge => edge.Target == knot.Connector &&
-                (edge.Source.InputObject.SerializeType == typeof(NodeConnectorClass) ||
-                 edge.Source.Source is KnotNodeViewModel previous && HasFlowInput(previous, connections)));
+        if (node is KnotNodeViewModel { Connector: { } port })
+            foreach (var source in Sources[port]) yield return source.Source;
+        if (node is not ScenarioMethodNode method) yield break;
+        for (var i = 0; i < method.Input.Count; i++)
+        {
+            var input = method.Input[i];
+            if (input.InputObject.SerializeType == typeof(NodeConnectorClass)) continue;
+            foreach (var source in Sources[input]) yield return source.Source;
+        }
+    }
+
+    public bool HasFlowInput(ScenarioNodeBase node)
+    {
+        if (node is KnotNodeViewModel { Connector: { } port })
+            return Sources[port].Any(source => source.InputObject.SerializeType == typeof(NodeConnectorClass) ||
+                source.Source is KnotNodeViewModel previous && HasFlowInput(previous));
 
         return node is ScenarioMethodNode methodNode && methodNode.Input.Any(input =>
-            input.InputObject.SerializeType == typeof(NodeConnectorClass) &&
-            connections.Any(edge => edge.Target == input));
+            input.InputObject.SerializeType == typeof(NodeConnectorClass) && Sources.Contains(input));
     }
 }

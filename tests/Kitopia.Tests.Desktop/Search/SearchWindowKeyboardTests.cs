@@ -1123,6 +1123,53 @@ public sealed class SearchWindowKeyboardTests
     }
 
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    [DataRow(4)]
+    public Task ImagePin_StridedCapture_OwnsBgraPixelsUntilClose(int channels) =>
+        HeadlessTest.RunAsync(async () =>
+        {
+            using var parent = new Mat(42, 84, MatType.CV_8UC(channels), OpenCvSharp.Scalar.All(0));
+            using var source = parent.SubMat(new OpenCvSharp.Rect(2, 1, 80, 40));
+            source.SetTo(new OpenCvSharp.Scalar(12, 34, 56, 78));
+            var capture = new ScreenCaptureResult
+            {
+                Source = source, Info = new ScreenCaptureInfo { RequestRect = new PluginCore.Rect(10, 20, 80, 40) }
+            };
+            global::KitopiaEx.ImagePin.ImagePin? pin = null;
+            using var opened = Window.WindowOpenedEvent.AddClassHandler<Window>((sender, _) =>
+            {
+                if (sender is global::KitopiaEx.ImagePin.ImagePin pinned) pin = pinned;
+            });
+            Image target;
+            WriteableBitmap bitmap;
+            try
+            {
+                await new ImagePin().ExecuteAsync(new ActionContext(ActionOrigin.ScreenCapture,
+                    new Dictionary<string, object?> { ["capture"] = capture }));
+                Assert.IsNotNull(pin);
+                target = pin.FindControl<Image>("Image")!;
+                bitmap = (WriteableBitmap)target.Source!;
+                Assert.AreEqual(new PixelSize(80, 40), bitmap.PixelSize);
+                source.SetTo(OpenCvSharp.Scalar.All(0));
+                using var buffer = bitmap.Lock();
+                using var pixels = Mat.WrapPixelData(40, 80, MatType.CV_8UC4, buffer.Address, buffer.RowBytes);
+                var expected = channels switch
+                {
+                    1 => new OpenCvSharp.Vec4b(12, 12, 12, 255),
+                    3 => new OpenCvSharp.Vec4b(12, 34, 56, 255),
+                    _ => new OpenCvSharp.Vec4b(12, 34, 56, 78)
+                };
+                Assert.AreEqual(expected, pixels.At<OpenCvSharp.Vec4b>(0, 0));
+                Assert.AreEqual(expected, pixels.At<OpenCvSharp.Vec4b>(39, 79));
+            }
+            finally { pin?.Close(); }
+            Assert.IsNull(target.Source);
+            Assert.Throws<ObjectDisposedException>(() => { using var buffer = bitmap.Lock(); });
+            Assert.IsFalse(source.IsDisposed);
+        });
+
+    [TestMethod]
     public async Task ClipboardImage_PinQueuedBeforeRemoval_ContextRetainsInputUntilExecutionCompletes()
     {
         using var image = new Mat(40, 80, MatType.CV_8UC4, new OpenCvSharp.Scalar(48, 140, 220, 255));
@@ -2057,6 +2104,10 @@ public sealed class SearchWindowKeyboardTests
                     model.Search = "zd";
                     await enumerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     Dispatcher.UIThread.RunJobs();
+                    var previousInput = ((IReadOnlyList<InputData>)selected.ActionValues!["inputs"]!).Single();
+                    Assert.AreEqual("EDITOR", previousInput.Data, "Typing must not rewrite a retained action's input.");
+                    Assert.AreEqual("zd", model.InputDatas.Single().Data);
+                    Assert.AreNotSame(previousInput, model.InputDatas.Single());
                     Assert.IsFalse(model.Items.Concat(model.PinnedItems).Any(item => item.ActionId == "kitopiaex/window-switcher"),
                         "Old dynamic actions must be removed before the next query's suggestions are ready.");
                     Assert.AreNotSame(selected, model.SelectedItem,

@@ -395,6 +395,7 @@ public sealed class ScreenCaptureSelectionInteractionTests
 
             Assert.IsTrue(selected.HasValue);
             Assert.AreEqual(ScreenCaptureType.窗口, selected.Value.ScreenCaptureType);
+            Assert.AreEqual((nint)1, selected.Value.WindowInfo!.Value.Hwnd);
             Assert.AreEqual(new PluginCore.Rect(30, 40, 600, 500), selected.Value.RequestRect);
             Assert.IsFalse(window.IsVisible);
             return Task.CompletedTask;
@@ -1151,6 +1152,36 @@ public sealed class ScreenCaptureSelectionInteractionTests
     }
 
     [TestMethod]
+    public Task LongScreenshotPreview_ResizesStridedInputAndOwnsEachDisplayBitmap()
+    {
+        return RunSelectionTestAsync(_ =>
+        {
+            var progress = new LongScreenshotProgressWindow();
+            var preview = progress.FindControl<Image>("PreviewImage")!;
+            try
+            {
+                progress.Show();
+                using var parent = new Mat(440, 104, MatType.CV_8UC4, Scalar.All(0));
+                using var image = parent.SubMat(new OpenCvSharp.Rect(2, 0, 100, 440));
+                image.SetTo(new Scalar(12, 34, 56, 255));
+                progress.UpdateImage(image);
+                var first = (Avalonia.Media.Imaging.WriteableBitmap)preview.Source!;
+                image.SetTo(Scalar.All(0));
+                Assert.AreEqual(new PixelSize(50, 220), first.PixelSize);
+                using (var buffer = first.Lock())
+                using (var pixels = Mat.WrapPixelData(220, 50, MatType.CV_8UC4, buffer.Address, buffer.RowBytes))
+                    Assert.AreEqual(new Vec4b(12, 34, 56, 255), pixels.At<Vec4b>(219, 49));
+                progress.UpdateImage(image);
+                Assert.AreNotSame(first, preview.Source);
+                Assert.Throws<ObjectDisposedException>(() => { using var frame = first.Lock(); });
+            }
+            finally { progress.Close(); }
+            Assert.IsNull(preview.Source);
+            return Task.CompletedTask;
+        });
+    }
+
+    [TestMethod]
     public Task SelectionWindow_Close_DetachesOwnedDisplayImages()
     {
         return RunSelectionTestAsync(window =>
@@ -1570,7 +1601,9 @@ public sealed class ScreenCaptureSelectionInteractionTests
 
         public List<WindowInfo> GetAllWindowInfo() => WindowInfoFailure is { } failure ? throw failure :
         [
-            new WindowInfo { Hwnd = (IntPtr)1, Rect = new PluginCore.Rect(30, 40, 600, 500), ZIndex = 0 }
+            new WindowInfo { Hwnd = (IntPtr)2, Rect = new PluginCore.Rect(60, 60, 200, 200), ZIndex = 3 },
+            new WindowInfo { Hwnd = (IntPtr)1, Rect = new PluginCore.Rect(30, 40, 600, 500), ZIndex = 0 },
+            new WindowInfo { Hwnd = (IntPtr)3, Rect = new PluginCore.Rect(70, 70, 150, 150), ZIndex = 0 }
         ];
 
         public void SetCaptureMethodName(string methodName) => throw new NotSupportedException();

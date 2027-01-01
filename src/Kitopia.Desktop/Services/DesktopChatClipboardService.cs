@@ -46,7 +46,8 @@ public sealed class DesktopChatClipboardService : IChatClipboardService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var image = Cv2.ImDecode(imagePng.ToArray(), ImreadModes.Unchanged);
+        if (imagePng.IsEmpty) return false;
+        using var image = Cv2.ImDecode(imagePng.Span, ImreadModes.Unchanged);
         if (image.Empty())
         {
             return false;

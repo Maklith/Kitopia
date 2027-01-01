@@ -1,9 +1,12 @@
+using System.Reflection;
 using System.Text.Json;
 using Kitopia.Desktop.Features.CustomScenario;
+using Kitopia.Desktop.Features.CustomScenario.Services;
 using Kitopia.Desktop.Features.Mcp;
 using Kitopia.Desktop.Features.PluginHost.Services;
 using Kitopia.Desktop.Features.Services.Config;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Services;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using PluginCore;
@@ -54,6 +57,98 @@ public sealed class McpScenarioTests
         Assert.IsFalse(details.Contains("\"contractVersion\""));
         Assert.IsFalse(details.Contains("\"since\""));
     }
+
+    [TestMethod]
+    public void Catalog_PlanFiltersBeforeRankingEachTermAndSearchKeepsRelatedMatches()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var catalog = new ScenarioCatalog(null, graph);
+        var plan = JsonSerializer.SerializeToElement(catalog.Search("", null, 0, 1,
+            ["constant:String", "constant:Boolean"], outputType: "boolean", plan: true));
+        var terms = plan.GetProperty("byTerm");
+        Assert.AreEqual(0, terms.GetProperty("constant:String").GetArrayLength());
+        Assert.AreEqual("constant:Boolean", terms.GetProperty("constant:Boolean")[0].GetString());
+        var search = JsonSerializer.SerializeToElement(catalog.Search("constant:String", null, 0, 1, outputType: "boolean"));
+        Assert.AreEqual("NO_MATCHING_SIGNATURE", search.GetProperty("reason").GetString());
+        Assert.AreEqual("constant:String", search.GetProperty("related")[0].GetProperty("id").GetString());
+    }
+
+    private sealed class PaletteProbe : IAction
+    {
+        public int Reads { get; set; }
+        public ActionSurface Surfaces { get; set; } = ActionSurface.Home;
+
+        public ActionDefinition Definition
+        {
+            get
+            {
+                Reads++;
+                return new ActionDefinition
+                {
+                    Id = "test/palette", Name = "Palette probe", Description = "", Category = "Test",
+                    IconSymbol = 0, Order = 0, Surfaces = Surfaces
+                };
+            }
+        }
+
+        public ValueTask ExecuteAsync(ActionContext context, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    [TestMethod]
+    public Task Edit_DryRunAndCommit_BuildPaletteOncePerRequestAndBindCandidateVariables() => HeadlessTest.RunAsync(async () =>
+    {
+        var config = new KitopiaConfig { mcpEnabled = true };
+        typeof(KitopiaConfig).GetField("_mcpToken", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(config, new Lazy<string>("test-only"));
+        ConfigManger.Configs = new() { [config.Name] = config };
+        using var services = new ServiceCollection().AddSingleton<ITaskEditorOpenService, TaskEditorOpenService>()
+            .AddSingleton<IPluginManger, PluginMangerService>().AddSingleton<IActionRegistry, ActionRegistry>()
+            .BuildServiceProvider();
+        ServiceManager.Services = services;
+        using var tools = new ScenarioTools(services);
+        // A Home-only action is read once by GetActions and filtered out before editor node creation.
+        var probe = new PaletteProbe();
+        using var registration = services.GetRequiredService<IActionRegistry>().Register(probe);
+        var first = (await tools.Edit(default, [new("add_variable", Name: "x", Type: "int")])).StructuredContent!.Value;
+        var id = first.GetProperty("draftId").GetString()!;
+        probe.Reads = 0;
+        ScenarioOperation[] batch = [
+            new("add_node", "constant", "constant:Int32"),
+            new("remove_variable", Name: "x"), new("add_variable", Name: "x", Type: "string"),
+            new("add_node", "stored", "VariableGet:x"), new("add_variable", Name: "local", Temporary: true),
+            new("add_node", "temp", "TempVariableGet:local")
+        ];
+        var trial = (await tools.Edit(default, batch, id, 1, dryRun: true)).StructuredContent!.Value;
+        Assert.AreEqual(1, probe.Reads);
+        Assert.IsTrue(trial.GetProperty("valid").GetBoolean(), trial.ToString());
+        var plan = trial.GetProperty("planId").GetString();
+        var before = (await tools.Get(id, default)).StructuredContent!.Value;
+        Assert.AreEqual(1, before.GetProperty("revision").GetInt32());
+        Assert.AreEqual(2, before.GetProperty("graph").GetProperty("total").GetInt32());
+        config.mcpPermissions["draft"] = McpPermission.Deny;
+        var denied = await Assert.ThrowsExactlyAsync<McpException>(() => tools.Edit(default, planId: plan));
+        StringAssert.Contains(denied.Message, "ACCESS_DENIED");
+        Assert.AreEqual(1, probe.Reads);
+        config.mcpPermissions["draft"] = McpPermission.Allow;
+        var committed = (await tools.Edit(default, planId: plan, includeGraph: true)).StructuredContent!.Value;
+        Assert.AreEqual(2, probe.Reads);
+        Assert.AreEqual(2, committed.GetProperty("revision").GetInt32());
+        Assert.IsTrue(committed.GetProperty("valid").GetBoolean(), committed.ToString());
+        var graph = (await tools.Get(id, default)).StructuredContent!.Value.GetProperty("graph");
+        var stored = graph.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("id").GetString() == "stored");
+        var output = stored.GetProperty("ports").EnumerateArray().Single(p => p.GetProperty("key").GetString() == "o1");
+        Assert.AreEqual("string", output.GetProperty("type").GetString());
+
+        var next = (await tools.Edit(default, [new("add_node", "more", "constant:Int32")], id, 2, dryRun: true))
+            .StructuredContent!.Value;
+        probe.Surfaces = ActionSurface.Scenario;
+        var stale = await Assert.ThrowsExactlyAsync<McpException>(() => tools.Edit(default, planId: next.GetProperty("planId").GetString()));
+        StringAssert.Contains(stale.Message, "PLAN_STALE");
+        var after = (await tools.Get(id, default)).StructuredContent!.Value;
+        Assert.AreEqual(2, after.GetProperty("revision").GetInt32());
+        Assert.IsTrue(JsonElement.DeepEquals(graph, after.GetProperty("graph")));
+    });
 
     [TestMethod]
     public void Variables_BatchUsesNewDeclarations_ChangedTypeRequiresRebinding()
@@ -121,8 +216,12 @@ public sealed class McpScenarioTests
                 [{"op":"set_metadata","name":"new"},{"op":"add_node","id":"text","type":"constant:String"},
                  {"op":"set_value","port":"text.i0","value":"secret"}]
                 """);
-            draft.Apply(first.RootElement, null, null, default);
             var firstGraph = draft.Graph;
+            var firstNodes = draft.Nodes;
+            Assert.AreNotSame(original.Nodes[0], firstNodes["start"]);
+            draft.Apply(first.RootElement, null, null, default, unpublished: true);
+            Assert.AreSame(firstGraph, draft.Graph);
+            Assert.AreSame(firstNodes, draft.Nodes);
             Assert.AreEqual(1, draft.Revision);
             Assert.AreNotEqual("new", original.Name);
             Assert.HasCount(2, original.Nodes);
@@ -138,6 +237,11 @@ public sealed class McpScenarioTests
             Assert.AreEqual(1, draft.Revision);
             Assert.AreEqual("secret", ((ScenarioMethodNode)draft.Nodes["text"]).Input[0].InputObject.Value);
             Assert.IsFalse(CustomScenarioManger.CustomScenarios.Contains(draft.Graph));
+            draft.Apply(empty.RootElement, null, null, default);
+            Assert.AreEqual(2, draft.Revision);
+            Assert.AreNotSame(firstGraph, draft.Graph);
+            Assert.AreSame(draft.Graph.Nodes[2], draft.Nodes["text"]);
+            Assert.AreNotSame(firstNodes["text"], draft.Nodes["text"]);
         }
         finally { draft.Graph.Dispose(); }
     }

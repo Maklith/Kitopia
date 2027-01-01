@@ -28,6 +28,108 @@ namespace KitopiaTest.Architecture;
 public sealed class PluginLifecycleTests
 {
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task Startup_ReusesDiscoveryAndOnlyCommitsNewDependencies(bool requiresProvider, bool rejectDependencySave)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            Assert.IsEmpty(PluginManager.GetEnablePlugins());
+            var prefix = "startup-" + Guid.NewGuid().ToString("N");
+            var first = prefix + "-first";
+            var consumer = prefix + "-consumer";
+            var provider = prefix + "-provider";
+            var last = prefix + "-last";
+            var missing = prefix + "-missing";
+            string[] installed = [first, provider, consumer, last];
+            var config = new StartupConfig(rejectDependencySave)
+            {
+                EnabledPluginInfos = [new() { NameSign = first }, new() { NameSign = missing, Version = "0.9.0" },
+                    new() { NameSign = consumer }, new() { NameSign = last }, new() { NameSign = first }]
+            };
+            var configPath = KitopiaPaths.GetConfigFilePath(nameof(KitopiaConfig));
+            var originals = new[] { configPath, configPath + ".bak" }.ToDictionary(path => path,
+                path => File.Exists(path) ? File.ReadAllBytes(path) : null);
+            var installedField = typeof(PluginManager).GetField("AllPluginInfos", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var previousInstalled = installedField.GetValue(null);
+            var previousServices = ServiceManager.Services;
+            var previousConfigs = ConfigManger.Configs;
+            using var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
+            try
+            {
+                ServiceManager.Services = services;
+                ConfigManger.Configs = new() { [nameof(KitopiaConfig)] = config };
+                foreach (var name in installed)
+                {
+                    var directory = Directory.CreateDirectory(KitopiaPaths.GetPluginDirectory(name)).FullName;
+                    var manifest = new PluginManifest
+                    {
+                        Name = name, NameSign = name, Version = "1.0.0", Description = "", Main = "PluginUnload.dll"
+                    };
+                    if (name == consumer && requiresProvider) manifest.Dependencies.Add(provider, "[1.0.0,2.0.0)");
+                    File.Copy(Path.Combine(AppContext.BaseDirectory, "PluginFixture", manifest.Main), Path.Combine(directory, manifest.Main));
+                    File.WriteAllText(Path.Combine(directory, "manifest.json"), JsonSerializer.Serialize(manifest));
+                }
+                var snapshot = PluginDiscoveryService.DiscoverPlugins(KitopiaPaths.PluginsDirectory).AsReadOnly();
+                installedField.SetValue(null, snapshot);
+                await PluginManager.EnableConfiguredPluginsAsync(CancellationToken.None);
+
+                var enabled = PluginManager.GetEnablePlugins();
+                Assert.IsTrue(enabled.ContainsKey(first));
+                Assert.IsTrue(enabled.ContainsKey(last));
+                Assert.AreEqual(!rejectDependencySave, enabled.ContainsKey(consumer));
+                Assert.AreEqual(requiresProvider && !rejectDependencySave, enabled.ContainsKey(provider));
+                Assert.AreEqual(rejectDependencySave, PluginManager.GetPluginLocalInfoByPlgStr(consumer)!.LoadFailed);
+                if (!rejectDependencySave)
+                {
+                    // RefreshInstalled publishes a new list even when it reuses every individual entry.
+                    Assert.AreSame(snapshot, PluginManager.GetPluginLocalInfos());
+                    Assert.AreEqual(requiresProvider ? 2 : 1, config.SaveAttempts);
+                }
+                var saved = JsonSerializer.Deserialize<KitopiaConfig>(File.ReadAllText(configPath), ConfigManger.DefaultOptions)!;
+                var expected = new List<string> { first, missing, consumer, last };
+                if (requiresProvider && !rejectDependencySave) expected.Add(provider);
+                foreach (var list in new[] { config.EnabledPluginInfos, saved.EnabledPluginInfos })
+                {
+                    CollectionAssert.AreEqual(expected, list.Select(info => info.NameSign).ToArray());
+                    foreach (var info in list) Assert.AreEqual(info.NameSign == missing ? "0.9.0" : "1.0.0", info.Version);
+                }
+            }
+            finally
+            {
+                try
+                {
+                    foreach (var name in installed.Reverse())
+                        if (PluginManager.GetPluginLocalInfoByPlgStr(name) is { } info)
+                            await PluginManager.UnloadCoreAsync(info);
+                }
+                finally
+                {
+                    installedField.SetValue(null, previousInstalled);
+                    ServiceManager.Services = previousServices;
+                    ConfigManger.Configs = previousConfigs;
+                    foreach (var (path, contents) in originals)
+                        if (contents is null) File.Delete(path);
+                        else File.WriteAllBytes(path, contents);
+                    foreach (var directory in installed.Select(KitopiaPaths.GetPluginDirectory))
+                        if (Directory.Exists(directory)) Directory.Delete(directory, true);
+                }
+            }
+        });
+    }
+
+    private sealed class StartupConfig(bool rejectDependencySave) : KitopiaConfig
+    {
+        internal int SaveAttempts { get; private set; }
+
+        public override void BeforeSave()
+        {
+            if (++SaveAttempts == 2 && rejectDependencySave) throw new IOException("Dependency save failed.");
+        }
+    }
+
+    [TestMethod]
     public async Task Shutdown_WaitsForOperationThenDisposesDependentsFirstWithoutChangingEnabledConfig()
     {
         await HeadlessTest.RunAsync(async () =>

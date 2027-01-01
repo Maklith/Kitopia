@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
@@ -119,9 +120,159 @@ public sealed class ScenarioExecutionTests
         var knot = (KnotNodeViewModel)scenario.Nodes[^1];
         Assert.IsNotNull(knot.Connector);
         Assert.AreEqual(typeof(NodeConnectorClass), knot.Connector.InputObject.SerializeType);
-        Assert.AreSame(target, ScenarioGraph.GetFlowSuccessors(knot, scenario.Connections).Single());
+        Assert.AreSame(target, new ScenarioGraph(scenario.Connections).GetFlowSuccessors(knot).Single());
         scenario.ExecutePhase(start, new ObservableDictionary<string, CustomScenarioValue>(), CancellationToken.None);
         Assert.AreEqual(1, target.Count);
+    }
+
+    [TestMethod]
+    [DataRow(ScenarioMethodType.VariableGet)]
+    [DataRow(ScenarioMethodType.VariableSet)]
+    [DataRow(ScenarioMethodType.TempVariableGet)]
+    [DataRow(ScenarioMethodType.TempVariableSet)]
+    [DataRow(ScenarioMethodType.InputVariableGet)]
+    public async Task Variable_MissingOrChangedDeclaration_BlocksUsedNodesAndCanRecover(ScenarioMethodType kind)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var variable = new ScenarioMethod(kind) { ValueName = "counter", ValueDataType = typeof(int) }.GenerateNode();
+        if (kind is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
+        {
+            variable.Input[1].InputObject.IsSelf = true;
+            variable.Input[1].InputObject.Value = 7;
+        }
+        graph.Nodes.Add(variable);
+        Assert.IsTrue(graph.VerifyGraph(), graph.InitError);
+        Assert.AreEqual(NodeStatus.Unverified, variable.Status);
+
+        graph.Connections.Add(Connect(((ScenarioMethodNode)graph.Nodes[0]).Output[0], variable.Input[0]));
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => graph.RunAsync());
+        StringAssert.Contains(error.Message, "counter");
+        Assert.AreEqual(default, graph.LastRun);
+        Assert.AreEqual(NodeStatus.Error, variable.Status);
+        Assert.IsNotNull(variable.RunError);
+        StringAssert.Contains(JsonSerializer.Serialize(ScenarioGraphEditing.Validate(graph)), "missing_declaration");
+
+        var temporary = kind is ScenarioMethodType.TempVariableGet or ScenarioMethodType.TempVariableSet;
+        var declarations = temporary ? graph.TempValue : kind == ScenarioMethodType.InputVariableGet ? graph.InputValue : graph.Values;
+        declarations.Add("counter", new CustomScenarioValue(typeof(string), "old"));
+        graph.IsHaveInputValue = graph.InputValue.Count != 0;
+        Assert.AreEqual(temporary, graph.VerifyGraph());
+        Assert.AreEqual(!temporary, JsonSerializer.Serialize(ScenarioGraphEditing.Validate(graph)).Contains("changed_declaration_type"));
+        declarations["counter"] = new CustomScenarioValue(typeof(int), 5);
+        Assert.IsTrue(graph.VerifyGraph(), graph.InitError);
+        Assert.IsNull(variable.RunError);
+        Assert.AreEqual(NodeStatus.PreliminaryVerified, variable.Status);
+
+        declarations.Remove("counter");
+        Assert.IsFalse(await variable.InvokeAsync(default, graph.Connections, graph.Values, graph.TempValue, graph.InputValue));
+        Assert.IsNotNull(variable.RunError);
+        Assert.IsFalse(declarations.ContainsKey("counter"));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExecutePhase_LazyDependency_ExpandsSiblingOnceEvenWhenFirstReadInsideLoop(bool inLoop)
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var source = new ScenarioMethod(ScenarioMethodType.VariableGet) { ValueName = "source", ValueDataType = typeof(int) }.GenerateNode();
+        var first = new ScenarioMethod(ScenarioMethodType.VariableSet) { ValueName = "first", ValueDataType = typeof(int) }.GenerateNode();
+        var sibling = new ScenarioMethod(ScenarioMethodType.VariableSet) { ValueName = "sibling", ValueDataType = typeof(int) }.GenerateNode();
+        var knot = new KnotNodeViewModel();
+        knot.Connector = new ConnectorItem { Source = knot, ConnectorType = ConnectorType.Both, InputObject = new(typeof(int), null) };
+        graph.Values.Add("source", new(typeof(int), 42));
+        graph.Values.Add("first", new(typeof(int), 0));
+        graph.Values.Add("sibling", new(typeof(int), 0));
+        graph.Nodes.Add(source);
+        graph.Nodes.Add(knot);
+        graph.Nodes.Add(first);
+        graph.Nodes.Add(sibling);
+        var flow = ((ScenarioMethodNode)graph.Nodes[0]).Output[0];
+        if (inLoop)
+        {
+            var repeat = new ScenarioMethod(ScenarioMethodType.Repeat).GenerateNode();
+            repeat.Input[1].InputObject.Value = 2;
+            graph.Nodes.Add(repeat);
+            graph.Connections.Add(Connect(flow, repeat.Input[0]));
+            flow = repeat.Output[0];
+        }
+        graph.Connections.Add(Connect(flow, first.Input[0]));
+        graph.Connections.Add(Connect(source.Output[1], knot.Connector));
+        graph.Connections.Add(Connect(knot.Connector, first.Input[1]));
+        graph.Connections.Add(Connect(source.Output[1], sibling.Input[1]));
+        var order = new List<string>();
+        foreach (var node in new[] { source, first, sibling })
+            node.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(node.Status) && node.Status == NodeStatus.Verified) order.Add(node.Title!);
+            };
+
+        var executed = await graph.ExecutePhaseAsync(graph.Nodes[0], new(), default);
+
+        CollectionAssert.AreEqual(inLoop ? new[] { "source", "first", "first", "sibling" } : new[] { "source", "first", "sibling" }, order);
+        Assert.IsTrue(executed.Contains(source) && executed.Contains(knot) && executed.Contains(sibling));
+        Assert.AreEqual(42, graph.Values["first"].Value);
+        Assert.AreEqual(42, graph.Values["sibling"].Value);
+    }
+
+    [TestMethod]
+    public void ExecutePhase_ReverseWiring_UsesPortOrderAndRebuildsIndexesAfterEditing()
+    {
+        using var graph = ScenarioGraphEditing.Create();
+        var split = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+        var first = new CountingNode();
+        var second = new CountingNode();
+        var order = new List<ScenarioNodeBase>();
+        foreach (var node in new[] { first, second })
+            node.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(node.Status) && node.Status == NodeStatus.Verified) order.Add(node);
+            };
+        graph.Connections.Add(Connect(split.Output[1], second.Input));
+        graph.Connections.Add(Connect(split.Output[0], first.Input));
+        graph.ExecutePhase(split, new(), default);
+        CollectionAssert.AreEqual(new ScenarioNodeBase[] { first, second }, order);
+
+        graph.Connections.RemoveAt(1);
+        graph.ExecutePhase(split, new(), default);
+        Assert.AreEqual(1, first.Count);
+        Assert.AreEqual(2, second.Count);
+    }
+
+    [TestMethod]
+    public void ExecutePhase_LongerChain_DoesNotRescanConnectionsForEveryNode()
+    {
+        static int Scans(int length)
+        {
+            using var graph = ScenarioGraphEditing.Create();
+            var edges = new CountingConnections();
+            graph.Connections = edges;
+            var previous = (ScenarioMethodNode)graph.Nodes[0];
+            for (var i = 0; i < length; i++)
+            {
+                var next = new ScenarioMethod(ScenarioMethodType.OneToTwo).GenerateNode();
+                graph.Nodes.Add(next);
+                edges.Add(Connect(previous.Output[0], next.Input[0]));
+                previous = next;
+            }
+            var before = edges.Enumerations;
+            Assert.AreEqual(length + 1, graph.ExecutePhase(graph.Nodes[0], new(), default).Count);
+            return edges.Enumerations - before;
+        }
+
+        var shortChain = Scans(2);
+        Assert.IsTrue(shortChain > 0);
+        Assert.AreEqual(shortChain, Scans(64));
+    }
+
+    private sealed class CountingConnections : ObservableCollection<ConnectionItem>, IEnumerable<ConnectionItem>
+    {
+        internal int Enumerations { get; private set; }
+        IEnumerator<ConnectionItem> IEnumerable<ConnectionItem>.GetEnumerator()
+        {
+            Enumerations++;
+            return base.GetEnumerator();
+        }
     }
 
     [TestMethod]

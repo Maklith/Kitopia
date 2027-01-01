@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using Kitopia.Desktop.Features.CustomScenario;
 using Kitopia.Desktop.Features.Services.Plugin;
+using Kitopia.Desktop.Features.Translation;
 using Kitopia.Desktop.Features.Utils;
 using KitopiaEx.Translate;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,26 +16,87 @@ namespace KitopiaTest.CustomScenario;
 [DoNotParallelize]
 public sealed class TranslationNodeTests
 {
-    private static readonly FieldInfo ClientField = typeof(TranslateApi).GetField("httpClient", BindingFlags.NonPublic | BindingFlags.Static)!;
-    private static readonly FieldInfo SessionField = typeof(TranslateApi).GetField("session", BindingFlags.NonPublic | BindingFlags.Static)!;
-    private object? _previousClient;
-    private object? _previousToken;
+    private static readonly FieldInfo FallbackField = typeof(TranslateApi).GetField("_fallback", BindingFlags.NonPublic | BindingFlags.Static)!;
+    private object? _previousFallback;
+    private IServiceProvider? _previousServices;
     private HttpClient? _client;
 
     [TestInitialize]
     public void Initialize()
     {
-        _previousClient = ClientField.GetValue(null);
-        _previousToken = SessionField.GetValue(null);
-        SessionField.SetValue(null, null);
+        _previousFallback = FallbackField.GetValue(null);
+        _previousServices = PluginCore.Kitopia.ServiceProvider;
+        PluginCore.Kitopia.ServiceProvider = null;
     }
 
     [TestCleanup]
     public void Cleanup()
     {
-        ClientField.SetValue(null, _previousClient);
-        SessionField.SetValue(null, _previousToken);
+        PluginCore.Kitopia.ServiceProvider = _previousServices;
+        FallbackField.SetValue(null, _previousFallback);
         _client?.Dispose();
+    }
+
+    [TestMethod]
+    public async Task Translate_HostServiceFails_DoesNotSendTextToFallback()
+    {
+        UseHandler((_, _) => throw new AssertFailedException("A registered host service must not be bypassed."));
+        using var client = new HttpClient(new TestHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests))));
+        using var services = new ServiceCollection()
+            .AddSingleton<PluginCore.ITranslationService>(new IndexTranslationService(client))
+            .BuildServiceProvider();
+        PluginCore.Kitopia.ServiceProvider = services;
+        try
+        {
+            var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+                TranslateApi.GetTranslation("source", SourceTranslateLang.English, TargetTranslateLang.简体中文));
+            Assert.AreEqual(HttpStatusCode.TooManyRequests, error.StatusCode);
+        }
+        finally
+        {
+            PluginCore.Kitopia.ServiceProvider = _previousServices;
+        }
+    }
+
+    [TestMethod]
+    public async Task Translate_ConcurrentFallbackCalls_ShareAuthenticationAndCancelWaitersIndependently()
+    {
+        var pages = 0;
+        var posts = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        UseHandler(async (request, cancellationToken) =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                Interlocked.Increment(ref pages);
+                await release.Task.WaitAsync(cancellationToken);
+                return AuthenticationPage(request);
+            }
+
+            Interlocked.Increment(ref posts);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""[{"translations":[{"text":"translated"}]}]""")
+            };
+        });
+        using var cancellation = new CancellationTokenSource();
+        var first = TranslateApi.GetTranslation("first", SourceTranslateLang.English, TargetTranslateLang.简体中文);
+        var second = TranslateApi.GetTranslation("second", SourceTranslateLang.English, TargetTranslateLang.简体中文);
+        var cancelled = TranslateApi.GetTranslation("cancel", SourceTranslateLang.English, TargetTranslateLang.简体中文, cancellation.Token);
+        try
+        {
+            cancellation.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        CollectionAssert.AreEqual(new[] { "translated", "translated" }, await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(1, pages);
+        Assert.AreEqual(2, posts);
     }
 
     [TestMethod]
@@ -133,7 +195,8 @@ public sealed class TranslationNodeTests
     private void UseHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
     {
         _client = new HttpClient(new TestHandler(send));
-        ClientField.SetValue(null, _client);
+        FallbackField.SetValue(null, Activator.CreateInstance(FallbackField.FieldType,
+            BindingFlags.NonPublic | BindingFlags.Instance, null, [_client], null));
     }
 
     private static HttpResponseMessage AuthenticationPage(HttpRequestMessage request, string token = "fresh-token")

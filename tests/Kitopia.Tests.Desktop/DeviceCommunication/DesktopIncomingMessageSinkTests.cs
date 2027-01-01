@@ -287,6 +287,35 @@ public sealed class DesktopIncomingMessageSinkTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task FileOffer_AcceptFromToast_UsesPathForLocalTargetAndStreamForUri(bool local)
+    {
+        await HeadlessTest.RunAsync(async () =>
+        {
+            using var discovery = new FakeDiscoveryService();
+            var messages = new FakeMessageAppService();
+            using var services = new ServiceCollection().AddSingleton<IMessageAppService>(messages).BuildServiceProvider();
+            var toasts = new RecordingToastService();
+            var target = new ChatFileSaveTarget(
+                local ? "archive.zip" : "content://downloads/archive.zip",
+                local ? Path.Combine(Path.GetTempPath(), "archive.zip") : null,
+                _ => throw new InvalidOperationException("The toast must not open the destination."));
+            var sink = new DesktopIncomingMessageSink(new IncomingMessageBuffer(), discovery, toasts, null!,
+                new FakeAttachmentStore(target), services);
+            var offer = TransferEvent("peer", Guid.NewGuid(), FileTransferStatus.WaitingForAccept);
+            await sink.PublishEventAsync(offer);
+            toasts.Requests.Single().Actions.Single(action => action.IsPrimary).Callback!();
+
+            var accepted = messages.Accepted.Single();
+            Assert.AreEqual(offer.ConversationId, accepted.DeviceId);
+            Assert.AreEqual(offer.TransferId, accepted.TransferId);
+            Assert.AreEqual(target.LocalPath ?? target.DisplayPath, accepted.Path);
+            Assert.AreSame(local ? null : target.OpenWriteAsync, accepted.OpenWrite);
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task FileOffer_DismissOrRejectWithoutTransferUpdate_ReleasesOwnership(bool reject)
     {
         await HeadlessTest.RunAsync(async () =>
@@ -383,6 +412,15 @@ public sealed class DesktopIncomingMessageSinkTests
         }
     }
 
+    private sealed class FakeAttachmentStore(ChatFileSaveTarget target) : IChatAttachmentStore
+    {
+        public Task<IReadOnlyList<string>> PickFilesToSendAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<ChatFileSaveTarget?> PickSaveTargetAsync(string suggestedFileName, CancellationToken cancellationToken = default)
+            => Task.FromResult<ChatFileSaveTarget?>(target);
+    }
+
     private sealed class FakeMessageAppService : IMessageAppService
     {
         private string? _currentConversationId;
@@ -402,11 +440,18 @@ public sealed class DesktopIncomingMessageSinkTests
             => throw new NotSupportedException();
         public ValueTask SendImageChatAsync(string deviceId, ImageChatMessage message, Stream stream, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public List<(string DeviceId, Guid TransferId, string Path, Func<CancellationToken, ValueTask<Stream>>? OpenWrite)> Accepted { get; } = [];
         public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string savePath, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        {
+            Accepted.Add((deviceId, transferId, savePath, null));
+            return ValueTask.CompletedTask;
+        }
         public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string displayPath,
             Func<CancellationToken, ValueTask<Stream>> openWriteStreamAsync, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        {
+            Accepted.Add((deviceId, transferId, displayPath, openWriteStreamAsync));
+            return ValueTask.CompletedTask;
+        }
         public Guid? RejectedTransferId { get; private set; }
         public ValueTask RejectFileAsync(string deviceId, Guid transferId, string reason, CancellationToken cancellationToken = default)
         {

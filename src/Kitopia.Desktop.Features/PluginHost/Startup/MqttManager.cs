@@ -177,35 +177,56 @@ public class MqttManager
         if (!string.IsNullOrWhiteSpace(result.ActionId))
         {
             var registry = (hostServices ?? HostServices).GetRequiredService<IActionRegistry>();
-            var values = result.Values.Count > 0 ? result.Values : string.IsNullOrEmpty(result.Value)
-                ? [] : [result.Value];
-            await registry.ExecuteAsync(result.ActionId, new ActionContext(ActionOrigin.Explorer,
-                new Dictionary<string, object?> { ["files"] = values }));
+            await ExecuteExplorerActionAsync(registry, result.ActionId, result.Values);
             return;
         }
 
         if (result.Action == StartupAction.None ||
             result.Action == StartupAction.RepeatStartup && result.Value != ExplorerMenuTarget) return;
-        await HandleAction(result.Action, BuildActionPayload(result));
+        await HandleAction(result.Action, BuildActionPayload(result), hostServices ?? HostServices);
     }
 
-    private static async Task HandleAction(StartupAction action, JObject jObject)
+    private static ValueTask ExecuteExplorerActionAsync(IActionRegistry registry, string actionId, IReadOnlyList<string> files) =>
+        registry.ExecuteAsync(actionId, new ActionContext(ActionOrigin.Explorer,
+            new Dictionary<string, object?> { ["files"] = files }));
+
+    internal static async Task HandleAction(StartupAction action, JObject jObject, IServiceProvider services)
     {
+        var value = jObject["value"]?.ToString() ?? string.Empty;
+        var values = ExtractActionValues(jObject, value);
         var actionId = jObject["actionId"]?.ToString();
         if (!string.IsNullOrWhiteSpace(actionId))
         {
             await PluginsReady.Task;
-            var inputValues = ExtractActionValues(jObject, jObject["value"]?.ToString() ?? string.Empty);
-            await HostServices.GetRequiredService<IActionRegistry>().ExecuteAsync(actionId,
-                new ActionContext(ActionOrigin.Explorer,
-                    new Dictionary<string, object?> { ["files"] = inputValues }));
+            await ExecuteExplorerActionAsync(services.GetRequiredService<IActionRegistry>(), actionId, values);
             return;
         }
 
-        var searchFeature = HostServices.GetService<ISearchFeatureService>()!;
-        var notifications = HostServices.GetService<INotificationService>();
-        var value = jObject["value"]?.ToString() ?? string.Empty;
-        var values = ExtractActionValues(jObject, value);
+        var notifications = services.GetService<INotificationService>();
+        var legacyId = action switch
+        {
+            StartupAction.ImageCompression => "kitopiaex/image-compression",
+            StartupAction.VideoCompression => "kitopiaex/video-compression",
+            StartupAction.BatchRename => "kitopiaex/batch-rename",
+            _ => null
+        };
+        if (legacyId is not null)
+        {
+            await PluginsReady.Task;
+            await Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (StartupArgumentManager.Handlers.TryGetValue(action, out var handler))
+                    await handler(values);
+                else if (services.GetService<IActionRegistry>() is { } registry && registry.Find(legacyId) is not null)
+                    await ExecuteExplorerActionAsync(registry, legacyId, values);
+                else if (notifications != null)
+                    await notifications.NotifyAsync(Lang.Get("lang.kitopia.action_failed"),
+                        Lang.Format("lang.kitopia.plugins.not_installed", "KitopiaEx"), NotificationSeverity.Error);
+            });
+            return;
+        }
+
+        var searchFeature = services.GetService<ISearchFeatureService>()!;
 
         switch (action)
         {
@@ -213,7 +234,7 @@ public class MqttManager
             {
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    var navigation = HostServices.GetRequiredService<INavigationService>();
+                    var navigation = services.GetRequiredService<INavigationService>();
                     if (value == ExplorerMenuTarget)
                         navigation.Navigate("settings/field/" + nameof(KitopiaConfig.checkKitopiaCompanion));
                     navigation.Open("window/main");
@@ -403,7 +424,7 @@ public class MqttManager
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                var lanFileShareWindow = HostServices.GetService<ILanFileShareWindow>();
+                var lanFileShareWindow = services.GetService<ILanFileShareWindow>();
                 if (lanFileShareWindow == null)
                 {
                     notifications?.NotifyAsync(Lang.Get("lang.kitopia.lan_sharing"), Lang.Get("lang.kitopia.the_sharing_window_is_unavailable"), NotificationSeverity.Warning);
@@ -420,7 +441,7 @@ public class MqttManager
                 break;
             case StartupAction.FileLocksmith:
             {
-                var windowService = HostServices.GetService<IFileLocksmithWindow>();
+                var windowService = services.GetService<IFileLocksmithWindow>();
                 if (windowService != null)
                 {
                     var targetList = values.Count > 0
@@ -452,7 +473,7 @@ public class MqttManager
                     code = value;
                 }
 
-                var accountService = HostServices.GetService<IAccountService>();
+                var accountService = services.GetService<IAccountService>();
                 if (accountService != null)
                 {
                     if (!string.IsNullOrWhiteSpace(code))
@@ -476,24 +497,9 @@ public class MqttManager
                         var platformHandle = desktop.MainWindow.TryGetPlatformHandle();
                         if (platformHandle is not null)
                         {
-                            HostServices.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
+                            services.GetService<IWindowTool>()?.SetForegroundWindow(platformHandle.Handle);
                         }
                     }
-                });
-                break;
-            }
-            case StartupAction.ImageCompression:
-            case StartupAction.VideoCompression:
-            case StartupAction.BatchRename:
-            {
-                await PluginsReady.Task;
-                await Dispatcher.UIThread.InvokeAsync(async () =>
-                {
-                    if (StartupArgumentManager.Handlers.TryGetValue(action, out var handler))
-                        await handler(values);
-                    else if (notifications != null)
-                        await notifications.NotifyAsync(Lang.Get("lang.kitopia.action_failed"),
-                            Lang.Format("lang.kitopia.plugins.not_installed", "KitopiaEx"), NotificationSeverity.Error);
                 });
                 break;
             }
@@ -566,14 +572,15 @@ public class MqttManager
             ["value"] = result.Value ?? string.Empty
         };
 
-        if (result.Values.Count > 0)
-        {
-            payload["values"] = JArray.FromObject(result.Values);
-        }
-
         foreach (var kv in result.Extras)
         {
             payload[kv.Key] = kv.Value;
+        }
+
+        // The raw URL extra named "values" must not replace the parsed file array.
+        if (result.Values.Count > 0)
+        {
+            payload["values"] = JArray.FromObject(result.Values);
         }
 
         return payload;
@@ -618,7 +625,7 @@ public class MqttManager
 
             if (action == StartupAction.RepeatStartup && (string?)jObject["value"] == ExplorerMenuTarget)
                 await PluginsReady.Task;
-            await HandleAction(action, jObject);
+            await HandleAction(action, jObject, HostServices);
         }
         catch (Exception e)
         {

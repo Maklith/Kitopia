@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 namespace KitopiaTest.Indexing;
 
 [TestClass]
+[DoNotParallelize] // Cleanup clears process-wide SQLite pools before deleting the test database.
 public sealed class IndexVectorStoreTests
 {
     private static readonly IReadOnlySet<string> NoProtectedKeys = new HashSet<string>();
@@ -66,6 +67,29 @@ public sealed class IndexVectorStoreTests
         await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [image], NoProtectedKeys, token);
         await _store.ResetAsync(token);
         Assert.IsEmpty(await ReadPathsAsync());
+    }
+
+    [TestMethod]
+    public async Task ReadManagedFileMatches_MultiplePages_UsesActiveGenerationAndOriginalRequestPaths()
+    {
+        var token = CancellationToken.None;
+        var paths = Enumerable.Range(0, 513).Select(i => Path.Combine(_directory, $"file-{i}.md")).ToArray();
+        Assert.IsEmpty(_store.ReadManagedFileMatches(paths, token));
+        await _store.SynchronizeFileSourceAsync(IndexSource.Manual, [paths[0], paths[1], paths[^1]], NoProtectedKeys, token);
+        await using (var db = new SqliteConnection($"Data Source={Path.Combine(_directory, "index.db")}"))
+        {
+            await db.OpenAsync();
+            await using var command = db.CreateCommand();
+            command.CommandText = "UPDATE index_file_sources SET scan_generation = scan_generation - 1 WHERE path = $path;";
+            command.Parameters.AddWithValue("$path", paths[1]);
+            Assert.AreEqual(1, await command.ExecuteNonQueryAsync());
+        }
+
+        paths[0] = Path.Combine(_directory, "FILE-0.md");
+        var matches = _store.ReadManagedFileMatches(paths, token);
+        string[] expected = OperatingSystem.IsWindows() ? [paths[0], paths[^1]] : [paths[^1]];
+        CollectionAssert.AreEquivalent(expected, matches.ToArray());
+        Assert.ThrowsExactly<OperationCanceledException>(() => _store.ReadManagedFileMatches(paths, new CancellationToken(true)));
     }
 
     [TestMethod]
@@ -799,8 +823,10 @@ public sealed class IndexVectorStoreTests
         Assert.HasCount(2, matches);
         Assert.AreEqual(document, matches[0].Key);
         Assert.AreEqual(1d, matches[0].Score, 1e-6);
+        Assert.IsTrue(matches[0].ContentChunkIndex is 1 or 2 or 3);
         Assert.AreEqual(sibling, matches[1].Key);
         Assert.AreEqual(0.8d, matches[1].Score, 1e-6);
+        Assert.AreEqual(0, matches[1].ContentChunkIndex);
     }
 
     [TestMethod]
@@ -833,14 +859,20 @@ public sealed class IndexVectorStoreTests
         Assert.AreEqual("first", (await _store.SearchTextAsync("eg2", query, 3, token)).Single().Key);
         await _store.UpsertTextChunksAsync("z", "eg2", Enumerable.Repeat(tied, 4097).ToArray(), token);
         await _store.UpsertTextAsync("a", "eg2", tied, token, entryFingerprint: "stamp");
+        var worse = new EmbeddingVector(768);
+        worse.Values[0] = -1;
+        await _store.UpsertTextChunksAsync("b", "eg2", [worse, tied, worse], token);
         var exact = await _store.SearchTextAsync("eg2", query, 4097, token);
-        foreach (var limit in new[] { 2, 3, 4 })
+        Assert.AreEqual(1, exact[2].ContentChunkIndex);
+        foreach (var limit in new[] { 2, 3, 4, 5 })
         {
             var hits = await _store.SearchTextAsync("eg2", query, limit, token);
             CollectionAssert.AreEqual(exact.Take(limit).Select(x => x.Key).ToArray(), hits.Select(x => x.Key).ToArray());
             Assert.AreEqual("a", hits[1].Key);
             Assert.AreEqual("stamp", hits[1].EntryFingerprint);
+            Assert.IsNull(hits[1].ContentChunkIndex);
             Assert.AreEqual(exact[1].Score, hits[1].Score, 1e-6);
+            if (limit >= 3) Assert.AreEqual(1, hits[2].ContentChunkIndex);
         }
     }
 
@@ -925,12 +957,15 @@ public sealed class IndexVectorStoreTests
         query.Values[0] = 1;
         var other = new EmbeddingVector(768);
         other.Values[1] = 1;
+        var worse = new EmbeddingVector(768);
+        worse.Values[0] = -1;
         await _store.UpsertTextChunksAsync("long", "eg2", Enumerable.Repeat(query, 4097).ToArray(), CancellationToken.None);
-        await _store.UpsertTextChunksAsync("other", "eg2", [other], CancellationToken.None);
+        await _store.UpsertTextChunksAsync("other", "eg2", [worse, other, worse], CancellationToken.None);
         var matches = await _store.SearchTextAsync("eg2", query, 2, CancellationToken.None);
         Assert.HasCount(2, matches);
         Assert.AreEqual("long", matches[0].Key);
         Assert.AreEqual("other", matches[1].Key);
+        Assert.AreEqual(1, matches[1].ContentChunkIndex);
     }
 
     [TestMethod]

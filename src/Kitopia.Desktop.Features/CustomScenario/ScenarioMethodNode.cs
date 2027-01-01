@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
@@ -123,10 +124,13 @@ public partial class KnotNodeViewModel : ScenarioNodeBase
         ObservableDictionary<string, CustomScenarioValue> tempValues,
         ObservableDictionary<string, CustomScenarioValue> inputValues)
     {
-        if (Connector is not { } port) return false;
-        foreach (var b in connections.Where(e => e.Source == port))
-            b.Target.Receive(b.Source.InputObject.Value, b.Source.Preview);
+        return Connector is { } port && Forward(port.GetSourceOrNextConnectorItems(connections, false));
+    }
 
+    internal bool Forward(IEnumerable<ConnectorItem> targets)
+    {
+        if (Connector is not { } port) return false;
+        foreach (var target in targets) target.Receive(port.InputObject.Value, port.Preview);
         return true;
     }
 
@@ -413,14 +417,49 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             .GetResult();
     }
 
-    public override async ValueTask<bool> InvokeAsync(CancellationToken cancellationToken,
+    internal (CustomScenarioValue? Variable, string? Error) ResolveVariable(
+        ObservableDictionary<string, CustomScenarioValue> values,
+        ObservableDictionary<string, CustomScenarioValue> tempValues,
+        ObservableDictionary<string, CustomScenarioValue> inputValues)
+    {
+        var declarations = ScenarioMethod?.Type switch
+        {
+            ScenarioMethodType.VariableGet or ScenarioMethodType.VariableSet => values,
+            ScenarioMethodType.TempVariableGet or ScenarioMethodType.TempVariableSet => tempValues,
+            ScenarioMethodType.InputVariableGet => inputValues,
+            _ => null
+        };
+        if (declarations == null) return default;
+        if (ScenarioMethod?.ValueName is not { } name || !declarations.TryGetValue(name, out var variable))
+            return (null, "missing_declaration");
+        // Temporary ports are intentionally dynamic, regardless of the declaration's initial type.
+        if (ScenarioMethod.Type == ScenarioMethodType.VariableSet &&
+            Input.ElementAtOrDefault(1)?.InputObject.SerializeType != variable.SerializeType ||
+            ScenarioMethod.Type is ScenarioMethodType.VariableGet or ScenarioMethodType.InputVariableGet &&
+            Output.ElementAtOrDefault(1)?.InputObject.SerializeType != variable.SerializeType)
+            return (null, "changed_declaration_type");
+        return (variable, null);
+    }
+
+    internal string DeclarationMessage(string code) => code == "changed_declaration_type"
+        ? $"{ScenarioMethod?.ValueName}: {Lang.Get("lang.kitopia.type_mismatch")}"
+        : Lang.Format("lang.kitopia.flow.invalidField", ScenarioMethod?.ValueName ?? Lang.Get("lang.kitopia.variable_name"));
+
+    public override ValueTask<bool> InvokeAsync(CancellationToken cancellationToken,
         ObservableCollection<ConnectionItem> connections,
+        ObservableDictionary<string, CustomScenarioValue> values,
+        ObservableDictionary<string, CustomScenarioValue> tempValues,
+        ObservableDictionary<string, CustomScenarioValue> inputValues) =>
+        InvokeWithTargetsAsync(cancellationToken, connections.ToLookup(e => e.Source, e => e.Target), values, tempValues, inputValues);
+
+    internal async ValueTask<bool> InvokeWithTargetsAsync(CancellationToken cancellationToken,
+        ILookup<ConnectorItem, ConnectorItem> targets,
         ObservableDictionary<string, CustomScenarioValue> values,
         ObservableDictionary<string, CustomScenarioValue> tempValues,
         ObservableDictionary<string, CustomScenarioValue> inputValues)
     {
         if (ScenarioMethod is null) return false;
-        var start = DateTime.Now;
+        var start = Stopwatch.GetTimestamp();
         //生成本节点所有数据
         switch (ScenarioMethod.Type)
         {
@@ -771,47 +810,26 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
                 break;
             }
             case ScenarioMethodType.VariableSet:
+            case ScenarioMethodType.VariableGet:
+            case ScenarioMethodType.TempVariableSet:
+            case ScenarioMethodType.TempVariableGet:
+            case ScenarioMethodType.InputVariableGet:
             {
-                if (ScenarioMethod.ValueName is not { } name) return false;
-                if (values.TryGetValue(name, out var variable))
+                var (variable, error) = ResolveVariable(values, tempValues, inputValues);
+                if (error != null)
+                {
+                    RunError = DeclarationMessage(error);
+                    return false;
+                }
+                if (ScenarioMethod.Type is ScenarioMethodType.VariableSet or ScenarioMethodType.TempVariableSet)
                 {
                     var value = Input[1].RuntimeValue;
                     // A dynamic function or collection output must not corrupt a persisted variable.
-                    if (value == null ? variable.SerializeType.IsValueType : !variable.SerializeType.IsInstanceOfType(value)) return false;
-                    variable.Value = value!;
+                    if (ScenarioMethod.Type == ScenarioMethodType.VariableSet &&
+                        (value == null ? variable!.SerializeType.IsValueType : !variable!.SerializeType.IsInstanceOfType(value))) return false;
+                    variable!.Value = value;
                 }
-
-                break;
-            }
-            case ScenarioMethodType.VariableGet:
-            {
-                if (ScenarioMethod.ValueName is not { } name) return false;
-                if (values.TryGetValue(name, out var variable))
-                    Output[1].InputObject.Value = variable.Value;
-
-                break;
-            }
-            case ScenarioMethodType.TempVariableSet:
-            {
-                if (ScenarioMethod.ValueName is not { } name) return false;
-                if (tempValues.TryGetValue(name, out var variable))
-                    variable.Value = Input[1].RuntimeValue;
-
-                break;
-            }
-            case ScenarioMethodType.TempVariableGet:
-            {
-                if (ScenarioMethod.ValueName is not { } name) return false;
-                if (tempValues.TryGetValue(name, out var variable))
-                    Output[1].InputObject.Value = variable.Value;
-
-                break;
-            }
-            case ScenarioMethodType.InputVariableGet:
-            {
-                if (ScenarioMethod.ValueName is not { } name || !inputValues.TryGetValue(name, out var input)) return false;
-                Output[1].InputObject.Value = input.Value;
-
+                else Output[1].InputObject.Value = variable!.Value;
                 break;
             }
             case ScenarioMethodType.Condition:
@@ -880,24 +898,24 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         foreach (var port in Input)
             if (!port.IsConnected && port.InputObject.IsSelf) port.Preview = ScenarioPreview.Create(port.RuntimeValue);
 
-        PublishOutputs(Output, connections, start);
+        PublishOutputs(Output, targets, start);
         return true;
     }
 
-    internal void PublishOutputs(IEnumerable<ConnectorItem> outputs, ObservableCollection<ConnectionItem> connections,
-        DateTime? started = null)
+    internal void PublishOutputs(IEnumerable<ConnectorItem> outputs, ILookup<ConnectorItem, ConnectorItem> targets,
+        long? started = null)
     {
         // Capture a bounded snapshot while the source is alive; downstream previews share it.
         foreach (var output in outputs)
         {
             if (output.InputObject.ShowType == typeof(NodeConnectorClass)) continue;
             output.Preview = output.HidePreview ? null : ScenarioPreview.Create(output.InputObject.Value);
-            foreach (var target in output.GetSourceOrNextConnectorItems(connections, false))
+            foreach (var target in targets[output])
                 target.Receive(output.InputObject.Value, output.Preview);
         }
         if (started is null) return;
         OnPropertyChanged(nameof(Preview));
-        InvokeTime = DateTime.Now - started.Value;
+        InvokeTime = Stopwatch.GetElapsedTime(started.Value);
     }
 
     private static IReadOnlyDictionary<string, object?> ParseActionInputs(string json)
@@ -1096,7 +1114,9 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
             yield return sourceSource;
     }
 
-    public override bool InputDataIsEnough(ObservableCollection<ConnectionItem> connections)
+    public override bool InputDataIsEnough(ObservableCollection<ConnectionItem> connections) => CheckInputs(connections, null);
+
+    internal bool CheckInputs(ObservableCollection<ConnectionItem> connections, ILookup<ConnectorItem, ConnectorItem>? sources)
     {
         RunError = null;
         if (ProgrammingInputError() is { } error)
@@ -1107,8 +1127,8 @@ public partial class ScenarioMethodNode : ScenarioNodeBase, IJsonOnDeserialized
         foreach (var connectorItem in Input)
         {
             var source = connectorItem.IsConnected
-                ? connectorItem.GetSourceOrNextConnectorItems(connections, true).FirstOrDefault() : null;
-            if (connectorItem.IsMissingInput(source, connections))
+                ? (sources?[connectorItem] ?? connectorItem.GetSourceOrNextConnectorItems(connections, true)).FirstOrDefault() : null;
+            if (connectorItem.IsMissingInput(source, connections, sources))
             {
                 var key = !connectorItem.InputObject.IsSelf && source is null ? "lang.kitopia.nodes.missing" : "lang.kitopia.nodes.missing_value";
                 RunError = Lang.Format(key, Lang.Get(connectorItem.Title ?? connectorItem.BindingName ?? ""));

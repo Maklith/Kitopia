@@ -46,7 +46,7 @@ public sealed class ChatMessageImage : Image
     {
         if (DataContext is not DeviceChatMessageItem { HasImage: true } || _ancestors.Length != 0) return;
 
-        // A virtualized container can remain attached while hidden, as can the other bubble direction.
+        // A virtualized container can remain attached while hidden.
         _ancestors = this.GetSelfAndVisualAncestors().ToArray();
         foreach (var visual in _ancestors) visual.PropertyChanged += OnVisibilityChanged;
         UpdateImage();

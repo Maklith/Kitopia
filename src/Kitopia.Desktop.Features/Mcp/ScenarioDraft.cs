@@ -44,19 +44,28 @@ internal sealed class ScenarioDraft
     }
 
     internal object? Apply(JsonElement operations, IActionRegistry? registry, string[]? triggers, CancellationToken token,
-        bool dryRun = false, string? planId = null, bool includeGraph = false)
+        bool dryRun = false, string? planId = null, bool includeGraph = false, bool unpublished = false,
+        Action<string>? checkCatalog = null)
     {
         if (operations.ValueKind != JsonValueKind.Array || operations.GetArrayLength() > 128)
             throw new McpException("Expected a batch of at most 128 operations");
         if (triggers != null && (triggers.Length > 32 || triggers.Any(t => !CustomScenarioGlobe.IsValidTrigger(t))))
             throw new McpException("UNKNOWN_TRIGGER");
-        var next = Copy(Graph);
+        // The creator discards an unpublished draft on failure or after serializing a dry run.
+        var next = unpublished && Revision == 0 ? Graph : Copy(Graph);
         var committed = false;
         try
         {
-            var keys = Nodes.ToDictionary(p => p.Value, p => p.Key);
-            var nodes = Graph.Nodes.Zip(next.Nodes).ToDictionary(pair => keys[pair.First], pair => pair.Second, StringComparer.Ordinal);
+            var nodes = Nodes;
+            if (next != Graph)
+            {
+                var keys = Nodes.ToDictionary(p => p.Value, p => p.Key);
+                nodes = Graph.Nodes.Zip(next.Nodes).ToDictionary(pair => keys[pair.First], pair => pair.Second, StringComparer.Ordinal);
+            }
             var catalog = new ScenarioCatalog(registry, next);
+            // Version the unedited candidate before any operation can change its declarations.
+            checkCatalog?.Invoke(catalog.Version());
+            token.ThrowIfCancellationRequested();
             var arrange = ScenarioGraphEditing.Apply(next, nodes, operations, catalog.Create, Original != null);
             if (triggers != null)
             {
@@ -74,9 +83,9 @@ internal sealed class ScenarioDraft
         }
         finally
         {
-            if (!committed) next.Dispose();
+            if (!committed && next != Graph) next.Dispose();
         }
-        Graph.Dispose();
+        if (next != Graph) Graph.Dispose();
         Graph = next;
         Revision++;
         return null;

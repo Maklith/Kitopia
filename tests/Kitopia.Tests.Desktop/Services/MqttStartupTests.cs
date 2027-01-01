@@ -1,11 +1,9 @@
 using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text;
 using Kitopia.Desktop.Features.Services.MQTT;
 using Kitopia.Desktop.Features.Services.Plugin;
-using Kitopia.Desktop.Features.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using MQTTnet.Server;
 using Newtonsoft.Json.Linq;
@@ -146,13 +144,16 @@ public sealed class MqttStartupTests
     }
 
     [TestMethod]
-    public async Task HandleAction_ActionIdBeforePluginRegistration_WaitsForReadinessAndPreservesFiles()
+    public async Task HandleAction_ActionIdAndLegacyBeforeRegistration_WaitForReadinessAndPreserveExplorerChecks()
     {
-        var previousServices = ServiceManager.Services;
         using var services = new ServiceCollection().AddSingleton<IActionRegistry, ActionRegistry>().BuildServiceProvider();
-        ServiceManager.Services = services;
+        var registry = services.GetRequiredService<IActionRegistry>();
+        var handlers = StartupArgumentManager.Handlers;
+        var legacy = new[] { StartupAction.BatchRename, StartupAction.ImageCompression, StartupAction.VideoCompression };
+        var previousHandlers = handlers.Where(pair => legacy.Contains(pair.Key)).ToArray();
         try
         {
+            foreach (var key in legacy) handlers.TryRemove(key, out _);
             Assert.IsFalse(MqttManager.PluginsReady.Task.IsCompleted);
             var action = new RecordingExplorerAction();
             string[] paths = [@"C:\Downloads\first document.png", @"C:\Downloads\第二个文件.png"];
@@ -162,14 +163,49 @@ public sealed class MqttStartupTests
                 ["value"] = paths[0],
                 ["values"] = JArray.FromObject(paths)
             };
-            var pending = (Task)typeof(MqttManager).GetMethod("HandleAction", BindingFlags.NonPublic | BindingFlags.Static)!
-                .Invoke(null, [StartupAction.None, payload])!;
+            var pending = MqttManager.HandleAction(StartupAction.None, payload, services);
+            var rename = new RecordingExplorerAction("kitopiaex/batch-rename");
+            var pendingRename = MqttManager.ProcessLocalArgs(["-action:BatchRename", "-value:" + paths[0], paths[1]], services);
             Assert.IsFalse(pending.IsCompleted, "A request arriving before plugin registration must remain pending.");
             Assert.IsNull(action.Context);
-            using var registration = services.GetRequiredService<IActionRegistry>().Register(action);
+            using var registration = registry.Register(action);
+            using var renameRegistration = registry.Register(rename);
             Assert.IsFalse(pending.IsCompleted, "Registration alone must not release the startup gate.");
-            MqttManager.PluginsReady.TrySetResult();
-            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(pendingRename.IsCompleted);
+            await HeadlessTest.RunAsync(async () =>
+            {
+                MqttManager.PluginsReady.TrySetResult();
+                await Task.WhenAll(pending, pendingRename).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.IsNotNull(rename.Context);
+                Assert.AreEqual(ActionOrigin.Explorer, rename.Context.Origin);
+                CollectionAssert.AreEqual(paths, rename.Context.GetValue<IReadOnlyList<string>>("files")!.ToArray());
+
+                var image = new RecordingExplorerAction("kitopiaex/image-compression");
+                using var imageRegistration = registry.Register(image);
+                IReadOnlyList<string>? received = null;
+                handlers[StartupAction.ImageCompression] = files =>
+                {
+                    received = files;
+                    return Task.CompletedTask;
+                };
+                var forwarded = new JObject { ["values"] = JArray.FromObject(paths) };
+                await MqttManager.HandleAction(StartupAction.ImageCompression, forwarded, services);
+                CollectionAssert.AreEqual(paths, received!.ToArray());
+                Assert.IsNull(image.Context, "A registered legacy callback must run instead of the action.");
+                handlers.TryRemove(StartupAction.ImageCompression, out _);
+                var packed = Uri.EscapeDataString(StartupArgumentManager.PackValues(paths));
+                await MqttManager.ProcessLocalArgs([$"kitopiaurl://ImageCompression?values={packed}"], services);
+                Assert.IsNotNull(image.Context);
+                CollectionAssert.AreEqual(paths, image.Context.GetValue<IReadOnlyList<string>>("files")!.ToArray());
+
+                var video = new RecordingExplorerAction("kitopiaex/video-compression", ActionSurface.Home);
+                using var videoRegistration = registry.Register(video);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    MqttManager.HandleAction(StartupAction.VideoCompression, forwarded, services));
+                Assert.IsNull(video.Context);
+                await Assert.ThrowsAsync<ArgumentException>(() => MqttManager.ProcessLocalArgs(["-action:BatchRename"], services));
+                return true;
+            });
             Assert.IsNotNull(action.Context);
             Assert.AreEqual(ActionOrigin.Explorer, action.Context.Origin);
             CollectionAssert.AreEqual(paths, action.Context.GetValue<IReadOnlyList<string>>("files")!.ToArray());
@@ -177,16 +213,17 @@ public sealed class MqttStartupTests
         finally
         {
             MqttManager.PluginsReady.TrySetResult();
-            ServiceManager.Services = previousServices;
+            foreach (var key in legacy) handlers.TryRemove(key, out _);
+            foreach (var pair in previousHandlers) handlers[pair.Key] = pair.Value;
         }
     }
 
-    private sealed class RecordingExplorerAction : IAction
+    private sealed class RecordingExplorerAction(string id = "test/startup-action", ActionSurface surfaces = ActionSurface.Explorer) : IAction
     {
         public ActionDefinition Definition { get; } = new()
         {
-            Id = "test/startup-action", Name = "Startup action", Description = "Startup action",
-            Category = "Test", IconSymbol = 0, Order = 0, Surfaces = ActionSurface.Explorer,
+            Id = id, Name = "Startup action", Description = "Startup action",
+            Category = "Test", IconSymbol = 0, Order = 0, Surfaces = surfaces,
             Inputs = [new ActionInputDefinition("files", ActionInputType.Files, Required: true, Multiple: true)]
         };
         public ActionContext? Context { get; private set; }

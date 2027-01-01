@@ -596,6 +596,44 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    public Task MirroredDiscovery_IgnoresHeartbeatForChatAndReordersOnlyOnRename() => HeadlessTest.RunAsync(() =>
+    {
+        var device = new DiscoveredDevice { Id = "peer-1", Name = "Phone" };
+        using var discovery = new FakeDiscoveryService(device, new DiscoveredDevice { Id = "peer-2", Name = "Tablet" });
+        using var mirror = new UiThreadDeviceDiscoveryService(discovery);
+        var updates = 0;
+        using var chat = new DeviceCommunicationPageViewModel(mirror, new FakeMessageAppService(),
+            new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+            new FakeToastService(), postToUi: action => { updates++; action(); });
+        var selected = chat.Conversations[0];
+        var moves = 0;
+        chat.Conversations.CollectionChanged += (_, _) => moves++;
+        device.LastSeen = DateTime.UtcNow;
+        device.BluetoothLastSeenUtc = device.LastSeen;
+        Dispatcher.UIThread.RunJobs();
+        Assert.AreEqual(device.LastSeen, selected.Device!.LastSeen);
+        Assert.AreEqual(device.BluetoothLastSeenUtc, selected.Device.BluetoothLastSeenUtc);
+        Assert.AreEqual(0, updates);
+
+        device.Ipv4Address = System.Net.IPAddress.Loopback;
+        device.TcpPort = 53317;
+        device.HasBluetooth = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.AreEqual(3, updates, "Derived property notifications must not schedule additional chat updates.");
+        Assert.IsTrue(chat.CanSendFiles);
+        Assert.IsTrue(chat.CanChooseChatTransport);
+        Assert.AreEqual(0, moves);
+
+        device.CustomName = "Zebra";
+        Dispatcher.UIThread.RunJobs();
+        Assert.AreEqual(4, updates);
+        Assert.AreSame(selected, chat.SelectedConversation);
+        Assert.AreSame(selected, chat.Conversations[1]);
+        Assert.AreEqual(device.DisplayName, chat.CurrentConversationTitle);
+        Assert.AreEqual(1, moves);
+    });
+
+    [TestMethod]
     public void RefreshCurrentConversationView_NotifiesMessageBindingsAndRequestsVisualRebuild()
     {
         using var viewModel = new DeviceCommunicationPageViewModel(
@@ -1145,6 +1183,117 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    public async Task FilePicker_NotificationOpensAnotherPeer_DoesNotSendSelection()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "One",
+                Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+            discovery.AddDevice(new DiscoveredDevice { Id = "peer-2", Name = "Two",
+                Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+            var messages = new FakeMessageAppService();
+            var selection = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var chat = new DeviceCommunicationPageViewModel(discovery, messages,
+                new FakeChatAttachmentStore { Files = selection.Task }, new FakeChatPlatformService(),
+                new FakeDeviceCommunicationSettings(), new FakeToastService(), postToUi: action => action());
+            chat.SelectedConversation = chat.Conversations.Single(c => c.DeviceId == "peer-1");
+            var send = chat.SendFileCommand.ExecuteAsync(null);
+            Assert.IsFalse(send.IsCompleted);
+            messages.RequestOpenConversation("peer-2");
+            chat.SyncDisplayContext();
+            Assert.AreEqual("peer-2", chat.SelectedConversation.DeviceId);
+            selection.SetResult([path]);
+            await send;
+            Assert.IsTrue(chat.Conversations.All(peer => peer.Messages.Count == 0));
+            Assert.IsFalse(messages.FileSent.Task.IsCompleted);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    public async Task PastedFile_BackgroundFailure_NotifiesOnceAndDoesNotReplaceDraft()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "One",
+                Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+            var notifications = new FakeToastService();
+            var messages = new FakeMessageAppService { FileSendException = new TimeoutException() };
+            using var chat = new DeviceCommunicationPageViewModel(discovery, messages,
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                notifications, new FakeChatClipboardService { LastText = "  pasted  ", Files = [path] }, postToUi: action => action());
+            chat.MessageText = "draft";
+            await chat.PasteSendCommand.ExecuteAsync(null);
+            var notice = await notifications.NotificationShown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(1, notifications.ShowCount);
+            StringAssert.Contains(notice.Text, Path.GetFileName(path));
+            StringAssert.Contains(notice.Text, Lang.Get("lang.kitopia.chat_send_timed_out"));
+            Assert.AreEqual("draft", chat.MessageText);
+            Assert.AreEqual("pasted", ((DeviceChatMessageItem)chat.CurrentMessages[0]).Text);
+            Assert.AreEqual(FileTransferStatus.Failed, ((FileChatMessageItem)chat.CurrentMessages[1]).Status);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SendFile_OfferTimeoutAndException_NotifyOnceAndKeepTimeout(bool eventFirst)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "One",
+                Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+            var notifications = new FakeToastService();
+            var messages = new FakeMessageAppService { FileSendException = new InvalidOperationException("The peer did not confirm the file offer.") };
+            var ui = Channel.CreateUnbounded<Action>();
+            using var chat = new DeviceCommunicationPageViewModel(discovery, messages, new FakeChatAttachmentStore(),
+                new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(), notifications,
+                postToUi: action => ui.Writer.TryWrite(action));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            chat.SendFiles([path]);
+            var card = (FileChatMessageItem)chat.CurrentMessages.Single();
+            var failure = await ui.Reader.ReadAsync(deadline.Token);
+            await messages.Events.Writer.WriteAsync(FileEvent(card.TrackingTransferId!.Value, FileTransferStatus.Timeout) with
+            {
+                Direction = FileTransferDirection.Upload, Reason = "offer_not_received", FileName = card.FileName
+            }, deadline.Token);
+            var timeout = await ui.Reader.ReadAsync(deadline.Token);
+            // The receive loop and the sending task post to the UI independently.
+            if (eventFirst) timeout();
+            failure();
+            if (!eventFirst) timeout();
+            Assert.AreEqual(FileTransferStatus.Timeout, card.Status);
+            Assert.AreEqual(1, notifications.ShowCount);
+            StringAssert.Contains((await notifications.NotificationShown.Task.WaitAsync(deadline.Token)).Text, card.FileName);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    public void Transfers_SameIdForTwoPeers_ProgressAndDuplicateOffersStayScopedToPeer()
+    {
+        var id = Guid.NewGuid();
+        var offer = FileEvent(id, FileTransferStatus.WaitingForAccept);
+        var messages = new FakeMessageAppService(incomingEvents:
+        [
+            offer, offer with { ConversationId = "peer-2" }, FileEvent(id, FileTransferStatus.InProgress),
+            FileEvent(id, FileTransferStatus.Completed) with { ConversationId = "peer-2" },
+            offer with { ConversationId = "peer-2" }
+        ]);
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "One" });
+        using var chat = new DeviceCommunicationPageViewModel(discovery, messages, new FakeChatAttachmentStore(),
+            new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(), new FakeToastService(), postToUi: action => action());
+        var first = (FileChatMessageItem)chat.Conversations.Single(c => c.DeviceId == "peer-1").Messages.Single();
+        var second = (FileChatMessageItem)chat.Conversations.Single(c => c.DeviceId == "peer-2").Messages.Single();
+        Assert.AreEqual(0.5, first.ReceiveProgress);
+        Assert.AreEqual(FileTransferStatus.Completed, second.Status);
+    }
+
+    [TestMethod]
     public async Task SendFiles_DroppedLocalFile_SendsToSelectedConversation()
     {
         var filePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.txt");
@@ -1154,10 +1303,11 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         try
         {
             var messageService = new FakeMessageAppService();
+            var store = new FakeChatAttachmentStore();
             using var viewModel = new DeviceCommunicationPageViewModel(
                 new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone", Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 }),
                 messageService,
-                new FakeChatAttachmentStore(),
+                store,
                 new FakeChatPlatformService(),
                 new FakeDeviceCommunicationSettings(),
                 new FakeToastService(),
@@ -1187,6 +1337,7 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             Assert.AreEqual("peer-1", sentFile.DeviceId);
             Assert.AreEqual(Path.GetFileName(filePath), sentFile.Message.FileName);
             Assert.AreEqual(expectedContent, System.Text.Encoding.UTF8.GetString(sentFile.Content));
+            Assert.AreEqual(1, store.IconRequests);
         }
         finally
         {
@@ -1347,6 +1498,27 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     }
 
     [TestMethod]
+    public async Task IncomingFile_StreamTarget_PreservesDisplayPathAndWriter()
+    {
+        var transferId = Guid.NewGuid();
+        var target = new ChatFileSaveTarget("content://documents/file", null, _ => ValueTask.FromResult<Stream>(new MemoryStream()));
+        using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone",
+            Ipv4Address = System.Net.IPAddress.Loopback, TcpPort = 53317 });
+        var messages = new FakeMessageAppService(FileEvent(transferId, FileTransferStatus.WaitingForAccept));
+        using var viewModel = new DeviceCommunicationPageViewModel(discovery, messages,
+            new FakeChatAttachmentStore { SaveTarget = target }, new FakeChatPlatformService(),
+            new FakeDeviceCommunicationSettings(), new FakeToastService(), postToUi: action => action());
+        var item = viewModel.CurrentMessages.OfType<FileChatMessageItem>().Single();
+
+        await viewModel.AcceptIncomingOfferCommand.ExecuteAsync(item);
+
+        Assert.AreEqual(("peer-1", transferId, target.DisplayPath), messages.AcceptedTransfer);
+        Assert.AreSame(target.OpenWriteAsync, messages.AcceptedWriter);
+        Assert.IsNull(item.LocalFilePath);
+        Assert.AreEqual(FileTransferStatus.Accepted, item.Status);
+    }
+
+    [TestMethod]
     public async Task IncomingFile_CompletesWhileAcceptCallIsPending_PreservesSavedStateAndPreview()
     {
         var transferId = Guid.NewGuid();
@@ -1373,6 +1545,9 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         try
         {
             var accept = viewModel.AcceptIncomingOfferCommand.ExecuteAsync(item);
+            Assert.IsFalse(accept.IsCompleted);
+            Assert.AreEqual(("peer-1", transferId, path), messages.AcceptedTransfer);
+            Assert.IsNull(messages.AcceptedWriter, "Local targets must use the file-path overload.");
             Assert.AreEqual(FileTransferStatus.Accepted, item.Status);
             Assert.IsTrue(messages.Events.Writer.TryWrite(FileEvent(transferId, FileTransferStatus.Completed) with { LocalFilePath = path }));
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
@@ -1431,10 +1606,16 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                var textBlocks = page.GetVisualDescendants().OfType<SelectableTextBlock>()
-                    .Where(value => value.IsEffectivelyVisible).ToList();
-                var incomingTextBlock = textBlocks.Single(v => v.Text == incomingText);
-                var outgoingTextBlock = textBlocks.Single(v => v.Text == outgoingText);
+                var list = page.FindControl<ItemsControl>("ConversationItemsControl")!;
+                var textBlocks = list.GetVisualDescendants().OfType<SelectableTextBlock>().ToList();
+                Assert.HasCount(2, textBlocks, "Each realized message must build only one text control.");
+                Assert.HasCount(2, list.GetVisualDescendants().OfType<ChatMessageImage>().ToList());
+                var incomingTextBlock = textBlocks.Single(v => v.Text == incomingText && v.IsEffectivelyVisible);
+                var outgoingTextBlock = textBlocks.Single(v => v.Text == outgoingText && v.IsEffectivelyVisible);
+                Assert.AreEqual(Avalonia.Layout.HorizontalAlignment.Left,
+                    incomingTextBlock.GetVisualAncestors().OfType<Border>().First().HorizontalAlignment);
+                Assert.AreEqual(Avalonia.Layout.HorizontalAlignment.Right,
+                    outgoingTextBlock.GetVisualAncestors().OfType<Border>().First().HorizontalAlignment);
 
                 // 1. Nothing selected + right-click opens single enabled "复制" menu item and copies full message.
                 var pt1 = incomingTextBlock.TranslatePoint(new Point(5, 5), window)!.Value;
@@ -1798,6 +1979,15 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
                     .All(x => x.Source is null || x.IsEffectivelyVisible && !ReferenceEquals(x.DataContext, history.Last())));
                 Assert.HasCount(80, history);
                 Assert.AreSame(bytes, ((DeviceChatMessageItem)history.Last()).ImageBytes);
+
+                viewModel.RefreshCurrentConversationView();
+                viewModel.RefreshCurrentConversationView();
+                var appended = DeviceChatMessageItem.CreateImage(bytes, true, DateTimeOffset.Now);
+                history.Add(appended);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(history, list.ItemsSource);
+                Assert.IsNotNull(list.GetVisualDescendants().OfType<ChatMessageImage>()
+                    .Single(x => ReferenceEquals(x.DataContext, appended) && x.IsEffectivelyVisible).Source);
             }
             finally
             {
@@ -1845,6 +2035,53 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     private static FileTransferUpdatedEvent FileEvent(Guid transferId, FileTransferStatus status)
         => new("peer-1", transferId, FileTransferDirection.Download, status, "archive.zip", 50, 100,
             null, DateTimeOffset.UtcNow);
+
+    [TestMethod]
+    public Task TransferCard_ReleasesOwnedIconsOnReplacementAndShutdown() =>
+        HeadlessTest.RunAsync(() =>
+        {
+            using var discovery = new FakeDiscoveryService(new DiscoveredDevice { Id = "peer-1", Name = "Phone" });
+            var offer = FileEvent(Guid.NewGuid(), FileTransferStatus.WaitingForAccept) with { FileName = "README" };
+            using var chat = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(offer),
+                new FakeChatAttachmentStore(), new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(),
+                new FakeToastService(), postToUi: action => action());
+            var card = (FileChatMessageItem)chat.CurrentMessages.Single();
+            var first = new WriteableBitmap(new PixelSize(8, 8), new Vector(96, 96));
+            var next = new WriteableBitmap(new PixelSize(8, 8), new Vector(96, 96));
+            card.FileIcon = first;
+            card.FileIcon = next;
+            Assert.Throws<ObjectDisposedException>(() => { using var buffer = first.Lock(); });
+            Assert.AreSame(next, card.FileIcon);
+            chat.Dispose();
+            Assert.IsNull(card.FileIcon);
+            Assert.Throws<ObjectDisposedException>(() => { using var buffer = next.Lock(); });
+        });
+
+    [TestMethod]
+    public async Task SaveAs_UsesLocalStagingInsteadOfOpeningProviderStream()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var source = Path.Combine(directory.FullName, "source.txt");
+            var target = Path.Combine(directory.FullName, "saved.txt");
+            await File.WriteAllTextAsync(source, "new");
+            await File.WriteAllTextAsync(target, "previous");
+            var store = new FakeChatAttachmentStore
+            {
+                SaveTarget = new ChatFileSaveTarget(target, target, _ => throw new IOException("Must not open directly"))
+            };
+            using var discovery = new FakeDiscoveryService();
+            using var chat = new DeviceCommunicationPageViewModel(discovery, new FakeMessageAppService(), store,
+                new FakeChatPlatformService(), new FakeDeviceCommunicationSettings(), new FakeToastService(), postToUi: action => action());
+            var card = new FileChatMessageItem("source.txt", 3, false, DateTimeOffset.Now, source)
+                { Status = FileTransferStatus.Completed };
+            await chat.SaveAsFileCommand.ExecuteAsync(card);
+            Assert.AreEqual("new", await File.ReadAllTextAsync(target));
+            Assert.HasCount(2, directory.GetFiles());
+        }
+        finally { directory.Delete(true); }
+    }
 
     [TestMethod]
     public async Task FileCard_DoubleTap_OpensOnlyCompletedFile()
@@ -1932,8 +2169,11 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     private sealed class FakeMessageAppService : IMessageAppService
     {
         public Exception? SendException { get; init; }
+        public Exception? FileSendException { get; init; }
         public Channel<DeviceMessageEvent> Events { get; } = Channel.CreateUnbounded<DeviceMessageEvent>();
         public Func<ValueTask>? AcceptAction { get; init; }
+        public (string DeviceId, Guid TransferId, string Target)? AcceptedTransfer { get; private set; }
+        public Func<CancellationToken, ValueTask<Stream>>? AcceptedWriter { get; private set; }
         public (string DeviceId, Guid TransferId)? CancelledTransfer { get; private set; }
         private readonly DeviceMessageEvent? _incomingEvent;
         private readonly IncomingMessageDisplayMode? _displayMode;
@@ -1967,13 +2207,23 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
         }
         public async ValueTask SendFileChatAsync(string deviceId, FileChatMessage message, Stream stream, CancellationToken cancellationToken = default)
         {
+            if (FileSendException is { } failure) throw failure;
             await using var content = new MemoryStream();
             await stream.CopyToAsync(content, cancellationToken);
             FileSent.TrySetResult((deviceId, message, content.ToArray()));
         }
         public ValueTask SendImageChatAsync(string deviceId, ImageChatMessage message, Stream stream, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-        public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string savePath, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-        public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string saveTarget, Func<CancellationToken, ValueTask<Stream>> openWriteStreamAsync, CancellationToken cancellationToken = default) => AcceptAction?.Invoke() ?? ValueTask.CompletedTask;
+        public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string savePath, CancellationToken cancellationToken = default)
+        {
+            AcceptedTransfer = (deviceId, transferId, savePath);
+            return AcceptAction?.Invoke() ?? ValueTask.CompletedTask;
+        }
+        public ValueTask AcceptFileAsync(string deviceId, Guid transferId, string saveTarget, Func<CancellationToken, ValueTask<Stream>> openWriteStreamAsync, CancellationToken cancellationToken = default)
+        {
+            AcceptedTransfer = (deviceId, transferId, saveTarget);
+            AcceptedWriter = openWriteStreamAsync;
+            return AcceptAction?.Invoke() ?? ValueTask.CompletedTask;
+        }
         public ValueTask RejectFileAsync(string deviceId, Guid transferId, string reason, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
         public ValueTask CancelTransferAsync(string deviceId, Guid transferId, string reason, CancellationToken cancellationToken = default)
         {
@@ -2024,10 +2274,14 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     private sealed class FakeChatAttachmentStore : IChatAttachmentStore
     {
         public ChatFileSaveTarget? SaveTarget { get; init; }
-        public Task<IReadOnlyList<string>> PickFilesToSendAsync(CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<string>> Files { get; init; } = Task.FromResult<IReadOnlyList<string>>([]);
+        public int IconRequests;
+        public byte[]? GetFileIconPng(string path)
         {
-            return Task.FromResult<IReadOnlyList<string>>([]);
+            Interlocked.Increment(ref IconRequests);
+            return null;
         }
+        public Task<IReadOnlyList<string>> PickFilesToSendAsync(CancellationToken cancellationToken = default) => Files;
 
         public Task<ChatFileSaveTarget?> PickSaveTargetAsync(
             string suggestedFileName,
@@ -2100,8 +2354,9 @@ public sealed class DeviceCommunicationPageViewModelResumeTests
     {
         public string? LastText { get; set; }
 
+        public string[] Files { get; init; } = [];
         public ValueTask<ChatClipboardContent> ReadAsync(CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(new ChatClipboardContent(LastText, null, []));
+            ValueTask.FromResult(new ChatClipboardContent(LastText, null, Files));
 
         public ValueTask<bool> SetTextAsync(string text, CancellationToken cancellationToken = default)
         {

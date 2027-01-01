@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
@@ -8,13 +9,10 @@ namespace Kitopia.Mobile.Services;
 public sealed class MobileChatClipboardService : IChatClipboardService
 {
     private readonly MobileTopLevelContext _topLevel;
-    private readonly string _cacheDirectory;
 
     public MobileChatClipboardService(MobileTopLevelContext topLevel)
     {
         _topLevel = topLevel;
-        _cacheDirectory = Path.Combine(Path.GetTempPath(), "Kitopia.Mobile", "picker-cache");
-        Directory.CreateDirectory(_cacheDirectory);
     }
 
     public async ValueTask<ChatClipboardContent> ReadAsync(CancellationToken cancellationToken = default)
@@ -102,7 +100,9 @@ public sealed class MobileChatClipboardService : IChatClipboardService
 
         try
         {
-            await using var imageStream = new MemoryStream(imagePng.ToArray(), writable: false);
+            using var imageStream = MemoryMarshal.TryGetArray(imagePng, out var bytes)
+                ? new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false)
+                : new MemoryStream(imagePng.ToArray(), writable: false);
             using var bitmap = new Bitmap(imageStream);
             await clipboard.SetBitmapAsync(bitmap);
             cancellationToken.ThrowIfCancellationRequested();
@@ -114,7 +114,7 @@ public sealed class MobileChatClipboardService : IChatClipboardService
         }
     }
 
-    private async Task<IReadOnlyList<string>> ResolveClipboardFilesAsync(
+    private static async Task<IReadOnlyList<string>> ResolveClipboardFilesAsync(
         IReadOnlyList<IStorageItem>? storageItems,
         CancellationToken cancellationToken)
     {
@@ -138,44 +138,17 @@ public sealed class MobileChatClipboardService : IChatClipboardService
                 continue;
             }
 
-            string? cachePath = null;
             try
             {
-                await using var source = await storageFile.OpenReadAsync();
-                cachePath = MobileFileCache.CreatePath(_cacheDirectory, storageFile.Name);
-                await using var target = new FileStream(
-                    cachePath,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    64 * 1024,
-                    useAsync: true);
-                await source.CopyToAsync(target, cancellationToken);
-                files.Add(cachePath);
+                files.Add(await MobileFileCache.CopyAsync(
+                    storageFile.Name, storageFile.OpenReadAsync, cancellationToken: cancellationToken));
             }
             catch
             {
-                TryDeleteCacheFile(cachePath);
                 cancellationToken.ThrowIfCancellationRequested();
             }
         }
 
         return files;
-    }
-
-    private static void TryDeleteCacheFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
-
-        try
-        {
-            File.Delete(path);
-        }
-        catch
-        {
-        }
     }
 }

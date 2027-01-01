@@ -149,18 +149,27 @@ public sealed class ScreenVisionNodes
     [ScenarioMethod("lang.kitopiaex.vision.wait_image", Area, "template=lang.kitopiaex.opencv.template",
         "minimumScore=lang.kitopiaex.opencv.minimum_score", Timeout, Interval, Found, CenterX, CenterY, Width, Height,
         Id = "wait.image")]
-    public static Task<Match> WaitForImage(ScreenCaptureInfo area, ScreenCaptureResult template,
+    public static async Task<Match> WaitForImage(ScreenCaptureInfo area, ScreenCaptureResult template,
         [SelfInput] double minimumScore = 0.95, [SelfInput] int timeout = 5000, [SelfInput] int interval = 200,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         OpenCvNodes.CheckRange(minimumScore, 0, 1);
-        var matcher = new OpenCvNodes();
-        return WaitAsync(area, timeout, interval, ct, (frame, token) =>
+        Mat? sample = null;
+        try
         {
-            var match = matcher.MatchTemplate(frame, template, minimumScore, token);
-            return ValueTask.FromResult<Rect?>(match.Found ? new Rect(match.X, match.Y, match.Width, match.Height) : null);
-        });
+            return await WaitAsync(area, timeout, interval, ct, (frame, token) =>
+            {
+                // Prepare on the first frame so conversion stays within the wait deadline.
+                sample ??= OpenCvNodes.PrepareTemplate(template, token);
+                var match = OpenCvNodes.MatchPreparedTemplate(frame, sample, minimumScore, token);
+                return ValueTask.FromResult<Rect?>(match.Found ? new Rect(match.X, match.Y, match.Width, match.Height) : null);
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            sample?.Dispose();
+        }
     }
 
     [ScenarioMethod("lang.kitopiaex.vision.wait_text", Area, "text=lang.kitopiaex.utility.text", Timeout, Interval,

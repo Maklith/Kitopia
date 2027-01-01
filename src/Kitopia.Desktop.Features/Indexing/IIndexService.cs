@@ -45,6 +45,8 @@ public interface IIndexService : ISearchEntryIndex, IIndexQuery
     Task ApplyFileChangesAsync(IReadOnlyCollection<string> upserts, IReadOnlyCollection<string> deleted,
         CancellationToken cancellationToken, IReadOnlyCollection<string>? excluded = null);
 
+    Task WarmManagedFilesAsync(CancellationToken cancellationToken);
+
     void RebuildPinyinSearcher();
 
     Task RebuildPinyinSearcherAsync(CancellationToken cancellationToken = default);

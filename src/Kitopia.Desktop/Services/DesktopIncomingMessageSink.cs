@@ -250,11 +250,7 @@ public sealed class DesktopIncomingMessageSink : IIncomingMessageSink
                 return;
             }
 
-            await _serviceProvider.GetRequiredService<IMessageAppService>().AcceptFileAsync(
-                conversationId,
-                transferId,
-                saveTarget.DisplayPath,
-                saveTarget.OpenWriteAsync);
+            await saveTarget.AcceptAsync(_serviceProvider.GetRequiredService<IMessageAppService>(), conversationId, transferId);
         }
         catch (Exception exception)
         {

@@ -91,8 +91,9 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
             }
 
             _frame = ffmpeg.av_frame_alloc();
+            _lastFrame = ffmpeg.av_frame_alloc();
             _packet = ffmpeg.av_packet_alloc();
-            if (_frame == null || _packet == null)
+            if (_frame == null || _lastFrame == null || _packet == null)
                 throw new InvalidOperationException("FFmpeg could not allocate a D3D11 frame or packet.");
             _output = new FileStream(rawPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
                 1 << 20, FileOptions.SequentialScan);
@@ -113,28 +114,15 @@ internal sealed unsafe class ScreenRecordingNvencEncoder : IDisposable
         converter.RenderTo((D3D11Resource*)texture, (uint)_encoder->width, (uint)_encoder->height);
         _frame->pts = _nextPts++;
         SubmitFrame(_frame);
-        if (_lastFrame != null)
-        {
-            var previousFrame = _lastFrame;
-            ffmpeg.av_frame_free(&previousFrame);
-            _lastFrame = null;
-        }
-        _lastFrame = ffmpeg.av_frame_clone(_frame);
-        if (_lastFrame == null) throw new InvalidOperationException("FFmpeg could not retain the final D3D11 frame.");
-        ffmpeg.av_frame_unref(_frame);
+        // Keep the submitted texture alive for gap filling without cloning an AVFrame per callback.
+        ffmpeg.av_frame_unref(_lastFrame);
+        ffmpeg.av_frame_move_ref(_lastFrame, _frame);
     }
 
     public void WriteRepeatedFrame()
     {
         if (_finished) throw new InvalidOperationException("The NVENC encoder is already finished.");
-        if (_lastFrame == null) return;
-        _lastFrame->pts = _nextPts++;
-        SubmitFrame(_lastFrame);
-    }
-
-    public void WriteFinalFrame()
-    {
-        if (_lastFrame == null) return;
+        if (_lastFrame->data[0] == null) return;
         _lastFrame->pts = _nextPts++;
         SubmitFrame(_lastFrame);
     }

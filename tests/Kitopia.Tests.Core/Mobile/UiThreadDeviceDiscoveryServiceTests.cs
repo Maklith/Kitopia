@@ -11,18 +11,36 @@ public sealed class UiThreadDeviceDiscoveryServiceTests
     public void Constructor_MirrorsDiscoveredDeviceOperatingSystemAndProtocolVersion()
     {
         using var innerService = new FakeDiscoveryService();
-        innerService.AddDevice(new DiscoveredDevice
+        var source = new DiscoveredDevice
         {
             Id = "desktop-1",
             Name = "Desktop",
+            CustomName = "Home",
             OperatingSystem = "Windows",
-            DiscoveryProtocolVersion = new Version(0, 1)
-        });
+            DiscoveryProtocolVersion = new Version(0, 1),
+            Ipv4Address = System.Net.IPAddress.Loopback,
+            Ipv6Address = System.Net.IPAddress.IPv6Loopback,
+            TcpPort = 53317,
+            HasBluetooth = true,
+            LastSeen = DateTime.UtcNow,
+            BluetoothLastSeenUtc = DateTime.UtcNow.AddSeconds(-1)
+        };
+        innerService.AddDevice(source);
 
         using var service = new UiThreadDeviceDiscoveryService(innerService);
 
-        Assert.AreEqual("Windows", service.Devices[0].OperatingSystem);
-        Assert.AreEqual(new Version(0, 1), service.Devices[0].DiscoveryProtocolVersion);
+        var mirror = service.Devices.Single();
+        Assert.AreNotSame(source, mirror);
+        Assert.AreEqual(source.Id, mirror.Id);
+        Assert.AreEqual(source.DisplayName, mirror.DisplayName);
+        Assert.AreEqual("Windows", mirror.OperatingSystem);
+        Assert.AreEqual(new Version(0, 1), mirror.DiscoveryProtocolVersion);
+        Assert.AreEqual(source.Ipv4Address, mirror.Ipv4Address);
+        Assert.AreEqual(source.Ipv6Address, mirror.Ipv6Address);
+        Assert.AreEqual(source.TcpPort, mirror.TcpPort);
+        Assert.IsTrue(mirror.HasBluetooth);
+        Assert.AreEqual(source.LastSeen, mirror.LastSeen);
+        Assert.AreEqual(source.BluetoothLastSeenUtc, mirror.BluetoothLastSeenUtc);
     }
 
     private sealed class FakeDiscoveryService : IDeviceDiscoveryService

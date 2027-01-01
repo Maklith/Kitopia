@@ -209,7 +209,11 @@ public sealed class DeviceTransportService
         var sender = new ProtocolSender(async (reader, cancellationToken) =>
         {
             result = await _localDataListener.ExchangeAttachmentAsync(reader, endpoint, deviceId, cancellationToken);
-        });
+        })
+        {
+            OnPayloadRead = payloadStream is null ? null : () =>
+                deadline.Change(AttachmentTransfer.ExchangeIdleTimeout, Timeout.InfiniteTimeSpan)
+        };
         try
         {
             await sender.SendAsync(new DataEnvelope
@@ -221,11 +225,7 @@ public sealed class DeviceTransportService
                 Sequence = sequence,
                 ContentType = envelope.ContentType,
                 Metadata = envelope.Metadata
-            }, payloadStream, payloadStream is null ? null : async (sent, total) =>
-            {
-                deadline.Change(AttachmentTransfer.ExchangeIdleTimeout, Timeout.InfiniteTimeSpan);
-                if (progress is not null) await progress(sent, total);
-            }, exchange.Token);
+            }, payloadStream, progress, exchange.Token);
             return result;
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested && idle.IsCancellationRequested)

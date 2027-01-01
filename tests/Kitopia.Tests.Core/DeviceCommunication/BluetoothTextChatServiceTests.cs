@@ -1,9 +1,11 @@
+using System.Text.Json;
 using Kitopia.Feature.DeviceCommunication.Application;
 using Kitopia.Feature.DeviceCommunication.Discovery;
 using Kitopia.Feature.DeviceCommunication.Identity;
 using Kitopia.Feature.DeviceCommunication.Messages;
 using Kitopia.Feature.DeviceCommunication.Messages.Chat;
 using Kitopia.Feature.DeviceCommunication.Security;
+using Kitopia.Feature.DeviceCommunication.Serialization;
 using Kitopia.Feature.DeviceCommunication.Transport;
 
 namespace KitopiaTest.DeviceCommunication;
@@ -52,6 +54,37 @@ public sealed class BluetoothTextChatServiceTests
             await senderService.StopAsync();
             await recipientService.StopAsync();
         }
+    }
+
+    [TestMethod]
+    public async Task Receive_UnknownOrInvalidPacket_DoesNotPublishOrReserveMessageId()
+    {
+        var sender = BluetoothTextMessageCodecTests.CreateIdentity();
+        var recipient = BluetoothTextMessageCodecTests.CreateIdentity();
+        using var discovery = BluetoothDiscoveryTests.CreateDiscovery(recipient);
+        var transport = new Transport();
+        var sink = new Sink();
+        var service = new BluetoothTextChatService(transport, discovery,
+            new BluetoothDiscoveryTests.IdentityStore(recipient), sink);
+        await service.StartAsync();
+        try
+        {
+            var receive = transport.Receive!;
+            var payload = BluetoothTextMessageCodec.Encrypt("nearby", sender, recipient.PublicKey);
+            Assert.IsNull(await receive(payload, CancellationToken.None));
+            discovery.UpsertBluetoothDevice(BluetoothDiscoveryTests.CreateAnnouncement(sender));
+            var context = DeviceCommunicationJsonSerializerContext.Default.BluetoothTextMessagePacket;
+            var packet = JsonSerializer.Deserialize(payload, context)!;
+            Assert.IsNull(await receive(payload.AsMemory(0, payload.Length - 1), CancellationToken.None));
+            Assert.IsNull(await receive(JsonSerializer.SerializeToUtf8Bytes(packet with { Version = 0 }, context),
+                CancellationToken.None));
+            packet.Signature[0] ^= 1;
+            Assert.IsNull(await receive(JsonSerializer.SerializeToUtf8Bytes(packet, context), CancellationToken.None));
+            Assert.AreEqual(0, sink.PublishAttempts);
+            Assert.IsNotNull(await receive(payload, CancellationToken.None));
+            Assert.AreEqual("nearby", ((TextChatMessage)sink.Messages.Single()).Text);
+        }
+        finally { await service.StopAsync(); }
     }
 
     [TestMethod]

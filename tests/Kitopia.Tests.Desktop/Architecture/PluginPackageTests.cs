@@ -53,6 +53,28 @@ public sealed class PluginPackageTests
     }
 
     [TestMethod]
+    public void Discovery_ConcurrentReads_RevalidateManifestAndAssemblyEvenWithUnchangedTimestamps()
+    {
+        var root = Directory.CreateTempSubdirectory("kitopia-discovery-");
+        try
+        {
+            for (var i = 0; i < 6; i++) PreparePackage(Path.Combine(root.FullName, $"p{i}"), nameSign: $"p{i}");
+            Assert.HasCount(6, PluginDiscoveryService.DiscoverPlugins(root.FullName));
+            foreach (var path in new[] { Path.Combine(root.FullName, "p1", "manifest.json"), Path.Combine(root.FullName, "p2", "entry.dll") })
+            {
+                var timestamp = File.GetLastWriteTimeUtc(path);
+                var bytes = File.ReadAllBytes(path);
+                bytes[0] = 0;
+                File.WriteAllBytes(path, bytes);
+                File.SetLastWriteTimeUtc(path, timestamp);
+            }
+            var found = PluginDiscoveryService.DiscoverPlugins(root.FullName);
+            CollectionAssert.AreEquivalent(new[] { "p0", "p3", "p4", "p5" }, found.Select(p => p.ToPlgString()).ToArray());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public void Discovery_DuplicateIdentity_SkipsBothCandidates()
     {
         var root = Path.Combine(Path.GetTempPath(), "kitopia-package-" + Guid.NewGuid().ToString("N"));

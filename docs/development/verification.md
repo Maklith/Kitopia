@@ -130,6 +130,10 @@ Each configuration must evaluate to exactly one `AppxManifest` item. Do not add 
 
 ### Rust Installer
 
+`Build.CreateInstallerArchives` reads a finished Windows publish directory directly. Keep that directory unchanged until `plugins.zip`, `Ocr.zip` and `App.zip` are complete. The first two contain the contents of their respective directories, which must not also appear at the root of `App.zip`. Check the layout with `InstallerArchiveTests` without running a publishing target. The Rust build streams these stored archives through Zstandard and the standalone uninstaller through gzip. Both crates share `src/package_target.rs` and `src/restart_manager.rs`; uninstall deletion checks remain in the uninstaller.
+
+The Rust installer streams TAR entries and drains the decoder to validate the trailer. ZIP requires random access, so it decodes one archive at a time to an exclusive delete-on-close file in a private temporary directory. Allow temporary disk space for the largest decoded ZIP in addition to the installed files. Test corrupt trailers and temporary-file cleanup with `cargo test`; do not launch a real installation for these checks.
+
 Run inside `installer/ModernInstallerR/`:
 
 ```powershell

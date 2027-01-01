@@ -5,9 +5,9 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Kitopia.Feature.Localization;
 using OpenCvSharp;
-using PluginCore.ExMethod;
 using Window = Avalonia.Controls.Window;
 
 namespace Kitopia.Desktop.Windows;
@@ -78,11 +78,24 @@ public partial class LongScreenshotProgressWindow : Window
     internal void UpdateImage(Mat mat)
     {
         var scale = Math.Min(1, Math.Min(Width / mat.Cols, Height / mat.Rows));
-        using var thumbnail = new Mat();
-        Cv2.Resize(mat, thumbnail, new OpenCvSharp.Size(Math.Max(1, (int)(mat.Cols * scale)),
-            Math.Max(1, (int)(mat.Rows * scale))));
+        var size = new PixelSize(Math.Max(1, (int)(mat.Cols * scale)), Math.Max(1, (int)(mat.Rows * scale)));
+        var bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888);
         var previous = PreviewImage.Source as Bitmap;
-        PreviewImage.Source = thumbnail.ToAWriteableBitmap();
+        try
+        {
+            using (var buffer = bitmap.Lock())
+            using (var thumbnail = Mat.WrapPixelData(size.Height, size.Width, MatType.CV_8UC4,
+                       buffer.Address, buffer.RowBytes))
+            {
+                Cv2.Resize(mat, thumbnail, thumbnail.Size());
+            }
+            PreviewImage.Source = bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
         previous?.Dispose();
         FinishButton.IsEnabled = true;
     }

@@ -219,11 +219,14 @@ public sealed class IndexService : IIndexService, IDisposable
     public bool TryGetValue(string onlyKey, out SearchEntry entry)
     {
         entry = default;
-        if (IsIgnoredPath(onlyKey))
-        {
-            return false;
-        }
+        if (IsIgnoredPath(onlyKey)) return false;
+        if (TryGetExplicitEntry(onlyKey, out entry)) return true;
+        return TryGetFileFingerprint(onlyKey) is not null && _store.ContainsManagedFilePath(onlyKey)
+               && TryCreateFileEntry(onlyKey, out entry);
+    }
 
+    private bool TryGetExplicitEntry(string onlyKey, out SearchEntry entry)
+    {
         lock (_entriesLock)
         {
             if (_entries.TryGetValue(onlyKey, out var indexed))
@@ -231,16 +234,9 @@ public sealed class IndexService : IIndexService, IDisposable
                 entry = indexed.Entry;
                 return true;
             }
-
         }
-
-        if (TryGetFileFingerprint(onlyKey) is null)
-        {
-            return false;
-        }
-
-        return _store.ContainsManagedFilePath(onlyKey)
-               && TryCreateFileEntry(onlyKey, out entry);
+        entry = default;
+        return false;
     }
 
     public bool ContainsKey(string onlyKey)
@@ -390,17 +386,7 @@ public sealed class IndexService : IIndexService, IDisposable
             PublishStatus();
         }
 
-        if (changed || !HasCurrentManagedFilesSnapshot())
-        {
-            try
-            {
-                await GetManagedFilesSnapshotAsync(cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                Logger.Debug(exception, "Could not warm managed-file pinyin snapshot after sync.");
-            }
-        }
+        await WarmManagedFilesAsync(cancellationToken);
 
         return changed;
     }
@@ -529,26 +515,25 @@ public sealed class IndexService : IIndexService, IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 // Managed files are loaded separately from index.db so frequent application/window
                 // refreshes do not rescan or duplicate managed file metadata.
-                List<SearchEntry> entries;
+                SearchEntry[] explicitEntries;
                 lock (_entriesLock)
                 {
-                    entries = new List<SearchEntry>(_entries.Count);
+                    explicitEntries = new SearchEntry[_entries.Count];
+                    var next = 0;
                     foreach (var indexed in _entries.Values)
                     {
-                        entries.Add(indexed.Entry);
+                        explicitEntries[next++] = indexed.Entry;
                     }
                 }
 
-                var candidates = new SearchCandidate[entries.Count];
-                var paths = new string[entries.Count];
-                var explicitEntries = new SearchEntry[entries.Count];
-                for (var index = 0; index < entries.Count; index++)
+                var candidates = new SearchCandidate[explicitEntries.Length];
+                var paths = new string[explicitEntries.Length];
+                for (var index = 0; index < explicitEntries.Length; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var entry = entries[index];
+                    ref readonly var entry = ref explicitEntries[index];
                     candidates[index] = BuildSearchCandidate(entry.DisplayName.AsMemory());
                     paths[index] = entry.OnlyKey;
-                    explicitEntries[index] = entry;
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -592,13 +577,19 @@ public sealed class IndexService : IIndexService, IDisposable
     /// <summary>
     /// Matches transient labels with the same pinyin rules used by the persistent search index.
     /// </summary>
-    public static bool MatchesPinyinText(string text, string query)
-    {
-        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(query)) return false;
-        var keywords = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (keywords.Length == 0) return false;
+    public static bool MatchesPinyinText(string text, string query) =>
+        !string.IsNullOrWhiteSpace(query) && MatchesPinyinText(text, CreateQueryContext(query));
 
-        var queryContext = CreateQueryContext(keywords);
+    internal static Func<string, bool> CreatePinyinMatcher(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return static _ => false;
+        var context = CreateQueryContext(query);
+        return text => MatchesPinyinText(text, in context);
+    }
+
+    private static bool MatchesPinyinText(string text, in QueryContext queryContext)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
         var candidate = BuildSearchCandidate(text.AsMemory());
         return MatchesPrefilter(in candidate, in queryContext)
                && TryMatchPinyin(candidate.DisplayName, in queryContext, candidate.HasComplexChars,
@@ -618,6 +609,15 @@ public sealed class IndexService : IIndexService, IDisposable
                               SearchIndex.ShouldSearchSemantically(query, pinyinResults.Count)
             ? await SearchSemanticAsync(query, maximumResults, cancellationToken)
             : [];
+        return MergeSearchResults(pinyinResults, semanticResults, maximumResults, cancellationToken);
+    }
+
+    internal IReadOnlyList<SearchIndexResult> MergeSearchResults(
+        IReadOnlyList<SearchIndexResult> pinyinResults,
+        IReadOnlyList<VectorMatch>[] semanticResults,
+        int maximumResults,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         // A prepared lexical result can predate both this call and an ignore change during inference.
         var ignoredPaths = GetIgnoredPathSnapshot();
@@ -629,28 +629,37 @@ public sealed class IndexService : IIndexService, IDisposable
             merged[result.Source.OnlyKey] = result with { Weight = 1d / (60 + index + 1) };
         }
 
-        foreach (var group in semanticResults.SelectMany(matches => matches)
-                     .GroupBy(match => match.Key, EntryKeyComparer))
+        if (semanticResults.Length != 0)
         {
-            if (IsIgnoredPath(group.Key, ignoredPaths))
+            var groups = semanticResults.SelectMany(matches => matches.Select((match, rank) => (match, rank)))
+                .GroupBy(hit => hit.match.Key, EntryKeyComparer)
+                .Where(group => !IsIgnoredPath(group.Key, ignoredPaths)).ToArray();
+            var explicitKeys = GetExplicitKeysSnapshot();
+            var paths = groups.Select(group => group.Key).Where(key => !explicitKeys.Contains(key)).ToArray();
+            var managed = _store.ReadManagedFileMatches(paths, cancellationToken);
+            foreach (var group in groups)
             {
-                continue;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                // Resolve live entries after the manifest read: a shortcut may have been renamed during the query.
+                if (!TryGetExplicitEntry(group.Key, out var entry)
+                    && (!managed.Contains(group.Key) || TryGetFileFingerprint(group.Key) is null
+                        || !TryCreateFileEntry(group.Key, out entry))) continue;
 
-            if (!TryGetValue(group.Key, out var entry)) continue;
-            // A shortcut can be renamed while its replacement embedding is queued or a query is running.
-            var matches = group.Where(match => match.EntryFingerprint is null ||
-                match.EntryFingerprint == EntryFingerprint(entry));
-            var score = matches.Select(match => Math.Max(0d, match.Score) / (60 + match.Rank + 1))
-                .DefaultIfEmpty(-1d).Max();
-            if (score < 0) continue;
-            if (merged.TryGetValue(group.Key, out var existing))
-            {
-                merged[group.Key] = existing with { Weight = existing.Weight + score };
-            }
-            else
-            {
-                merged[group.Key] = new SearchIndexResult(entry, score, null);
+                var score = -1d;
+                int? contentChunkIndex = null;
+                string? fingerprint = null;
+                foreach (var (match, rank) in group)
+                {
+                    if (match.EntryFingerprint is not null
+                        && match.EntryFingerprint != (fingerprint ??= EntryFingerprint(entry))) continue;
+                    var contribution = Math.Max(0d, match.Score) / (60 + rank + 1);
+                    if (contribution > score) contentChunkIndex = match.ContentChunkIndex;
+                    score = Math.Max(score, contribution);
+                }
+                if (score < 0) continue;
+                merged[group.Key] = merged.TryGetValue(group.Key, out var existing)
+                    ? existing with { Weight = existing.Weight + score, SemanticContentChunkIndex = contentChunkIndex }
+                    : new SearchIndexResult(entry, score, null, contentChunkIndex);
             }
         }
 
@@ -667,14 +676,7 @@ public sealed class IndexService : IIndexService, IDisposable
         var candidateLimit = maximumResults > int.MaxValue / 4
             ? int.MaxValue
             : maximumResults * 4;
-        var keywords = query.ToLowerInvariant()
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (keywords.Length == 0)
-        {
-            return [];
-        }
-
-        var queryContext = CreateQueryContext(keywords);
+        var queryContext = CreateQueryContext(query);
         // On a complete rank tie the UI reuses the transient item, including its display name.
         var merged = new PriorityQueue<(CandidateSnapshot Snapshot, int CandidateIndex), (MatchPriority Rank, bool Transient)>();
         var explicitKeys = GetExplicitKeysSnapshot();
@@ -756,17 +758,37 @@ public sealed class IndexService : IIndexService, IDisposable
 
         var results = new List<SearchIndexResult>(Math.Min(maximumResults, rankedCount));
         var seenKeys = new HashSet<string>(Math.Min(maximumResults, rankedCount), EntryKeyComparer);
+        var checkedUntil = 0;
         for (var i = 0; i < rankedCount; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ref readonly var match = ref ranked[i];
+            if (i >= checkedUntil && match.Snapshot.ExplicitEntries is null)
+            {
+                // Probe only the next result budget. Never cache existence across queries or
+                // touch lower-ranked paths when explicit results already fill the page.
+                var batch = Math.Min(Math.Min(maximumResults - results.Count, rankedCount - i), 128);
+                checkedUntil = i + batch;
+                if (batch >= 16)
+                {
+                    Parallel.For(i, checkedUntil, new ParallelOptions
+                    {
+                        CancellationToken = cancellationToken, MaxDegreeOfParallelism = 8
+                    }, CheckFile);
+                }
+                else
+                {
+                    for (var j = i; j < checkedUntil; j++) CheckFile(j);
+                }
+            }
+            if (match.CandidateIndex < 0) continue;
             var path = match.Snapshot.Paths[match.CandidateIndex];
             SearchEntry entry;
             if (match.Snapshot.ExplicitEntries is { } explicitEntries)
             {
                 entry = explicitEntries[match.CandidateIndex];
             }
-            else if (!TryGetManagedFileEntry(path, out entry))
+            else if (!TryCreateFileEntry(path, out entry))
             {
                 continue;
             }
@@ -787,6 +809,13 @@ public sealed class IndexService : IIndexService, IDisposable
         }
 
         return results;
+
+        void CheckFile(int index)
+        {
+            ref var item = ref ranked[index];
+            if (item.Snapshot.ExplicitEntries is null && !File.Exists(item.Snapshot.Paths[item.CandidateIndex]))
+                item.CandidateIndex = -1;
+        }
     }
 
     private HashSet<string> GetExplicitKeysSnapshot()
@@ -947,18 +976,6 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private bool HasCurrentManagedFilesSnapshot()
-    {
-        var store = _store;
-        var version = store.ManagedFileSourceVersion;
-        lock (_entriesLock)
-        {
-            return _managedFilesSnapshot is not null
-                   && ReferenceEquals(_managedFilesStore, store)
-                   && _managedFilesVersion == version;
-        }
-    }
-
     private bool TryGetOrStartManagedFilesSnapshot(
         out CandidateSnapshot? snapshot,
         out Task<CandidateSnapshot>? loadTask)
@@ -1020,7 +1037,7 @@ public sealed class IndexService : IIndexService, IDisposable
             : loadTask.WaitAsync(cancellationToken).GetAwaiter().GetResult();
     }
 
-    private async Task GetManagedFilesSnapshotAsync(CancellationToken cancellationToken)
+    public async Task WarmManagedFilesAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (TryGetOrStartManagedFilesSnapshot(out _, out var loadTask) || loadTask is null)
@@ -1028,7 +1045,11 @@ public sealed class IndexService : IIndexService, IDisposable
             return;
         }
 
-        await loadTask.WaitAsync(cancellationToken);
+        try { await loadTask.WaitAsync(cancellationToken); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Logger.Debug(error, "Could not warm managed-file pinyin snapshot.");
+        }
     }
 
     private CandidateSnapshot BuildManagedFilesSnapshot(
@@ -1058,6 +1079,17 @@ public sealed class IndexService : IIndexService, IDisposable
 
             var candidates = new SearchCandidate[count];
             var candidatePaths = new string[count];
+            if (count >= 16_384)
+            {
+                Parallel.ForEach(Partitioner.Create(0, count, 2048), new ParallelOptions
+                {
+                    CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4
+                }, range =>
+                {
+                    for (var i = range.Item1; i < range.Item2; i++)
+                        candidates[i] = BuildSearchCandidate(ManagedFileDisplayName(paths[i]));
+                });
+            }
             var validCount = 0;
             var documents = 0;
             var images = 0;
@@ -1069,10 +1101,10 @@ public sealed class IndexService : IIndexService, IDisposable
                 }
 
                 var path = paths[index];
-                var displayName = ManagedFileDisplayName(path);
-                if (!displayName.Span.IsWhiteSpace())
+                var candidate = count >= 16_384 ? candidates[index] : BuildSearchCandidate(ManagedFileDisplayName(path));
+                if (!candidate.DisplayName.IsWhiteSpace())
                 {
-                    candidates[validCount] = BuildSearchCandidate(displayName);
+                    candidates[validCount] = candidate;
                     candidatePaths[validCount] = path;
                     if (IsSupportedDocument(Path.GetExtension(path.AsSpan()))) documents++;
                     else if (HasSupportedImageExtension(path)) images++;
@@ -1150,14 +1182,7 @@ public sealed class IndexService : IIndexService, IDisposable
             return [];
         }
 
-        var keywords = query.ToLowerInvariant()
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (keywords.Length == 0)
-        {
-            return [];
-        }
-
-        var queryContext = CreateQueryContext(keywords);
+        var queryContext = CreateQueryContext(query);
         var matches = new List<(T Source, double Weight, int Length)>();
         for (var i = 0; i < items.Length; i++)
         {
@@ -1314,8 +1339,9 @@ public sealed class IndexService : IIndexService, IDisposable
             : new CjkPinyinData(syllables.ToArray(), fullMask, firstMask);
     }
 
-    private static QueryContext CreateQueryContext(string[] keywords)
+    private static QueryContext CreateQueryContext(string query)
     {
+        var keywords = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         uint letterMask = 0;
         uint startMask = 0;
         var hasNonLowerAscii = false;
@@ -1562,7 +1588,8 @@ public sealed class IndexService : IIndexService, IDisposable
                     continue;
                 }
 
-                if (ToLowerAsciiOrInvariant(currentChar) == keyword[kIdx])
+                // The Han range accepted by IsChineseChar has no case mappings.
+                if (currentChar == keyword[kIdx])
                 {
                     MarkMatchedIndex(charMatchResults, ref gapStart, sIdx);
                     kIdx++;
@@ -2411,7 +2438,7 @@ public sealed class IndexService : IIndexService, IDisposable
         }
     }
 
-    private async Task<IReadOnlyList<RankedVectorMatch>[]> SearchSemanticAsync(string query, int maximumResults, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<VectorMatch>[]> SearchSemanticAsync(string query, int maximumResults, CancellationToken cancellationToken)
     {
         try
         {
@@ -2428,9 +2455,7 @@ public sealed class IndexService : IIndexService, IDisposable
                 _store.SearchTextAsync(embeddingService.ModelId, vector, maximumResults, cancellationToken),
                 _store.SearchImagesAsync(embeddingService.ModelId, vector, maximumResults, cancellationToken)
             };
-            var matches = await Task.WhenAll(tasks);
-            return matches.Select(group => (IReadOnlyList<RankedVectorMatch>)group
-                .Select((match, index) => new RankedVectorMatch(match.Key, match.Score, index, match.EntryFingerprint)).ToArray()).ToArray();
+            return await Task.WhenAll(tasks);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -3080,17 +3105,6 @@ public sealed class IndexService : IIndexService, IDisposable
         return path.AsMemory(path.Length - file.Length, Path.GetFileNameWithoutExtension(file).Length);
     }
 
-    private static bool TryGetManagedFileEntry(string path, out SearchEntry entry)
-    {
-        if (!File.Exists(path))
-        {
-            entry = default;
-            return false;
-        }
-
-        return TryCreateFileEntry(path, out entry);
-    }
-
     private static string EntryFingerprint(SearchEntry entry)
     {
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
@@ -3179,7 +3193,6 @@ public sealed class IndexService : IIndexService, IDisposable
 
     private sealed record IndexedEntry(SearchEntry Entry, IndexSource Source);
     private readonly record struct FileFingerprint(long Length, long LastWriteUtcTicks);
-    private sealed record RankedVectorMatch(string Key, double Score, int Rank, string? EntryFingerprint);
     private sealed class CjkPinyinData(string[] full, uint fullMask, uint firstMask)
     {
         public string[] Full { get; } = full;

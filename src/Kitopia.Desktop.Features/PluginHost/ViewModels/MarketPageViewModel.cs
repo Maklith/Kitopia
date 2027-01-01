@@ -31,8 +31,10 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     private const int DefaultPageSize = 12;
 
     [ObservableProperty] private ObservableCollection<PluginInfoUiHelper> _plugins = new();
-    [ObservableProperty] private int _currentPage = 1;
-    [ObservableProperty] private int _totalPages = 1;
+    private int _currentPage = 1;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanNextPage), nameof(HasMultiplePages), nameof(PageDisplayText))]
+    private int _totalPages = 1;
     [ObservableProperty] private int _totalCount;
     [ObservableProperty] private int _pageSize = DefaultPageSize;
     [ObservableProperty] private bool _isLoading;
@@ -46,8 +48,9 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     private int _selectedMarketTab;
     [ObservableProperty] private string? _loadError;
 
-    private int _loadGeneration;
-    private CancellationTokenSource? _searchCts;
+    private bool _disposed;
+    private bool _debouncing;
+    private CancellationTokenSource? _loadRequest;
     private readonly IAccountService? _accountService;
     private readonly HttpClient? _client;
     private readonly IScenarioUploadService? _upload;
@@ -55,7 +58,6 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     private readonly IPromptService? _prompt;
     private readonly INotificationService? _notifications;
     private readonly IDesktopShell? _shell;
-    private readonly CancellationTokenSource _lifetime = new();
 
     private static IReadOnlyList<PlatformOption> CreatePlatformOptions()
     {
@@ -78,23 +80,28 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<PlatformOption> PlatformOptions { get; } = CreatePlatformOptions();
 
+    public int CurrentPage
+    {
+        get => _currentPage;
+        set
+        {
+            if (SetPage(value)) _ = LoadPluginsAsync();
+        }
+    }
+
     public bool CanPreviousPage => CurrentPage > 1;
     public bool CanNextPage => CurrentPage < TotalPages;
     public bool HasMultiplePages => TotalPages > 1;
     public string PageDisplayText => $"{CurrentPage} / {TotalPages}";
-    public bool HasNoPlugins => !IsLoading && Plugins.Count == 0;
-    public bool HasNoScenarios => !IsLoading && Scenarios.Count == 0;
+    public bool HasNoPlugins => !IsLoading && LoadError is null && Plugins.Count == 0;
+    public bool HasNoScenarios => !IsLoading && LoadError is null && Scenarios.Count == 0;
     public bool IsPluginMarket => SelectedMarketTab == 0;
     public bool IsScenarioMarket => SelectedMarketTab != 0;
     public bool IsMyScenarioMarket => SelectedMarketTab == 2;
     public IReadOnlyList<string> MarketTabs { get; } = [Lang.Get("lang.kitopia.plugins"), Lang.Get("lang.kitopia.scenarios"), Lang.Get("lang.kitopia.my_scenarios")];
     public string ItemCountText => Lang.Format(IsPluginMarket ? "lang.kitopia.value_plugins" : "lang.kitopia.value_scenarios", TotalCount);
 
-    partial void OnSelectedMarketTabChanged(int value)
-    {
-        if (CurrentPage == 1) _ = LoadPluginsAsync();
-        else CurrentPage = 1;
-    }
+    partial void OnSelectedMarketTabChanged(int value) => _ = LoadPluginsAsync(resetPage: true);
 
     partial void OnTotalCountChanged(int value) => OnPropertyChanged(nameof(ItemCountText));
 
@@ -119,10 +126,9 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     {
         void Refresh()
         {
-            if (_lifetime.IsCancellationRequested) return;
-            Scenarios.Clear();
-            if (CurrentPage == 1) _ = LoadPluginsAsync();
-            else CurrentPage = 1;
+            if (_disposed) return;
+            ClearResults();
+            _ = LoadPluginsAsync();
         }
         if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) Refresh();
         else Dispatcher.UIThread.Post(Refresh);
@@ -130,63 +136,42 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        if (_lifetime.IsCancellationRequested) return;
+        if (_disposed) return;
+        _disposed = true;
         if (_accountService is not null) _accountService.UserStateChanged -= OnUserStateChanged;
-        ++_loadGeneration;
-        _lifetime.Cancel();
-        _lifetime.Dispose();
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        foreach (var plugin in Plugins) plugin.Dispose();
-        Plugins.Clear();
+        _loadRequest?.Cancel();
+        _loadRequest = null;
+        ClearPlugins();
         Scenarios.Clear();
     }
 
-    partial void OnKeywordChanged(string value)
+    private void ClearPlugins()
     {
-        if (_accountService is null || _lifetime.IsCancellationRequested) return;
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        _searchCts = new CancellationTokenSource();
-        var token = _searchCts.Token;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(250, token);
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    if (token.IsCancellationRequested) return;
-                    CurrentPage = 1;
-                    _ = LoadPluginsAsync();
-                });
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }, token);
+        foreach (var plugin in Plugins) plugin.Dispose();
+        Plugins.Clear();
     }
 
-    partial void OnSelectedPlatformChanged(PlatformOption value)
+    private void ClearResults()
     {
-        CurrentPage = 1;
-        _ = LoadPluginsAsync();
+        ClearPlugins();
+        Scenarios.Clear();
+        TotalCount = 0;
+        TotalPages = 1;
+        SetPage(1);
     }
 
-    partial void OnCurrentPageChanged(int value)
+    partial void OnKeywordChanged(string value) => _ = LoadPluginsAsync(resetPage: true, debounce: true);
+
+    partial void OnSelectedPlatformChanged(PlatformOption value) => _ = LoadPluginsAsync(resetPage: true);
+
+    // A filter reset or failed request updates pagination without starting a second load.
+    private bool SetPage(int value)
     {
+        if (!SetProperty(ref _currentPage, value, nameof(CurrentPage))) return false;
         OnPropertyChanged(nameof(CanPreviousPage));
         OnPropertyChanged(nameof(CanNextPage));
         OnPropertyChanged(nameof(PageDisplayText));
-        _ = LoadPluginsAsync();
-    }
-
-    partial void OnTotalPagesChanged(int value)
-    {
-        OnPropertyChanged(nameof(CanPreviousPage));
-        OnPropertyChanged(nameof(CanNextPage));
-        OnPropertyChanged(nameof(HasMultiplePages));
-        OnPropertyChanged(nameof(PageDisplayText));
+        return true;
     }
 
     [RelayCommand]
@@ -224,25 +209,37 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Search()
     {
-        CurrentPage = 1;
-        _ = LoadPluginsAsync();
+        if (CurrentPage == 1 && IsLoading && !_debouncing) return;
+        _ = LoadPluginsAsync(resetPage: true);
     }
 
-    private async Task LoadPluginsAsync()
+    private async Task LoadPluginsAsync(bool resetPage = false, bool debounce = false)
     {
-        if (_accountService is null || _lifetime.IsCancellationRequested) return;
-        var generation = ++_loadGeneration;
+        if (_disposed) return;
+        if (resetPage) SetPage(1);
+        if (_accountService is null) return;
+        using var request = new CancellationTokenSource();
+        var previous = _loadRequest;
+        _loadRequest = request;
+        previous?.Cancel();
+        _debouncing = debounce;
         IsLoading = true;
         LoadError = null;
         OnPropertyChanged(nameof(HasNoPlugins));
         OnPropertyChanged(nameof(HasNoScenarios));
         try
         {
+            if (debounce)
+            {
+                await Task.Delay(250, request.Token);
+                if (request.IsCancellationRequested) return;
+                _debouncing = false;
+            }
             if (IsScenarioMarket)
             {
                 var scenarios = await ScenarioMarketService.GetScenariosAsync(
-                    CurrentPage, PageSize, Keyword, SelectedMarketTab == 2, _lifetime.Token, account: _accountService, httpClient: _client);
-                if (generation != _loadGeneration) return;
+                    CurrentPage, PageSize, Keyword, IsMyScenarioMarket, request.Token, account: _accountService, httpClient: _client);
+                if (request.IsCancellationRequested) return;
                 Scenarios.Clear();
                 foreach (var item in scenarios.Items) Scenarios.Add(item);
                 TotalCount = scenarios.TotalCount;
@@ -253,19 +250,17 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
                 CurrentPage,
                 PageSize,
                 Keyword,
-                SelectedPlatform?.Value, _lifetime.Token, _accountService, _client);
+                SelectedPlatform?.Value, request.Token, _accountService, _client);
 
-            if (generation != _loadGeneration || page is null)
+            if (request.IsCancellationRequested) return;
+            if (page?.Items is null)
             {
+                ClearResults();
+                LoadError = Lang.Get("lang.kitopia.plugin_operation_failed");
                 return;
             }
 
-            foreach (var plugin in Plugins)
-            {
-                plugin.Dispose();
-            }
-
-            Plugins.Clear();
+            ClearPlugins();
             foreach (var plugin in page.Items)
             {
                 Plugins.Add(new PluginInfoUiHelper
@@ -284,21 +279,17 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
             TotalCount = page.TotalCount;
             TotalPages = Math.Max(page.TotalPages, 1);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
+        catch (Exception exception)
         {
-            if (generation == _loadGeneration)
-            {
-                LoadError = exception.Message;
-                Scenarios.Clear();
-                TotalCount = 0;
-                TotalPages = 1;
-            }
+            if (request.IsCancellationRequested) return;
+            ClearResults();
+            LoadError = string.IsNullOrWhiteSpace(exception.Message) ? Lang.Get("lang.kitopia.failed") : exception.Message;
         }
         finally
         {
-            if (generation == _loadGeneration)
+            if (_loadRequest == request && !_disposed)
             {
+                _loadRequest = null;
                 IsLoading = false;
                 OnPropertyChanged(nameof(HasNoPlugins));
                 OnPropertyChanged(nameof(HasNoScenarios));
@@ -569,8 +560,7 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(author)) return;
         Keyword = $"@{author.TrimStart('@')}";
-        CurrentPage = 1;
-        _ = LoadPluginsAsync();
+        Search();
     }
 
     [RelayCommand]
@@ -578,7 +568,6 @@ public sealed partial class MarketPageViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(tag)) return;
         Keyword = tag.Trim();
-        CurrentPage = 1;
-        _ = LoadPluginsAsync();
+        Search();
     }
 }

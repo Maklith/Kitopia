@@ -6,13 +6,13 @@ using OpenCvSharp;
 using OpenCvSharp.Dnn;
 using PluginCore;
 using PluginCore.Onnx;
+using Serilog;
 using Rect = OpenCvSharp.Rect;
 
 namespace Kitopia.Desktop.Features.Ocr;
 
 /// <summary>
-/// Process-wide local PaddleOCR runner. It reuses model sessions for an indexing pass and releases
-/// their native arenas when indexing completes.
+/// Reuses native sessions across bursts of OCR requests, then releases their arenas while idle.
 /// </summary>
 public sealed class PaddleOcrService : IOcrService, IDisposable
 {
@@ -29,6 +29,9 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
     private readonly IInferenceSessionManager _sessions;
     private readonly SemaphoreSlim _inferenceGate = new(1, 1);
     private readonly string[] _alphabet;
+    private readonly System.Threading.Timer _idleTimer;
+    private long _releaseAt;
+    private bool _disposed;
     private IInferenceSession? _detector;
     private IInferenceSession? _recognizer;
     private string? _detectorInputName;
@@ -45,6 +48,7 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
                 .Select(character => character.Length == 0 ? " " : character)
                 .ToArray()
             : [];
+        _idleTimer = new System.Threading.Timer(ReleaseIfIdle);
     }
 
     public bool IsAvailable => OcrModelPackage.IsComplete();
@@ -65,9 +69,10 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
         ArgumentNullException.ThrowIfNull(image);
         if (!IsAvailable) return [];
 
-        await _inferenceGate.WaitAsync(cancellationToken);
+        await _inferenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             EnsureSessions();
             var detector = _detector ?? throw new InvalidOperationException("The OCR detector session has not been initialized.");
             var recognizer = _recognizer ?? throw new InvalidOperationException("The OCR recognizer session has not been initialized.");
@@ -79,40 +84,72 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
             var scaleY = image.Rows / (double)input.Rows;
             return await Task.Run(() => RecognizeCore(input, detector, recognizer,
                 detectorInputName, recognizerInputName, _recognizerOutputDimensions,
-                scaleX, scaleY, image.Cols, image.Rows, cancellationToken), cancellationToken);
+                scaleX, scaleY, image.Cols, image.Rows, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            if (_detector is not null || _recognizer is not null)
+            {
+                var memory = GC.GetGCMemoryInfo();
+                var delay = memory.HighMemoryLoadThresholdBytes > 0 &&
+                            memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes ? 5_000 : 45_000;
+                _releaseAt = Environment.TickCount64 + delay;
+                _idleTimer.Change(delay, Timeout.Infinite);
+            }
             _inferenceGate.Release();
         }
     }
 
     public async Task ReleaseSessionsAsync()
     {
-        await _inferenceGate.WaitAsync();
+        await _inferenceGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var detector = _detector;
-            var recognizer = _recognizer;
-            _detector = null;
-            _recognizer = null;
-            _detectorInputName = null;
-            _recognizerInputName = null;
-            _recognizerOutputDimensions = 0;
-            detector?.Dispose();
-            recognizer?.Dispose();
+            if (!_disposed) _idleTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            ReleaseSessions();
         }
-        finally
+        finally { _inferenceGate.Release(); }
+    }
+
+    private void ReleaseIfIdle(object? state)
+    {
+        // A queued callback may outlive Change. An active request schedules its own deadline.
+        if (!_inferenceGate.Wait(0)) return;
+        try
         {
-            _inferenceGate.Release();
+            if (_disposed || _detector is null && _recognizer is null) return;
+            var remaining = _releaseAt - Environment.TickCount64;
+            if (remaining > 0) _idleTimer.Change(remaining, Timeout.Infinite);
+            else ReleaseSessions();
         }
+        catch (Exception error) { Log.Warning(error, "Could not release idle OCR sessions"); }
+        finally { _inferenceGate.Release(); }
+    }
+
+    private void ReleaseSessions()
+    {
+        var detector = _detector;
+        var recognizer = _recognizer;
+        _detector = null;
+        _recognizer = null;
+        _detectorInputName = null;
+        _recognizerInputName = null;
+        _recognizerOutputDimensions = 0;
+        try { detector?.Dispose(); }
+        finally { recognizer?.Dispose(); }
     }
 
     public void Dispose()
     {
-        _detector?.Dispose();
-        _recognizer?.Dispose();
-        _inferenceGate.Dispose();
+        _inferenceGate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _idleTimer.Dispose();
+            ReleaseSessions();
+        }
+        finally { _inferenceGate.Release(); }
     }
 
     private void EnsureSessions()
@@ -358,28 +395,22 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
         Marshal.Copy(blob.Data, destination, 0, elementCount);
     }
 
-    private static Mat PrepareDetectionImage(Mat source)
+    internal static Mat PrepareDetectionImage(Mat source)
     {
-        if (source.Channels() == 3)
-        {
-            return source.Rows % 32 == 0 && source.Cols % 32 == 0
-                ? source
-                : PadToMultiple(source, 32, 32);
-        }
+        if (source.Channels() != 3) return ConvertToBgr(source, 32);
+        if (source.Rows % 32 == 0 && source.Cols % 32 == 0) return source;
 
-        var bgr = ConvertToBgr(source);
-        if (bgr.Rows % 32 == 0 && bgr.Cols % 32 == 0)
-        {
-            return bgr;
-        }
-
+        var result = new Mat();
         try
         {
-            return PadToMultiple(bgr, 32, 32);
+            Cv2.CopyMakeBorder(source, result, 0, RoundUp(source.Rows, 32) - source.Rows,
+                0, RoundUp(source.Cols, 32) - source.Cols, BorderTypes.Constant | BorderTypes.Isolated, Scalar.All(255));
+            return result;
         }
-        finally
+        catch
         {
-            bgr.Dispose();
+            result.Dispose();
+            throw;
         }
     }
 
@@ -411,16 +442,7 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
         return result;
     }
 
-    private static Mat PadToMultiple(Mat source, int heightMultiple, int widthMultiple)
-    {
-        var result = new Mat();
-        Cv2.CopyMakeBorder(source, result, 0, RoundUp(source.Rows, heightMultiple) - source.Rows,
-            0, RoundUp(source.Cols, widthMultiple) - source.Cols, BorderTypes.Constant,
-            new Scalar(255, 255, 255));
-        return result;
-    }
-
-    private static Mat ConvertToBgr(Mat source)
+    private static Mat ConvertToBgr(Mat source, int multiple = 1)
     {
         var conversion = source.Channels() switch
         {
@@ -428,9 +450,38 @@ public sealed class PaddleOcrService : IOcrService, IDisposable
             1 => ColorConversionCodes.GRAY2BGR,
             _ => throw new ArgumentException("OCR images must have one, three, or four channels.", nameof(source))
         };
+        var rows = RoundUp(source.Rows, multiple);
+        var cols = RoundUp(source.Cols, multiple);
         var result = new Mat();
-        Cv2.CvtColor(source, result, conversion);
-        return result;
+        try
+        {
+            if (rows == source.Rows && cols == source.Cols)
+            {
+                Cv2.CvtColor(source, result, conversion);
+            }
+            else
+            {
+                result.Create(rows, cols, MatType.MakeType(source.Depth(), 3));
+                using var content = result.SubMat(new Rect(0, 0, source.Cols, source.Rows));
+                Cv2.CvtColor(source, content, conversion);
+                if (cols > source.Cols)
+                {
+                    using var right = result.ColRange(source.Cols, cols);
+                    right.SetTo(Scalar.All(255));
+                }
+                if (rows > source.Rows)
+                {
+                    using var bottom = result.RowRange(source.Rows, rows);
+                    bottom.SetTo(Scalar.All(255));
+                }
+            }
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     private static Rect Clamp(Rect bounds, int maximumWidth, int maximumHeight)

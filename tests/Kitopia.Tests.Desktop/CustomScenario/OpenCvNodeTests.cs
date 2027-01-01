@@ -191,6 +191,32 @@ public sealed class OpenCvNodeTests
     }
 
     [TestMethod]
+    [DataRow(1, 3)]
+    [DataRow(3, 4)]
+    [DataRow(4, 1)]
+    public void MatchTemplate_StridedInputs_UsesBgrRmseWithoutChangingBorrowedPixels(int sceneChannels, int templateChannels)
+    {
+        using var background = new Mat(8, 12, MatType.CV_8UC(sceneChannels), Scalar.All(0));
+        using var scene = background.SubMat(new OpenCvSharp.Rect(1, 1, 10, 6));
+        using var patch = scene.SubMat(new OpenCvSharp.Rect(4, 2, 3, 2));
+        patch.SetTo(new Scalar(120, 120, 120, 0));
+        using var parent = new Mat(4, 5, MatType.CV_8UC(templateChannels), Scalar.All(0));
+        using var template = parent.SubMat(new OpenCvSharp.Rect(1, 1, 3, 2));
+        template.SetTo(new Scalar(110, 110, 110, 255));
+
+        var match = _nodes.MatchTemplate(new ScreenCaptureResult { Source = scene },
+            new ScreenCaptureResult { Source = template }, 0.97);
+
+        Assert.IsFalse(match.Found);
+        Assert.AreEqual(1 - 10d / 255, match.Score, 1e-10);
+        Assert.AreEqual((4, 2, 3, 2), (match.X, match.Y, match.Width, match.Height));
+        Assert.AreEqual(sceneChannels, scene.Channels());
+        Assert.AreEqual(templateChannels, template.Channels());
+        Assert.AreEqual(120d, Cv2.Mean(patch).Val0);
+        Assert.AreEqual(110d, Cv2.Mean(template).Val0);
+    }
+
+    [TestMethod]
     public void DrawingAndAnalysis_SolidTemplateAndContours_ReportBoundsAndArea()
     {
         using var source = new Mat(12, 20, MatType.CV_8UC4, new Scalar(0, 0, 0, 255));

@@ -991,13 +991,19 @@ internal partial class ScreenCaptureWindow : Window
         var positionX = pixelPoint.X;
         var positionY = pixelPoint.Y;
 
-        var windowInfoList = _windowInfos.Where(windowInfo => positionX >= windowInfo.Rect.X && positionX <= windowInfo.Rect.X + windowInfo.Rect.Width &&
-                                                     positionY >= windowInfo.Rect.Y && positionY <= windowInfo.Rect.Y + windowInfo.Rect.Height)
-            .OrderBy(windowInfo => windowInfo.ZIndex).ToList();
+        WindowInfo? topWindow = null;
+        foreach (var candidate in _windowInfos)
+        {
+            var rect = candidate.Rect;
+            if (positionX < rect.X || positionX > rect.X + rect.Width ||
+                positionY < rect.Y || positionY > rect.Y + rect.Height) continue;
+            if (topWindow is null || candidate.ZIndex < topWindow.Value.ZIndex)
+                topWindow = candidate;
+        }
         
         Rect targetRectPhysical;
 
-        if (windowInfoList.Count == 0)
+        if (topWindow is not { } windowInfo)
         {
             // Fallback: Check which screen we are on
             var screen = _screens.FirstOrDefault(s => s.ScreenInfo.HasValue&&positionX >= s.ScreenInfo.Value.X && 
@@ -1022,7 +1028,6 @@ internal partial class ScreenCaptureWindow : Window
         }
         else
         {
-            var windowInfo = windowInfoList.First();
             _currentWindowInfo = windowInfo;
             targetRectPhysical = new Rect(windowInfo.Rect.X, windowInfo.Rect.Y, windowInfo.Rect.Width, windowInfo.Rect.Height);
         }

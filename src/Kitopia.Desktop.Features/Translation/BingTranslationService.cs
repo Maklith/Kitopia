@@ -1,13 +1,23 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using PluginCore;
 
+#if KITOPIAEX
+namespace KitopiaEx.Translate;
+
+internal sealed class BingTranslationService : ITranslationService
+#else
 namespace Kitopia.Desktop.Features.Translation;
 
 public sealed class BingTranslationService : ITranslationService
+#endif
 {
     private static readonly TimeSpan SessionLifetimeLimit = TimeSpan.FromHours(1);
     private readonly HttpClient _httpClient;
@@ -43,7 +53,7 @@ public sealed class BingTranslationService : ITranslationService
         var to = GetTargetLanguage(targetLanguage);
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var session = await GetSessionAsync(attempt > 0, cancellationToken).ConfigureAwait(false);
+            var session = await GetSessionAsync(cancellationToken).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Post,
                 new Uri(session.BaseUri,
                     $"/ttranslatev3?isVertical=1&IG={Uri.EscapeDataString(session.ImpressionId)}&IID={Uri.EscapeDataString(session.InstanceId)}.1"))
@@ -60,7 +70,6 @@ public sealed class BingTranslationService : ITranslationService
             request.Headers.Referrer = new Uri(session.BaseUri, "/translator");
 
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (attempt == 0 && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 InvalidateSession(session);
@@ -68,6 +77,7 @@ public sealed class BingTranslationService : ITranslationService
             }
 
             response.EnsureSuccessStatusCode();
+            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var document = JsonDocument.Parse(content);
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("statusCode", out var status) &&
@@ -101,17 +111,17 @@ public sealed class BingTranslationService : ITranslationService
         throw new HttpRequestException("Microsoft Translator authentication failed.");
     }
 
-    private async Task<TranslationSession> GetSessionAsync(bool forceRefresh, CancellationToken cancellationToken)
+    private async Task<TranslationSession> GetSessionAsync(CancellationToken cancellationToken)
     {
         var current = Volatile.Read(ref _session);
-        if (!forceRefresh && current is not null && current.ExpiresAt > DateTimeOffset.UtcNow)
+        if (current is not null && current.ExpiresAt > DateTimeOffset.UtcNow)
             return current;
 
         await _sessionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             current = _session;
-            if (!forceRefresh && current is not null && current.ExpiresAt > DateTimeOffset.UtcNow)
+            if (current is not null && current.ExpiresAt > DateTimeOffset.UtcNow)
                 return current;
 
             using var page = await _httpClient.GetAsync("https://www.bing.com/translator", cancellationToken)
@@ -155,10 +165,11 @@ public sealed class BingTranslationService : ITranslationService
 
     private void InvalidateSession(TranslationSession session)
     {
+        // Another request may already have refreshed this session while the failed POST was in flight.
         Interlocked.CompareExchange(ref _session, null, session);
     }
 
-    private static string GetSourceLanguage(TranslationSourceLanguage language) => language switch
+    internal static string GetSourceLanguage(TranslationSourceLanguage language) => language switch
     {
         TranslationSourceLanguage.Auto => "auto-detect",
         TranslationSourceLanguage.SimplifiedChinese => "zh-Hans",
@@ -168,7 +179,7 @@ public sealed class BingTranslationService : ITranslationService
         _ => throw new ArgumentOutOfRangeException(nameof(language), language, null)
     };
 
-    private static string GetTargetLanguage(TranslationTargetLanguage language) => language switch
+    internal static string GetTargetLanguage(TranslationTargetLanguage language) => language switch
     {
         TranslationTargetLanguage.SimplifiedChinese => "zh-Hans",
         TranslationTargetLanguage.TraditionalChinese => "zh-Hant",

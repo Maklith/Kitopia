@@ -43,6 +43,24 @@
                 </Animation>
             </Style.Animations>
         </Style>
+        <Style Selector="Border.chat-bubble">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Background" Value="{StaticResource IncomingBubbleBrush}" />
+        </Style>
+        <Style Selector="Border.chat-bubble.outgoing">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Background" Value="{StaticResource OutgoingBubbleBrush}" />
+        </Style>
+        <Style Selector="Border.chat-bubble TextBlock.chat-meta">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        </Style>
+        <Style Selector="Border.chat-bubble.outgoing TextBlock, Border.chat-bubble.outgoing SelectableTextBlock">
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Border.chat-bubble.outgoing TextBlock.chat-meta">
+            <Setter Property="Opacity" Value="0.85" />
+        </Style>
         <Style Selector="ListBox.device-list Border.device-status-dot">
             <Setter Property="Background" Value="{DynamicResource KitopiaDeviceStatusOfflineBrush}" />
         </Style>
@@ -373,8 +391,7 @@
                         <Grid>
                             <ScrollViewer x:Name="ConversationScrollViewer"
                                           VerticalScrollBarVisibility="Auto">
-                                <ItemsControl x:Name="ConversationItemsControl"
-                                              ItemsSource="{Binding CurrentMessages}">
+                                <ItemsControl x:Name="ConversationItemsControl">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <VirtualizingStackPanel CacheLength="0" />

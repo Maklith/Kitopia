@@ -11,52 +11,19 @@ public static class LocalDataPipeIo
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(byteCount);
-
         var buffer = new byte[byteCount];
-        var filled = 0;
-        while (filled < byteCount)
-        {
-            var readResult = await payloadReader.ReadAsync(cancellationToken);
-            var sequence = readResult.Buffer;
-            if (sequence.Length == 0)
-            {
-                payloadReader.AdvanceTo(sequence.End);
-                if (readResult.IsCompleted)
-                {
-                    if (filled == 0)
-                    {
-                        return null;
-                    }
-
-                    throw new EndOfStreamException("Unexpected end of stream while reading fixed-length data.");
-                }
-
-                continue;
-            }
-
-            var toCopy = (int)Math.Min(sequence.Length, byteCount - filled);
-            CopySequenceToSpan(sequence.Slice(0, toCopy), buffer.AsSpan(filled, toCopy));
-            filled += toCopy;
-            // A following protocol field may already be buffered; do not wait for more network data to read it.
-            payloadReader.AdvanceTo(sequence.GetPosition(toCopy));
-        }
-
-        return buffer;
+        var filled = await ReadIntoAsync(payloadReader, buffer, cancellationToken);
+        if (filled == byteCount) return buffer;
+        if (filled == 0) return null;
+        throw new EndOfStreamException("Unexpected end of stream while reading fixed-length data.");
     }
 
     public static async Task<byte[]> ReadExactlyAsync(
         PipeReader payloadReader,
         int byteCount,
-        CancellationToken cancellationToken)
-    {
-        var payload = await ReadExactlyOrEndAsync(payloadReader, byteCount, cancellationToken);
-        if (payload is null)
-        {
-            throw new EndOfStreamException("Unexpected end of stream.");
-        }
-
-        return payload;
-    }
+        CancellationToken cancellationToken) =>
+        await ReadExactlyOrEndAsync(payloadReader, byteCount, cancellationToken)
+        ?? throw new EndOfStreamException("Unexpected end of stream.");
 
     public static async Task<byte[]> ReadUpToAsync(
         PipeReader payloadReader,
@@ -64,35 +31,25 @@ public static class LocalDataPipeIo
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxByteCount);
-
         var buffer = new byte[maxByteCount];
-        var filled = 0;
-        while (filled < maxByteCount)
-        {
-            var readResult = await payloadReader.ReadAsync(cancellationToken);
-            var sequence = readResult.Buffer;
-            if (sequence.Length == 0)
-            {
-                payloadReader.AdvanceTo(sequence.End);
-                if (readResult.IsCompleted)
-                {
-                    break;
-                }
-
-                continue;
-            }
-
-            var toCopy = (int)Math.Min(sequence.Length, maxByteCount - filled);
-            CopySequenceToSpan(sequence.Slice(0, toCopy), buffer.AsSpan(filled, toCopy));
-            filled += toCopy;
-            payloadReader.AdvanceTo(sequence.GetPosition(toCopy), sequence.End);
-            if (readResult.IsCompleted)
-            {
-                break;
-            }
-        }
-
+        var filled = await ReadIntoAsync(payloadReader, buffer, cancellationToken);
         return filled == buffer.Length ? buffer : buffer[..filled];
+    }
+
+    private static async Task<int> ReadIntoAsync(PipeReader reader, byte[] buffer, CancellationToken token)
+    {
+        var filled = 0;
+        while (filled < buffer.Length)
+        {
+            var read = await reader.ReadAsync(token);
+            var part = read.Buffer.Slice(0, Math.Min(read.Buffer.Length, buffer.Length - filled));
+            part.CopyTo(buffer.AsSpan(filled));
+            filled += (int)part.Length;
+            // Leave the next buffered field unexamined so the next read never waits for another write.
+            reader.AdvanceTo(part.End);
+            if (read.IsCompleted) break;
+        }
+        return filled;
     }
 
     public static async Task CopyExactlyToStreamAsync(
@@ -102,70 +59,26 @@ public static class LocalDataPipeIo
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(byteCount);
-
         var remaining = byteCount;
         while (remaining > 0)
         {
-            var readResult = await payloadReader.ReadAsync(cancellationToken);
-            var sequence = readResult.Buffer;
-            if (sequence.Length == 0)
+            var read = await payloadReader.ReadAsync(cancellationToken);
+            var part = read.Buffer.Slice(0, Math.Min(read.Buffer.Length, remaining));
+            if (stream != Stream.Null)
             {
-                payloadReader.AdvanceTo(sequence.End);
-                if (readResult.IsCompleted)
-                {
-                    throw new EndOfStreamException("Unexpected end of stream while reading frame payload.");
-                }
-
-                continue;
+                foreach (var segment in part)
+                    await stream.WriteAsync(segment, cancellationToken);
             }
-
-            var toCopy = (int)Math.Min(sequence.Length, remaining);
-            foreach (var segment in sequence.Slice(0, toCopy))
-            {
-                await stream.WriteAsync(segment, cancellationToken);
-            }
-
-            remaining -= toCopy;
-            payloadReader.AdvanceTo(sequence.GetPosition(toCopy), sequence.End);
+            remaining -= (int)part.Length;
+            payloadReader.AdvanceTo(part.End);
+            if (read.IsCompleted && remaining > 0)
+                throw new EndOfStreamException("Unexpected end of stream while reading frame payload.");
         }
     }
 
-    public static async Task DrainExactlyAsync(
+    public static Task DrainExactlyAsync(
         PipeReader payloadReader,
         int byteCount,
-        CancellationToken cancellationToken)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(byteCount);
-
-        var remaining = byteCount;
-        while (remaining > 0)
-        {
-            var readResult = await payloadReader.ReadAsync(cancellationToken);
-            var sequence = readResult.Buffer;
-            if (sequence.Length == 0)
-            {
-                payloadReader.AdvanceTo(sequence.End);
-                if (readResult.IsCompleted)
-                {
-                    throw new EndOfStreamException("Unexpected end of stream while draining payload.");
-                }
-
-                continue;
-            }
-
-            var consumed = (int)Math.Min(sequence.Length, remaining);
-            remaining -= consumed;
-            payloadReader.AdvanceTo(sequence.GetPosition(consumed), sequence.End);
-        }
-    }
-
-    private static void CopySequenceToSpan(in ReadOnlySequence<byte> source, Span<byte> destination)
-    {
-        var written = 0;
-        foreach (var segment in source)
-        {
-            segment.Span.CopyTo(destination[written..]);
-            written += segment.Length;
-        }
-    }
+        CancellationToken cancellationToken) =>
+        CopyExactlyToStreamAsync(payloadReader, Stream.Null, byteCount, cancellationToken);
 }
